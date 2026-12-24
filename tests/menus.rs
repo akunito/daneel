@@ -616,16 +616,26 @@ fn the_nix_menus_run_through_the_parser() {
     let lab = Lab::new("menus-nix");
     // `@daneel_group_cmd` is `group` alone: the binding that runs it says the verb, here as its click on a group's name does
     let fold: Vec<String> = ["group", "fold-at", "1", "$0"].map(str::to_owned).into();
+    let drop: Vec<String> = ["group", "drop", "@1", "$0", "=@2"]
+        .map(str::to_owned)
+        .into();
+    let leave: Vec<String> = ["group", "drop", "@1", "$0", "none"]
+        .map(str::to_owned)
+        .into();
     let alone = ["group".to_owned()];
     let refused: Vec<String> = found
         .iter()
         .filter(|a| a[..] != alone[..])
-        .chain([&fold])
+        .chain([&fold, &drop, &leave])
         .filter_map(|a| lab.refusal(a))
         .collect();
     assert!(
         text.contains("#{@daneel_group_cmd} fold-at "),
         "the click on a group's name runs another verb"
+    );
+    assert!(
+        text.contains("#{@daneel_group_cmd} drop "),
+        "the drag's finish runs another verb"
     );
     assert!(
         refused.is_empty(),

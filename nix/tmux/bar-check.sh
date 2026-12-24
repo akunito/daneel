@@ -59,6 +59,12 @@ for t in $TMUXES; do
   tm set -g @daneel_drag_long "$(printf '%8200s' x)"
   [ -n "$(longDrag)" ] || { echo "$t: an option of 8200 bytes passed the length check" >&2; exit 1; }
   tm set -gu @daneel_drag_long
+  # The status lines themselves are under the same limit, with what a configuration or a change of the bar may add: 1000 bytes of room
+  longLines() { local n; for n in 0 1 2 3 4 5 6 7 8 9 10 11 12; do [ "$(tm show -gv "status-format[$n]" | wc -c)" -lt 7191 ] || echo "$n"; done; }
+  [ -n "$(tm show -gv 'status-format[12]')" ] && [ -z "$(longLines)" ] || { echo "$t: status lines near 8191 bytes: $(longLines)" >&2; exit 1; }
+  kept=$(tm show -gv 'status-format[11]'); tm set -g 'status-format[11]' "$(printf '%7200s' x)"
+  [ "$(longLines)" = 11 ] || { echo "$t: a status line of 7200 bytes passed the length check" >&2; exit 1; }
+  tm set -g 'status-format[11]' "$kept"
   tm show-hooks -g | grep -q 'client-detached\[12\]' || { echo "$t: no pane drag detach hook" >&2; exit 1; }
   # shown is seen (SEEN_HOOKS, tests/bar.rs drives them with clients): its three hooks, and a window that no client looks at keeps its done
   seenHooks() { tm show-hooks -g | grep -c '\[13\] if-shell -F "#{==:#{@claude},done}"'; }
@@ -421,7 +427,7 @@ for t in $TMUXES; do
   [ -n "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: a window's option left passed the check" >&2; exit 1; }
   tm set -uw -t main:0 pane-border-status
   # nothing in the hidden environment, nor of the layout on a session (what a service pushed: set here by hand)
-  for v in COUNTS UNTIL ROWS_MAX HIDDEN; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom; do tm set -t main @$o 1; done; tm set -t main @hint mine
+  for v in COUNTS UNTIL ROWS_MAX HIDDEN; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
   tm set -w -t main:0 @daneel_gline 1; tm set -w -t main:0 @daneel_gct 1
   traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; tm show -w -t main:0 | grep -E '^@daneel_g' || true; }
   [ "$(traces | wc -l)" -ge 11 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
@@ -555,6 +561,9 @@ for t in $TMUXES; do
     want=$(for k in 0 1 2 3; do printf '%s\n' $((1 + side + k * (cell + 1))); done | tr '\n' ' ')
     evenly() { ends | { bad=0; while read -r line; do for x in $line; do case " $want" in *" $x "*) ;; *) bad=1 ;; esac; done; done; [ $bad = 0 ]; } && [ "$(ends | wc -l)" -ge 3 ]; }
     await "pills in the form $form's columns ($want)" 5 evenly
+    # what a drop on a blank of each line takes (drag.nix): a group by its first tab's id; the form off shows none, and says nothing
+    zones=$(ti show -qv -t main @daneel_gdrop)
+    case $form in off) [ -z "$zones" ] ;; *) printf '%s' "$zones" | grep -qE '^ 0=none .* [0-9]+=@[0-9]+ ' ;; esac || { echo "$t: the form $form's drop zones: [$zones]" >&2; exit 1; }
   done
   ti set-environment -gu DANEEL_BAR_GROUPS
   for w in 1 2 3 4 5 6 7; do ti set -wu -t main:$w @daneel_group; done

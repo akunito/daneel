@@ -509,25 +509,8 @@ fn the_bar_is_its_golden_frame_in_every_form() {
     }
 }
 
-/// A desk whose client has the bar's picture (our patches 0004 and 0005): 30 tabs in groups of three on one column, the terminal's answer to
-/// tmux's kitty graphics query typed in (the feature), laid out until client_picture is 1. `None`: this tmux has not both patches.
-fn pictured(name: &str) -> Option<(Desk, String)> {
-    let patched = std::env::var("DANEEL_TMUX_PATCHES").unwrap_or_default();
-    for p in ["0004-client-picture-format", "0005-popup-picture"] {
-        if !patched.split(' ').any(|x| x == p) {
-            eprintln!("skipped: this tmux has no {p}");
-            return None;
-        }
-    }
-    // groups of three: each position of the lines is another picture (one column of plain pills draws the same at every position)
-    let many: Vec<(String, String)> = (1..=30)
-        .map(|i| (format!("t{i:02}"), format!("g{}", i / 3)))
-        .collect();
-    let tabs: Vec<(&str, &str)> = many.iter().map(|(t, g)| (t.as_str(), g.as_str())).collect();
-    let d = grid(name, &tabs)?;
-    d.size(50, 30);
-    d.here
-        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "40"]);
+/// The terminal's answer to tmux's kitty graphics query typed in (the feature), and laid out until the client has the bar's picture.
+fn picture(d: &Desk) -> String {
     let ok: Vec<String> = "\x1b_Gi=1140850687;OK\x1b\\"
         .bytes()
         .map(|b| format!("{b:02x}"))
@@ -546,7 +529,7 @@ fn pictured(name: &str) -> Option<(Desk, String)> {
         std::time::Duration::from_secs(5),
         std::time::Duration::from_millis(50),
         || {
-            lay_out(&d);
+            lay_out(d);
             let has = d
                 .here
                 .ok(&["display-message", "-p", "-c", &client, "#{client_picture}"]);
@@ -557,6 +540,37 @@ fn pictured(name: &str) -> Option<(Desk, String)> {
             }
         },
     );
+    client
+}
+
+/// Whether this tmux draws the bar's picture (our patches 0004 and 0005).
+fn draws_pictures() -> bool {
+    let patched = std::env::var("DANEEL_TMUX_PATCHES").unwrap_or_default();
+    for p in ["0004-client-picture-format", "0005-popup-picture"] {
+        if !patched.split(' ').any(|x| x == p) {
+            eprintln!("skipped: this tmux has no {p}");
+            return false;
+        }
+    }
+    true
+}
+
+/// A desk whose client has the bar's picture (our patches 0004 and 0005): 30 tabs in groups of three on one column, the terminal's answer to
+/// tmux's kitty graphics query typed in (the feature), laid out until client_picture is 1. `None`: this tmux has not both patches.
+fn pictured(name: &str) -> Option<(Desk, String)> {
+    if !draws_pictures() {
+        return None;
+    }
+    // groups of three: each position of the lines is another picture (one column of plain pills draws the same at every position)
+    let many: Vec<(String, String)> = (1..=30)
+        .map(|i| (format!("t{i:02}"), format!("g{}", i / 3)))
+        .collect();
+    let tabs: Vec<(&str, &str)> = many.iter().map(|(t, g)| (t.as_str(), g.as_str())).collect();
+    let d = grid(name, &tabs)?;
+    d.size(50, 30);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "40"]);
+    let client = picture(&d);
     Some((d, client))
 }
 
@@ -824,4 +838,603 @@ fn a_layout_that_read_before_the_undo_sends_no_picture_after_it() {
         late.is_empty(),
         "a picture after the undo in rounds {late:?}"
     );
+}
+
+// ---- joining and leaving a group by a drop (nix/tmux/drag.nix, `daneel group drop`) ----
+
+/// The pointer to that cell with the left button down, and the drag's hint awaited: what a release there does. A held tab's ghost may cover
+/// what the hosts line says, so the motion waits for a pill.
+fn over(d: &Desk, (x, y): (usize, usize), says: &str) {
+    d.out
+        .press_when("lab:0", "0 shell", &["-l", &format!("\x1b[<32;{x};{y}M")]);
+    d.out.wait(&SEE, |t| t.contains(says));
+}
+
+/// The button down on `tab` and moved two cells along its line: held.
+fn lift(d: &Desk, tab: &str) {
+    let (x, y) = d.at(tab);
+    std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click, and has no option for it
+    d.out
+        .press_when("lab:0", READY, &["-l", &format!("\x1b[<0;{x};{y}M")]);
+    d.out
+        .press_when("lab:0", READY, &["-l", &format!("\x1b[<32;{};{y}M", x + 2)]);
+    d.here
+        .wait(&["display-message", "-p", "#{DND_L}"], |t| t.trim() == "1");
+}
+
+fn release(d: &Desk, (x, y): (usize, usize), says: &str) {
+    d.out
+        .press_when("lab:0", says, &["-l", &format!("\x1b[<0;{x};{y}m")]);
+}
+
+fn option(d: &Desk, tab: &str, name: &str) -> String {
+    d.here
+        .ok(&["show-options", "-wqv", "-t", &id(d, tab), name])
+}
+
+/// The tabs' names in index order once they are `want`.
+fn order(d: &Desk, want: &str) {
+    d.here.wait(&["list-windows", "-F", "#{window_name}"], |t| {
+        t.split_whitespace().collect::<Vec<_>>().join(" ") == want
+    });
+}
+
+/// `tab` is in `group` (empty: none) and drawn in the colour of `like`, a tab that is in it.
+fn grouped(d: &Desk, tab: &str, group: &str, like: &str) {
+    let t = id(d, tab);
+    d.here
+        .wait(&["show-options", "-wqv", "-t", &t, "@daneel_group"], |v| {
+            v.trim() == group
+        });
+    let slot = if like.is_empty() {
+        String::new()
+    } else {
+        option(d, like, "@daneel_gslot")
+    };
+    d.here
+        .wait(&["show-options", "-wqv", "-t", &t, "@daneel_gslot"], |v| {
+            v.trim() == slot.trim()
+        });
+}
+
+#[test]
+fn a_drop_on_a_groups_name_joins_it_at_its_end() {
+    for (form, name) in [("side", "▾ web"), ("header", "▾ web 2")] {
+        let Some(d) = grid(&format!("dropname{form}"), &TABS) else {
+            return;
+        };
+        d.here
+            .ok(&["set-environment", "-gh", "DANEEL_BAR_GROUPS", form]);
+        lay_out(&d);
+        d.out.wait(&SEE, |t| t.contains(name));
+        lift(&d, "echo");
+        let at = d.at(name);
+        over(&d, at, "release joins web");
+        release(&d, at, "release joins web");
+        grouped(&d, "echo", "web", "charlie");
+        order(&d, "shell alpha bravo charlie delta echo foxtrot");
+        current(&d, "echo");
+    }
+}
+
+#[test]
+fn a_drop_between_two_pills_of_a_group_joins_it_there() {
+    let Some(d) = grid("droppills", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    // on the first half of the second tab of api
+    lift(&d, "echo");
+    let at = d.at("bravo");
+    over(&d, at, "release joins api");
+    release(&d, at, "release joins api");
+    grouped(&d, "echo", "api", "alpha");
+    order(&d, "shell alpha echo bravo charlie delta foxtrot");
+    // and on the blank between two of web's, which has no range of its own: the line says whose it is
+    d.out.wait(&SEE, |t| t.contains("delta"));
+    lift(&d, "foxtrot");
+    let delta = d.at("delta");
+    let column: usize = option(&d, "delta", "@daneel_gcol")
+        .trim()
+        .parse()
+        .expect("a column");
+    over(&d, (column, delta.1), "release joins web");
+    release(&d, (column, delta.1), "release joins web");
+    grouped(&d, "foxtrot", "web", "charlie");
+    // the place too: before the tab to the right of the gap, not at the group's end
+    order(&d, "shell alpha echo bravo charlie foxtrot delta");
+}
+
+#[test]
+fn a_drop_on_a_folded_entry_joins_it() {
+    let Some(d) = grid("dropfolded", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    d.click("▾ web", 2);
+    d.out.wait(&SEE, |t| t.contains("▸ web 2"));
+    lift(&d, "echo");
+    let at = d.at("▸ web");
+    over(&d, at, "release joins web");
+    release(&d, at, "release joins web");
+    d.here.wait(
+        &[
+            "show-options",
+            "-wqv",
+            "-t",
+            &id(&d, "echo"),
+            "@daneel_group",
+        ],
+        |v| v.trim() == "web",
+    );
+    order(&d, "shell alpha bravo charlie delta echo foxtrot");
+    d.out.wait(&SEE, |t| t.contains("▸ web 3"));
+}
+
+#[test]
+fn a_drop_on_an_ungrouped_place_leaves_the_group() {
+    let Some(d) = grid("dropleave", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    // on a tab of no group
+    lift(&d, "bravo");
+    let at = d.at("foxtrot");
+    over(&d, at, "release leaves api");
+    release(&d, at, "release leaves api");
+    grouped(&d, "bravo", "", "");
+    // on the blank at the end of the line of the tabs in no group; without the motion, so that the other way of the drop runs
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_MOTION", "off"]);
+    d.out.wait(&SEE, |t| t.contains("delta"));
+    lift(&d, "delta");
+    let at = (118, d.at("foxtrot").1);
+    over(&d, at, "release leaves web");
+    release(&d, at, "release leaves web");
+    grouped(&d, "delta", "", "");
+}
+
+#[test]
+fn a_cancelled_drop_and_one_that_is_on_no_place_of_the_grid_change_no_group() {
+    let Some(d) = grid("dropcancel", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let before = "shell alpha bravo charlie delta echo foxtrot";
+    lift(&d, "bravo");
+    let web = d.at("▾ web");
+    over(&d, web, "release joins web");
+    d.out.press_when("lab:0", "release joins web", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("release "));
+    d.let_go(web.0, web.1);
+    order(&d, before);
+    grouped(&d, "bravo", "api", "alpha");
+    // on its own group's name it is where it is: no promise, and nothing changes
+    lift(&d, "bravo");
+    let api = d.at("▾ api");
+    over(&d, api, "release outside the bar cancels");
+    release(&d, api, "release outside the bar cancels");
+    d.out.wait(&SEE, |t| !t.contains("release "));
+    order(&d, before);
+    grouped(&d, "bravo", "api", "alpha");
+    // the form off shows no group: a drop there changes none
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_BAR_GROUPS", "off"]);
+    lay_out(&d);
+    d.out.wait(&SEE, |t| !t.contains('▾'));
+    lift(&d, "bravo");
+    let at = d.at("foxtrot");
+    over(&d, at, "release outside the bar cancels");
+    release(&d, at, "release outside the bar cancels");
+    d.here.wait(&["list-windows", "-F", "#{window_name}"], |t| {
+        t.trim_end().ends_with("bravo") || t.trim_end().ends_with("foxtrot")
+    });
+    assert_eq!(option(&d, "bravo", "@daneel_group").trim(), "api");
+}
+
+/// Twelve lines of tabs: the line under the pointer is the layout's, after the wheel too.
+#[test]
+fn a_drop_on_the_twelfth_line_joins() {
+    let names: Vec<String> = (1..=15).map(|n| format!("t{n:02}")).collect();
+    let tabs: Vec<(&str, &str)> = names
+        .iter()
+        .enumerate()
+        .map(|(n, name)| (name.as_str(), if n < 11 { "" } else { "api" }))
+        .collect();
+    let Some(d) = grid("droptall", &tabs) else {
+        return;
+    };
+    d.size(50, 30);
+    for (name, value) in [("DANEEL_CELL_MIN", "40"), ("DANEEL_ROWS_MAX", "12")] {
+        d.here.ok(&["set-environment", "-gh", name, value]);
+    }
+    lay_out(&d);
+    // one column: shell and eleven tabs on twelve lines, api's four below
+    d.out.wait(&SEE, |t| t.contains("t11") && t.contains("▼4"));
+    let (x, y) = d.at("t05");
+    d.wheel(x, y, false);
+    d.out.wait(&SEE, |t| t.contains("t12") && t.contains("▲1"));
+    // At 50 columns a held tab's ghost leaves no room for the hint: what the drag took note of is read from the server.
+    let (x, y) = d.at("t10");
+    std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click, and has no option for it
+    d.out
+        .press_when("lab:0", "t10", &["-l", &format!("\x1b[<0;{x};{y}M")]);
+    // the blank left of the pills on the last line, which is api's
+    let last = d.at("t12").1;
+    d.out
+        .press_when("lab:0", "t12", &["-l", &format!("\x1b[<32;1;{last}M")]);
+    d.here.wait(&["display-message", "-p", "#{DND_GW}"], |t| {
+        t.trim() == "joins"
+    });
+    d.out
+        .press_when("lab:0", "t12", &["-l", &format!("\x1b[<0;1;{last}m")]);
+    d.here.wait(
+        &[
+            "show-options",
+            "-wqv",
+            "-t",
+            &id(&d, "t10"),
+            "@daneel_group",
+        ],
+        |v| v.trim() == "api",
+    );
+}
+
+/// The column of `tab`'s pill on screen (from 0), so also, counted from 1, the blank before it.
+fn column(d: &Desk, tab: &str) -> usize {
+    option(d, tab, "@daneel_gcol")
+        .trim()
+        .parse()
+        .expect("a column")
+}
+
+/// A cell of `tab`'s right half: nearer the end of its line.
+fn right_half(d: &Desk, tab: &str) -> (usize, usize) {
+    let cell: usize = d
+        .here
+        .ok(&["show-options", "-v", "@daneel_gcell"])
+        .trim()
+        .parse()
+        .expect("a cell");
+    (column(d, tab) + cell - 2, d.at(tab).1)
+}
+
+/// The caret was last between two of web's tabs: a blank goes by the pointer, past the last pill of its line, so web stays together.
+#[test]
+fn a_leave_by_a_blank_keeps_another_group_together() {
+    let Some(d) = grid("dropsplit", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    lift(&d, "bravo");
+    let half = right_half(&d, "charlie");
+    over(&d, half, "release joins web");
+    let blank = (118, d.at("foxtrot").1);
+    over(&d, blank, "release leaves api");
+    release(&d, blank, "release leaves api");
+    grouped(&d, "bravo", "", "");
+    order(&d, "shell alpha charlie delta echo foxtrot bravo");
+}
+
+#[test]
+fn a_drop_on_a_header_lines_blank_joins_at_the_groups_end() {
+    let Some(d) = grid("dropheader", &TABS) else {
+        return;
+    };
+    for (name, value) in [("DANEEL_BAR_GROUPS", "header"), ("DANEEL_ROWS_MAX", "6")] {
+        d.here.ok(&["set-environment", "-gh", name, value]);
+    }
+    lay_out(&d);
+    d.out
+        .wait(&SEE, |t| t.contains("▾ web 2") && t.contains("delta"));
+    lift(&d, "bravo");
+    // over a pill of web first, which puts the caret there
+    let half = right_half(&d, "charlie");
+    over(&d, half, "release joins web");
+    let blank = (100, d.at("▾ web 2").1);
+    over(&d, blank, "release joins web");
+    release(&d, blank, "release joins web");
+    grouped(&d, "bravo", "web", "charlie");
+    order(&d, "shell alpha charlie delta bravo echo foxtrot");
+}
+
+/// Resting on a tab arms it for the drop menu: the hint promises no group, the release opens the menu, and no group changes.
+#[test]
+fn an_armed_tab_promises_no_group_and_its_menu_changes_none() {
+    let Some(d) = grid("droparm", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    lift(&d, "echo");
+    let half = right_half(&d, "charlie");
+    over(&d, half, "release joins web");
+    d.out.wait(&SEE, |t| {
+        t.contains("release outside the bar cancels") && !t.contains("release joins")
+    });
+    release(&d, half, "release outside the bar cancels");
+    d.out.wait(&SEE, |t| t.contains("Swap places"));
+    d.out.press_when("lab:0", "Swap places", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("Swap places"));
+    assert_eq!(option(&d, "echo", "@daneel_group"), "");
+}
+
+/// From just before web's first tab the end of web is elsewhere. And on the name of its own group, after the caret was elsewhere, the tab
+/// stays where it was.
+#[test]
+fn a_drop_on_a_name_goes_to_the_groups_end_and_on_the_own_name_nowhere() {
+    let Some(d) = grid("dropfrombefore", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    lift(&d, "bravo");
+    let at = d.at("▾ web");
+    over(&d, at, "release joins web");
+    release(&d, at, "release joins web");
+    grouped(&d, "bravo", "web", "charlie");
+    order(&d, "shell alpha charlie delta bravo echo foxtrot");
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    lift(&d, "charlie");
+    let half = right_half(&d, "foxtrot");
+    over(&d, half, "release leaves web");
+    let own = d.at("▾ web");
+    over(&d, own, "release outside the bar cancels");
+    release(&d, own, "release outside the bar cancels");
+    d.out.wait(&SEE, |t| !t.contains("release "));
+    order(&d, "shell alpha charlie delta bravo echo foxtrot");
+    grouped(&d, "charlie", "web", "delta");
+}
+
+/// The hosts line is no line of tabs, though the layout has one of that number hidden below.
+#[test]
+fn a_release_on_the_hosts_line_changes_no_group() {
+    let Some(d) = grid("drophosts", &TABS) else {
+        return;
+    };
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_ROWS_MAX", "2"]);
+    lay_out(&d);
+    d.out.wait(&SEE, |t| t.contains("▼1"));
+    let at = (60, d.at("0 shell").1 + 2);
+    lift(&d, "bravo");
+    // over the pill of no group first: then a target that is gone is the hosts line's doing
+    let shell = d.at("0 shell");
+    over(&d, shell, "release leaves api");
+    over(&d, at, "release outside the bar cancels");
+    // the line below the last one drawn is a hidden line of web's, which the layout names: only the guard keeps it from being taken
+    d.here
+        .wait(&["display-message", "-p", "#{DND_GK}:#{DND_GT}"], |t| {
+            t.trim() == "2:"
+        });
+    release(&d, at, "release outside the bar cancels");
+    d.out.wait(&SEE, |t| !t.contains("release "));
+    assert_eq!(option(&d, "bravo", "@daneel_group").trim(), "api");
+}
+
+/// The gap before a folded group's current tab, on a line that names no group: it joins there, as a drop on the pill does.
+#[test]
+fn a_drop_on_the_gap_before_a_folded_groups_current_tab_joins_it_there() {
+    let Some(d) = grid("dropfoldcur", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    d.click("▾ web", 2);
+    d.out.wait(&SEE, |t| t.contains("▸ web 2"));
+    d.here.ok(&["select-window", "-t", &id(&d, "delta")]);
+    lay_out(&d);
+    d.out.wait(&SEE, |t| t.contains("4 delta"));
+    lift(&d, "echo");
+    let gap = (column(&d, "delta"), d.at("4 delta").1);
+    over(&d, gap, "release joins web");
+    release(&d, gap, "release joins web");
+    grouped(&d, "echo", "web", "delta");
+    order(&d, "shell alpha bravo charlie echo delta foxtrot");
+}
+
+/// The blank before a folded entry: the folded tabs stand in the entry's column, and are no pill to the right of it.
+#[test]
+fn a_drop_on_the_blank_before_a_folded_entry_moves_nothing() {
+    let Some(d) = grid("dropfoldgap", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    d.click("▾ web", 2);
+    d.out.wait(&SEE, |t| t.contains("▸ web 2"));
+    lift(&d, "echo");
+    let place = ["display-message", "-p", "#{DND_P}:#{DND_I}"];
+    let held = |t: &str| t.trim().split_once(':').is_some_and(|(p, i)| p == i);
+    let half = right_half(&d, "bravo");
+    d.out.press_when(
+        "lab:0",
+        "0 shell",
+        &["-l", &format!("\x1b[<32;{};{}M", half.0, half.1)],
+    );
+    d.here.wait(&place, |t| !held(t));
+    let (x, y) = d.at("▸ web");
+    let blank = (x - 2, y);
+    d.out.press_when(
+        "lab:0",
+        "0 shell",
+        &["-l", &format!("\x1b[<32;{};{}M", blank.0, blank.1)],
+    );
+    d.here.wait(&place, held);
+    d.out.press_when(
+        "lab:0",
+        "0 shell",
+        &["-l", &format!("\x1b[<0;{};{}m", blank.0, blank.1)],
+    );
+    d.out.wait(&SEE, |t| !t.contains("release "));
+    order(&d, "shell alpha bravo charlie delta echo foxtrot");
+}
+
+/// Past the end of a line, the usual way to say "to the end": the caret stands after the last pill, and the release puts the tab there.
+#[test]
+fn a_drop_past_the_last_pill_of_a_line_goes_after_it() {
+    let tabs = [
+        ("alpha", ""),
+        ("bravo", ""),
+        ("charlie", ""),
+        ("delta", ""),
+        ("echo", ""),
+        ("foxtrot", ""),
+    ];
+    let Some(d) = grid("droppast", &tabs) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    lift(&d, "alpha");
+    let (x, y) = right_half(&d, "foxtrot");
+    let past = (x + 5, y);
+    // near the bar's right end a held tab's ghost may leave the hint no room: the caret is what is waited for
+    d.out.press_when(
+        "lab:0",
+        "0 shell",
+        &["-l", &format!("\x1b[<32;{};{}M", past.0, past.1)],
+    );
+    d.out.wait(&SEE, |t| t.contains('┃'));
+    d.out.press_when(
+        "lab:0",
+        "0 shell",
+        &["-l", &format!("\x1b[<0;{};{}m", past.0, past.1)],
+    );
+    order(&d, "shell bravo charlie delta echo foxtrot alpha");
+}
+
+/// A reorder inside a group, and one among the tabs of none, run no program.
+#[test]
+fn a_drop_that_changes_no_group_runs_nothing() {
+    let Some(d) = grid("dropquiet", &TABS) else {
+        return;
+    };
+    let log = d.here.root().join("group.log");
+    let ran = format!("echo ran >> '{}'; :", log.display());
+    d.here.ok(&["set-option", "-g", "@daneel_group_cmd", &ran]);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    lift(&d, "alpha");
+    let half = right_half(&d, "bravo");
+    over(&d, half, "release outside the bar cancels");
+    release(&d, half, "release outside the bar cancels");
+    order(&d, "shell bravo alpha charlie delta echo foxtrot");
+    d.out.wait(&SEE, |t| !t.contains("release "));
+    lift(&d, "echo");
+    // at the bar's right end a held tab's ghost leaves the hint no room: the caret is what is waited for
+    let (x, y) = right_half(&d, "foxtrot");
+    d.out
+        .press_when("lab:0", "0 shell", &["-l", &format!("\x1b[<32;{x};{y}M")]);
+    d.out.wait(&SEE, |t| t.contains('┃'));
+    d.out
+        .press_when("lab:0", "0 shell", &["-l", &format!("\x1b[<0;{x};{y}m")]);
+    order(&d, "shell bravo alpha charlie delta foxtrot echo");
+    // one that does: its line is the only one, so the two before wrote none
+    d.out.wait(&SEE, |t| !t.contains("release "));
+    lift(&d, "echo");
+    let at = d.at("▾ web");
+    over(&d, at, "release joins web");
+    release(&d, at, "release joins web");
+    d.here.wait(
+        &["run-shell", &format!("cat '{}' 2>&- || :", log.display())],
+        |t| t.trim() == "ran",
+    );
+}
+
+/// The current tab of a folded group is drawn beside its entry: a drop on it joins, and so does one on the blank after it, which is the place after it.
+#[test]
+fn a_drop_on_the_current_tab_of_a_folded_group_joins_it() {
+    let Some(d) = grid("dropcurrent", &TABS) else {
+        return;
+    };
+    d.here.ok(&["select-window", "-t", &id(&d, "charlie")]);
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    d.click("▾ web", 2);
+    d.out
+        .wait(&SEE, |t| t.contains("▸ web 2") && t.contains("charlie"));
+    lift(&d, "bravo");
+    let blank = (118, d.at("▸ web").1);
+    over(&d, blank, "release joins web");
+    release(&d, blank, "release joins web");
+    grouped(&d, "bravo", "web", "charlie");
+    order(&d, "shell alpha charlie bravo delta echo foxtrot");
+    d.here.ok(&["select-window", "-t", &id(&d, "charlie")]);
+    d.out.wait(&SEE, |t| t.contains("charlie"));
+    lift(&d, "echo");
+    let at = d.at("charlie");
+    over(&d, at, "release joins web");
+    release(&d, at, "release joins web");
+    d.here.wait(
+        &[
+            "show-options",
+            "-wqv",
+            "-t",
+            &id(&d, "echo"),
+            "@daneel_group",
+        ],
+        |v| v.trim() == "web",
+    );
+}
+
+/// Two clients of different widths share one layout, the last used one's: a drop from the narrow one goes by what it shows.
+#[test]
+fn a_drop_from_a_second_client_goes_by_its_bar() {
+    let Some(d) = grid("droptwo", &TABS) else {
+        return;
+    };
+    let attach = format!("exec env -u TMUX tmux -u -S '{}' attach", d.here.sock());
+    d.out.ok(&["new-window", "-d", "-t", "lab:1", &attach]);
+    d.out
+        .ok(&["resize-window", "-t", "lab:1", "-x", "90", "-y", "40"]);
+    d.here
+        .wait(&["list-clients", "-F", "#{client_width}"], |t| {
+            t.lines().any(|w| w == "90")
+        });
+    let see = ["capture-pane", "-p", "-t", "lab:1"];
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: client_activity counts seconds, and this key must be in a later one than the other client's attach
+    let type_it = |keys: &str, when: &str| d.out.press_when("lab:1", when, &["-l", keys]);
+    type_it(" ", READY);
+    lay_out(&d);
+    let seen = d
+        .out
+        .wait(&see, |t| t.contains("▾ web") && t.contains("echo"));
+    let at = |text: &str| {
+        let found = seen
+            .lines()
+            .enumerate()
+            .find_map(|(y, l)| l.find(text).map(|b| (l[..b].chars().count(), y)));
+        let (x, y) = found.expect("just seen");
+        (x + 1, y + 1)
+    };
+    let (x, y) = at("echo");
+    type_it(&format!("\x1b[<0;{x};{y}M"), READY);
+    // a button held is a key table, which draws the prefix's strip, and on 90 columns that pushes READY off the hosts line
+    type_it(&format!("\x1b[<32;{};{y}M", x + 2), "0 shell");
+    let (x, y) = at("▾ web");
+    type_it(&format!("\x1b[<32;{x};{y}M"), "0 shell");
+    d.out.wait(&see, |t| t.contains("release joins web"));
+    type_it(&format!("\x1b[<0;{x};{y}m"), "release joins web");
+    grouped(&d, "echo", "web", "charlie");
+    order(&d, "shell alpha bravo charlie delta echo foxtrot");
+}
+
+/// The picture adds its own marks around what a status line draws: a pill and a gap are dropped on there as elsewhere.
+#[test]
+fn a_drop_on_a_pill_and_on_a_gap_joins_where_the_client_has_a_picture() {
+    if !draws_pictures() {
+        return;
+    }
+    let Some(d) = grid("droppicture", &TABS) else {
+        return;
+    };
+    picture(&d);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    lift(&d, "echo");
+    let at = d.at("bravo");
+    over(&d, at, "release joins api");
+    release(&d, at, "release joins api");
+    grouped(&d, "echo", "api", "alpha");
+    order(&d, "shell alpha echo bravo charlie delta foxtrot");
+    d.out.wait(&SEE, |t| t.contains("delta"));
+    lift(&d, "foxtrot");
+    let gap = (column(&d, "delta"), d.at("delta").1);
+    over(&d, gap, "release joins web");
+    release(&d, gap, "release joins web");
+    grouped(&d, "foxtrot", "web", "charlie");
+    order(&d, "shell alpha echo bravo charlie foxtrot delta");
 }

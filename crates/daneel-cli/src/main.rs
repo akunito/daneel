@@ -1390,6 +1390,9 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["fold-at", ordinal, session] => {
             group::fold_at(&load(a)?, ordinal, session).map(|()| done())
         }
+        ["drop", window, session, target] => {
+            group::drop_at(&load(a)?, window, session, target).map(|()| done())
+        }
         ["ls"] => {
             let l = group::list(&load(a)?)?;
             if let Some(n) = l.notice {

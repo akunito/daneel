@@ -279,6 +279,33 @@ fn the_current_window_is_the_default() {
     assert_eq!(d.tabs(), "a* b c d e");
 }
 
+/// The bar's formats ask for no drop that changes nothing; the verb holds by itself, for a layout that changed under a drag.
+#[test]
+fn a_drop_on_the_own_groups_name_moves_nothing() {
+    if !tmux_present() {
+        return;
+    }
+    let d = Desk::new("grpownname");
+    for tab in ["b", "c"] {
+        d.set("api", tab);
+    }
+    // apart from its group by somebody's hand: there, and only there, would a join at the end have a move to make
+    d.s.ok(&[
+        "move-window",
+        "-d",
+        "-a",
+        "-s",
+        &d.id("c"),
+        "-t",
+        &d.id("e"),
+    ]);
+    let session =
+        d.s.ok(&["display-message", "-p", "-t", "=main:", "#{session_id}"]);
+    let target = format!("={}", d.id("c"));
+    d.done(&["group", "drop", &d.id("b"), session.trim(), &target]);
+    assert_eq!(d.tabs(), "a* b:api d e c:api");
+}
+
 #[test]
 fn a_name_is_only_ever_data() {
     if !tmux_present() {

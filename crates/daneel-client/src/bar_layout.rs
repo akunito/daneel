@@ -13,7 +13,7 @@
 //! Per session: `@daneel_glines`, `@daneel_gshown`, `@daneel_bar_top`, `@daneel_l0`..`l11` (the layout line each status line shows),
 //! `@daneel_gcur` (the current window it was laid out for), `@daneel_gcell`, `@daneel_gcols`, `@daneel_gside`, `@daneel_gheads` (the layout
 //! lines with a header or folded entries, ` 0 3 `), `@daneel_gh0`..`gh11` (the line shown there is one of them), `@daneel_ghidden_any`,
-//! and `status`. `gcols` is for the picture. No state of a hidden line: the bar's marks take their colour from the tabs as they are drawn, as
+//! `@daneel_gdrop` (`drop_zones`), and `status`. `gcols` is for the picture. No state of a hidden line: the bar's marks take their colour from the tabs as they are drawn, as
 //! the wheel runs no layout.
 //!
 //! For the server: `@daneel_gauto`, the group colours given by themselves (`group::KEPT`), and `@daneel_status_room` (`ROOM`).
@@ -76,7 +76,7 @@ const W_CA: usize = 10;
 const W_M: usize = 14;
 const W_PAD: usize = 15;
 
-const SESSION_OPTIONS: [&str; 34] = [
+const SESSION_OPTIONS: [&str; 35] = [
     "@daneel_glines",
     "@daneel_gshown",
     "@daneel_bar_top",
@@ -99,6 +99,7 @@ const SESSION_OPTIONS: [&str; 34] = [
     "@daneel_ghidden_any",
     "@daneel_ggeom",
     "@daneel_gheads",
+    "@daneel_gdrop",
     "@daneel_gh0",
     "@daneel_gh1",
     "@daneel_gh2",
@@ -420,6 +421,31 @@ fn heads(l: &Layout, read: &Read, mine: &[usize], want: &mut [[String; WINDOW_OP
     }
 }
 
+/// What a release on a blank of the bar means to a dragged tab (nix/tmux/drag.nix; a pill and a group's name have ranges of their own):
+/// ` LINE=ZONE ` for each layout line that is one group's (`@ID` of its first tab: ids only, a name is never in a format's command) or no
+/// group's (`none`). A line of folded entries says nothing. Empty in the form off, which shows no group: there a drop changes none.
+fn drop_zones(layout: &Layout, tabs: &[Tab], form: Form) -> String {
+    if form == Form::Off {
+        return String::new();
+    }
+    let mut out = " ".to_owned();
+    for (n, line) in (0..).zip(&layout.lines) {
+        let group = match line.holds {
+            grid::Holds::Folded { .. } => continue,
+            grid::Holds::Header { group } => Some(group),
+            grid::Holds::Pills { group } => group,
+        };
+        let _ = match group {
+            Some(g) => {
+                let first = layout.groups[usize::from(g)].first_tab;
+                write!(out, "{n}=@{} ", tabs[first as usize].id)
+            }
+            None => write!(out, "{n}=none "),
+        };
+    }
+    out
+}
+
 /// The command lists that bring the server to the layout: nothing where it is there already.
 pub fn plan(out: &str, nonce: &str, looks: &Looks) -> Vec<Vec<String>> {
     plan_with(out, nonce, looks, None).0
@@ -689,6 +715,7 @@ fn plan_sized(
             flag(lines > shown),
             geometry,
             heads,
+            drop_zones(&layout, &tabs, read.form),
         ]);
         values.extend((0..grid::ROWS_MAX).map(has_head));
         debug_assert_eq!(values.len(), SESSION_OPTIONS.len());
@@ -1984,5 +2011,80 @@ mod tests {
                 .count(),
             1000
         );
+    }
+
+    /// `@daneel_gdrop` of one client's layout.
+    fn zones(
+        width: u16,
+        form: &str,
+        windows: &[(u32, u32, bool, &str, &str)],
+        more: &[(&str, &str, &str)],
+    ) -> String {
+        let w = written(&plan(
+            &read(width, (form, ""), windows, more),
+            NONCE,
+            &Looks::default(),
+        ));
+        value(&w, "$0", "@daneel_gdrop").to_owned()
+    }
+
+    const DROP: [(u32, u32, bool, &str, &str); 5] = [
+        (0, 0, true, "", ""),
+        (1, 1, false, "", "api"),
+        (2, 2, false, "", "api"),
+        (3, 3, false, "", "web"),
+        (4, 4, false, "", ""),
+    ];
+
+    /// What a release on a blank means, by layout line: the ungrouped block leaves, a group's lines join it (the window that names it is its
+    /// first tab), to the ends of each line.
+    #[test]
+    fn a_drop_on_a_line_of_one_group_is_that_group() {
+        assert_eq!(zones(120, "side", &DROP, &[]), " 0=none 1=@1 2=@3 ");
+        // the header lines are their group's too
+        assert_eq!(
+            zones(120, "header", &DROP, &[]),
+            " 0=none 1=@1 2=@1 3=@3 4=@3 "
+        );
+    }
+
+    #[test]
+    fn a_drop_in_the_form_off_changes_no_group() {
+        assert_eq!(
+            zones(120, "off", &DROP, &[("$0", "@daneel_gdrop", "old")]),
+            ""
+        );
+    }
+
+    /// A folded entry has a range of its own: its line says nothing for the blanks beside it.
+    #[test]
+    fn a_folded_entrys_line_says_nothing() {
+        let mut looks = Looks::default();
+        for name in ["api", "web"] {
+            looks.put(
+                name,
+                Look {
+                    slot: 0,
+                    folded: true,
+                },
+            );
+        }
+        let w = written(&plan(&read(120, ("side", ""), &DROP, &[]), NONCE, &looks));
+        assert_eq!(value(&w, "$0", "@daneel_gdrop"), " 0=none ");
+    }
+
+    #[test]
+    fn a_drop_on_the_twelfth_line() {
+        let windows: Vec<(u32, u32, bool, &str, &str)> = (0..12)
+            .map(|i| (i, i, i == 0, "", if i < 11 { "" } else { "api" }))
+            .collect();
+        let got = zones(
+            30,
+            "side",
+            &windows,
+            &[("", "rows", "12"), ("", "room", "13")],
+        );
+        assert!(got.starts_with(" 0=none 1=none "), "{got}");
+        assert!(got.ends_with(" 10=none 11=@11 "), "{got}");
     }
 }

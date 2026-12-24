@@ -363,11 +363,14 @@ struct Window<'a> {
 
 /// The window that `target` goes right after, in `session`, as it takes the group `new` (none: it is cleared): the last tab of `new`, or, when
 /// there is none to join and it leaves its group from the middle, the last tab of the one it leaves, which so stays together. `None`: it stays.
+/// `placed`: a drop put it where it stands, so it stays there when that is with the group it joins. With no group to join, one that stands
+/// inside another group's tabs goes after them.
 fn move_after<'a>(
     windows: &[Window<'a>],
     session: &str,
     target: &str,
     new: Option<&str>,
+    placed: bool,
 ) -> Option<&'a str> {
     let here = || windows.iter().filter(|w| w.session == session).enumerate();
     let (at, old) = here().find_map(|(i, w)| (w.id == target).then_some((i, w.group)))?;
@@ -380,9 +383,25 @@ fn move_after<'a>(
         }
         if let Some((end, id)) = last {
             // a member that stands with the others stays where it is
-            let together = old == name && end.max(at) - first == members;
+            let together = (placed || old == name) && end.max(at) - first == members;
             return (at != end + 1 && !together).then_some(id);
         }
+    }
+    let before = here()
+        .take_while(|&(i, _)| i < at)
+        .last()
+        .map(|(_, w)| w.group);
+    let after = here().find(|&(i, _)| i > at).map(|(_, w)| w.group);
+    if let Some(other) = before.filter(|&g| after == Some(g))
+        && !other.is_empty()
+        && other != old
+        && new != Some(other)
+    {
+        return here()
+            .skip_while(|&(i, _)| i <= at)
+            .take_while(|(_, w)| w.group == other)
+            .last()
+            .map(|(_, w)| w.id);
     }
     if old.is_empty() || new == Some(old) || !here().any(|(i, w)| i < at && w.group == old) {
         return None;
@@ -556,10 +575,37 @@ fn gone() -> Error {
     Error::new(Code::PaneGone, "that window is gone")
 }
 
-/// The window's group to `new`, the move that keeps groups together, and after a move what the tab drag runs: all one command list.
-fn regroup(config: &Config, new: Option<&str>, window: Option<&str>) -> Result<(), Error> {
-    let (target, caller) = window_of(config, window)?;
+/// What a tab is to be in: that group, none, or whatever group another window is in (a drop, which knows ids only).
+#[derive(Clone, Copy)]
+enum To<'a> {
+    Named(&'a str),
+    Nothing,
+    Of(&'a str),
+}
+
+/// The window's group to `to_be`, the move that keeps groups together, and after a move what the tab drag runs: all one command list.
+fn regroup(
+    config: &Config,
+    to_be: To,
+    (target, caller): (String, Option<String>),
+    placed: bool,
+) -> Result<(), Error> {
     let (listed, groups) = read(config)?;
+    let new = match to_be {
+        To::Named(name) => Some(name),
+        To::Nothing => None,
+        To::Of(other) => {
+            // the group may be gone since the release
+            let Some(name) = groups.get(other) else {
+                return Ok(());
+            };
+            // a member dropped on its own group's name stays where it is
+            if !placed && groups.get(&target) == Some(name) {
+                return Ok(());
+            }
+            Some(name.as_str())
+        }
+    };
     let all: Vec<Row> = rows(&listed, &groups).collect();
     let mine = |r: &&Row| r.window.id == target;
     // the caller's session, where the window is linked into several
@@ -576,7 +622,7 @@ fn regroup(config: &Config, new: Option<&str>, window: Option<&str>) -> Result<(
         None => vec!["set-option", "-w", "-u", "-t", &target, OPTION],
     };
     let (from, to, whole);
-    if let Some(after) = move_after(&windows, session, &target, new) {
+    if let Some(after) = move_after(&windows, session, &target, new, placed) {
         from = format!("{session}:{target}");
         to = format!("{session}:{after}");
         whole = format!("{session}:");
@@ -613,11 +659,43 @@ fn lay_out(config: &Config) {
 
 pub fn set(config: &Config, name: &str, window: Option<&str>) -> Result<(), Error> {
     checked(name)?;
-    regroup(config, Some(name), window)
+    regroup(config, To::Named(name), window_of(config, window)?, false)
 }
 
 pub fn clear(config: &Config, window: Option<&str>) -> Result<(), Error> {
-    regroup(config, None, window)
+    regroup(config, To::Nothing, window_of(config, window)?, false)
+}
+
+/// What a drop says the dragged tab takes: `none` no group (not `-`, which the arguments refuse as an option); `@N` that window's group, the tab staying where the drop put it; `=@N` that window's
+/// group (its name or folded entry was hit), at the group's end.
+#[derive(Debug, PartialEq, Eq)]
+enum Dropped<'a> {
+    Leave,
+    Join(&'a str, bool),
+}
+
+fn dropped(target: &str) -> Option<Dropped<'_>> {
+    if target == "none" {
+        return Some(Dropped::Leave);
+    }
+    let (id, placed) = match target.strip_prefix('=') {
+        Some(id) => (id, false),
+        None => (target, true),
+    };
+    number_after('@', id).then_some(Dropped::Join(id, placed))
+}
+
+/// The tab drag's finish (nix/tmux/drag.nix), after its move: ids only come in, the names are read here.
+pub fn drop_at(config: &Config, window: &str, session: &str, target: &str) -> Result<(), Error> {
+    let bad = || usage("drop takes @WINDOW $SESSION and none, @N or =@N");
+    if !number_after('@', window) || !number_after('$', session) {
+        return Err(bad());
+    }
+    let here = (window.to_owned(), Some(session.to_owned()));
+    match dropped(target).ok_or_else(bad)? {
+        Dropped::Leave => regroup(config, To::Nothing, here, true),
+        Dropped::Join(other, placed) => regroup(config, To::Of(other), here, placed),
+    }
 }
 
 fn keep(name: &str, f: impl FnOnce(&mut Look)) -> Result<(), Error> {
@@ -958,14 +1036,14 @@ mod tests {
             w("$1", "@5", "web"),
             w("$1", "@6", ""),
         ];
-        let join = |target, name| move_after(&list, "$0", target, Some(name));
+        let join = |target, name| move_after(&list, "$0", target, Some(name), false);
         assert_eq!(join("@4", "api"), Some("@2"));
         // already there
         assert_eq!(join("@3", "api"), None);
         // the first of a new group, and one whose group is in another session only
         assert_eq!(join("@4", "new"), None);
         assert_eq!(join("@4", "web"), None);
-        assert_eq!(move_after(&list, "$1", "@6", Some("web")), None);
+        assert_eq!(move_after(&list, "$1", "@6", Some("web"), false), None);
         // a member that stands apart goes back
         assert_eq!(join("@0", "api"), Some("@2"));
         assert_eq!(join("@9", "api"), None);
@@ -976,7 +1054,10 @@ mod tests {
             w("$1", "@2", ""),
             w("$1", "@4", ""),
         ];
-        assert_eq!(move_after(&linked, "$1", "@4", Some("api")), Some("@1"));
+        assert_eq!(
+            move_after(&linked, "$1", "@4", Some("api"), false),
+            Some("@1")
+        );
         // leaving a group from its middle: after its last tab, so that it stays together
         let web = [
             w("$0", "@0", "web"),
@@ -984,7 +1065,7 @@ mod tests {
             w("$0", "@2", "web"),
             w("$0", "@3", "db"),
         ];
-        let leave = |target, new| move_after(&web, "$0", target, new);
+        let leave = |target, new| move_after(&web, "$0", target, new, false);
         assert_eq!(leave("@1", None), Some("@2"));
         assert_eq!(leave("@1", Some("solo")), Some("@2"));
         // joining another group goes to that one
@@ -994,5 +1075,82 @@ mod tests {
         assert_eq!(leave("@2", Some("solo")), None);
         // the group it has already
         assert_eq!(leave("@1", Some("web")), None);
+    }
+
+    /// A tab that a drop put where it stands: it stays there when that is with the group it joins, else it goes after the group's last.
+    #[test]
+    fn where_a_dropped_tab_goes() {
+        fn w<'a>(id: &'a str, group: &'a str) -> Window<'a> {
+            Window {
+                session: "$0",
+                id,
+                group,
+            }
+        }
+        let list = [
+            w("@0", ""),
+            w("@1", "api"),
+            w("@2", "api"),
+            w("@3", "web"),
+            w("@4", ""),
+        ];
+        let at = |target| move_after(&list, "$0", target, Some("api"), true);
+        // just before the group's first
+        assert_eq!(at("@0"), None);
+        // just after its last
+        assert_eq!(at("@3"), None);
+        // apart from it
+        assert_eq!(at("@4"), Some("@2"));
+        // the same without the drop: `group set` puts a new member at the end
+        assert_eq!(
+            move_after(&list, "$0", "@0", Some("api"), false),
+            Some("@2")
+        );
+        // a member dropped outside its group goes back to it
+        let apart = [w("@0", "api"), w("@1", ""), w("@2", "api")];
+        assert_eq!(
+            move_after(&apart, "$0", "@2", Some("api"), true),
+            Some("@0")
+        );
+    }
+
+    /// A tab with no group to join that stands inside another group's tabs goes after them, so that they stay together.
+    #[test]
+    fn a_tab_inside_another_group_goes_after_it() {
+        fn w<'a>(id: &'a str, group: &'a str) -> Window<'a> {
+            Window {
+                session: "$0",
+                id,
+                group,
+            }
+        }
+        let list = [
+            w("@0", "web"),
+            w("@1", "api"),
+            w("@2", "web"),
+            w("@3", "web"),
+            w("@4", "api"),
+        ];
+        for new in [None, Some("solo")] {
+            assert_eq!(
+                move_after(&list, "$0", "@1", new, true),
+                Some("@3"),
+                "{new:?}"
+            );
+        }
+        let none = [w("@0", "web"), w("@1", ""), w("@2", "web")];
+        assert_eq!(move_after(&none, "$0", "@1", None, false), Some("@2"));
+        // at an edge of it, it stays
+        assert_eq!(move_after(&list, "$0", "@4", None, true), None);
+    }
+
+    #[test]
+    fn what_a_drop_takes() {
+        assert_eq!(dropped("none"), Some(Dropped::Leave));
+        assert_eq!(dropped("@7"), Some(Dropped::Join("@7", true)));
+        assert_eq!(dropped("=@7"), Some(Dropped::Join("@7", false)));
+        for bad in ["", "-", "7", "=", "=none", "@07", "@", "@1;x", "$1"] {
+            assert_eq!(dropped(bad), None, "{bad}");
+        }
     }
 }

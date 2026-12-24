@@ -97,12 +97,61 @@ let
   # `left`: a hint to draw before the ghost, where the ghost leaves it no room on its right (a ghost is a whole cell).
   line = left: machines: let m = builtins.head (lib.splitString "#[align=right]" machines); in
     "#[align=left]#{?${left.on},${left.text}${pad (diff x "#{w:${left.says}}")},#{?${less "#{w:${m}}" x},${m}${pad (diff x "#{w:${m}}")},${pad x}}}${ghost}";
+  # ---- groups ---- (a drop on the bar joins or leaves one; `daneel group drop`, the code of `daneel group set`)
+  # What a release where the pointer is takes (GT): `none` no group; `@N` that window's group, the tab staying where the move puts it; `=@N`
+  # that window's group at its end (its name, its folded entry, or a blank, other than the gap before a pill, of a line that names it); empty:
+  # no change, which is also a target in the group the tab has already (the finish runs a program only for a change). A pill says it by its
+  # group's ordinal (@daneel_gi, "0" is one: m:?*), a gap as the pill to its right, another blank by its line (@daneel_gdrop, the layout's)
+  # or, where that says nothing, as the last pill before it. Empty in the form off, where no group is shown and none changes. Ids and numbers
+  # only.
+  giOf = w: "#{W:#{?#{==:#{window_id},${w}},#{@daneel_gi},}}";
+  sourceGi = giOf (var "S");
+  atName = "#{W:#{?#{&&:#{==:#{@daneel_gi},${var "GN"}},#{@daneel_gct}},=#{window_id},}}";
+  atPill = n: "#{W:#{?#{==:#{window_index},${n}},#{?#{m:?*,#{@daneel_gi}},#{window_id},none},}}";
+  onLine = "#{?#{m:* ${var "GK"}=*,#{@daneel_gdrop}},#{s/^.* ${var "GK"}=([^ ]*) .*$/\\\\1/:@daneel_gdrop},}";
+  blankInBar = "#{&&:#{==:#{mouse_status_range},},#{e|<|:#{mouse_status_line},#{@daneel_gshown}}}";
+  # A blank of the bar is by the pointer, not by the last half that was crossed. GK its layout line. GA the index of the pill to the right
+  # where it is the blank before one (its column is one more): the drop goes before it, and is a drop on it. Else GB the index of the line's
+  # last pill left of the pointer: the drop goes after it. Neither: it stays where it was taken from. A folded tab has its entry's column
+  # and is no pill. GZ: what the line says (empty: nothing, as a line of folded entries and a current tab does not).
+  pillsOfLine = col: "#{&&:#{==:#{@daneel_gline},${var "GK"}},#{&&:${col},#{?#{@daneel_gfold},0,1}}}";
+  gapRight = "#{W:#{?${pillsOfLine "#{==:#{@daneel_gcol},#{e|+|:#{mouse_x},1}}"},#{window_index},}}";
+  leftOf = "#{W:#{?${pillsOfLine "#{e|<=|:#{@daneel_gcol},#{mouse_x}}"}, #{window_index},}}";
+  aimBlank = lib.concatStringsSep " ; " [
+    (set "GK" (sum "#{@daneel_bar_top}" "#{mouse_status_line}")) (set "GA" "#{?${blankInBar},${gapRight},}")
+    (set "GB" "#{?#{&&:${blankInBar},${noGap}},${leftOf},}") (set "GB" "#{s/^.* //:DND_GB}") (set "GZ" "#{?${blankInBar},${onLine},}")
+  ];
+  noGap = "#{==:${var "GA"},}";
+  noLast = "#{==:${var "GB"},}";
+  blankPlace = "#{?${noGap},#{?${noLast},${var "I"},${sum (var "GB") "1"}},${var "GA"}}";
+  # the line's word first (its group: at the group's end, `=`), else the pill the drop is beside
+  onBlank = "#{?${noGap},#{?#{m:?*,${var "GZ"}},#{?#{m:@*,${var "GZ"}},=,}${var "GZ"},#{?${noLast},,${atPill (var "GB")}}},${atPill (var "GA")}}";
+  pointed = "#{?#{@daneel_gdrop},#{?#{m:g[0-9]*,#{mouse_status_range}},${atName},#{?#{m:[lr][0-9]*,#{mouse_status_range}},${atPill (var "GN")},#{?${blankInBar},${onBlank},}}},}";
+  # a tab in no group leaves none
+  aimGroup = lib.concatStringsSep " ; " [
+    aimBlank (set "GN" place) (set "GT" pointed)
+    (set "GT" "#{?#{&&:${same (var "GT") "none"},#{==:${sourceGi},}},,${var "GT"}}")
+    (set "GT" "#{?#{&&:#{m:*@*,${var "GT"}},#{==:${giOf takenFrom},${sourceGi}}},,${var "GT"}}")
+  ];
+  # and for the hint: joins or leaves (GW), and a window that has the name (GH)
+  takenFrom = "#{s/^=//:DND_GT}";
+  hintGroup = lib.concatStringsSep " ; " [
+    aimGroup
+    (set "GH" "#{?${same (var "GT") "none"},${var "S"},${takenFrom}}")
+    (set "GW" "#{?${same (var "GT") "none"},leaves,#{?#{m:*@*,${var "GT"}},joins,}}")
+  ];
+  groupDrop = s: b: g: ''if -F "${var g}" { run-shell -b "#{@daneel_group_cmd} drop '${var s}' '${var b}' '${var g}' >/dev/null 2>&1 || :" }'';
+  # q/h: a window with no group of its own would show the session's, as the bar's header does (bar.nix); only a window of a group is asked
+  groupSays = "release ${var "GW"} #{W:#{?#{==:#{window_id},${var "GH"}},#{q/h:@daneel_group},}}";
   # only what a release there does (`zone`): a tab of another machine or of several panes is swapped, and nothing goes into itself
-  says = "#{?${pOn},esc cancels · the zone is chosen at release,#{?${var "A"},esc cancels#{?${isSource},,#{?#{||:${mirror},${var "Q"}}, · release in the middle swaps, · release in a zone drops}},release outside the bar cancels}}";
-  hint = "#[fg=${ui}]${says} ";
+  says = "#{?${pOn},esc cancels · the zone is chosen at release,#{?${var "A"},esc cancels#{?${isSource},,#{?#{||:${mirror},${var "Q"}}, · release in the middle swaps, · release in a zone drops}},#{?${var "T"},release outside the bar cancels,#{?${var "GW"},${groupSays},release outside the bar cancels}}}}";
+  # By its option (@daneel_drag_says), never written out: a status line draws the hint in several places, and one with a % past 8191 bytes
+  # is blank (above).
+  hint = "#[fg=${ui}]#{E:@daneel_drag_says} ";
   # beside the tab under the pointer, which is on the same line
-  hintFits = less (sum "#{w:${says}}" (sum x ghostW)) "#{client_width}";
-  hintLeft = { on = "#{&&:${var "A"},#{&&:#{!:${hintFits}},#{e|<=|:#{w:#{E:@daneel_drag_says}},${x}}}}"; text = "#[fg=${ui}]#{E:@daneel_drag_says} "; says = "#{E:@daneel_drag_says} "; };
+  hintFits = less (sum "#{w:#{E:@daneel_drag_says}}" (sum x ghostW)) "#{client_width}";
+  # over a pane, and where a release takes or leaves a group: a tab near the right edge would else say nothing of it
+  hintLeft = { on = "#{&&:#{||:${var "A"},${var "GW"}},#{&&:#{!:${hintFits}},#{e|<=|:#{w:#{E:@daneel_drag_says}},${x}}}}"; text = "#[fg=${ui}]#{E:@daneel_drag_says} "; says = "#{E:@daneel_drag_says} "; };
 
   # ---- done ----
   # There may be none any more: it goes by itself, so that a release that never comes leaves nothing.
@@ -115,8 +164,8 @@ let
   # - the finish's copies (FK FS FB FM FT FC), which a press of another client in the middle of it must not take (audit D3d): the finish
   #   takes them itself.
   # Values a timer needs are in its command, expanded when it was set (laterMs), and so are a drop menu's (expanded when it opens).
-  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" "FK" "FS" "FB" "FM" "FT" "FC" ];
-  copies = [ "FK" "FS" "FB" "FM" "FT" "FC" ];
+  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GZ" "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
+  copies = [ "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
   over = lib.subtractLists ([ "E" "F" "V" "G" "N" "SG" ] ++ copies) all;
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
   # ranges, so that the next press is on no tab (measured, one in three).
@@ -192,6 +241,11 @@ let
   onBar = lib.concatStringsSep " ; " [
     (set "X" "#{mouse_x}")
     ''if -F "${var "A"}" { ${noShadow} ; ${unset [ "A" "Z" ]} }''
+    hintGroup
+    # over a group's name no caret: a release there takes the group and moves nothing by the caret
+    ''if -F "#{m:g[0-9]*,#{mouse_status_range}}" { ${set "P" (var "I")} }''
+    # on a blank of the bar the caret stands where the drop goes (aimBlank)
+    ''if -F "${blankInBar}" { ${set "P" blankPlace} }''
     ''if -F "#{m:[lr]*,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" "J" ]} } } { ${unset [ "O" "T" "J" ]} ; if -F "${same "#{mouse_status_range}" "s"}" { ${set "P" (var "I")} } }''
   ];
 
@@ -213,7 +267,7 @@ let
   shadowH = "#{?#{||:${is "above"},${is "below"}},${half "#{pane_height}"},${lesser "#{pane_height}" (diff "#{window_height}" "1")}}";
   shadow = do "new-pane -d ${borderless} -x ${shadowW} -y ${shadowH} -X ${sum "#{pane_left}" "#{?${is "right"},${diff "#{pane_width}" shadowW},0}"} -Y ${sum "#{pane_top}" "#{?${is "below"},${diff "#{pane_height}" shadowH},0}"} -s 'bg=${slot}' -R 'fg=${ui}' -t '#{pane_id}' ${shadowCommand} '${var "S"}' '${var "Z"}'";
   onPane = lib.concatStringsSep " ; " [
-    (set "A" "1") (unset [ "O" "T" "J" ])
+    (set "A" "1") (unset [ "O" "T" "J" "GT" "GW" ])
     ''if -F "#{!=:#{mouse_x},}" { ${set "X" (sum "#{pane_left}" "#{mouse_x}")} }''
     (set "K" zone)
     ''if -F "#{||:#{!=:${var "K"},${var "Z"}},#{&&:${var "K"},#{!=:#{pane_id},${var "U"}}}}" { ${noShadow} ; ${set "Z" (var "K")} ; ${set "U" "#{pane_id}"} ; if -F "${var "Z"}" { ${shadow} ; ${set "H" "#{P:#{?#{m:*daneel-drag-shadow*,#{pane_start_command}},#{pane_id},}}"} } }''
@@ -244,7 +298,7 @@ let
     (do "move-window #{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},-a,-b} -s '${source}' -t '${var "B"}:#{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},${diff (var "P") "1"},${var "P"}}'")
     (do "move-window -r -t '${var "B"}:'")
     flash
-  ] ++ settle);
+  ] ++ settle ++ [ (groupDrop "S" "B" "GT") ]);
   # D3d. The fourth frame runs from a timer, which has no client, mouse or session (#{W:} may answer for another): what it needs is
   # worked out at the release (SM the flag, ST the index) and it reads only DND_ variables. Its commands are an option (@daneel_drag_finish,
   # a { } block) run by `run-shell -C '#{@daneel_drag_finish}'`: the drop nests run-shell -C quotes, which laterMs cannot carry (3.7b: the
@@ -258,10 +312,10 @@ let
   # clears the drag: the other drag keeps its own state, and the move reads the copies. Only while SE is set: a press and the fourth
   # timer in the same loop turn run it once.
   finish = ''if -F "${var "SE"}" { ${lib.concatStringsSep " ; " [
-    (set "FK" (var "SK")) (set "FS" (var "S")) (set "FB" (var "B")) (set "FM" (var "SM")) (set "FT" (var "ST")) (set "FC" (var "C"))
-    (unset [ "S" "L" "O" "T" "Z" "A" "J" "SE" "SK" "SM" "ST" ])
+    (set "FK" (var "SK")) (set "FS" (var "S")) (set "FB" (var "B")) (set "FM" (var "SM")) (set "FT" (var "ST")) (set "FC" (var "C")) (set "FG" (var "GT"))
+    (unset [ "S" "L" "O" "T" "Z" "A" "J" "SE" "SK" "SM" "ST" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GZ" ])
     ''if -F "${same (var "FK") "m"}" { ${lib.concatStringsSep " ; " ([
-      (do "move-window ${var "FM"} -s '${var "FB"}:${var "FS"}' -t '${var "FB"}:${var "FT"}'") (do "move-window -r -t '${var "FB"}:'") (flashOf "FS" "FC") ] ++ settle)} }''
+      (do "move-window ${var "FM"} -s '${var "FB"}:${var "FS"}' -t '${var "FB"}:${var "FT"}'") (do "move-window -r -t '${var "FB"}:'") (flashOf "FS" "FC") ] ++ settle ++ [ (groupDrop "FS" "FB" "FG") ])} }''
     # a timer's client is named; -t takes no format (3.7b: "can't find client: #{DND_C}", and the error stopped the list), so through
     # run-shell -C
     (do "refresh-client -S -t '${var "FC"}'")
@@ -323,7 +377,7 @@ let
   # its window may have gone meanwhile: then there is nothing to do, and no error to show
   exists = "#{S:#{W:#{?${isSource},1,}}}";
   release = lib.concatStringsSep " ; " [
-    ''if -F "#{&&:${on},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { if -F "${same (var "P") (var "I")}" { ${select} } { ${orSettle} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${giveUp} } } } { if -F "#{&&:${var "S"},#{&&:${not (var "L")},${exists}}}" { ${select} } }''
+    ''if -F "#{&&:${on},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { ${aimGroup} ; if -F "${same (var "P") (var "I")}" { ${select} ; ${groupDrop "S" "B" "GT"} } { ${orSettle} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${giveUp} } } } { if -F "#{&&:${var "S"},#{&&:${not (var "L")},${exists}}}" { ${select} } }''
     ends
   ];
   places = [ "Status" "StatusDefault" "StatusLeft" "StatusRight" "Pane" "Border" "ScrollbarUp" "ScrollbarSlider" "ScrollbarDown" ];
