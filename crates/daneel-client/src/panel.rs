@@ -157,6 +157,11 @@ pub struct PaneRow {
     pub title: String,
     /// Unix time of the last output in its window, by that host's clock; 0: not known.
     pub activity: i64,
+    /// When the service saw it enter its state (Unix time, this machine's clock); 0: not said. An agent that waits redraws, so its last
+    /// output says nothing of how long it has waited.
+    pub since: i64,
+    /// `since` is when the service first saw it so (its start, a gap): the state is at least that old.
+    pub since_least: bool,
     /// Snoozed until then (Unix time, this machine's clock); 0: not snoozed.
     pub snoozed: i64,
     /// The one of its tab that has the keys.
@@ -222,6 +227,19 @@ pub(crate) fn to_wire<'a>(
                 }
             }
         }
+        if !row.since.is_empty()
+            && let Some((_, Value::Array(panes))) = o.iter_mut().find(|(k, _)| k == "panes")
+        {
+            for p in panes {
+                let id = p.get("pane_id").and_then(Value::as_i64);
+                if let (Some(z), Value::Object(f)) =
+                    (row.since.iter().find(|z| Some(i64::from(z.0)) == id), p)
+                {
+                    f.push(("since".to_owned(), Value::Int(z.1)));
+                    f.push(("since_least".to_owned(), Value::Bool(z.2)));
+                }
+            }
+        }
         o.push(("current".to_owned(), Value::Bool(current)));
         if let Some(d) = down.filter(|_| row.error.is_some()) {
             o.push(("down_at".to_owned(), Value::Int(d)));
@@ -270,7 +288,7 @@ pub fn waits(p: &PaneRow) -> bool {
 
 /// The panel's order, which `prefix a` and the palette follow too: the most urgent first, of those that wait the oldest first, then where it is.
 /// `host`: the host's place in the answer.
-pub fn order(host: usize, p: &PaneRow) -> (usize, bool, i64, usize, &str, i64, i64) {
+pub fn order(host: usize, p: &PaneRow) -> (usize, bool, i64, i64, usize, &str, i64, i64) {
     (
         // Snoozed: after what is done, before what works (board Panel: "oldest first · snoozed last").
         match rank(p.state) {
@@ -279,11 +297,14 @@ pub fn order(host: usize, p: &PaneRow) -> (usize, bool, i64, usize, &str, i64, i
             None => 2 * STATES,
         },
         !p.agent(),
-        match p.activity {
+        match (p.since, p.activity) {
             _ if !waits(p) => 0,
-            0 => i64::MAX,
-            a => a,
+            (0, 0) => i64::MAX,
+            (0, a) => a,
+            (s, _) => s,
         },
+        // seen so at the same moment (the service started): the quietest longest first
+        if waits(p) { p.activity } else { 0 },
         host,
         &p.session,
         p.window,
@@ -466,6 +487,11 @@ fn pane(v: &Value) -> Option<PaneRow> {
         path: text(v, "path")?,
         title: text(v, "title")?,
         activity: int("activity").unwrap_or(0),
+        since: int("since").unwrap_or(0),
+        since_least: v
+            .get("since_least")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         snoozed: int("snoozed_until").unwrap_or(0),
         active: v
             .get("pane_active")
@@ -516,6 +542,7 @@ mod tests {
             snoozed: Vec::new(),
             asleep_since: Some(5),
             unanswered_since: Some(7),
+            since: Vec::new(),
         };
         let wire = to_wire([(row, true, vec![], None)].into_iter(), Stale::DEFAULT).to_string();
         let v = daneel_json::parse(&wire).expect("JSON");
@@ -565,6 +592,7 @@ mod tests {
             reply,
             age: reply.map(|_| Duration::from_millis(1500)),
             snoozed: Vec::new(),
+            since: Vec::new(),
             asleep_since: None,
             unanswered_since: None,
         };
@@ -707,6 +735,54 @@ mod tests {
         }
     }
 
+    /// Of two asks, the one that waits longer is first though it redraws all the time; and `since` crosses the wire.
+    #[test]
+    fn the_queue_goes_by_how_long_it_has_waited() {
+        let row = |since: i64, activity: i64| PaneRow {
+            claude_session: None,
+            session: "s".into(),
+            window: 0,
+            pane_id: 1,
+            window_name: String::new(),
+            command: String::new(),
+            state: AgentState::from_wire("ask"),
+            path: String::new(),
+            title: String::new(),
+            activity,
+            since,
+            since_least: false,
+            snoozed: 0,
+            active: true,
+            tab: 1,
+        };
+        // the older ask prints (a permission prompt redraws), the newer one is quiet
+        assert!(order(0, &row(100, 900)) < order(0, &row(200, 201)));
+        // a service that says no since: the last output, as before
+        assert!(order(0, &row(0, 150)) < order(0, &row(0, 900)));
+        // first seen together: the quieter first
+        assert!(order(0, &row(100, 150)) < order(0, &row(100, 900)));
+        // from the service's row to the panel's
+        let line = "Pn\x1fs\x1f3\x1f@7\x1f%5\x1fw\x1fclaude\x1fask\x1f\x1f\x1f1\x1f1\x1f0\x1f17\x1f/tmp\x1ft";
+        let text = format!("DANEEL 1 0 hello UP 42 99 3.7b\n{line}\nEND n\n");
+        let reply = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let sent = Row {
+            host: "host-a",
+            error: None,
+            reply: Some(&reply),
+            age: Some(Duration::ZERO),
+            snoozed: Vec::new(),
+            since: vec![(5, 100, true)],
+            asleep_since: None,
+            unanswered_since: None,
+        };
+        let wire = to_wire([(sent, true, vec![], None)].into_iter(), Stale::DEFAULT);
+        let Some(Answer::Hosts(h)) = from_wire(&wire) else {
+            panic!("{wire}");
+        };
+        let got = &h[0].panes[0];
+        assert_eq!((got.since, got.since_least), (100, true));
+    }
+
     /// Board Panel: "NEED YOU · oldest first · snoozed last": a snoozed ask after what is done, before what works; never in prefix a's queue.
     #[test]
     fn a_snoozed_ask_waits_last() {
@@ -721,6 +797,8 @@ mod tests {
             path: String::new(),
             title: String::new(),
             activity: 5,
+            since: 0,
+            since_least: false,
             snoozed,
             active: true,
             tab: 1,
@@ -832,6 +910,7 @@ mod tests {
             reply: None,
             age: None,
             snoozed: Vec::new(),
+            since: Vec::new(),
             asleep_since: None,
             unanswered_since: None,
         };

@@ -459,6 +459,8 @@ pub fn glyph(g: &'static str) -> &'static str {
         "└" => "`-",
         "▾" => "v",
         "⚠" => "!",
+        // one cell, as a row's age has four
+        "≥" => ">",
         // keys as the footers and the help write them: names, as wide as the key's own
         "⏎" => "Enter",
         "↑↓" => "Up/Dn",

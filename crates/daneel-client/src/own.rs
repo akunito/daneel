@@ -1295,20 +1295,26 @@ pub fn next_for(config: &Config, name: &str, hosts: &[HostPanes]) -> Result<(), 
     next_as(config, &named(config, name)?, hosts)
 }
 
-fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), &'static str> {
-    forget_gone(config);
-    let mut queue: Vec<(usize, &HostPanes, &PaneRow)> = Vec::new();
+/// What `prefix a` walks, in the panel's order.
+fn waiting(hosts: &[HostPanes]) -> Vec<(usize, &HostPanes, &PaneRow)> {
+    let mut queue = Vec::new();
     for (i, h) in hosts.iter().enumerate() {
         if !h.counts() || h.server.is_none() {
             continue;
         }
         queue.extend(h.panes.iter().filter(|p| queued(p)).map(|p| (i, h, p)));
     }
+    queue.sort_by_key(|q| order(q.0, q.2));
+    queue
+}
+
+fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), &'static str> {
+    forget_gone(config);
+    let queue = waiting(hosts);
     if queue.is_empty() {
         tell_led(config, &client.name, "next", &nothing_next(hosts));
         return Ok(());
     }
-    queue.sort_by_key(|q| order(q.0, q.2));
     let me = place(config, &client.name)?;
     let (pid, pane, target) = me.as_ref().map_or(("", "", ""), |m| {
         (m.server.as_str(), m.pane(), m.target.as_str())
@@ -2054,6 +2060,27 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// `prefix a` goes first to the ask that has waited longest, not the one quiet longest.
+    #[test]
+    fn prefix_a_takes_the_longest_wait_first() {
+        let pane = |id: u32, since: i64, activity: i64| {
+            format!(
+                r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"w","command":"claude","state":"blocked","path":"/","title":"t","activity":{activity},"since":{since}}}"#
+            )
+        };
+        let wire = format!(
+            r#"{{"hosts":[{{"host":"host-a","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{},{}]}}]}}"#,
+            pane(1, 200, 201),
+            pane(2, 100, 900)
+        );
+        let Some(crate::panel::Answer::Hosts(hosts)) =
+            crate::panel::from_wire(&daneel_json::parse(&wire).expect("JSON"))
+        else {
+            panic!("{wire}");
+        };
+        let ids: Vec<i64> = super::waiting(&hosts).iter().map(|q| q.2.pane_id).collect();
+        assert_eq!(ids, [2, 1]);
+    }
 
     /// Peek's popup needs 40×10 with its border: a client of 40 columns has it (all of it under 80), one of 39 not; 80 columns give 64; 13
     /// rows give 10, 12 give 9.
@@ -2294,6 +2321,8 @@ mod tests {
             path: "/".into(),
             title: String::new(),
             activity: 0,
+            since: 0,
+            since_least: false,
             snoozed,
             active: true,
             tab: 1,

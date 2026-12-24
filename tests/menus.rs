@@ -46,6 +46,8 @@ fn pane(n: i64, state: Option<AgentState>, snoozed: i64) -> PaneRow {
         path: "/".into(),
         title: String::new(),
         activity: 0,
+        since: 0,
+        since_least: false,
         snoozed,
         active: true,
         tab: 1,

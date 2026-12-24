@@ -1221,7 +1221,7 @@ impl Panel {
             f.put(x, y, &what, faint(style), end.saturating_sub(x));
         }
         if let Some(t) = age.filter(|_| w > 30) {
-            f.put(w - 1 - t.len(), y, &t, faint_style(), age_width());
+            f.put(w - 1 - columns(&t), y, &t, faint_style(), age_width());
         }
     }
 
@@ -1249,7 +1249,7 @@ impl Panel {
         let end = if w > 30 { w - 6 } else { w };
         f.put(x, y, &place(h, p, Say::Short), name, end.saturating_sub(x));
         if let Some(t) = self.age(p).filter(|_| w > 30) {
-            f.put(w - 1 - t.len(), y, &t, faint_style(), age_width());
+            f.put(w - 1 - columns(&t), y, &t, faint_style(), age_width());
         }
     }
 
@@ -1269,7 +1269,7 @@ impl Panel {
     }
 
     /// Since the last output.
-    fn age(&self, p: &PaneRow) -> Option<String> {
+    fn quiet(&self, p: &PaneRow) -> Option<String> {
         if p.activity <= 0 {
             return None;
         }
@@ -1281,12 +1281,27 @@ impl Panel {
         })
     }
 
+    /// A row's age: how long its state has lasted, `≥` where the service did not see it begin (four columns at most: `≥59m`); the last
+    /// output where no state's time is said.
+    fn age(&self, p: &PaneRow) -> Option<String> {
+        if p.since <= 0 {
+            return self.quiet(p);
+        }
+        let s = u64::try_from(self.now - p.since).unwrap_or(0);
+        Some(match (p.since_least, s < 60) {
+            (false, true) => pv::AGE_NOW.get().to_owned(),
+            (false, false) => ago(Duration::from_secs(s)),
+            (true, true) => format!("{}0m", theme::glyph("≥")),
+            (true, false) => format!("{}{}", theme::glyph("≥"), ago(Duration::from_secs(s))),
+        })
+    }
+
     /// Where it is comes first, so that nothing a pane says passes for another's.
     fn detail(&self, f: &mut Frame, y: usize, h: &HostPanes, p: &PaneRow) {
         let w = f.width();
         let mut x = f.put(7, y, self.label(&h.name), faint_style(), w);
         let path = self.path(h, p);
-        let age = match self.age(p) {
+        let age = match self.quiet(p) {
             Some(a) if a == pv::AGE_NOW.get() => pv::LAST_OUTPUT_NOW.get().to_owned(),
             Some(a) => pv::LAST_OUTPUT_AGO.fill(&[&a]).to_string(),
             None => String::new(),
@@ -2219,6 +2234,63 @@ mod tests {
         (0..f.height())
             .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>() + "\n")
             .collect()
+    }
+
+    /// A row's age is how long it has waited, not since its last output; a lower bound is said as one.
+    #[test]
+    fn a_rows_age_is_how_long_it_has_waited() {
+        for (since, least, want) in [(700, false, "5m"), (700, true, "≥5m"), (990, true, "≥0m")]
+        {
+            let wire = format!(
+                r#"{{"hosts":[{{"host":"host-a","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{{"session":"s","window":1,"pane_id":1,"window_name":"w1","command":"claude","state":"blocked","path":"/","title":"t","activity":1000,"since":{since},"since_least":{least}}}]}}]}}"#
+            );
+            let mut p = Panel::new(
+                Keymap::preset("default").expect("there is one"),
+                Own {
+                    name: Some("host-a".to_owned()),
+                    home: None,
+                },
+            );
+            p.news(
+                daneel_client::panel::from_wire(&daneel_json::parse(&wire).expect("JSON"))
+                    .expect("an answer"),
+                1000,
+            );
+            let drawn = text(&mut p, 100, 20);
+            let row = drawn.lines().find(|l| l.contains("w1")).expect("its row");
+            // the right edge of the row
+            assert!(row.trim_end().ends_with(want), "{want}: {row:?}");
+        }
+    }
+
+    /// The queue lists the ask that has waited longest first, though it redraws all the time.
+    #[test]
+    fn the_panels_queue_goes_by_how_long_it_has_waited() {
+        let pane = |id: u32, name: &str, since: i64, activity: i64| {
+            format!(
+                r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"{name}","command":"claude","state":"blocked","path":"/","title":"t","activity":{activity},"since":{since}}}"#
+            )
+        };
+        let wire = format!(
+            r#"{{"hosts":[{{"host":"host-a","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{},{}]}}]}}"#,
+            pane(1, "newer", 900, 901),
+            pane(2, "older", 100, 1000)
+        );
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: Some("host-a".to_owned()),
+                home: None,
+            },
+        );
+        p.news(
+            daneel_client::panel::from_wire(&daneel_json::parse(&wire).expect("JSON"))
+                .expect("an answer"),
+            1000,
+        );
+        let drawn = text(&mut p, 100, 20);
+        let at = |w: &str| drawn.find(w).unwrap_or_else(|| panic!("{w}: {drawn}"));
+        assert!(at("older") < at("newer"), "{drawn}");
     }
 
     /// Hand check b5b1d7c N6, as a class: what could not be read is not empty. No title, list, count or footer says that nothing waits, was

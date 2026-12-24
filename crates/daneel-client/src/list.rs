@@ -18,6 +18,9 @@ pub(crate) struct Row<'a> {
     /// Asks that a snooze of the service holds off, each pane once, and when it ends (Unix time): still listed, not counted (as on the bar), and
     /// said apart. None without the service.
     pub snoozed: Vec<(u32, i64)>,
+    /// Each pane's state, when the service saw it begin (Unix time), and whether that is only a lower bound (service.rs Since). The panel's
+    /// wire alone takes it (panel::to_wire); none without the service.
+    pub since: Vec<(u32, i64, bool)>,
     /// Unix seconds: asleep or off since then, or not answered since the service started then. None without the service.
     pub asleep_since: Option<i64>,
     pub unanswered_since: Option<i64>,
@@ -34,6 +37,7 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
             reply: a.as_ref().ok(),
             age: a.as_ref().ok().map(|_| Duration::ZERO),
             snoozed: Vec::new(),
+            since: Vec::new(),
             asleep_since: None,
             unanswered_since: None,
         })
@@ -305,6 +309,7 @@ mod tests {
             reply: Some(&reply),
             age: Some(Duration::ZERO),
             snoozed: (5..5 + n).map(|p| (p, 1000 + i64::from(p))).collect(),
+            since: Vec::new(),
             asleep_since: None,
             unanswered_since: None,
         };

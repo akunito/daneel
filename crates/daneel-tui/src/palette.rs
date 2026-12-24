@@ -1158,6 +1158,32 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000;
 
+    /// The palette lists the ask that has waited longest first, as the panel and `prefix a` do.
+    #[test]
+    fn the_palette_lists_the_longest_wait_first() {
+        let pane = |id: u32, name: &str, since: i64, activity: i64| {
+            format!(
+                r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"{name}","command":"claude","state":"blocked","path":"/h/x","title":"t","activity":{activity},"since":{since}}}"#
+            )
+        };
+        let all = format!(
+            r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[{},{}]}}]}}"#,
+            pane(1, "newer", 200, 201),
+            pane(2, "older", 100, 900)
+        );
+        let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&all).expect("JSON")) else {
+            panic!("{all}");
+        };
+        let mut p = palette("", r#""working""#);
+        p.news(&h);
+        let drawn = p.render(100, 30);
+        let text: String = (0..drawn.height())
+            .map(|y| drawn.row(y).iter().map(|c| c.ch).collect::<String>() + "\n")
+            .collect();
+        let at = |w: &str| text.find(w).unwrap_or_else(|| panic!("{w}: {text}"));
+        assert!(at("older") < at("newer"), "{text}");
+    }
+
     fn hosts(b_state: &str) -> Vec<HostPanes> {
         let pane = |id: u32, name: &str, state: &str| {
             format!(

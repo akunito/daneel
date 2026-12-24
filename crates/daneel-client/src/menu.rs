@@ -953,6 +953,8 @@ mod tests {
             path: "/".into(),
             title: String::new(),
             activity: 0,
+            since: 0,
+            since_least: false,
             snoozed,
             active: true,
             tab: 1,

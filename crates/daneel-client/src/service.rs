@@ -150,6 +150,8 @@ struct State {
     /// Asks taken off the queue for a while (board Legend: "◷ 15 m snoozed · off the queue, still shown"). Here, in this machine's service: the
     /// agents of other machines are read-only (DECISION snooze-scope (a)). Each one ends at its time, or as soon as its pane no longer asks.
     snoozed: Vec<Snooze>,
+    /// Each pane with a state, and since when it is in it.
+    since: Vec<Since>,
     /// hosts.<n>.alias as the service shows it: from the configuration, and as `daneel alias` changed it since (no restart, which would
     /// forget the snoozes).
     alias: Option<String>,
@@ -165,6 +167,53 @@ struct Snooze {
     state: String,
     /// Unix time, by this machine's clock.
     until: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Since {
+    server: (u32, u64),
+    pane: u32,
+    /// The state's name: an ask that a later hook names better (`ask`, then `blocked:permission`) is the same wait.
+    state: &'static str,
+    /// Unix time, by this machine's clock.
+    at: i64,
+    /// First seen so by this service, not seen to begin.
+    least: bool,
+}
+
+/// `had` as of this answer: a pane still in its state on the same server keeps its time; another begins now. `fresh`: the answer before was
+/// just before this one, so a new state is seen to begin; else it may have begun at any time before.
+fn since_of(had: &[Since], r: &Reply, fresh: bool, now: i64) -> Vec<Since> {
+    let Some(server) = r.server.as_ref().map(|s| (s.pid, s.start_time)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Since> = Vec::with_capacity(had.len());
+    for p in &r.panes {
+        let Some(state) = AgentState::from_wire(&p.state).map(AgentState::name) else {
+            continue;
+        };
+        // a session group lists a pane once in each of its sessions
+        if out.iter().any(|s| s.pane == p.pane_id) {
+            continue;
+        }
+        let kept = had
+            .iter()
+            .find(|s| s.server == server && s.pane == p.pane_id && s.state == state);
+        out.push(kept.cloned().unwrap_or(Since {
+            server,
+            pane: p.pane_id,
+            state,
+            at: now,
+            least: !fresh,
+        }));
+    }
+    out
+}
+
+/// `since_of` for the answer that just came, `held` being what was known before it: a state is seen to begin only after an answer just before.
+fn since_after(held: &State, r: &Reply, came_back: bool, resumed: bool, now: i64) -> Vec<Since> {
+    let fresh = held.last.is_some() && fresh_before(held, came_back, resumed);
+    since_of(&held.since, r, fresh, now)
 }
 
 fn unix_now() -> i64 {
@@ -1543,6 +1592,7 @@ fn watch(
                 }
                 let mut snoozed = std::mem::take(&mut held.snoozed);
                 holding(&mut snoozed, &r, unix_now());
+                let since = since_after(&held, &r, came_back, resumed, unix_now());
                 lock(&toasting.missed).seen(&host.name, &r);
                 lock(&toasting.ended).seen(
                     &host.name,
@@ -1565,6 +1615,7 @@ fn watch(
                     error: None,
                     last: Some((r, since_boot())),
                     snoozed,
+                    since,
                     alias,
                     misses: 0,
                     down: None,
@@ -2594,6 +2645,11 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
             .last
             .as_ref()
             .map_or_else(Vec::new, |(r, _)| held(r, &state.snoozed, unix_now())),
+        since: state
+            .since
+            .iter()
+            .map(|s| (s.pane, s.at, s.least))
+            .collect(),
         asleep_since: state.asleep,
         unanswered_since: state.unanswered,
     }
@@ -3006,6 +3062,8 @@ mod tests {
             path: "/".into(),
             title: String::new(),
             activity: 0,
+            since: 0,
+            since_least: false,
             snoozed,
             active: true,
             tab: 1,
@@ -3153,6 +3211,30 @@ mod tests {
         std::os::unix::fs::symlink(&b, &link).expect("link");
         assert!(f.changed(t0 + Duration::from_secs(25)), "the link changed");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pane keeps the time its state began while it prints, is named better or misses an answer; a new state, server or first sight begins
+    /// anew, and a first sight is only a lower bound.
+    #[test]
+    fn a_state_is_since_when_the_service_saw_it_begin() {
+        let at = |had: &[Since]| (had.len(), had[0].at, had[0].least);
+        let first = since_of(&[], &reply(42, 99, "ask"), false, 100);
+        assert_eq!(at(&first), (1, 100, true));
+        let still = since_of(&first, &reply(42, 99, "blocked:permission"), true, 200);
+        assert_eq!(at(&still), (1, 100, true));
+        let done = since_of(&still, &reply(42, 99, "done"), true, 300);
+        assert_eq!(at(&done), (1, 300, false));
+        let again = since_of(&done, &reply(42, 98, "done"), true, 400);
+        assert_eq!(at(&again), (1, 400, false));
+        assert!(since_of(&again, &reply(42, 98, ""), true, 500).is_empty());
+
+        // as the poll calls it: the first answer and one after a gap are lower bounds, one just after another is not
+        let mut held = State::default();
+        let asks = reply(42, 99, "ask");
+        assert!(since_after(&held, &asks, false, false, 100)[0].least);
+        held.last = Some((reply(42, 99, "busy"), Duration::ZERO));
+        assert!(!since_after(&held, &asks, false, false, 100)[0].least);
+        assert!(since_after(&held, &asks, false, true, 100)[0].least);
     }
 
     /// An agent's answer: server PID-START, and pane 5 in that state (twice: a session group).
