@@ -489,7 +489,7 @@ fn pane(v: &Value) -> Option<PaneRow> {
         path: text(v, "path")?,
         title: text(v, "title")?,
         activity: int("activity").unwrap_or(0),
-        since: int("since").unwrap_or(0),
+        since: int("since").unwrap_or(0).max(0),
         since_least: v
             .get("since_least")
             .and_then(Value::as_bool)
@@ -786,6 +786,14 @@ mod tests {
         };
         let got = &h[0].panes[0];
         assert_eq!((got.since, got.since_least), (100, true));
+        // a negative one is none, as 0 is: never the oldest wait
+        let odd = wire.to_string().replace(r#""since":100"#, r#""since":-5"#);
+        let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&odd).expect("JSON")) else {
+            panic!("{odd}");
+        };
+        let none = &h[0].panes[0];
+        assert_eq!(none.since, 0);
+        assert!(order(0, &row(100, 900)) < order(0, none));
     }
 
     /// Board Panel: "NEED YOU · oldest first · snoozed last": a snoozed ask after what is done, before what works; never in prefix a's queue.

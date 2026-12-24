@@ -206,7 +206,11 @@ fn since_of(held: &mut Vec<Since>, r: &Reply, fresh: bool, now: i64) {
     let named = |p: &daneel_proto::Pane| AgentState::from_wire(&p.state).map(AgentState::name);
     held.retain_mut(|s| {
         // a wall clock set back would leave a time in the future
-        s.at = s.at.min(now);
+        if s.at > now {
+            // clamped: how long it had been in the state before the clock went back is not known
+            s.at = now;
+            s.least = true;
+        }
         s.server == server
             && r.panes.iter().find(|p| p.pane_id == s.pane).and_then(named) == Some(s.state)
     });
@@ -3258,6 +3262,9 @@ mod tests {
         assert_eq!(at(&back), (1, 50, true), "the clock was set back");
         since_of(&mut held, &reply(42, 99, "done"), true, 300);
         assert_eq!(at(&held), (1, 300, false));
+        let mut back = held.clone();
+        since_of(&mut back, &reply(42, 99, "done"), true, 50);
+        assert_eq!(at(&back), (1, 50, true), "exact no more once clamped");
         since_of(&mut held, &reply(42, 98, "done"), true, 400);
         assert_eq!(at(&held), (1, 400, false));
         since_of(&mut held, &reply(42, 98, ""), true, 500);

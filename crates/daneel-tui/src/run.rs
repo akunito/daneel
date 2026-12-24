@@ -138,10 +138,14 @@ impl<T: Send + 'static> Asked<T> {
         wake: std::io::Result<W>,
         ask: impl FnOnce() -> T + Send + 'static,
     ) {
-        let started = wake
-            .map_err(|e| Error::new(Code::Spawn, format!("no thread to look with: {e}")))
-            .and_then(|w| self.start(ask, w));
-        match started {
+        let wake = match wake {
+            Ok(w) => w,
+            Err(e) => {
+                panel.say(daneel_i18n::panel::NO_ANSWER_PIPE.fill(&[&e]).to_string());
+                return;
+            }
+        };
+        match self.start(ask, wake) {
             Ok(true) => {}
             Ok(false) => panel.say(daneel_i18n::panel::ONE_CONTINUE.get()),
             Err(e) => panel.say(e.said_bare().to_string()),
@@ -1182,7 +1186,7 @@ mod tests {
             Err(std::io::Error::other("no more files"));
         asked.start_or_say(&mut panel, none, || 1);
         let said = panel.message.as_deref().unwrap_or_default();
-        assert!(said.contains("no more files"), "{said:?}");
+        assert_eq!(said, "no pipe for the answer: no more files");
         assert!(asked.0.is_none());
     }
 

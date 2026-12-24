@@ -28,6 +28,8 @@ crate::texts! {
     ASKING_THE_LEASE = "asking the hub…";
     /// said to a second Continue here while the first one's lease is asked
     ONE_CONTINUE = "one Continue here at a time";
+    /// Continue here's thread could not be given a pipe to answer on; {0}: the system's words
+    NO_ANSWER_PIPE = "no pipe for the answer: {0}";
     /// {0}: the host as shown
     MARKING_SEEN_ON = "marking seen on {0}…", "marcando en {0}…", "oznaczanie w {0}…";
     /// {0}: the host as shown
