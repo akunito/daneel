@@ -163,6 +163,11 @@ crate::texts! {
     /// the help's title: {0} the keys preset, {1} CONFLICTS, {2} TAKEN (each its count and word)
     HELP_TITLE_TAKEN = "keys · preset {0} · keys check: {1}, {2}", "teclas · preajuste {0} · {1}, {2}", "klawisze · preset {0} · {1}, {2}";
 
+    /// the help's title, narrower: without the preset; {0}: CONFLICTS, and TAKEN after a comma
+    HELP_TITLE_NO_PRESET = "keys · keys check: {0}", "teclas · {0}", "klawisze · {0}";
+    /// the help's title, narrower still: the keys check alone; {0} as above
+    HELP_TITLE_CHECK = "keys check: {0}", "{0}", "{0}";
+
     @plural CONFLICTS "the help's title: how many keys collide" = ["{0} conflict", "{0} conflicts"], ["{0} conflicto", "{0} conflictos"], ["{0} konflikt", "{0} konflikty", "{0} konfliktów"];
     @plural TAKEN "the help's title: how many of Daneel's prefix keys another binding took" = ["{0} taken", "{0} taken"], ["{0} en uso", "{0} en uso"], ["{0} zajęty", "{0} zajęte", "{0} zajętych"];
 }

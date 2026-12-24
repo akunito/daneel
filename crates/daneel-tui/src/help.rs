@@ -780,8 +780,9 @@ impl Panel {
     }
 
     /// The help's title line (board 31): the keys check. Conflicts: one key bound to two things in `keys`; taken: Daneel's prefix keys
-    /// that another binding holds now.
-    pub(crate) fn help_title(&self) -> String {
+    /// that another binding holds now. `room`: the columns it has; it is
+    /// shortened step by step (the preset goes first, then the words), so that the conflict count shows as long as it fits. Empty: nothing fits.
+    pub(crate) fn help_title(&self, room: usize) -> String {
         let conflicts = {
             let all: Vec<&String> = self.keys.all().flat_map(|(_, k)| k.iter()).collect();
             all.iter()
@@ -790,30 +791,40 @@ impl Panel {
                 .count()
         };
         // tmux's prefix table unread (no answer): nothing said of it
-        match self.help_state.prefix.as_ref() {
-            None => {
-                let ca: [&dyn std::fmt::Display; 1] = [&conflicts];
-                let c = t::CONFLICTS.fill(conflicts as u64, &ca);
-                t::HELP_TITLE.fill(&[&self.keys_preset, &c]).to_string()
-            }
-            Some(p) => {
-                let taken = DANEEL_PREFIX
-                    .iter()
-                    .filter(|(k, _)| {
-                        p.keys
-                            .iter()
-                            .any(|(key, c)| key == k && !c.contains("daneel"))
-                    })
-                    .count();
-                let (ca, na): ([&dyn std::fmt::Display; 1], [&dyn std::fmt::Display; 1]) =
-                    ([&conflicts], [&taken]);
-                let c = t::CONFLICTS.fill(conflicts as u64, &ca);
-                let n = t::TAKEN.fill(taken as u64, &na);
+        let ca: [&dyn std::fmt::Display; 1] = [&conflicts];
+        let c = t::CONFLICTS.fill(conflicts as u64, &ca).to_string();
+        let n = self.help_state.prefix.as_ref().map(|p| {
+            let taken = DANEEL_PREFIX
+                .iter()
+                .filter(|(k, _)| {
+                    p.keys
+                        .iter()
+                        .any(|(key, c)| key == k && !c.contains("daneel"))
+                })
+                .count();
+            let na: [&dyn std::fmt::Display; 1] = [&taken];
+            t::TAKEN.fill(taken as u64, &na).to_string()
+        });
+        let (full, check) = match &n {
+            None => (
+                t::HELP_TITLE.fill(&[&self.keys_preset, &c]).to_string(),
+                c.clone(),
+            ),
+            Some(n) => (
                 t::HELP_TITLE_TAKEN
-                    .fill(&[&self.keys_preset, &c, &n])
-                    .to_string()
-            }
-        }
+                    .fill(&[&self.keys_preset, &c, n])
+                    .to_string(),
+                format!("{c}, {n}"),
+            ),
+        };
+        let fits = |s: &String| columns(s) <= room;
+        Some(full)
+            .filter(fits)
+            .or_else(|| Some(t::HELP_TITLE_NO_PRESET.fill(&[&check]).to_string()).filter(fits))
+            .or_else(|| Some(t::HELP_TITLE_CHECK.fill(&[&check]).to_string()).filter(fits))
+            .or_else(|| Some(check).filter(fits))
+            .or_else(|| Some(c).filter(fits))
+            .unwrap_or_default()
     }
 }
 
@@ -848,6 +859,28 @@ mod tests {
             0,
         );
         p
+    }
+
+    /// The keys check shows on a narrow terminal too: the title loses the preset, then words, and the conflict count goes last.
+    #[test]
+    fn the_help_title_shortens_until_the_conflict_count_fits() {
+        let mut p = panel();
+        assert_eq!(
+            p.help_title(47),
+            "keys · preset default · keys check: 0 conflicts"
+        );
+        assert_eq!(p.help_title(46), "keys · keys check: 0 conflicts");
+        assert_eq!(p.help_title(29), "keys check: 0 conflicts");
+        assert_eq!(p.help_title(22), "0 conflicts");
+        assert_eq!(p.help_title(10), "");
+        // as drawn: under 73 columns the whole title went
+        p.help = true;
+        for w in [40, 60, 72, 80] {
+            let f = p.render(w, 30);
+            let title: String = f.row(0).iter().map(|c| c.ch).collect();
+            assert!(title.contains("0 conflicts"), "{w}: {title:?}");
+            assert!(title.contains("esc "), "{w}: {title:?}");
+        }
     }
 
     /// Item 14: u undoes what the panel did last, once, and only for 30 s; with nothing done, it says what it would undo.
@@ -1187,12 +1220,12 @@ mod tests {
         .collect();
         assert_eq!(got, want);
         assert_eq!(
-            p.help_title(),
+            p.help_title(usize::MAX),
             "keys · preset default · keys check: 0 conflicts, 1 taken"
         );
         p.help_state.prefix = None;
         assert_eq!(
-            p.help_title(),
+            p.help_title(usize::MAX),
             "keys · preset default · keys check: 0 conflicts"
         );
         // esc first, its other keys in the words (board 31)

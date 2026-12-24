@@ -453,10 +453,8 @@ impl Panel {
         let mut x = f.put(1, 0, "daneel", bold(own_style()), f.width()) + 2;
         if self.help {
             // board 31's title: what keys these are, and the keys check
-            let t = self.help_title();
-            if x + columns(&t) + 8 <= f.width() {
-                f.put(x, 0, &t, faint_style(), f.width());
-            }
+            let t = self.help_title(f.width().saturating_sub(x + 8));
+            f.put(x, 0, &t, faint_style(), f.width());
             let ex = f.width().saturating_sub(5);
             f.put(ex, 0, "esc ", text_style(), 4);
             return;
