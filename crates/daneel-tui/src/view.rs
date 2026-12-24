@@ -1,7 +1,7 @@
 //! docs/img/panel.png is what it should look like.
 
 use crate::model::{Line, Panel, Peek, STATES, queued, rank, says};
-use daneel_client::panel::{Health, HostPanes, PaneRow};
+use daneel_client::panel::{Health, HostPanes, PaneRow, waits};
 use daneel_core::theme;
 use daneel_i18n::panelview as pv;
 use daneel_i18n::rowmenu::{NOT_BUILT, SAVED_TO};
@@ -1281,10 +1281,10 @@ impl Panel {
         })
     }
 
-    /// A row's age: how long its state has lasted, `≥` where the service did not see it begin (four columns at most: `≥59m`); the last
-    /// output where no state's time is said.
+    /// A row's age. One that waits: how long it has waited, `≥` where the service did not see it begin (four columns at most: `≥59m`). Any
+    /// other, or one whose time is not said: the last output, by which a working agent that has stalled is seen.
     fn age(&self, p: &PaneRow) -> Option<String> {
-        if p.since <= 0 {
+        if p.since <= 0 || !waits(p) {
             return self.quiet(p);
         }
         let s = u64::try_from(self.now - p.since).unwrap_or(0);
@@ -2291,6 +2291,39 @@ mod tests {
         let drawn = text(&mut p, 100, 20);
         let at = |w: &str| drawn.find(w).unwrap_or_else(|| panic!("{w}: {drawn}"));
         assert!(at("older") < at("newer"), "{drawn}");
+    }
+
+    /// A working agent's age stays its last output, whenever it began to work: a stalled one shows. One that waits says how long.
+    #[test]
+    fn only_a_row_that_waits_is_aged_by_its_state() {
+        let pane = |id: u32, name: &str, state: &str, activity: i64| {
+            format!(
+                r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"{name}","command":"claude","state":"{state}","path":"/","title":"t","activity":{activity},"since":100}}"#
+            )
+        };
+        let wire = format!(
+            r#"{{"hosts":[{{"host":"host-a","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{},{},{}]}}]}}"#,
+            pane(1, "asking", "blocked", 1000),
+            pane(2, "stalled", "working", 400),
+            pane(3, "busy", "working", 1000)
+        );
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: Some("host-a".to_owned()),
+                home: None,
+            },
+        );
+        p.news(
+            daneel_client::panel::from_wire(&daneel_json::parse(&wire).expect("JSON"))
+                .expect("an answer"),
+            1000,
+        );
+        let drawn = text(&mut p, 100, 20);
+        for (name, age) in [("asking", "15m"), ("stalled", "10m"), ("busy", "now")] {
+            let row = drawn.lines().find(|l| l.contains(name)).expect("its row");
+            assert!(row.trim_end().ends_with(age), "{name}: {row:?}");
+        }
     }
 
     /// Hand check b5b1d7c N6, as a class: what could not be read is not empty. No title, list, count or footer says that nothing waits, was
