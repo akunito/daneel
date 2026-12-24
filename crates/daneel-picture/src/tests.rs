@@ -386,6 +386,7 @@ fn look() -> Look {
         current: Rgba(130, 170, 255, 255),
         bright: Rgba(250, 250, 250, 255),
         slot: Rgba(43, 35, 66, 255),
+        asks: Rgba(255, 158, 100, 255),
         slots,
         tints,
         style: Style::Neutral,
@@ -403,6 +404,7 @@ fn pill(line: u16, col: u16, width: u16, slot: u8, current: bool) -> Shape {
         slot,
         current,
         chosen: false,
+        ask: false,
         lifted: false,
     }
 }
@@ -492,7 +494,7 @@ fn a_group_has_its_contour_and_opaque_ground_and_stays_open_where_the_scroll_cut
 }
 
 #[test]
-fn a_held_tabs_slot_stays_inside_the_contour() {
+fn a_held_tabs_slot_and_an_asking_plate_stay_inside_the_contour() {
     let (cw, ch) = (9, 22);
     let l = look();
     let g = l.slots[3];
@@ -505,21 +507,33 @@ fn a_held_tabs_slot_stays_inside_the_contour() {
         open_top: false,
         open_bottom: false,
     };
-    let tab = |col, lifted| Shape::Pill {
+    let tab = |col, ask, lifted| Shape::Pill {
         line: 0,
         col,
         width: 10,
         slot: 3,
         current: false,
+        ask,
         lifted,
         chosen: false,
     };
-    let p = draw(&[group, tab(1, true)], 24, 1, cw, ch, &l);
-    let x = 5 * cw;
-    assert_eq!(p.at(x, ch / 2), Some(l.slot));
-    // the contour above and below is whole, with a pixel of air inside it
-    for (y, is) in [(2, g), (3, l.tints[3]), (ch - 4, l.tints[3]), (ch - 3, g)] {
-        assert_eq!(p.at(x, y), Some(is), "({x}, {y})");
+    let p = draw(
+        &[group, tab(1, false, true), tab(12, true, false)],
+        24,
+        1,
+        cw,
+        ch,
+        &l,
+    );
+    // the held tab's slot, and the plate in the cell before the asking pill's right end
+    let (slot, plate) = (5 * cw, (12 + 10 - 2) * cw + 4);
+    assert_eq!(p.at(slot, ch / 2), Some(l.slot));
+    assert_eq!(p.at(plate, ch / 2), Some(l.asks));
+    for x in [slot, plate] {
+        // the contour above and below is whole, with a pixel of air inside it
+        for (y, is) in [(2, g), (3, l.tints[3]), (ch - 4, l.tints[3]), (ch - 3, g)] {
+            assert_eq!(p.at(x, y), Some(is), "({x}, {y})");
+        }
     }
 }
 
@@ -587,6 +601,7 @@ fn a_chosen_pill_is_outlined_on_its_resting_ground() {
         current,
         chosen: true,
         lifted: false,
+        ask: false,
     };
     let mut l = look();
     for style in [Style::Neutral, Style::Fill, Style::Border, Style::Bare] {
@@ -624,6 +639,7 @@ fn a_chosen_contour_stays_out_of_the_text_rows() {
             current,
             chosen: true,
             lifted: false,
+            ask: false,
         };
         // a group of one line, the lowest a pill gets, and a free line
         let shapes = [
@@ -681,6 +697,7 @@ fn a_chosen_contour_stays_out_of_the_text_rows() {
             current: false,
             chosen: true,
             lifted: false,
+            ask: false,
         }],
         4,
         1,

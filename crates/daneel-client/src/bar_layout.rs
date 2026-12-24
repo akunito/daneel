@@ -44,7 +44,7 @@ pub(crate) const ROOM: &str = "@daneel_status_room";
 /// `bar.rows_max` where nothing says one.
 const ROWS: u16 = 4;
 
-const WINDOW_OPTIONS: [&str; 16] = [
+const WINDOW_OPTIONS: [&str; 17] = [
     "@daneel_gline",
     "@daneel_gcol",
     "@daneel_gslot",
@@ -61,6 +61,7 @@ const WINDOW_OPTIONS: [&str; 16] = [
     "@daneel_gcw",
     "@daneel_gm",
     "@daneel_gpad",
+    "@daneel_gplate",
 ];
 const W_LINE: usize = 0;
 const W_COL: usize = 1;
@@ -75,6 +76,7 @@ const W_CT: usize = 9;
 const W_CA: usize = 10;
 const W_M: usize = 14;
 const W_PAD: usize = 15;
+const W_PLATE: usize = 16;
 
 const SESSION_OPTIONS: [&str; 35] = [
     "@daneel_glines",
@@ -140,6 +142,8 @@ pub fn read_args(nonce: &str) -> Vec<String> {
     for o in WINDOW_OPTIONS {
         let _ = write!(window, "\t#{{{o}}}");
     }
+    // whether its ask plate is the picture's to draw (bar.nix)
+    window.push_str("\t#{E:@daneel_gasked}");
     let mut session =
         s("S\t#{session_id}\t#{?session_grouped,#{session_group},}\t#{status}\t#{?#{@away},1,}");
     for o in SESSION_OPTIONS {
@@ -211,6 +215,7 @@ struct Window<'a> {
     group_width: u16,
     group: &'a str,
     now: [&'a str; WINDOW_OPTIONS.len()],
+    asked: bool,
 }
 
 #[derive(Default)]
@@ -350,6 +355,7 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                     group_width: group_width.parse().unwrap_or(0),
                     group: "",
                     now: fields(&mut f),
+                    asked: f.next() == Some("1"),
                 });
             }
             _ => {}
@@ -654,6 +660,7 @@ fn plan_sized(
             } else {
                 number(w.n)
             };
+            want[W_PLATE] = flag(read.windows[mine[n]].asked);
             if let Some(g) = w.group {
                 want[W_GI] = number(g);
                 let block = &layout.groups[usize::from(g)];
@@ -827,19 +834,28 @@ fn plan_sized(
                 } else {
                     crate::select::parse(read.selected, c.name).chosen
                 };
-                let lifted = (read.holder == c.name)
+                let held = (read.holder == c.name)
                     .then(|| read.held.trim_start_matches('@').parse().ok())
                     .flatten();
+                let flags = |id: u32| {
+                    let asked = read.windows.iter().any(|w| {
+                        w.asked
+                            && w.session == c.session
+                            && w.id.trim_start_matches('@').parse() == Ok(id)
+                    });
+                    crate::picture::Flags {
+                        chosen: chosen.contains(&id),
+                        ask: asked,
+                        lifted: held == Some(id),
+                    }
+                };
                 crate::picture::shapes(
                     &layout,
                     read.form,
                     c.width,
                     current,
                     &hides,
-                    &|id| crate::picture::Flags {
-                        chosen: chosen.contains(&id),
-                        lifted: lifted == Some(id),
-                    },
+                    &flags,
                     &mut shapes,
                 );
                 let frame = crate::picture::Frame {

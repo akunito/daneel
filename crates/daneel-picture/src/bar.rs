@@ -21,6 +21,8 @@ pub enum Shape {
         current: bool,
         /// Chosen by the picture's client (select.rs): the resting paper with a bright contour.
         chosen: bool,
+        /// The tab asks: its plate is drawn here, inside the pill, where the cells would cover the contour.
+        ask: bool,
         /// Held by a drag: the empty slot it left.
         lifted: bool,
     },
@@ -76,6 +78,8 @@ pub struct Look {
     pub bright: Rgba,
     /// The empty slot of a held tab.
     pub slot: Rgba,
+    /// The plate of an asking tab's mark.
+    pub asks: Rgba,
     /// Each group slot's colour and its tint, 1 to 8 (index 0 unused).
     pub slots: [Rgba; 9],
     pub tints: [Rgba; 9],
@@ -167,6 +171,7 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
             slot: g,
             current,
             chosen,
+            ask,
             lifted,
         } = s
         {
@@ -216,6 +221,19 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
                 fill,
                 edge,
             });
+            // the mark is the cell before the pill's right end; the pill's own contour (chosen, or its border) stays over and under it
+            let rim = edge.map_or(0, |(_, w)| w);
+            if ask && !lifted && width >= 2 {
+                p.rect(&Rect {
+                    x: (u32::from(col + width - 2) * cw) as i32,
+                    y: (u32::from(line) * ch + top + rim) as i32,
+                    w: cw,
+                    h: high.saturating_sub(2 * rim),
+                    radius: 0,
+                    fill: look.asks,
+                    edge: None,
+                });
+            }
         }
     }
     p

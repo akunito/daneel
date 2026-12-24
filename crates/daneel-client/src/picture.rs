@@ -9,13 +9,14 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 /// The palette values bar.nix hands over in `@daneel_pic`, in this order: status, pill, ground, the current tab's paper, the eight group
-/// colours, their eight tints, the contour of a chosen pill and the empty slot of a held tab.
-pub const COLOURS: usize = 22;
+/// colours, their eight tints, the contour of a chosen pill, the empty slot of a held tab and the asking plate.
+pub const COLOURS: usize = 23;
 
 /// What a client does with a tab, for its picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flags {
     pub chosen: bool,
+    pub ask: bool,
     pub lifted: bool,
 }
 
@@ -28,6 +29,7 @@ pub struct Paint {
     current: Rgba,
     bright: Rgba,
     slot: Rgba,
+    asks: Rgba,
     slots: [Rgba; 9],
     tints: [Rgba; 9],
     style: Style,
@@ -67,6 +69,7 @@ impl Paint {
             current: c[3],
             bright: c[20],
             slot: c[21],
+            asks: c[22],
             slots,
             tints,
             style: Style::of(style),
@@ -84,6 +87,7 @@ impl Paint {
             current: self.current,
             bright: self.bright,
             slot: self.slot,
+            asks: self.asks,
             slots: self.slots,
             tints: self.tints,
             style: self.style,
@@ -99,7 +103,7 @@ impl Paint {
 /// (its pills or its header) is that group's block, across the whole line, as the cells' `fill`; consecutive shown lines of one group are
 /// one block, open where the group goes on past the lines shown. Folded entries are pills of a cell's width, of no group's colour. A view
 /// that this client hides (`hidden`, by its id) is drawn by no cell, its blank neither: the pills after it on its line come that much left.
-/// `flags`: whether the picture's client has chosen a tab (select.rs), and whether it holds it.
+/// `flags`: whether the picture's client has chosen a tab (select.rs), whether its ask plate is the picture's, and whether it holds it.
 pub fn shapes(
     layout: &Layout,
     form: Form,
@@ -153,7 +157,11 @@ pub fn shapes(
             }
             continue;
         }
-        let Flags { chosen, lifted } = flags(p.id);
+        let Flags {
+            chosen,
+            ask,
+            lifted,
+        } = flags(p.id);
         out.push(Shape::Pill {
             line,
             // one blank before every pill (bar_layout: `@daneel_gcol` is the column plus one)
@@ -162,6 +170,7 @@ pub fn shapes(
             slot: p.slot,
             current: Some(p.id) == current,
             chosen,
+            ask,
             lifted,
         });
     }
@@ -179,6 +188,7 @@ pub fn shapes(
                     slot: 0,
                     current: false,
                     chosen: false,
+                    ask: false,
                     lifted: false,
                 });
             }
@@ -397,6 +407,7 @@ mod tests {
                     slot: 0,
                     current: true,
                     chosen: false,
+                    ask: false,
                     lifted: false,
                 },
                 Shape::Pill {
@@ -406,6 +417,7 @@ mod tests {
                     slot: 2,
                     current: false,
                     chosen: false,
+                    ask: false,
                     lifted: false,
                 },
                 Shape::Pill {
@@ -415,6 +427,7 @@ mod tests {
                     slot: 2,
                     current: false,
                     chosen: false,
+                    ask: false,
                     lifted: false,
                 },
             ]
@@ -524,6 +537,7 @@ mod tests {
             &|id| Flags {
                 chosen: id != 2,
                 lifted: false,
+                ask: false,
             },
             &mut s,
         );
@@ -558,8 +572,13 @@ mod tests {
             )
         );
         assert_eq!(
-            (COLOURS, p.bright, p.slot),
-            (22, Rgba(20, 0, 0, 255), Rgba(21, 0, 0, 255))
+            (COLOURS, p.bright, p.slot, p.asks),
+            (
+                23,
+                Rgba(20, 0, 0, 255),
+                Rgba(21, 0, 0, 255),
+                Rgba(22, 0, 0, 255)
+            )
         );
         assert_eq!(
             (p.style, p.tinted, p.border),

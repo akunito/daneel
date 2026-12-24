@@ -86,8 +86,8 @@ let
   # machine's title says (a test sends #[bg=red]): the first rule turns anything that begins with a blank or # into x, the last takes away
   # anything that is not one of the marks (all of which begin with a blank), so only the marks come out. Each rule is anchored on a z written after the state: an empty one is then two blanks too, with no condition to read the state once more.
   # two columns whatever the state, so that a pill keeps its width; s/// leaves an empty text empty (measured on 3.8a)
-  marked = mark: markChain mark;
-  markChain = mark: "#{s/^[ #].*z$/x/;s/^askz$/ ${askMark (mark dim)}/;s/^errorz$/ #[fg=${mark error}]✗/;s/^donez$/ #[fg=${mark done}]✓/;s/^busyz$/ #[fg=${mark working}]⧗/;s/^runsz$/ #[fg=${mark dim}]▸/;s/^offz$/ ◐/;s/^[^ ].*$/  /:${state}z}";
+  marked = mark: plate: markChain mark plate;
+  markChain = mark: plate: "#{s/^[ #].*z$/x/;s/^askz$/ ${askMark (mark dim) plate}/;s/^errorz$/ #[fg=${mark error}]✗/;s/^donez$/ #[fg=${mark done}]✓/;s/^busyz$/ #[fg=${mark working}]⧗/;s/^runsz$/ #[fg=${mark dim}]▸/;s/^offz$/ ◐/;s/^[^ ].*$/  /:${state}z}";
   # off: the name dim; done: bold where asked (a resting tab); the rest keep the ink set before it. Only @claude says either of a tab of
   # this machine, so it is read alone there: the whole state once more was ≈ 90 µs a tab (measured at 30 tabs, 3.8a).
   prefixChain = mark: doneBold: let chain = of: "#{s/^#.*$/x/;s/^off$/#[fg=${mark dim}]/;${lib.optionalString doneBold "s/^done$/#[bold]/;"}s/^[^#].*$//:${of}}"; in
@@ -98,7 +98,14 @@ let
   snz = "#{||:#{m:* #{pane_id} *,#{DANEEL_SNOOZED}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_SNOOZED}}}}";
   snoozed = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},${snz}}";
   # with nothing snoozed (most of the time) none of that is looked at: a chain's replacements are all expanded, whichever matches
-  askMark = quietly: "#{?#{DANEEL_SNOOZED},#{?${snoozed},#[fg=${quietly}]◷,#[fg=${ground}]#[bg=${asks}]#[bold]!},#[fg=${ground}]#[bg=${asks}]#[bold]!}";
+  askMark = quietly: plate: "#{?#{DANEEL_SNOOZED},#{?${snoozed},#[fg=${quietly}]◷,#[fg=${ground}]#[bg=${plate}]#[bold]!},#[fg=${ground}]#[bg=${plate}]#[bold]!}";
+  # A pill's plate is a full cell and would cover its group's contour: where the picture has drawn it inside the pill (@daneel_gplate, the
+  # layout's) the cell has no ground of its own. Until then, and for every other place of the mark, the cell's.
+  # By its option: written out in every look of a tab, the filled one passed the 8191 bytes past which its line is blank.
+  platePill = "#{E:@daneel_gpbg}";
+  plateGround = "#{?#{@daneel_gplate},#{?#{client_picture},default,${asks}},${asks}}";
+  # which tabs' plates the picture draws: asking and not snoozed; not the current one while its ctx chip stands after the mark
+  asked = "#{?#{&&:#{==:#{E:@daneel_tab_state},ask},#{!:${snoozed}}},#{?#{&&:#{window_active},${ctxDraws}},,1},}";
   # Ask is a filled plate: it differs in shape and lightness from the rest, not in hue alone.
   # bar.pill.style: the group's colour on a tab of a group (neutral: not at all), or no ends at all (bare)
   styleIs = w: "#{==:${pushed "PILL_STYLE" "bar.pill.style"},${w}}";
@@ -121,9 +128,9 @@ let
   # states on three in four 6800; the bar before the grid 5000 and 5400; tmux's own 1900. 60 tabs: 8900 (before the grid 9900, tmux 3900);
   # eight groups, states and filled pills 9200. What it costs over the bar before at 30: each line loops over every window, and the grid
   # takes more lines than the packed bar did.
-  tab = { paper, ink, mark, bold ? "", doneBold ? false, caps ? paper, name ? null, after ? "", marks ? true, shown ? nameRest }:
+  tab = { paper, ink, mark, bold ? "", doneBold ? false, caps ? paper, name ? null, after ? "", marks ? true, shown ? nameRest, plate ? asks }:
     "#[fg=${caps}]#[bg=default]${lcap}#[bg=${paper}]${lib.optionalString (name == null) (machine paper)}#[fg=${ink}]${lib.optionalString (mark dim != ink || doneBold) (prefixChain mark doneBold)}${bold}${if name != null then name else shown}"
-    + lib.optionalString marks (marked mark)
+    + lib.optionalString marks (marked mark plate)
     + "${after}#[nobold]#[fg=${caps}]#[bg=default]${rcap}";
   # the tab being renamed has purple ends (board Rename)
   renaming = "#{==:#{window_id},#{DANEEL_RENAMING}}";
@@ -136,7 +143,7 @@ let
   tinted = "#{!=:${pushed "GROUP_BG" "bar.group.background"},0}";
   # A resting tab on the bar is one of: of no group (asked nothing of the pill style), of a group (border: the group's colour on its ends) or
   # filled with its group's colour (name and marks in `ground`: a state's colour cannot be read on a group's). Which, is asked once a tab.
-  look = paper: { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = text; mark = c: c; doneBold = true; };
+  look = paper: { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = text; mark = c: c; doneBold = true; plate = platePill; };
   bordered = paper: look paper // { caps = "#{?${renaming},${ui},#{?${chosen "border"},#{E:@daneel_gcolour},${paper}}}"; };
   groupPaper = "#{E:@daneel_gcolour}";
   filledLook = look (picPaper groupPaper) // { ink = ground; mark = _: ground; };
@@ -149,14 +156,14 @@ let
   # in an option, as @daneel_rpaper: written out at each of its places @daneel_drag_tab was 72 bytes under the 8191 it is blank past
   dragPaper = "#{E:@daneel_dpaper}";
   dragCaps = "#{?${renaming},${ui},#{?#{@daneel_gslot},#{?#{||:${styleIs "fill"},${styleIs "border"}},#{E:@daneel_gcolour},${dragPill}},${pill}}}";
-  resting = { paper = dragPaper; caps = dragCaps; ink = "#{?#{@daneel_gslot},#{?${styleIs "fill"},${ground},${text}},${text}}"; mark = c: "#{?${dragFill},${ground},${c}}"; doneBold = true; };
+  resting = { plate = platePill; paper = dragPaper; caps = dragCaps; ink = "#{?#{@daneel_gslot},#{?${styleIs "fill"},${ground},${text}},${text}}"; mark = c: "#{?${dragFill},${ground},${c}}"; doneBold = true; };
   # for a moment after it was dropped: in the colour that it was dragged in
   # in an option, as the state: it is written five times in the current tab
   paperText = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${picPaper active}}";
-  current = let paper = "#{E:@daneel_paper}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; shown = nameCurrent; };
+  current = let paper = "#{E:@daneel_paper}"; in { plate = platePill; inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; shown = nameCurrent; };
   # A chosen tab (select.nix), the mock-up's white ring. In cells: a white pill. Where the picture is, it draws the ring itself (picture.rs),
   # so the cells leave it their ground and are bright on the resting paper; the current one is then drawn as any current tab.
-  picked = { paper = picPaper bright; caps = "#{?${renaming},${ui},${picPaper bright}}"; ink = "#{?${pic},${bright},${ground}}"; mark = c: "#{?${pic},${c},${ground}}"; };
+  picked = { plate = platePill; paper = picPaper bright; caps = "#{?${renaming},${ui},${picPaper bright}}"; ink = "#{?${pic},${bright},${ground}}"; mark = c: "#{?${pic},${c},${ground}}"; };
   pickedCurrent = { paper = bright; caps = "#{?${renaming},${ui},#{E:@daneel_paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx bright; shown = nameCurrent; };
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
@@ -624,7 +631,7 @@ in
   lines = [
     ''set -g status-style "bg=${picPaper status},fg=${text}"''
     # what the picture is drawn in, the cells' own colours (picture.rs COLOURS): status, pill, ground, the current tab, the group colours, their tints
-    ''set -g @daneel_pic "${lib.concatStringsSep " " ([ status pill ground active ] ++ groups ++ tints ++ [ bright slot ])}"''
+    ''set -g @daneel_pic "${lib.concatStringsSep " " ([ status pill ground active ] ++ groups ++ tints ++ [ bright slot asks ])}"''
     # fill: without it a message covers only its own letters and the line's pills go on beside it (measured on tmux 3.8a, without our patches
     # and with them: the same)
     ''set -g message-style "bg=${panel},fg=${text},fill=${panel}"''
@@ -657,6 +664,8 @@ in
     ''set -g @daneel_ghead "${head}"''
     ''set -g @daneel_gmarks "${marks}"''
     ''set -g @daneel_gtight "${tight}"''
+    ''set -g @daneel_gasked "${asked}"''
+    ''set -g @daneel_gpbg "${plateGround}"''
     ''set -g @daneel_gleft "${hostsLeft}"''
     # `daneel group`, for the click that folds; by an option, as @daneel_rows
     ''set -g @daneel_group_cmd "${program} group"''
@@ -701,7 +710,7 @@ in
   # a tab switch brings its line into view and moves the ctx chip's room and a folded group's pill: the layout each time
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'run-shell -b "#{@daneel_rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ select.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+  undrag = drag.undo ++ select.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # the configuration's own lines set 0 to 4 again; ours beyond them would stay

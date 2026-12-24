@@ -1550,7 +1550,8 @@ fn inside_the_contour(d: &Desk, at: (usize, usize), tab: &str, middle: usize) {
     );
 }
 
-/// The empty capsule a held tab leaves is the picture's, inside its group's contour: cells with a ground there covered it.
+/// The empty capsule a held tab leaves and the plate of an asking tab are the picture's, inside their group's contour: cells with a ground
+/// there covered it.
 #[test]
 fn a_held_tabs_capsule_leaves_its_ends_to_the_picture() {
     if !draws_pictures() {
@@ -1561,6 +1562,12 @@ fn a_held_tabs_capsule_leaves_its_ends_to_the_picture() {
     };
     picture(&d);
     d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    d.here
+        .ok(&["set-option", "-p", "-t", &id(&d, "delta"), "@claude", "ask"]);
+    lay_out(&d);
+    d.out.wait(&SEE, |t| t.contains('!'));
+    // @daneel_pic: the asking plate is the last of its colours, the held tab's slot the one before
+    inside_the_contour(&d, d.at("!"), "delta", 21);
     let hole = d.at("1 alpha");
     lift(&d, "alpha");
     let near = right_half(&d, "delta");
