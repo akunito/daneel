@@ -249,6 +249,10 @@ pub(crate) fn assign(
                         if let Err(e) = rids.add(line) {
                             rids.failed =
                                 Some(format!("the rid file {}: {e}", rids.path.display()));
+                            // written but not synced: known, so no newer pane of its conversation takes it as free now
+                            if rids.lines.last().is_some_and(|l| l.rid == r) {
+                                taken.push(r);
+                            }
                             continue;
                         }
                         r
@@ -407,6 +411,10 @@ impl Schedule {
             }
             Sent::Refused(_) | Sent::NoToken | Sent::Failed(_) => {
                 let refused = !matches!(sent, Sent::Failed(_));
+                // a 5xx or a timeout may have reached the server: the retry goes even when the change went back meanwhile
+                if !refused && let Some((p, _)) = self.pending {
+                    self.pending = Some((p, true));
+                }
                 self.retry_at = now
                     + if refused {
                         REFUSED
@@ -1160,6 +1168,27 @@ mod tests {
         assert_eq!(run(&mut s, 1001, 1021, "a", ok), [(1020, 1020)]);
         assert_eq!(run(&mut s, 1030, 1031, "b", ok), []);
         assert_eq!(run(&mut s, 1031, 1100, "a", ok), []);
+        // a failure that may have reached the server (a 5xx, a timeout): the retry goes even when the change went back
+        let mut s = Schedule::default();
+        assert_eq!(run(&mut s, 1001, 1021, "a", ok), [(1020, 1020)]);
+        assert_eq!(s.tick(1080, "b"), None);
+        assert_eq!(s.tick(1081, "b"), None);
+        let mut s = Schedule::default();
+        assert_eq!(run(&mut s, 1001, 1021, "a", ok), [(1020, 1020)]);
+        assert_eq!(s.tick(1030, "b"), None);
+        assert_eq!(s.tick(1080, "b"), Some(1080));
+        s.done(
+            1080,
+            1080,
+            "b".to_owned(),
+            &Sent::Failed("curl exit 28".to_owned()),
+        );
+        assert_eq!(s.tick(1082, "a"), None, "back to a, before the retry");
+        assert_eq!(
+            s.tick(1085, "a"),
+            Some(1080),
+            "a goes: the server may hold b"
+        );
         // but one the server asked for still goes
         let mut s = Schedule::default();
         let mut asked = true;

@@ -48,7 +48,7 @@ fn lab(test: &str, inbox: bool) -> Option<Lab> {
     write_program(
         &l.h.path("guard").join("curl"),
         &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >'{root}/curl.argv'\ncat >'{root}/curl.in'\nprintf '\\n204'\n"
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >'{root}/curl.argv.t'\ncat >'{root}/curl.in.t'\nmv '{root}/curl.argv.t' '{root}/curl.argv'\nmv '{root}/curl.in.t' '{root}/curl.in'\nprintf '\\n204'\n"
         ),
     );
     let folder = l.h.path(SECRETS[2]);

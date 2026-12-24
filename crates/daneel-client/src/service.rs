@@ -214,6 +214,84 @@ fn held(r: &Reply, snoozed: &[Snooze], now: i64) -> Vec<(u32, i64)> {
     out
 }
 
+/// What keep_inbox does with a view of the local host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Want {
+    Nothing,
+    /// Its sessions end: the host is gone, and has stayed so.
+    Gone,
+    /// The list is worked out again from its answer.
+    Work,
+}
+
+/// keep_inbox's own state between ticks, apart from its calls to tmux and curl (so it is tested without them).
+#[derive(Default)]
+struct InboxLoop {
+    /// What the list was worked out from.
+    from: Option<InboxView>,
+    /// A list was worked out, or the host is gone: a report may go. Before, none (it would say every session ended).
+    ready: bool,
+    /// Worked out again at an answer other than this one: a pane was left out (its id not written), or tmux did not answer.
+    redo: Option<Duration>,
+    /// Since when (unix s) the host is seen gone: its sessions end only once that has held for a poll's limit (a poll thread held up
+    /// past its margin would end them all, and bring them back a minute later).
+    gone_since: Option<i64>,
+    unwritten: bool,
+    list: Vec<crate::inbox::Session>,
+}
+
+impl InboxLoop {
+    /// `at`: the time of the host's last answer; `hold`: how long a gone host must stay so.
+    fn wants(&mut self, now: i64, view: InboxView, at: Option<Duration>, hold: i64) -> Want {
+        match view {
+            InboxView::NoAnswer => Want::Nothing,
+            InboxView::Gone if self.from == Some(InboxView::Gone) => Want::Nothing,
+            InboxView::Gone => {
+                let since = *self.gone_since.get_or_insert(now);
+                if now - since >= hold {
+                    Want::Gone
+                } else {
+                    Want::Nothing
+                }
+            }
+            InboxView::Panes(_) => {
+                self.gone_since = None;
+                if self.from != Some(view) || self.redo.is_some_and(|r| at != Some(r)) {
+                    Want::Work
+                } else {
+                    Want::Nothing
+                }
+            }
+        }
+    }
+
+    fn gone(&mut self) {
+        (self.from, self.ready, self.redo) = (Some(InboxView::Gone), true, None);
+        self.list.clear();
+    }
+
+    /// After the list was worked out from the answer of `at`: none when tmux did not answer, which keeps the list as it was (a slow or
+    /// failed list-panes is no end of every session) and tries again at the next answer. Returns what to log: why a pane was left out,
+    /// once a run.
+    fn worked(
+        &mut self,
+        view: InboxView,
+        at: Duration,
+        worked: Option<(Vec<crate::inbox::Session>, Option<String>)>,
+    ) -> Option<String> {
+        self.from = Some(view);
+        let Some((list, left_out)) = worked else {
+            self.redo = Some(at);
+            return None;
+        };
+        (self.list, self.ready) = (list, true);
+        self.redo = left_out.is_some().then_some(at);
+        let said = left_out.filter(|_| !self.unwritten);
+        self.unwritten = self.redo.is_some();
+        said
+    }
+}
+
 /// What the inbox thread takes from the local host's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InboxView {
@@ -274,7 +352,6 @@ fn keep_inbox(
         );
         return;
     };
-    let mut unwritten = false;
     let mut rids = match crate::inbox::Rids::load(path) {
         Ok(r) => r,
         Err(e) => {
@@ -284,13 +361,10 @@ fn keep_inbox(
     };
     let mut seen = Vec::new();
     let mut schedule = crate::inbox::Schedule::default();
-    let mut list: Vec<crate::inbox::Session> = Vec::new();
+    let mut state = InboxLoop::default();
     let mut what = String::new();
-    // what the list was worked out from; none: no answer yet, and no report (it would say every session ended)
-    let mut from: Option<InboxView> = None;
-    // a pane left out (its id not written): worked out again at the next answer, not only at a change
-    let mut redo: Option<Duration> = None;
     let limit = age_limit(config);
+    let hold = i64::try_from(limit.answer.as_secs()).unwrap_or(i64::MAX);
     loop {
         // to the next whole second: a tick's own work does not push the boundary's second past
         let into = std::time::SystemTime::now()
@@ -300,74 +374,60 @@ fn keep_inbox(
             1_000_000_000 - into.min(999_999_999),
         )));
         let now = unix_now();
-        let (view, reply) = {
+        let (view, want, reply) = {
             let held = lock(&states[here]);
             let view = inbox_view(&held, since_boot(), limit, inbox.report_window);
-            let again = from != Some(view)
-                || redo.is_some_and(|r| held.last.as_ref().is_some_and(|(_, at)| *at != r));
-            let reply = match view {
-                InboxView::Panes(_) if again => held.last.as_ref().map(|(r, at)| (r.clone(), *at)),
-                _ => None,
-            };
-            (again.then_some(view), reply)
+            let want = state.wants(now, view, held.last.as_ref().map(|(_, at)| *at), hold);
+            let reply = (want == Want::Work)
+                .then(|| held.last.as_ref().map(|(r, at)| (r.clone(), *at)))
+                .flatten();
+            (view, want, reply)
         };
-        if let Some(view) = view {
-            if view == InboxView::NoAnswer {
-                continue;
+        match (want, reply) {
+            (Want::Gone, _) => {
+                state.gone();
+                what = crate::inbox::report(name, 0, &state.list);
             }
-            from = Some(view);
-            redo = None;
-            list = match reply {
-                // the server ends the sessions it knows of this machine
-                None => Vec::new(),
-                Some((reply, at)) => {
-                    // no tmux call while no pane has a conversation
-                    let any = reply
-                        .panes
-                        .iter()
-                        .any(|p| crate::inbox::agent_of(p).is_some());
-                    let carried = if any {
-                        crate::inbox::carried(config)
-                    } else {
-                        Some(Vec::new())
-                    };
-                    match carried {
-                        None => Vec::new(),
-                        Some(carried) => {
-                            let (sessions, set, left_out) = crate::inbox::sessions(
-                                inbox,
-                                &reply,
-                                &carried,
-                                &mut rids,
-                                &mut seen,
-                                now,
-                                &mut crate::inbox::mint,
-                            );
-                            for (pane_id, rid) in set {
-                                crate::inbox::set_rid(config, pane_id, &rid);
-                            }
-                            if let Some(why) = left_out {
-                                // that pane waits for the next answer of the poll; said once a run
-                                if !unwritten {
-                                    warn("inbox.unwritten", why);
-                                }
-                                redo = Some(at);
-                            }
-                            unwritten = redo.is_some();
-                            sessions
-                        }
+            (Want::Work, Some((reply, at))) => {
+                // no tmux call while no pane has a conversation
+                let any = reply
+                    .panes
+                    .iter()
+                    .any(|p| crate::inbox::agent_of(p).is_some());
+                let carried = if any {
+                    crate::inbox::carried(config)
+                } else {
+                    Some(Vec::new())
+                };
+                let worked = carried.map(|carried| {
+                    let (sessions, set, left_out) = crate::inbox::sessions(
+                        inbox,
+                        &reply,
+                        &carried,
+                        &mut rids,
+                        &mut seen,
+                        now,
+                        &mut crate::inbox::mint,
+                    );
+                    for (pane_id, rid) in set {
+                        crate::inbox::set_rid(config, pane_id, &rid);
                     }
+                    (sessions, left_out)
+                });
+                if let Some(why) = state.worked(view, at, worked) {
+                    warn("inbox.unwritten", why);
                 }
-            };
-            what = crate::inbox::report(name, 0, &list);
+                what = crate::inbox::report(name, 0, &state.list);
+            }
+            _ => {}
         }
-        if from.is_none() {
+        if !state.ready {
             continue;
         }
         let Some(at) = schedule.tick(now, &what) else {
             continue;
         };
-        let sent = crate::inbox::post(inbox, &crate::inbox::report(name, at, &list));
+        let sent = crate::inbox::post(inbox, &crate::inbox::report(name, at, &state.list));
         let why = match &sent {
             crate::inbox::Sent::Refused(code) => {
                 format!("the server answered {code}: a token to fix (daneel doctor)")
@@ -2944,6 +3004,91 @@ mod tests {
             view(&s, 100 + 9),
             InboxView::Gone,
             "older than the answer's limit"
+        );
+    }
+
+    /// keep_inbox between ticks: a tmux call that fails ends no session and is tried at the next answer; nothing goes before a list; a
+    /// gone host ends its sessions only once it has stayed gone a poll's limit; why a pane was left out is said once a run.
+    #[test]
+    fn the_inbox_loop_ends_sessions_only_when_they_end() {
+        use crate::inbox::Session;
+        let s = |rid: &str| Session {
+            rid: rid.to_owned(),
+            agent: "claude",
+            state: "working",
+            kind: None,
+            since: 0,
+            window: None,
+        };
+        let (a, b) = (InboxView::Panes(1), InboxView::Panes(2));
+        let (t1, t2, t3) = (
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+        );
+        let mut l = InboxLoop::default();
+        assert_eq!(l.wants(100, InboxView::NoAnswer, None, 8), Want::Nothing);
+        // the first answer, tmux slow: nothing ready, tried again at the next answer and only then
+        assert_eq!(l.wants(100, a, Some(t1), 8), Want::Work);
+        assert_eq!(l.worked(a, t1, None), None);
+        assert!(!l.ready, "no report before a list");
+        assert_eq!(
+            l.wants(101, a, Some(t1), 8),
+            Want::Nothing,
+            "the same answer"
+        );
+        assert_eq!(l.wants(102, a, Some(t2), 8), Want::Work, "the next one");
+        assert_eq!(l.worked(a, t2, Some((vec![s("r1")], None))), None);
+        assert!(l.ready && l.list.len() == 1);
+        assert_eq!(
+            l.wants(103, a, Some(t3), 8),
+            Want::Nothing,
+            "nothing changed"
+        );
+        // a change, and tmux fails: the list stays, tried again at the next answer
+        assert_eq!(l.wants(104, b, Some(t3), 8), Want::Work);
+        assert_eq!(l.worked(b, t3, None), None);
+        assert_eq!(
+            l.list.len(),
+            1,
+            "a failed list-panes is no end of every session"
+        );
+        assert_eq!(l.wants(105, b, Some(t3), 8), Want::Nothing);
+        assert_eq!(l.wants(106, b, Some(t3 + t1), 8), Want::Work);
+        // gone: only once it has held 8 s; back before that, nothing at all
+        assert_eq!(
+            l.worked(b, t3 + t1, Some((vec![s("r1"), s("r2")], None))),
+            None
+        );
+        assert_eq!(l.wants(200, InboxView::Gone, Some(t3), 8), Want::Nothing);
+        assert_eq!(l.wants(205, InboxView::Gone, Some(t3), 8), Want::Nothing);
+        assert_eq!(
+            l.wants(206, b, Some(t3 + t1), 8),
+            Want::Nothing,
+            "back, as it was"
+        );
+        assert_eq!(l.list.len(), 2);
+        assert_eq!(l.wants(300, InboxView::Gone, Some(t3), 8), Want::Nothing);
+        assert_eq!(l.wants(308, InboxView::Gone, Some(t3), 8), Want::Gone);
+        l.gone();
+        assert!(l.list.is_empty() && l.ready);
+        assert_eq!(
+            l.wants(309, InboxView::Gone, Some(t3), 8),
+            Want::Nothing,
+            "ended once"
+        );
+        assert_eq!(l.wants(310, b, Some(t3), 8), Want::Work, "and back");
+        // a pane left out: said once, worked out again at each new answer until it is not
+        let left = || Some((vec![s("r1")], Some("full".to_owned())));
+        assert_eq!(l.worked(b, t3, left()).as_deref(), Some("full"));
+        assert_eq!(l.wants(311, b, Some(t3), 8), Want::Nothing);
+        assert_eq!(l.wants(312, b, Some(t3 + t1), 8), Want::Work);
+        assert_eq!(l.worked(b, t3 + t1, left()), None, "said once");
+        assert_eq!(l.worked(b, t3 + t2, Some((vec![s("r1")], None))), None);
+        assert_eq!(
+            l.wants(313, b, Some(t3 + t3), 8),
+            Want::Nothing,
+            "written: no more work"
         );
     }
 
