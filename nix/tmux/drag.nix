@@ -42,7 +42,8 @@ let
   # ---- drawn ---- (the boards Drag-lift, Drag-target and Drag-edge of the mockups)
   # Nothing in the bar moves: the tab leaves an empty capsule where it was, and a caret stands in the blank between two tabs where
   # it would land. So no tab slides from under the pointer, which is what made the old drag swap back and forth.
-  capsuleOf = w: "#{?${less w "2"},#[bg=${slot}]${pad w}#[default],#[fg=${slot}]#[bg=${status}]${bar.left}#[bg=${slot}]${pad (diff w "2")}#[fg=${slot}]#[bg=${status}]${bar.right}#[default]}";
+  # its ends on the line's own ground, as a resting pill's are (bar.nix pill): the status colour drew two dark squares on a tinted line
+  capsuleOf = w: "#{?${less w "2"},#[bg=${slot}]${pad w}#[default],#[fg=${slot}]#[bg=default]${bar.left}#[bg=${slot}]${pad (diff w "2")}#[fg=${slot}]#[bg=default]${bar.right}#[default]}";
   # Board 22 "Drop settle" and "Cancel" (D3d), ui.motion full: the release keeps the drag drawn three frames more, 16 ms apart (SE 1 2 3;
   # SK m: a move settles, c: a cancel's ghost goes back), and the fourth does it. Every DND_ letter is taken: these are two.
   settling = same (var "SK") "m";

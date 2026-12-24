@@ -1488,6 +1488,52 @@ fn a_held_drag_leaves_the_resting_tabs_to_the_picture() {
     assert_eq!(held_and_painted(&d), [false, true, true, true]);
 }
 
+/// The empty capsule a held tab leaves has its ends as a resting pill's: on the line's own ground (`bg=default`), which the picture shows
+/// through where there is one. They were the status colour, two squares painted over the picture on every line.
+#[test]
+fn a_held_tabs_capsule_leaves_its_ends_to_the_picture() {
+    if !draws_pictures() {
+        return;
+    }
+    let Some(d) = grid("capsends", &TABS) else {
+        return;
+    };
+    picture(&d);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let hole = d.at("1 alpha");
+    lift(&d, "alpha");
+    let near = right_half(&d, "delta");
+    d.out.press_when(
+        "lab:0",
+        "0 shell",
+        &["-l", &format!("\x1b[<32;{};{}M", near.0, near.1)],
+    );
+    // over web's delta, a held api tab says it joins web
+    d.out.wait(&SEE, |t| t.contains("release joins web"));
+    let seen = d.out.ok(&["capture-pane", "-p", "-e", "-N", "-t", "lab:0"]);
+    let rows = daneel_lab::parse_capture(&seen, 120, 40);
+    let row = &rows[hole.1 - 1];
+    let middle = row[hole.0 - 1].style.bg;
+    let (mut left, mut right) = (hole.0 - 1, hole.0 - 1);
+    while left > 0 && row[left - 1].style.bg == middle {
+        left -= 1;
+    }
+    while right + 1 < row.len() && row[right + 1].style.bg == middle {
+        right += 1;
+    }
+    assert!(
+        left >= 1 && right + 1 < row.len(),
+        "the capsule's middle: {left}..{right}"
+    );
+    // counted from 1, as `painted` has them
+    let ends = [(left, hole.1), (right + 2, hole.1)];
+    assert_eq!(
+        painted(&d, &ends),
+        [false, false],
+        "the capsule's ends at {ends:?}"
+    );
+}
+
 #[test]
 fn a_held_drag_without_a_picture_paints_the_resting_tabs() {
     let Some(d) = grid("cellpaper", &TABS) else {
