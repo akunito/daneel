@@ -9,7 +9,7 @@ mod bar;
 mod deflate;
 mod png;
 
-pub use bar::{GAP, Look, Mark, Shape, Style, draw};
+pub use bar::{GAP, Look, Shape, Style, draw};
 pub use deflate::{adler32, deflate, zlib};
 pub use png::crc32;
 

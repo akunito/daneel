@@ -374,18 +374,32 @@ fn the_worst_bar_is_well_under_the_limit() {
 
 fn look() -> Look {
     let mut slots = [Rgba::CLEAR; 9];
-    for (i, s) in slots.iter_mut().enumerate().skip(1) {
-        *s = Rgba(20 * i as u8, 200, 100, 255);
+    let mut tints = [Rgba::CLEAR; 9];
+    for i in 1..9 {
+        slots[i] = Rgba(20 * i as u8, 200, 100, 255);
+        tints[i] = Rgba(10 + i as u8, 40, 30, 255);
     }
     Look {
-        pill: Rgba(60, 60, 70, 255),
+        status: Rgba(27, 32, 41, 255),
+        pill: Rgba(38, 44, 55, 255),
+        ground: Rgba(20, 24, 31, 255),
+        current: Rgba(130, 170, 255, 255),
         slots,
-        current: Rgba(200, 200, 40, 255),
-        asks: Rgba(220, 60, 60, 255),
+        tints,
         style: Style::Neutral,
-        tint: 0,
+        tinted: true,
         border: true,
         radius: 3,
+    }
+}
+
+fn pill(line: u16, col: u16, width: u16, slot: u8, current: bool) -> Shape {
+    Shape::Pill {
+        line,
+        col,
+        width,
+        slot,
+        current,
     }
 }
 
@@ -394,34 +408,16 @@ fn the_bar_puts_pills_where_the_cells_are_with_the_fixed_margins() {
     let (cw, ch) = (9, 22);
     let l = look();
     let shapes = [
-        Shape::Pill {
-            line: 0,
-            col: 0,
-            width: 4,
-            slot: 0,
-            mark: Mark::None,
-        },
-        Shape::Pill {
-            line: 0,
-            col: 4,
-            width: 4,
-            slot: 0,
-            mark: Mark::Current,
-        },
-        Shape::Pill {
-            line: 1,
-            col: 0,
-            width: 4,
-            slot: 0,
-            mark: Mark::Asks,
-        },
+        pill(0, 0, 4, 0, false),
+        pill(0, 4, 4, 0, true),
+        pill(1, 0, 4, 0, false),
     ];
     let p = draw(&shapes, 10, 2, cw, ch, &l);
     assert_eq!((p.width(), p.height()), (90, 44), "exactly the status area");
-    // inside each pill: its colour; the 2 px of air at its side and the 4 px between lines: clear
+    // inside each pill: its colour; the 2 px of air at its side and the 4 px between lines: the status colour
     assert_eq!(p.at(18, 11), Some(l.pill));
     assert_eq!(p.at(54, 11), Some(l.current));
-    assert_eq!(p.at(18, 33), Some(l.asks));
+    assert_eq!(p.at(18, 33), Some(l.pill));
     for (x, y) in [
         (1, 11),
         (35, 11),
@@ -433,7 +429,7 @@ fn the_bar_puts_pills_where_the_cells_are_with_the_fixed_margins() {
         (18, 23),
         (80, 11),
     ] {
-        assert_eq!(p.at(x, y), Some(Rgba::CLEAR), "({x}, {y})");
+        assert_eq!(p.at(x, y), Some(l.status), "({x}, {y})");
     }
     assert_eq!(p.at(2, 11), Some(l.pill), "the pill starts 2 px in");
     assert_eq!(
@@ -444,10 +440,9 @@ fn the_bar_puts_pills_where_the_cells_are_with_the_fixed_margins() {
 }
 
 #[test]
-fn a_group_has_its_contour_and_tint_and_stays_open_where_the_scroll_cut_it() {
+fn a_group_has_its_contour_and_opaque_ground_and_stays_open_where_the_scroll_cut_it() {
     let (cw, ch) = (9, 22);
-    let mut l = look();
-    l.tint = 60;
+    let l = look();
     let g = l.slots[3];
     let shapes = [
         Shape::Group {
@@ -473,110 +468,82 @@ fn a_group_has_its_contour_and_tint_and_stays_open_where_the_scroll_cut_it() {
     // the closed group: its contour 2 px in from its cells, at the top and at the side
     assert_eq!(p.at(20, 2), Some(g), "top contour");
     assert_eq!(p.at(2, 20), Some(g), "side contour");
-    // inside: the tint over the clear background
-    let inside = p.at(20, 20).unwrap();
-    assert_eq!((inside.0, inside.1, inside.2), (g.0, g.1, g.2));
-    assert!(inside.3 > 0 && inside.3 < 255, "{inside:?}");
+    // inside: the theme's tint itself, opaque, so the colour shown is the one the cells would draw
+    assert_eq!(p.at(20, 20), Some(l.tints[3]));
     // the open one has no contour along the picture's top edge, only at its sides
     assert_ne!(p.at(70, 0), Some(g));
     assert_ne!(p.at(70, 2), Some(g));
     assert_eq!(p.at(56, 1), Some(g), "its side contour runs to the edge");
+    // without the background setting: no tint, the contour alone; without both: nothing
+    let mut plain = l;
+    plain.tinted = false;
+    let p = draw(&shapes, 10, 2, cw, ch, &plain);
+    assert_eq!((p.at(20, 20), p.at(20, 2)), (Some(l.status), Some(g)));
+    plain.border = false;
+    let p = draw(&shapes, 10, 2, cw, ch, &plain);
+    assert_eq!(
+        (p.at(20, 20), p.at(20, 2)),
+        (Some(l.status), Some(l.status))
+    );
 }
 
 #[test]
 fn the_pill_styles() {
     let (cw, ch) = (9, 22);
     let mut l = look();
-    let shape = [Shape::Pill {
-        line: 0,
-        col: 0,
-        width: 4,
-        slot: 2,
-        mark: Mark::None,
-    }];
+    let shape = [pill(0, 0, 4, 2, false)];
+    assert_eq!(
+        draw(&shape, 4, 1, cw, ch, &l).at(18, 11),
+        Some(l.ground),
+        "neutral, on a tinted line: the ground"
+    );
+    l.tinted = false;
+    assert_eq!(
+        draw(&shape, 4, 1, cw, ch, &l).at(18, 11),
+        Some(l.pill),
+        "neutral, not tinted: the pill"
+    );
+    assert_eq!(
+        draw(&[pill(0, 0, 4, 0, false)], 4, 1, cw, ch, &look()).at(18, 11),
+        Some(l.pill),
+        "of no group: the pill"
+    );
     l.style = Style::Fill;
     assert_eq!(draw(&shape, 4, 1, cw, ch, &l).at(18, 11), Some(l.slots[2]));
-    l.style = Style::Bare;
-    assert_eq!(draw(&shape, 4, 1, cw, ch, &l).at(18, 11), Some(Rgba::CLEAR));
     l.style = Style::Border;
     let p = draw(&shape, 4, 1, cw, ch, &l);
-    assert_eq!(p.at(18, 11), Some(Rgba::CLEAR));
+    assert_eq!(p.at(18, 11), Some(l.pill));
     assert_eq!(
         p.at(18, 2),
         Some(l.slots[2]),
         "its border in the group's colour"
     );
-    // a mark wins over every style
-    let marked = [Shape::Pill {
-        line: 0,
-        col: 0,
-        width: 4,
-        slot: 2,
-        mark: Mark::Asks,
-    }];
-    assert_eq!(draw(&marked, 4, 1, cw, ch, &l).at(18, 11), Some(l.asks));
-}
-
-/// For the measure in a real terminal, by hand: DANEEL_PICTURE_BAR="COLS LINES CW CH FILE" writes a bar of three pills (plain, current,
-/// asks) on line 0 and a group of two lines from column 30; without it, nothing.
-#[test]
-fn a_bar_for_the_measure() {
-    let Some(spec) = std::env::var_os("DANEEL_PICTURE_BAR") else {
-        return;
-    };
-    let spec = spec.to_string_lossy().into_owned();
-    let v: Vec<&str> = spec.split(' ').collect();
-    let n = |i: usize| v[i].parse::<u32>().unwrap();
-    let (cols, lines, cw, ch) = (n(0) as u16, n(1) as u16, n(2), n(3));
-    let shapes = [
-        Shape::Pill {
-            line: 0,
-            col: 0,
-            width: 10,
-            slot: 0,
-            mark: Mark::None,
-        },
-        Shape::Pill {
-            line: 0,
-            col: 10,
-            width: 10,
-            slot: 0,
-            mark: Mark::Current,
-        },
-        Shape::Pill {
-            line: 0,
-            col: 20,
-            width: 10,
-            slot: 0,
-            mark: Mark::Asks,
-        },
-        Shape::Group {
-            slot: 3,
-            top: 0,
-            bottom: lines - 1,
-            col: 30,
-            width: 30,
-            open_top: false,
-            open_bottom: false,
-        },
-        Shape::Pill {
-            line: 0,
-            col: 30,
-            width: 10,
-            slot: 3,
-            mark: Mark::None,
-        },
-    ];
-    let mut l = look();
-    l.tint = 80;
-    std::fs::write(v[4], draw(&shapes, cols, lines, cw, ch, &l).png()).unwrap();
+    l.style = Style::Bare;
+    let p = draw(&shape, 4, 1, cw, ch, &l);
+    assert_eq!(p.at(2, 2), Some(l.pill), "bare: square corners");
+    l.style = Style::Neutral;
+    assert_ne!(
+        draw(&shape, 4, 1, cw, ch, &l).at(2, 2),
+        Some(l.pill),
+        "else rounded"
+    );
+    // the current tab wins over every style
+    l.style = Style::Fill;
+    assert_eq!(
+        draw(&[pill(0, 0, 4, 2, true)], 4, 1, cw, ch, &l).at(18, 11),
+        Some(l.current)
+    );
+    assert_eq!(Style::of("fill"), Style::Fill);
+    assert_eq!(Style::of("border"), Style::Border);
+    assert_eq!(Style::of("bare"), Style::Bare);
+    assert_eq!(Style::of("whatever"), Style::Neutral);
 }
 
 #[test]
 fn a_pill_keeps_clear_of_its_groups_contour() {
     let (cw, ch) = (9, 22);
     let l = look();
-    let g = l.slots[3];
+    let (g, t) = (l.slots[3], l.tints[3]);
     let shapes = [
         Shape::Group {
             slot: 3,
@@ -587,38 +554,54 @@ fn a_pill_keeps_clear_of_its_groups_contour() {
             open_top: false,
             open_bottom: true,
         },
-        Shape::Pill {
-            line: 0,
-            col: 0,
-            width: 4,
-            slot: 3,
-            mark: Mark::None,
-        },
-        Shape::Pill {
-            line: 1,
-            col: 4,
-            width: 4,
-            slot: 3,
-            mark: Mark::None,
-        },
+        pill(0, 0, 4, 3, false),
+        pill(1, 4, 4, 3, false),
     ];
     let p = draw(&shapes, 8, 2, cw, ch, &l);
-    // at the group's top and left: the contour 2 px in, 1 px of air, the pill from 4 px in
+    // at the group's top and left: the contour 2 px in, 1 px of the ground, the pill from 4 px in
     assert_eq!(p.at(18, 2), Some(g), "the contour above the pill");
-    assert_eq!(p.at(18, 3), Some(Rgba::CLEAR), "air");
-    assert_eq!(p.at(18, 4), Some(l.pill), "the pill");
+    assert_eq!(p.at(18, 3), Some(t), "air");
+    assert_eq!(p.at(18, 4), Some(l.ground), "the pill");
     assert_eq!(p.at(2, 11), Some(g), "the contour at its left");
-    assert_eq!(p.at(3, 11), Some(Rgba::CLEAR));
-    assert_eq!(p.at(4, 11), Some(l.pill));
+    assert_eq!(p.at(3, 11), Some(t));
+    assert_eq!(p.at(4, 11), Some(l.ground));
     // between the two pills inside the group: 2 px each, as anywhere
-    assert_eq!(p.at(33, 33), Some(Rgba::CLEAR));
-    assert_eq!(p.at(38, 33), Some(l.pill));
+    assert_eq!(p.at(33, 33), Some(t));
+    assert_eq!(p.at(38, 33), Some(l.ground));
     // the bottom is open (cut by the scroll): no contour there, the pill keeps 2 px
-    assert_eq!(p.at(50, 41), Some(l.pill));
+    assert_eq!(p.at(50, 41), Some(l.ground));
     assert_ne!(p.at(50, 43), Some(g));
     // at the group's right, as at its left: the pill ends 4 px before the cells (72), the air at 68, the contour at 69, the gap 70 and 71
-    assert_eq!(p.at(67, 33), Some(l.pill));
-    assert_eq!(p.at(68, 33), Some(Rgba::CLEAR));
+    assert_eq!(p.at(67, 33), Some(l.ground));
+    assert_eq!(p.at(68, 33), Some(t));
     assert_eq!(p.at(69, 33), Some(g));
-    assert_eq!(p.at(70, 33), Some(Rgba::CLEAR));
+    assert_eq!(p.at(70, 33), Some(l.status));
+}
+
+/// For the measure in a real terminal, by hand: DANEEL_PICTURE_BAR="COLS LINES CW CH FILE" writes a bar of a plain and a current pill on
+/// line 0 and a group of two lines from column 30; without it, nothing.
+#[test]
+fn a_bar_for_the_measure() {
+    let Some(spec) = std::env::var_os("DANEEL_PICTURE_BAR") else {
+        return;
+    };
+    let spec = spec.to_string_lossy().into_owned();
+    let v: Vec<&str> = spec.split(' ').collect();
+    let n = |i: usize| v[i].parse::<u32>().unwrap();
+    let (cols, lines, cw, ch) = (n(0) as u16, n(1) as u16, n(2), n(3));
+    let shapes = [
+        pill(0, 0, 10, 0, false),
+        pill(0, 10, 10, 0, true),
+        Shape::Group {
+            slot: 3,
+            top: 0,
+            bottom: lines - 1,
+            col: 30,
+            width: 30,
+            open_top: false,
+            open_bottom: false,
+        },
+        pill(0, 30, 10, 3, false),
+    ];
+    std::fs::write(v[4], draw(&shapes, cols, lines, cw, ch, &look()).png()).unwrap();
 }
