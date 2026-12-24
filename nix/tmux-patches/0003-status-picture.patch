@@ -1,0 +1,877 @@
+Show a picture under the status line with the kitty graphics protocol.
+
+refresh-client -P gives a client a PNG (an absolute path, a regular file of at
+most 64 KiB, read when the command runs). It is sent only to a terminal with
+the kitty-graphics feature, which the answer to the protocol's query turns on,
+and only while its size in pixels is that of the status line, and placed under
+the status line's text and under every cell with a background colour of its
+own, so a message, a prompt or a status range with a background covers it.
+It is hidden while a popup covers the status line or a message or a prompt on
+the default background is shown, and deleted before the terminal is given
+back. Only the replies to tmux's own query are taken from the terminal's
+input; those to programs in panes reach them as before.
+---
+ cmd-refresh-client.c |  21 ++-
+ prompt.c             |   9 ++
+ screen-redraw.c      |   4 +-
+ server-client.c      |   3 +-
+ status.c             |   1 +
+ tmux.1               |  37 ++++++
+ tmux.h               |  25 ++++
+ tty-features.c       |  11 ++
+ tty-keys.c           | 129 ++++++++++++++++++-
+ tty.c                | 301 ++++++++++++++++++++++++++++++++++++++++++-
+ 10 files changed, 535 insertions(+), 6 deletions(-)
+
+diff --git a/cmd-refresh-client.c b/cmd-refresh-client.c
+index 11b43bf..f02362e 100644
+--- a/cmd-refresh-client.c
++++ b/cmd-refresh-client.c
+@@ -34,9 +34,10 @@ const struct cmd_entry cmd_refresh_client_entry = {
+ 	.name = "refresh-client",
+ 	.alias = "refresh",
+ 
+-	.args = { "A:B:cC:Df:r:F:lLRSt:U", 0, 1, NULL },
++	.args = { "A:B:cC:Df:P:r:F:lLRSt:U", 0, 1, NULL },
+ 	.usage = "[-cDlLRSU] [-A pane:state] [-B name:what:format] "
+-		 "[-C XxY] [-f flags] [-r pane:report] " CMD_TARGET_CLIENT_USAGE
++		 "[-C XxY] [-f flags] [-P picture] [-r pane:report] "
++		 CMD_TARGET_CLIENT_USAGE
+ 		 " [adjustment]",
+ 
+ 	.flags = CMD_AFTERHOOK|CMD_CLIENT_TFLAG,
+@@ -182,6 +183,22 @@ cmd_refresh_client_exec(struct cmd *self, struct cmdq_item *item)
+ 	const char		*errstr;
+ 	u_int			 adjust;
+ 	struct args_value	*av;
++	const char		*picture;
++	char			*cause;
++
++	if (args_has(args, 'P')) {
++		picture = args_get(args, 'P');
++		if (*picture == '\0')
++			tty_picture_drop(tc);
++		else if (tty_picture_load(tc, picture, &cause) != 0) {
++			tty_picture_drop(tc);
++			cmdq_error(item, "%s", cause);
++			free(cause);
++			return (CMD_RETURN_ERROR);
++		}
++		server_status_client(tc);
++		return (CMD_RETURN_NORMAL);
++	}
+ 
+ 	if (args_has(args, 'c') ||
+ 	    args_has(args, 'L') ||
+diff --git a/prompt.c b/prompt.c
+index 39261e2..eb26882 100644
+--- a/prompt.c
++++ b/prompt.c
+@@ -27,6 +27,7 @@
+ #include "tmux.h"
+ 
+ struct prompt {
++	int			  default_bg;
+ 	char			 *string;
+ 	struct utf8_data	 *buffer;
+ 	struct cmd_find_state	  state;
+@@ -457,6 +458,14 @@ prompt_effective_style(struct prompt *pr, struct style *sy,
+ 			style_set(sy, gc);
+ 		free(expanded);
+ 	}
++	pr->default_bg = COLOUR_DEFAULT(sy->gc.bg);
++}
++
++/* Was the prompt last drawn on the terminal's default background? */
++int
++prompt_default_background(struct prompt *pr)
++{
++	return (pr->default_bg);
+ }
+ 
+ /* Work out where the editable prompt content appears. */
+diff --git a/screen-redraw.c b/screen-redraw.c
+index 3fb612a..3f583d0 100644
+--- a/screen-redraw.c
++++ b/screen-redraw.c
+@@ -1704,7 +1704,8 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
+ 			redraw = status_prompt_redraw(c);
+ 		else
+ 			redraw = status_redraw(c);
+-		if (!redraw && !REDRAW_IS_ALL(flags)) {
++		if (!redraw && !REDRAW_IS_ALL(flags) &&
++		    !tty_picture_pending(c)) {
+ 			flags &= ~REDRAW_STATUS;
+ 			if (flags == 0)
+ 				return;
+@@ -1810,6 +1811,7 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
+ 			}
+ 		}
+ 	}
++	tty_picture_update(c, (flags & REDRAW_STATUS) != 0);
+ 	if (c->overlay_draw != NULL && (flags & REDRAW_OVERLAY))
+ 		c->overlay_draw(c, c->overlay_data);
+ 
+diff --git a/server-client.c b/server-client.c
+index d9b9490..882ebed 100644
+--- a/server-client.c
++++ b/server-client.c
+@@ -422,7 +422,7 @@ server_client_fire_session_changed(struct client *c, struct session *old)
+ }
+ 
+ /* Fire client resized. */
+-static void
++void
+ server_client_fire_resized(struct client *c, u_int old_sx, u_int old_sy)
+ {
+ 	struct event_payload	*ep;
+@@ -522,6 +522,7 @@ server_client_lost(struct client *c)
+ 	free(c->ttyname);
+ 	free(c->clipboard_panes);
+ 
++	free(c->picture);
+ 	free(c->term_name);
+ 	free(c->term_type);
+ 	tty_term_free_list(c->term_caps, c->term_ncaps);
+diff --git a/status.c b/status.c
+index 2f3c8f1..043eca9 100644
+--- a/status.c
++++ b/status.c
+@@ -489,6 +489,7 @@ status_message_redraw(struct client *c)
+ 
+ 	ft = format_create_defaults(NULL, c, NULL, NULL, NULL);
+ 	style_apply(&gc, s->options, "message-style", ft);
++	c->message_default_bg = COLOUR_DEFAULT(gc.bg);
+ 
+ 	/*
+ 	 * Set #{message} in the format tree. If styles should be ignored in
+diff --git a/tmux.1 b/tmux.1
+index 07ec32c..ca0f46e 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -1448,6 +1448,7 @@ specified multiple times.
+ .Op Fl B Ar name:what:format
+ .Op Fl C Ar size
+ .Op Fl f Ar flags
++.Op Fl P Ar picture
+ .Op Fl r Ar pane:report
+ .Op Fl t Ar target\-client
+ .Op Ar adjustment
+@@ -1460,6 +1461,37 @@ If
+ .Fl S
+ is specified, only update the client's status line.
+ .Pp
++.Fl P
++gives the client a picture to show under its status line: an absolute path to
++a PNG file of at most 64 KiB.
++It is shown only on a terminal that answered the kitty graphics protocol's
++query (the
++.Ql kitty\-graphics
++feature), and only while its size in pixels is exactly that of the status line
++(the client's width and status lines times its cell size).
++It is placed under the text and under every cell with a background colour of
++its own, so a message, a prompt or a status range with a background covers
++it.
++It is hidden while a popup covers the status line, and while a message or a
++prompt whose
++.Ic message\-style
++(or
++.Ic message\-command\-style )
++has the default background is shown; a background set inside
++.Ic message\-format
++is not looked at.
++An empty
++.Ar picture
++removes it.
++.Fl P
++is used alone: the other flags given with it are ignored.
++The query is not sent when
++.Ev TERM
++starts with
++.Ql tmux
++or
++.Ql screen .
++.Pp
+ The
+ .Fl U ,
+ .Fl D ,
+@@ -5112,6 +5144,11 @@ Ignore function keys from
+ and use the
+ .Nm
+ internal set only.
++.It kitty\-graphics
++Answered the kitty graphics protocol's query: a picture given with
++.Ic refresh\-client
++.Fl P
++is shown under the status line.
+ .It margins
+ Supports DECSLRM margins.
+ .It mouse
+diff --git a/tmux.h b/tmux.h
+index 65b6bb1..c9441cf 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -1753,6 +1753,7 @@ struct tty_term {
+ #define TERM_SIXEL 0x40
+ #define TERM_INVALIDMS 0x80
+ #define TERM_NOREPLACE 0x100
++#define TERM_KITTYGRAPHICS 0x200
+ 	int		 flags;
+ 
+ 	LIST_ENTRY(tty_term) entry;
+@@ -1833,12 +1834,19 @@ struct tty {
+ #define TTY_WAITBG 0x4000
+ #define TTY_BRACKETPASTE 0x8000
+ #define TTY_HAVESYNC 0x10000
++#define TTY_WAITGRAPHICS 0x40000
++#define TTY_DRAINGRAPHICS 0x80000
++/* Id of the kitty graphics protocol query. */
++#define TTY_PICTURE_QUERY "1140850687"
++
+ #define TTY_ALL_REQUEST_FLAGS \
+ 	(TTY_HAVEDA|TTY_HAVEDA2|TTY_HAVEXDA|TTY_HAVESYNC)
+ 	int		 flags;
+ 
+ 	struct tty_term	*term;
+ 
++	u_int		 graphics_drained;
++
+ 	u_int		 mouse_last_x;
+ 	u_int		 mouse_last_y;
+ 	u_int		 mouse_last_b;
+@@ -2281,6 +2289,16 @@ struct client {
+ 	u_int			 click_button;
+ 	struct mouse_event	 click_event;
+ 
++	u_char			*picture;
++	size_t			 picture_size;
++	u_int			 picture_width;
++	u_int			 picture_height;
++	u_int			 picture_id;
++	int			 picture_flags;
++#define CLIENT_PICTURE_SENT 0x1
++#define CLIENT_PICTURE_PLACED 0x2
++#define CLIENT_PICTURE_STALE 0x4
++
+ 	struct status_line	 status;
+ 	struct event		 cycle_timer;
+ 	enum client_theme	 theme;
+@@ -2364,6 +2382,7 @@ struct client {
+ 	int			 message_ignore_keys;
+ 	int			 message_ignore_styles;
+ 	char			*message_string;
++	int			 message_default_bg;
+ 	struct event		 message_timer;
+ 
+ 	struct prompt		*prompt;
+@@ -2989,6 +3008,10 @@ void	tty_default_attributes(struct tty *, u_int,
+ void	tty_update_mode(struct tty *, int, struct screen *);
+ const struct grid_cell *tty_check_codeset(struct tty *,
+ 	    const struct grid_cell *);
++int	 tty_picture_load(struct client *, const char *, char **);
++void	 tty_picture_drop(struct client *);
++int	 tty_picture_pending(struct client *);
++void	 tty_picture_update(struct client *, int);
+ struct visible_ranges *tty_check_overlay_range(struct tty *, u_int, u_int,
+ 	    u_int);
+ void	tty_sync_start(struct tty *);
+@@ -3369,6 +3392,7 @@ void	 server_client_exec(struct client *, const char *);
+ void	 server_client_loop(void);
+ const char *server_client_get_cwd(struct client *, struct session *);
+ void	 server_client_set_flags(struct client *, const char *);
++void	 server_client_fire_resized(struct client *, u_int, u_int);
+ const char *server_client_get_flags(struct client *);
+ void	 server_client_remove_pane(struct window_pane *);
+ void	 server_client_print(struct client *, int, struct evbuffer *);
+@@ -3426,6 +3450,7 @@ enum prompt_key_result status_prompt_key(struct client *, key_code,
+ void	 status_prompt_update(struct client *, const char *, const char *);
+ 
+ /* prompt.c */
++int	 prompt_default_background(struct prompt *);
+ void	 prompt_set_options(struct prompt_create_data *, struct session *);
+ struct prompt *prompt_create(const struct prompt_create_data *);
+ void	 prompt_free(struct prompt *);
+diff --git a/tty-features.c b/tty-features.c
+index 7d8568b..d1b96a0 100644
+--- a/tty-features.c
++++ b/tty-features.c
+@@ -247,6 +247,16 @@ static const struct tty_feature tty_feature_sync = {
+ 	0
+ };
+ 
++/* Terminal answered the kitty graphics protocol's query. */
++static const char *const tty_feature_kitty_graphics_capabilities[] = {
++	NULL
++};
++static const struct tty_feature tty_feature_kitty_graphics = {
++	"kitty-graphics",
++	tty_feature_kitty_graphics_capabilities,
++	TERM_KITTYGRAPHICS
++};
++
+ /* Terminal supports extended keys. */
+ static const char *const tty_feature_extkeys_capabilities[] = {
+ 	"Eneks=\\E[>4;2m",
+@@ -399,6 +409,7 @@ static const struct tty_feature *const tty_features[] = {
+ 	&tty_feature_extkeys,
+ 	&tty_feature_focus,
+ 	&tty_feature_ignorefkeys,
++	&tty_feature_kitty_graphics,
+ 	&tty_feature_margins,
+ 	&tty_feature_mouse,
+ 	&tty_feature_osc7,
+diff --git a/tty-keys.c b/tty-keys.c
+index 5f58084..e64d239 100644
+--- a/tty-keys.c
++++ b/tty-keys.c
+@@ -51,6 +51,9 @@ static int	tty_keys_extended_key(struct tty *, const char *, size_t,
+ 		    size_t *, key_code *);
+ static int	tty_keys_mouse(struct tty *, const char *, size_t, size_t *,
+ 		    struct mouse_event *);
++static int	tty_keys_graphics(struct tty *, const char *, size_t,
++		    size_t *);
++static int	tty_keys_graphics_ours(const char *, size_t);
+ static int	tty_keys_clipboard(struct tty *, const char *, size_t,
+ 		    size_t *);
+ static int	tty_keys_device_attributes(struct tty *, const char *, size_t,
+@@ -680,6 +683,7 @@ tty_keys_winsz(struct tty *tty, const char *buf, size_t len, size_t *size)
+ 	size_t		 end;
+ 	char		 tmp[64];
+ 	u_int		 sx, sy, xpixel, ypixel, char_x, char_y;
++	u_int		 old_x, old_y;
+ 
+ 	*size = 0;
+ 
+@@ -725,11 +729,19 @@ tty_keys_winsz(struct tty *tty, const char *buf, size_t len, size_t *size)
+ 		return (0);
+ 	} else if (sscanf(tmp, "4;%u;%u", &ypixel, &xpixel) == 2) {
+ 		/* Window size in pixels. */
++		old_x = tty->xpixel;
++		old_y = tty->ypixel;
+ 		char_x = (xpixel && tty->sx) ? xpixel / tty->sx : 0;
+ 		char_y = (ypixel && tty->sy) ? ypixel / tty->sy : 0;
+ 		tty_set_size(tty, tty->sx, tty->sy, char_x, char_y);
+ 		tty_invalidate(tty);
+ 
++		/* A new cell size: a picture may now fit. */
++		if (char_x != old_x || char_y != old_y) {
++			server_client_fire_resized(c, tty->sx, tty->sy);
++			server_status_client(c);
++		}
++
+ 		tty->flags &= ~TTY_WINSZQUERY;
+ 		*size = end + 1;
+ 		return (0);
+@@ -771,6 +783,17 @@ tty_keys_next(struct tty *tty)
+ 		return (1);
+ 	}
+ 
++	/* Is this a graphics protocol reply, or the tail of a cut one? */
++	switch (tty_keys_graphics(tty, buf, len, &size)) {
++	case 0:		/* yes */
++		key = KEYC_UNKNOWN;
++		goto complete_key;
++	case -1:	/* no, or not valid */
++		break;
++	case 1:		/* partial */
++		goto partial_key;
++	}
++
+ 	/* Is this a clipboard response? */
+ 	switch (tty_keys_clipboard(tty, buf, len, &size)) {
+ 	case 0:		/* yes */
+@@ -890,6 +913,25 @@ tty_keys_next(struct tty *tty)
+ 	}
+ 
+ first_key:
++	/*
++	 * A reply to our graphics query still partial when the timer expired
++	 * is dropped, never made into keys; its tail, if cut, is dropped when
++	 * it comes.
++	 */
++	if (expired && tty_keys_graphics_ours(buf, len)) {
++		for (size = 3; size < len; size++) {
++			if (buf[size - 1] == '\033' && buf[size] == '\\')
++				break;
++		}
++		if (size == len) {
++			tty->flags |= TTY_DRAINGRAPHICS;
++			tty->graphics_drained = len;
++		} else
++			size++;
++		key = KEYC_UNKNOWN;
++		goto complete_key;
++	}
++
+ 	/* Try to lookup complete key. */
+ 	n = tty_keys_next1(tty, buf, len, &key, &size, expired);
+ 	if (n == 0)	/* found */
+@@ -999,7 +1041,7 @@ partial_key:
+ 		if (delay < 500)
+ 			delay = 500;
+ 	}
+-	if (tty->flags & (TTY_WAITFG|TTY_WAITBG) ||
++	if (tty->flags & (TTY_WAITFG|TTY_WAITBG|TTY_WAITGRAPHICS) ||
+ 	    tty->flags & (TTY_OSC52QUERY|TTY_WINSZQUERY) ||
+ 	    (tty->flags & TTY_ALL_REQUEST_FLAGS) != TTY_ALL_REQUEST_FLAGS ||
+ 	    !TAILQ_EMPTY(&c->input_requests)) {
+@@ -1346,6 +1388,89 @@ tty_keys_mouse(struct tty *tty, const char *buf, size_t len, size_t *size,
+ 	return (0);
+ }
+ 
++/* Is this the start of a reply to our own graphics query? */
++static int
++tty_keys_graphics_ours(const char *buf, size_t len)
++{
++	static const char	 ours[] = "\033_Gi=" TTY_PICTURE_QUERY;
++	size_t			 n = sizeof ours - 1;
++
++	if (len < n)
++		n = len;
++	return (len >= 3 && memcmp(buf, ours, n) == 0);
++}
++
++/*
++ * Handle a reply to our kitty graphics query, ESC _ G i=<id>;... ESC \, at
++ * most 256 bytes of printable characters. Replies to programs in panes are
++ * left to them. The OK turns the terminal's pictures on.
++ */
++static int
++tty_keys_graphics(struct tty *tty, const char *buf, size_t len, size_t *size)
++{
++	struct client		*c = tty->client;
++	size_t			 end;
++	static const char	 ok[] = "i=" TTY_PICTURE_QUERY ";OK";
++	u_char			 ch;
++
++	*size = 0;
++
++	/* The tail of a reply cut when the timer expired. */
++	if (tty->flags & TTY_DRAINGRAPHICS) {
++		for (end = 0; end < len; end++) {
++			ch = buf[end];
++			if (ch == '\033' && end + 1 < len && buf[end + 1] == '\\') {
++				tty->flags &= ~TTY_DRAINGRAPHICS;
++				*size = end + 2;
++				return (0);
++			}
++			if (ch == '\033' && end + 1 == len)
++				break;
++			if (ch < 0x20 || ch > 0x7e ||
++			    tty->graphics_drained + end >= 256) {
++				tty->flags &= ~TTY_DRAINGRAPHICS;
++				return (-1);
++			}
++		}
++		/* All of it is the tail so far. */
++		tty->graphics_drained += end;
++		*size = end;
++		if (end != 0)
++			return (0);
++		return (1);
++	}
++
++	if (!tty_keys_graphics_ours(buf, len))
++		return (-1);
++	if (len < sizeof "\033_Gi=" TTY_PICTURE_QUERY - 1)
++		return (1);
++
++	for (end = 3; end < len; end++) {
++		if (end >= 256)
++			return (-1);
++		ch = buf[end];
++		if (ch == '\033')
++			break;
++		if (ch < 0x20 || ch > 0x7e)
++			return (-1);
++	}
++	if (end + 1 >= len)
++		return (1);
++	if (buf[end + 1] != '\\')
++		return (-1);
++	*size = end + 2;
++
++	tty->flags &= ~TTY_WAITGRAPHICS;
++	if (end - 3 == sizeof ok - 1 && memcmp(buf + 3, ok, end - 3) == 0 &&
++	    (~tty->term->flags & TERM_KITTYGRAPHICS)) {
++		log_debug("%s: graphics protocol", c->name);
++		tty_parse_client_features(c, "kitty-graphics", ",");
++		tty_update_features(tty);
++		server_status_client(c);
++	}
++	return (0);
++}
++
+ /*
+  * Handle OSC 52 clipboard input. Returns 0 for success, -1 for failure, 1 for
+  * partial.
+@@ -1539,6 +1664,8 @@ tty_keys_device_attributes(struct tty *tty, const char *buf, size_t len,
+ 
+ 	tty_update_features(tty);
+ 	tty->flags |= TTY_HAVEDA;
++	/* DA came after the graphics query: no reply to it is coming. */
++	tty->flags &= ~TTY_WAITGRAPHICS;
+ 
+ 	return (0);
+ }
+diff --git a/tty.c b/tty.c
+index cfff512..959b31b 100644
+--- a/tty.c
++++ b/tty.c
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include <sys/types.h>
++#include <sys/stat.h>
+ #include <sys/ioctl.h>
+ 
+ #include <netinet/in.h>
+@@ -36,6 +37,8 @@
+ static int	tty_log_fd = -1;
+ 
+ static void	tty_start_timer_callback(int, short, void *);
++static int	tty_picture_may_ask(struct tty *);
++static void	tty_picture_stop(struct tty *);
+ static void	tty_start_start_timer(struct tty *);
+ static void	tty_clipboard_query_callback(int, short, void *);
+ static void	tty_set_italics(struct tty *);
+@@ -212,6 +215,8 @@ tty_timer_callback(__unused int fd, __unused short events, void *data)
+ 	if (tty->discarded < TTY_BLOCK_STOP(tty)) {
+ 		tty->flags &= ~TTY_BLOCK;
+ 		tty_invalidate(tty);
++		/* Sent again: that replaces the image and its placement. */
++		c->picture_flags &= ~CLIENT_PICTURE_SENT;
+ 		return;
+ 	}
+ 	tty->discarded = 0;
+@@ -322,7 +327,7 @@ tty_start_timer_callback(__unused int fd, __unused short events, void *data)
+ 		tty_update_features(tty);
+ 	tty->flags |= TTY_ALL_REQUEST_FLAGS;
+ 
+-	tty->flags &= ~(TTY_WAITBG|TTY_WAITFG|TTY_WINSZQUERY);
++	tty->flags &= ~(TTY_WAITBG|TTY_WAITFG|TTY_WINSZQUERY|TTY_WAITGRAPHICS);
+ }
+ 
+ static void
+@@ -345,6 +350,7 @@ tty_start_tty(struct tty *tty)
+ 
+ 	setblocking(c->fd, 0);
+ 	event_add(&tty->event_in, NULL);
++	c->picture_flags &= ~(CLIENT_PICTURE_SENT|CLIENT_PICTURE_PLACED);
+ 
+ 	memcpy(&tio, &tty->tio, sizeof tio);
+ 	tio.c_iflag &= ~(IXON|IXOFF|ICRNL|INLCR|IGNCR|IMAXBEL|ISTRIP);
+@@ -412,6 +418,16 @@ tty_send_requests(struct tty *tty)
+ 		return;
+ 
+ 	if (tty->term->flags & TERM_VT100LIKE) {
++		/*
++		 * The graphics protocol's query goes before DA: a terminal
++		 * that answers DA first has no graphics. Not to a tmux or
++		 * screen inside, whose APC handling would take it as a title.
++		 */
++		if ((~tty->flags & TTY_HAVEDA) && tty_picture_may_ask(tty)) {
++			tty_puts(tty, "\033_Gi=" TTY_PICTURE_QUERY
++			    ",s=1,v=1,a=q,t=d,f=24;AAAA\033\\");
++			tty->flags |= TTY_WAITGRAPHICS;
++		}
+ 		if (~tty->flags & TTY_HAVEDA)
+ 			tty_puts(tty, "\033[c");
+ 		if (~tty->flags & TTY_HAVEDA2)
+@@ -483,6 +499,7 @@ tty_stop_tty(struct tty *tty)
+ 	if (tcsetattr(c->fd, TCSANOW, &tty->tio) == -1)
+ 		return;
+ 
++	tty_picture_stop(tty);
+ 	tty_raw(tty, tty_term_string_ii(tty->term, TTYC_CSR, 0, ws.ws_row - 1));
+ 	if (tty_acs_needed(tty))
+ 		tty_raw(tty, tty_term_string(tty->term, TTYC_RMACS));
+@@ -1530,6 +1547,288 @@ tty_check_overlay(struct tty *tty, u_int px, u_int py)
+ 	return (!server_client_ranges_is_empty(r));
+ }
+ 
++/*
++ * A picture under the status line, by the kitty graphics protocol: sent only
++ * to a terminal that answered the query, only while it is exactly the status
++ * area in pixels, and placed after the status line is drawn, under the text
++ * and under every cell with a background of its own (a z below INT32_MIN/2:
++ * at z=-1 kitty 0.51.1 draws it over a coloured cell's background, measured),
++ * so a message, a prompt or a status range with a colour covers it.
++ */
++#define TTY_PICTURE_MAX (64 * 1024)
++#define TTY_PICTURE_CHUNK 3072 /* 4096 bytes of base64 */
++
++static u_int
++tty_picture_id(struct client *c)
++{
++	static u_int	next;
++
++	if (c->picture_id == 0)
++		c->picture_id = 0x44000000U | (++next & 0xffffffU);
++	return (c->picture_id);
++}
++
++static int
++tty_picture_may_ask(struct tty *tty)
++{
++	struct client	*c = tty->client;
++	const char	*t = c->term_name;
++
++	if (c->flags & CLIENT_CONTROL)
++		return (0);
++	if (t != NULL &&
++	    (strncmp(t, "tmux", 4) == 0 || strncmp(t, "screen", 6) == 0))
++		return (0);
++	return (1);
++}
++
++/* Read and check a PNG for the client. */
++int
++tty_picture_load(struct client *c, const char *path, char **cause)
++{
++	struct stat	 sb;
++	u_char		*buf;
++	ssize_t		 n;
++	size_t		 have = 0;
++	int		 fd;
++	u_int		 w, h;
++
++	if (*path != '/') {
++		xasprintf(cause, "not an absolute path: %s", path);
++		return (-1);
++	}
++	if (lstat(path, &sb) != 0 || !S_ISREG(sb.st_mode)) {
++		xasprintf(cause, "%s: not a regular file", path);
++		return (-1);
++	}
++	fd = open(path, O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
++	if (fd == -1) {
++		xasprintf(cause, "%s: %s", path, strerror(errno));
++		return (-1);
++	}
++	if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode) ||
++	    sb.st_size > TTY_PICTURE_MAX || sb.st_size < 24) {
++		close(fd);
++		xasprintf(cause, "%s: not a regular file of 24 to %d bytes",
++		    path, TTY_PICTURE_MAX);
++		return (-1);
++	}
++	buf = xmalloc(sb.st_size + 1);
++	while (have < (size_t)sb.st_size + 1) {
++		n = read(fd, buf + have, sb.st_size + 1 - have);
++		if (n <= 0)
++			break;
++		have += n;
++	}
++	close(fd);
++	if (have != (size_t)sb.st_size) {
++		free(buf);
++		xasprintf(cause, "%s: changed while read", path);
++		return (-1);
++	}
++	if (memcmp(buf, "\211PNG\r\n\032\n\0\0\0\rIHDR", 16) != 0) {
++		free(buf);
++		xasprintf(cause, "%s: not a PNG", path);
++		return (-1);
++	}
++	w = ((u_int)buf[16] << 24)|(buf[17] << 16)|(buf[18] << 8)|buf[19];
++	h = ((u_int)buf[20] << 24)|(buf[21] << 16)|(buf[22] << 8)|buf[23];
++	if (w == 0 || h == 0 || w > 16384 || h > 2048) {
++		free(buf);
++		xasprintf(cause, "%s: %ux%u is not a status line", path, w, h);
++		return (-1);
++	}
++
++	/* The same bytes again: nothing to send. */
++	if (c->picture != NULL && c->picture_size == have &&
++	    memcmp(c->picture, buf, have) == 0) {
++		free(buf);
++		return (0);
++	}
++	free(c->picture);
++	c->picture = buf;
++	c->picture_size = have;
++	c->picture_width = w;
++	c->picture_height = h;
++	if (c->picture_flags & (CLIENT_PICTURE_SENT|CLIENT_PICTURE_PLACED))
++		c->picture_flags |= CLIENT_PICTURE_STALE;
++	c->picture_flags &= ~CLIENT_PICTURE_SENT;
++	return (0);
++}
++
++/* Drop the client's picture, from the terminal too. */
++void
++tty_picture_drop(struct client *c)
++{
++	struct tty	*tty = &c->tty;
++	char		 tmp[64];
++
++	int		 on;
++
++	on = c->picture_flags &
++	    (CLIENT_PICTURE_SENT|CLIENT_PICTURE_PLACED|CLIENT_PICTURE_STALE);
++	free(c->picture);
++	c->picture = NULL;
++	c->picture_size = 0;
++	c->picture_flags = 0;
++	if (!on)
++		return;
++	if ((~tty->flags & TTY_STARTED) || (tty->flags & TTY_BLOCK)) {
++		c->picture_flags = CLIENT_PICTURE_STALE;
++		return;
++	}
++	xsnprintf(tmp, sizeof tmp, "\033_Ga=d,d=I,i=%u,q=2\033\\",
++	    tty_picture_id(c));
++	tty_puts(tty, tmp);
++}
++
++/* Is the picture to be shown now, and where? */
++static int
++tty_picture_wanted(struct client *c, u_int *py, u_int *plines)
++{
++	struct tty		*tty = &c->tty;
++	struct visible_ranges	*r;
++	u_int			 lines, i;
++	int			 at;
++
++	if (c->picture == NULL || (~tty->term->flags & TERM_KITTYGRAPHICS))
++		return (0);
++	if (c->flags & (CLIENT_CONTROL|CLIENT_SUSPENDED))
++		return (0);
++	/*
++	 * A message or a prompt on a background of its own covers the picture
++	 * under its line itself; one on the default background would show it
++	 * through its text.
++	 */
++	if (c->message_string != NULL && c->message_default_bg)
++		return (0);
++	if (c->prompt != NULL && prompt_default_background(c->prompt))
++		return (0);
++	lines = status_line_size(c);
++	at = status_at_line(c);
++	if (lines == 0 || at < 0 || tty->xpixel == 0 || tty->ypixel == 0)
++		return (0);
++	if (c->picture_width != tty->sx * tty->xpixel ||
++	    c->picture_height != lines * tty->ypixel)
++		return (0);
++	for (i = 0; i < lines; i++) {
++		r = tty_check_overlay_range(tty, 0, at + i, tty->sx);
++		if (r->used != 1 || r->ranges[0].px != 0 ||
++		    r->ranges[0].nx != tty->sx)
++			return (0);
++	}
++	if (py != NULL)
++		*py = at;
++	if (plines != NULL)
++		*plines = lines;
++	return (1);
++}
++
++/* Does the picture need anything sent? */
++int
++tty_picture_pending(struct client *c)
++{
++	int	want = tty_picture_wanted(c, NULL, NULL);
++
++	if (c->picture_flags & CLIENT_PICTURE_STALE)
++		return (1);
++	if (want)
++		return ((~c->picture_flags & CLIENT_PICTURE_SENT) ||
++		    (~c->picture_flags & CLIENT_PICTURE_PLACED));
++	return ((c->picture_flags & CLIENT_PICTURE_PLACED) != 0);
++}
++
++static void
++tty_picture_send(struct client *c)
++{
++	struct tty	*tty = &c->tty;
++	size_t		 off, n;
++	char		 b64[4 * (TTY_PICTURE_CHUNK / 3) + 1], tmp[96];
++
++	tty->flags |= TTY_NOBLOCK;
++	for (off = 0; off < c->picture_size; off += n) {
++		n = c->picture_size - off;
++		if (n > TTY_PICTURE_CHUNK)
++			n = TTY_PICTURE_CHUNK;
++		if (b64_ntop(c->picture + off, n, b64, sizeof b64) == -1)
++			fatalx("picture chunk too big");
++		if (off == 0) {
++			xsnprintf(tmp, sizeof tmp,
++			    "\033_Ga=t,f=100,t=d,i=%u,q=2,m=%d;",
++			    tty_picture_id(c), off + n < c->picture_size);
++		} else {
++			xsnprintf(tmp, sizeof tmp, "\033_Gm=%d,q=2;",
++			    off + n < c->picture_size);
++		}
++		tty_puts(tty, tmp);
++		tty_puts(tty, b64);
++		tty_puts(tty, "\033\\");
++	}
++}
++
++/*
++ * Send, place or hide the picture as the client's state asks; drawn says the
++ * status line was drawn by this redraw.
++ */
++void
++tty_picture_update(struct client *c, int drawn)
++{
++	struct tty	*tty = &c->tty;
++	char		 tmp[128];
++	u_int		 y, lines;
++
++	if ((~tty->term->flags & TERM_KITTYGRAPHICS) ||
++	    (tty->flags & TTY_BLOCK))
++		return;
++	if (c->picture_flags & CLIENT_PICTURE_STALE) {
++		xsnprintf(tmp, sizeof tmp, "\033_Ga=d,d=I,i=%u,q=2\033\\",
++		    tty_picture_id(c));
++		tty_puts(tty, tmp);
++		c->picture_flags &= ~(CLIENT_PICTURE_STALE|CLIENT_PICTURE_SENT|
++		    CLIENT_PICTURE_PLACED);
++	}
++	if (!tty_picture_wanted(c, &y, &lines)) {
++		if (c->picture_flags & CLIENT_PICTURE_PLACED) {
++			xsnprintf(tmp, sizeof tmp,
++			    "\033_Ga=d,d=i,i=%u,p=1,q=2\033\\",
++			    tty_picture_id(c));
++			tty_puts(tty, tmp);
++			c->picture_flags &= ~CLIENT_PICTURE_PLACED;
++		}
++		return;
++	}
++	if (~c->picture_flags & CLIENT_PICTURE_SENT) {
++		tty_picture_send(c);
++		c->picture_flags |= CLIENT_PICTURE_SENT;
++		c->picture_flags &= ~CLIENT_PICTURE_PLACED;
++	}
++	if (drawn || (~c->picture_flags & CLIENT_PICTURE_PLACED)) {
++		tty_cursor(tty, 0, y);
++		xsnprintf(tmp, sizeof tmp,
++		    "\033_Ga=p,i=%u,p=1,z=-1073741825,C=1,c=%u,r=%u,q=2\033\\",
++		    tty_picture_id(c), tty->sx, lines);
++		tty_puts(tty, tmp);
++		c->picture_flags |= CLIENT_PICTURE_PLACED;
++	}
++}
++
++/* Before the terminal is given back: end any APC, then delete the picture. */
++static void
++tty_picture_stop(struct tty *tty)
++{
++	struct client	*c = tty->client;
++	char		 tmp[64];
++
++	if ((c->picture_flags & (CLIENT_PICTURE_SENT|CLIENT_PICTURE_PLACED|
++	    CLIENT_PICTURE_STALE)) == 0)
++		return;
++	tty_raw(tty, "\033\\");
++	xsnprintf(tmp, sizeof tmp, "\033_Ga=d,d=I,i=%u,q=2\033\\",
++	    tty_picture_id(c));
++	tty_raw(tty, tmp);
++	c->picture_flags = 0;
++}
++
+ /* Return parts of the input range which are visible. */
+ struct visible_ranges *
+ tty_check_overlay_range(struct tty *tty, u_int px, u_int py, u_int nx)

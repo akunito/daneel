@@ -615,3 +615,249 @@ fn moves_over_the_status_line_and_leaving_it() {
         |f| f == "0",
     );
 }
+
+/// A PNG of `w` by `h` pixels of one colour: one bit a pixel, zlib's stored blocks, no compression (a test needs the bytes, not the size).
+fn flat_png(w: u32, h: u32) -> Vec<u8> {
+    fn crc(data: &[u8]) -> u32 {
+        let mut c = 0xffff_ffffu32;
+        for &b in data {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if c & 1 == 1 {
+                    0xedb8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+        out.extend_from_slice(&u32::try_from(data.len()).expect("small").to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let sum = crc(&out[start..]);
+        out.extend_from_slice(&sum.to_be_bytes());
+    }
+    // one bit a pixel, one colour (a palette of one): a row is its filter byte and w/8 bytes, so a status area fits in 64 KiB unpacked
+    let row_len = 1 + usize::try_from(w.div_ceil(8)).expect("small");
+    let raw = vec![0u8; row_len * usize::try_from(h).expect("small")];
+    let (mut z, mut a, mut b) = (vec![0x78, 0x01], 1u32, 0u32);
+    for &x in &raw {
+        a = (a + u32::from(x)) % 65521;
+        b = (b + a) % 65521;
+    }
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        let n = u16::try_from(block.len()).expect("a block");
+        z.push(u8::from(i + 1 == blocks.len()));
+        z.extend_from_slice(&n.to_le_bytes());
+        z.extend_from_slice(&(!n).to_le_bytes());
+        z.extend_from_slice(block);
+    }
+    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[1, 3, 0, 0, 0]);
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"PLTE", &[40, 60, 90]);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// Our patch 0003: a picture under the status line by the kitty graphics protocol. The outer lab server is the terminal: `pipe-pane -O` records
+/// what the inner client writes (raw, before the outer tmux parses it) and `send-keys -H` types the terminal's answers.
+#[test]
+fn a_picture_under_the_status_line() {
+    if !tmux_present() {
+        return;
+    }
+    const P: &str = "0003-status-picture";
+    let (out, inner) = (Server::start("pio"), Server::start("pii"));
+    match has_patch("DANEEL_TMUX_PATCHES", P) {
+        Some(true) => {}
+        Some(false) => {
+            let o = inner.tmux(&["refresh-client", "-P", "/x.png"]);
+            assert!(!o.status.success(), "{o:?}");
+            return;
+        }
+        None => return,
+    }
+    for (k, v) in [("status", "2"), ("status-format[1]", "line two")] {
+        inner.ok(&["set-option", "-g", k, v]);
+    }
+    inner.ok(&["respawn-pane", "-k", "-t", "lab:0", "exec cat -v"]);
+    let raw = out.root().join("raw");
+    std::fs::write(&raw, "").expect("write");
+    out.ok(&[
+        "pipe-pane",
+        "-O",
+        "-t",
+        "lab:0",
+        &format!("cat >> {}", raw.display()),
+    ]);
+    attach_in(&out, &inner);
+    let got = || String::from_utf8_lossy(&std::fs::read(&raw).expect("read")).into_owned();
+    let n = |what: &str| got().matches(what).count();
+    let wait_n = |what: &str, want: usize| {
+        daneel_lab::until(
+            &format!("{want} of {what}"),
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let have = n(what);
+                if have == want {
+                    Ok(())
+                } else {
+                    Err(have.to_string())
+                }
+            },
+        );
+    };
+    wait_n("\x1b_Gi=1140850687,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\", 1);
+    let client = inner.ok(&["list-clients", "-F", "#{client_name}"]);
+    let fmt = |f: &str| inner.ok(&["display-message", "-p", "-c", &client, f]);
+    assert!(!fmt("#{client_termfeatures}").contains("kitty-graphics"));
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<Vec<_>>();
+    let ok = hex("\x1b_Gi=1140850687;OK\x1b\\");
+    let keys: Vec<&str> = std::iter::once("-H")
+        .chain(ok.iter().map(String::as_str))
+        .collect();
+    out.press_when("lab:0", "line two", &keys);
+    inner.wait(
+        &[
+            "display-message",
+            "-p",
+            "-c",
+            &client,
+            "#{client_termfeatures}",
+        ],
+        |f| f.contains("kitty-graphics"),
+    );
+    let screen = inner.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+    assert!(
+        !screen.contains("^["),
+        "the answer reached the pane: {screen}"
+    );
+    // a reply to a program in a pane (another id, as long as ours, so a parser that took every reply would take it) is that program's: it reaches the pane as on a stock tmux
+    let theirs = hex("\x1b_Gi=777777777777;OK\x1b\\");
+    let keys: Vec<&str> = std::iter::once("-H")
+        .chain(theirs.iter().map(String::as_str))
+        .collect();
+    out.press_when("lab:0", "line two", &keys);
+    inner.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        t.contains("_Gi=777777777777;OK")
+    });
+    let (cw, ch): (u32, u32) = (
+        fmt("#{client_cell_width}").parse().expect("n"),
+        fmt("#{client_cell_height}").parse().expect("n"),
+    );
+    assert!(cw > 0 && ch > 0, "the lab terminal has a cell size");
+    let file = |name: &str, bytes: &[u8]| {
+        let p = out.root().join(name);
+        std::fs::write(&p, bytes).expect("write");
+        p.display().to_string()
+    };
+    let bar = file("bar.png", &flat_png(100 * cw, 2 * ch));
+    let place = "a=p,i=";
+    inner.ok(&["refresh-client", "-t", &client, "-P", &bar]);
+    wait_n("a=t,f=100,t=d,i=", 1);
+    wait_n(place, 1);
+    assert!(
+        got().contains(",p=1,z=-1073741825,C=1,c=100,r=2,q=2\x1b\\"),
+        "placed under the text and under every cell with a background of its own, over the whole status"
+    );
+    // the same bytes again: nothing sent
+    inner.ok(&["refresh-client", "-t", &client, "-P", &bar]);
+    let at_least = |what: &str, want: usize| {
+        daneel_lab::until(
+            &format!("{want} or more of {what}"),
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let have = n(what);
+                if have >= want {
+                    Ok(())
+                } else {
+                    Err(have.to_string())
+                }
+            },
+        );
+    };
+    // a message on a background of its own (tmux's default message-style, yellow) covers its line itself: the picture stays, placed again
+    inner.ok(&["display-message", "-c", &client, "-d", "500", "a message"]);
+    at_least(place, 3);
+    assert_eq!(n("a=d,d=i,i="), 0, "hidden for a message with a background");
+    // a prompt too, on the same style
+    inner.ok(&["command-prompt", "-b", "-t", &client, "-p", "ask"]);
+    out.press_when("lab:0", "ask", &["Escape"]);
+    out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        !t.contains("ask")
+    });
+    assert_eq!(n("a=d,d=i,i="), 0, "hidden for a prompt with a background");
+    // on the default background it would show through the text: hidden for a message and for a prompt, placed again after each
+    inner.ok(&["set-option", "-g", "message-style", "bg=default"]);
+    inner.ok(&["set-option", "-g", "message-command-style", "bg=default"]);
+    let placed = n(place);
+    inner.ok(&["display-message", "-c", &client, "-d", "500", "a message"]);
+    wait_n("a=d,d=i,i=", 1);
+    at_least(place, placed + 1);
+    let placed = n(place);
+    inner.ok(&["command-prompt", "-b", "-t", &client, "-p", "ask"]);
+    wait_n("a=d,d=i,i=", 2);
+    out.press_when("lab:0", "ask", &["Escape"]);
+    at_least(place, placed + 1);
+    assert_eq!(n("a=t,f=100"), 1, "the same picture is sent once");
+    // a picture of another size than the status area is kept, never sent or placed; the one it replaces, which was placed, is deleted
+    let wrong = file("wrong.png", &flat_png(100 * cw - 1, 2 * ch));
+    inner.ok(&["refresh-client", "-t", &client, "-P", &wrong]);
+    wait_n("a=d,d=I,i=", 1);
+    assert_eq!(n("a=t,f=100"), 1);
+    // refused: a relative path, a device, a directory, a file over 64 KiB, a FIFO, a text; the server answers after each
+    let big = file("big", &vec![0; 65537]);
+    let text = file(
+        "text.png",
+        b"this is not a picture, only some text of thirty bytes or so",
+    );
+    let fifo = out.root().join("fifo");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let root = out.root().display().to_string();
+    for bad in [
+        "x.png",
+        "/dev/zero",
+        root.as_str(),
+        big.as_str(),
+        &fifo.display().to_string(),
+        text.as_str(),
+    ] {
+        let o = inner.tmux(&["refresh-client", "-t", &client, "-P", bad]);
+        assert!(!o.status.success(), "{bad} was taken");
+        assert!(!fmt("#{pid}").is_empty(), "the server answers");
+    }
+    // detach: the end of any APC, then the delete, before the terminal is given back
+    inner.ok(&["refresh-client", "-t", &client, "-P", &bar]);
+    wait_n("a=t,f=100", 2);
+    inner.ok(&["detach-client", "-t", &client]);
+    daneel_lab::until(
+        "the delete",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || {
+            if got().contains("\x1b\\\x1b_Ga=d,d=I,i=") {
+                Ok(())
+            } else {
+                Err(got())
+            }
+        },
+    );
+}
