@@ -237,14 +237,17 @@ let
   groupRange = "#[range=user|g#{@daneel_gi}]";
   # `#{p/N/:}` is N blanks
   sideBlank = "#{p/#{@daneel_gside}/:}";
+  # The column less its last cell, which `pre` draws after it: the blank right before the leftmost pill, where the drag's caret stands, next to
+  # the pill and not left of the groups' names.
+  sideShort = "#{p/#{e|-|:#{@daneel_gside},1}/:}";
   # the side column: the group's name at the left of its first line (▾, the fold's click), dim again on the first line shown of one that began
   # above it, else blank. A name has 8 columns at most: `=/7/…` draws 8 (measured).
   sideName = colour:
-    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:@daneel_group}},#{=/7/…:@daneel_group},#{@daneel_group}}} #[norange]#[fg=default]";
-  side = "#{?#{@daneel_gfirst},${sideName "#{E:@daneel_gcolour}"},#{?#{&&:#{m:?*,#{@daneel_gi}},#{==:#{@daneel_gline},#{@daneel_bar_top}}},${sideName dim},${sideBlank}}}";
+    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:@daneel_group}},#{=/7/…:@daneel_group},#{@daneel_group}}}";
+  side = "#{?#{@daneel_gfirst},${sideName "#{E:@daneel_gcolour}"},#{?#{&&:#{m:?*,#{@daneel_gi}},#{==:#{@daneel_gline},#{@daneel_bar_top}}},${sideName dim},${sideShort}}}";
   leftmost = "#{==:#{@daneel_gcol},#{e|+|:#{@daneel_gside},1}}";
   # what stands before a pill; `blank`: the drag's caret may stand there
-  pre = blank: "${onGround}#{?${leftmost},${wholeLine}${blank}#{?#{e|>|:#{@daneel_gside},0},${side},},${blank}}";
+  pre = blank: "${onGround}#{?${leftmost},${wholeLine}#{?#{e|>|:#{@daneel_gside},0}, ${side},}${blank}#[norange]#[fg=default],${blank}}";
   counts =
     let one = o: style: sign: "#{?#{@daneel_${o}}, ${style}${sign}#{@daneel_${o}}#[fg=default]#[bg=default]#[nobold],}";
     in one "gca" "#[fg=${ground}]#[bg=${asks}]#[bold]" "!" + one "gce" "#[fg=${error}]" "✗" + one "gcd" "#[fg=${done}]" "✓" + one "gcw" "#[fg=${working}]" "⧗";

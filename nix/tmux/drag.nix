@@ -57,7 +57,10 @@ let
   opensAt = p: "#{&&:${settling},${same (var "P") p}}";
   caret = "#[fg=${ui}]#[bold]┃#[default]";
   # the opening slot takes the blank's place, so that the line keeps its width as the old one closes (audit D3d: one cell wider)
-  blank = p: "#{?${caretAt p},${caret},#{?#{&&:${opensAt p},${less "0" newW}},${capsuleOf newW} , }}";
+  # DND_AF: the pill the drop goes after where the tab of the next index is of another block (the next group's line, say): the caret stands
+  # after that pill, where the tab lands, and not before the next index's.
+  noAfter = "#{==:${var "AF"},}";
+  blank = p: "#{?#{&&:${noAfter},${caretAt p}},${caret},#{?#{&&:${noAfter},#{&&:${opensAt p},${less "0" newW}}},${capsuleOf newW} , }}";
   # A tab says by its halves where the caret goes (user ranges `l` and `r` and its index). The half nearer the tab that is held
   # is the tab itself: resting there for 350 ms makes it the target.
   left = less "#{window_index}" (var "I");
@@ -75,7 +78,7 @@ let
   preArmPill = bar.tab ({ paper = slot; ink = ui; mark = _: ui; marks = false; after = "  "; } // halves { paper = slot; ink = ui; });
   targetPill = bar.tab ({ paper = slot; caps = ui; ink = ui; mark = _: ui; bold = "#[bold]"; marks = false; after = " ⇄"; } // halves { paper = slot; ink = ui; });
   pill = style: "${first}#{?${aimed},#{E:@daneel_drag_aim},#{?${preArmed},#{E:@daneel_drag_arm},${bar.tab (style // halves style)}}}#[norange default]";
-  one = style: "${bar.pre (blank "#{window_index}")}#{?${isSource},#[range=user|s]${capsule}#[norange],${pill style}}#{?#{window_end_flag},#{?${caretAt (sum "#{window_index}" "1")},${caret},#{?${opensAt (sum "#{window_index}" "1")}, ${capsuleOf newW},}},}";
+  one = style: "${bar.pre (blank "#{window_index}")}#{?${isSource},#[range=user|s]${capsule}#[norange],${pill style}}#{?#{||:#{window_end_flag},${same (var "AF") "#{window_index}"}},#{?${caretAt (sum "#{window_index}" "1")},${caret},#{?${opensAt (sum "#{window_index}" "1")}, ${capsuleOf newW},}},}";
   # A line of the status with a % in it is blank if it is longer than 8191 bytes (the buffer of tmux's strftime, measured): so
   # what is drawn is in options, and the line has their names.
   # A pill of the grid is some 3000 bytes, so each of what a line says more than once is an option of its own (checks.tmux-bar holds them
@@ -137,6 +140,12 @@ let
   # the line's word first (its group: at the group's end, `=`), else the pill the drop is beside
   onBlank = "#{?${noGap},#{?#{m:?*,${var "GZ"}},#{?#{m:@*,${var "GZ"}},=,}${var "GZ"},#{?${noLast},,#{?${noEntry},${atPill (var "GB")},=${var "GE"}}}},${atPill (var "GA")}}";
   pointed = "#{?#{@daneel_gdrop},#{?#{m:g[0-9]*,#{mouse_status_range}},${atName},#{?#{m:[lr][0-9]*,#{mouse_status_range}},${atPill (var "GN")},#{?${blankInBar},${onBlank},}}},}";
+  # DND_AF, once DND_P is known: after a pill (by its right half, or a blank past it) whose block the next index is not of
+  giAt = i: "#{W:#{?#{==:#{window_index},${i}},#{@daneel_gi},}}";
+  prev = "#{?${blankInBar},#{?${noGap},${var "GB"},},#{?#{m:r*,#{mouse_status_range}},${place},}}";
+  nextInBlock = "#{W:#{?#{&&:#{==:#{window_index},${var "P"}},#{==:#{@daneel_gi},${giAt prev}}},1,}}";
+  prevFolded = "#{W:#{?#{==:#{window_index},${prev}},#{@daneel_gfold},}}";
+  after = "#{?#{m:?*,${prev}},#{?#{&&:#{==:${var "P"},${sum prev "1"}},#{&&:#{==:${nextInBlock},},#{?${prevFolded},0,1}}},${prev},},}";
   # a tab in no group leaves none
   aimGroup = lib.concatStringsSep " ; " [
     aimBlank (set "GN" place) (set "GT" pointed)
@@ -173,7 +182,7 @@ let
   # - the finish's copies (FK FS FB FM FT FC), which a press of another client in the middle of it must not take (audit D3d): the finish
   #   takes them itself.
   # Values a timer needs are in its command, expanded when it was set (laterMs), and so are a drop menu's (expanded when it opens).
-  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
+  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "AF" "SE" "SK" "SM" "ST" "SG" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
   copies = [ "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
   over = lib.subtractLists ([ "E" "F" "V" "G" "N" "SG" ] ++ copies) all;
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
@@ -256,6 +265,7 @@ let
     # on a blank of the bar the caret stands where the drop goes (aimBlank)
     ''if -F "${blankInBar}" { ${set "P" blankPlace} }''
     ''if -F "#{m:[lr]*,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" "J" ]} } } { ${unset [ "O" "T" "J" ]} ; if -F "${same "#{mouse_status_range}" "s"}" { ${set "P" (var "I")} } }''
+    (set "AF" after)
   ];
 
   # The outer mouse.drag.edge_pct (25 %) of a pane is a split at that edge, the middle a swap (board Drag-edge). Not into itself, nor into a
@@ -322,7 +332,7 @@ let
   # timer in the same loop turn run it once.
   finish = ''if -F "${var "SE"}" { ${lib.concatStringsSep " ; " [
     (set "FK" (var "SK")) (set "FS" (var "S")) (set "FB" (var "B")) (set "FM" (var "SM")) (set "FT" (var "ST")) (set "FC" (var "C")) (set "FG" (var "GT"))
-    (unset [ "S" "L" "O" "T" "Z" "A" "J" "SE" "SK" "SM" "ST" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" ])
+    (unset [ "S" "L" "O" "T" "Z" "A" "J" "AF" "SE" "SK" "SM" "ST" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" ])
     ''if -F "${same (var "FK") "m"}" { ${lib.concatStringsSep " ; " ([
       (do "move-window ${var "FM"} -s '${var "FB"}:${var "FS"}' -t '${var "FB"}:${var "FT"}'") (do "move-window -r -t '${var "FB"}:'") (flashOf "FS" "FC") ] ++ settle ++ [ (groupDrop "FS" "FB" "FG") ])} }''
     # a timer's client is named; -t takes no format (3.7b: "can't find client: #{DND_C}", and the error stopped the list), so through

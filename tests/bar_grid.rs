@@ -1684,3 +1684,81 @@ fn the_marks_are_whole_on_a_narrow_hosts_line() {
         whole(w);
     }
 }
+
+/// The caret on the grid line that has `tab`, at column `col` from 0.
+fn caret(d: &Desk, tab: &str, col: usize) {
+    d.out.wait(&SEE, |t| {
+        t.lines()
+            .any(|l| l.contains(tab) && l.chars().nth(col) == Some('┃'))
+    });
+}
+
+/// A drop after a line's last pill, where the tab has to begin the next line: the caret stands there, next to the pill, not left of the
+/// column of the groups' names.
+#[test]
+fn the_caret_past_a_full_line_is_where_the_tab_lands() {
+    let Some(d) = grid("caretwrap", &TABS) else {
+        return;
+    };
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "40"]);
+    lay_out(&d);
+    // two columns: shell echo / foxtrot, alpha bravo, charlie delta
+    d.out.wait(&SEE, |t| {
+        t.contains("foxtrot")
+            && !t
+                .lines()
+                .any(|l| l.contains("echo") && l.contains("foxtrot"))
+    });
+    let landing = column(&d, "foxtrot");
+    lift(&d, "charlie");
+    let at = right_half(&d, "echo");
+    over(&d, at, "release leaves web");
+    caret(&d, "foxtrot", landing - 1);
+    release(&d, at, "release leaves web");
+    order(&d, "shell alpha bravo delta echo charlie foxtrot");
+    d.out.wait(&SEE, |t| {
+        t.lines()
+            .any(|l| l.contains("charlie") && l.contains("foxtrot"))
+    });
+    assert_eq!(column(&d, "charlie"), landing);
+    // before the first pill of a group's line
+    d.out.wait(&SEE, |t| !t.contains("release "));
+    let before = column(&d, "alpha");
+    lift(&d, "foxtrot");
+    let at = (column(&d, "alpha") + 2, d.at("alpha").1);
+    over(&d, at, "release joins api");
+    caret(&d, "alpha", before - 1);
+}
+
+/// A drop after a group's last pill, with room on its line: the caret stands after that pill, not on the next group's line, by the pill's
+/// half and by the blank alike.
+#[test]
+fn the_caret_past_a_groups_last_pill_is_on_its_line() {
+    let Some(d) = grid("caretroom", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let cell: usize = d
+        .here
+        .ok(&["show-options", "-v", "@daneel_gcell"])
+        .trim()
+        .parse()
+        .expect("a cell");
+    let after = column(&d, "delta") + cell;
+    lift(&d, "alpha");
+    let half = right_half(&d, "delta");
+    over(&d, half, "release joins web");
+    caret(&d, "delta", after);
+    let blank = (after + 2, d.at("delta").1);
+    over(&d, d.at("echo"), "release leaves api");
+    over(&d, blank, "release joins web");
+    caret(&d, "delta", after);
+    release(&d, blank, "release joins web");
+    order(&d, "shell bravo charlie delta alpha echo foxtrot");
+    d.out.wait(&SEE, |t| {
+        t.lines()
+            .any(|l| l.contains("delta") && l.contains("alpha"))
+    });
+    assert_eq!(column(&d, "alpha"), after + 1);
+}
