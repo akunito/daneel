@@ -65,6 +65,12 @@ for t in $TMUXES; do
   kept=$(tm show -gv 'status-format[11]'); tm set -g 'status-format[11]' "$(printf '%7200s' x)"
   [ "$(longLines)" = 11 ] || { echo "$t: a status line of 7200 bytes passed the length check" >&2; exit 1; }
   tm set -g 'status-format[11]' "$kept"
+  # where the bar has its picture a held tab leaves the resting ones their paper to it (tests/bar_grid.rs draws it)
+  dragPicture() { case $(tm show -gv @daneel_dpaper) in '#{?#{client_picture},default,'*) tm show -gv @daneel_drag_tab | grep -qF '#{E:@daneel_dpaper}' ;; *) return 1 ;; esac; }
+  dragPicture || { echo "$t: the drag paints resting tabs over the picture: $(tm show -gv @daneel_dpaper)" >&2; exit 1; }
+  kept=$(tm show -gv @daneel_dpaper); tm set -g @daneel_dpaper '#{@daneel_gcolour}'
+  if dragPicture; then echo "$t: a paper with no picture branch passed the drag's check" >&2; exit 1; fi
+  tm set -g @daneel_dpaper "$kept"
   tm show-hooks -g | grep -q 'client-detached\[12\]' || { echo "$t: no pane drag detach hook" >&2; exit 1; }
   # shown is seen (SEEN_HOOKS, tests/bar.rs drives them with clients): its three hooks, and a window that no client looks at keeps its done
   seenHooks() { tm show-hooks -g | grep -c '\[13\] if-shell -F "#{==:#{@claude},done}"'; }

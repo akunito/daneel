@@ -145,7 +145,9 @@ let
   # the drag's own resting tab, all four in one: it is drawn only while a tab is held
   dragFill = "#{&&:#{@daneel_gslot},${styleIs "fill"}}";
   dragPill = "#{?${tinted},${ground},${pill}}";
-  dragPaper = "#{?#{@daneel_gslot},#{?${styleIs "fill"},#{E:@daneel_gcolour},${dragPill}},${pill}}";
+  dragPaperText = picPaper "#{?#{@daneel_gslot},#{?${styleIs "fill"},#{E:@daneel_gcolour},${dragPill}},${pill}}";
+  # in an option, as @daneel_rpaper: written out at each of its places @daneel_drag_tab was 72 bytes under the 8191 it is blank past
+  dragPaper = "#{E:@daneel_dpaper}";
   dragCaps = "#{?${renaming},${ui},#{?#{@daneel_gslot},#{?#{||:${styleIs "fill"},${styleIs "border"}},#{E:@daneel_gcolour},${dragPill}},${pill}}}";
   resting = { paper = dragPaper; caps = dragCaps; ink = "#{?#{@daneel_gslot},#{?${styleIs "fill"},${ground},${text}},${text}}"; mark = c: "#{?${dragFill},${ground},${c}}"; doneBold = true; };
   # for a moment after it was dropped: in the colour that it was dragged in
@@ -603,6 +605,7 @@ in
     ''set -g @daneel_lcap "${capOf left}"''
     ''set -g @daneel_rcap "${capOf right}"''
     ''set -g @daneel_rpaper "${restingPaperOf (picPaper pill)}"''
+    ''set -g @daneel_dpaper "${dragPaperText}"''
     ''set -g @daneel_rpaper_tinted "${restingPaperOf (picPaper ground)}"''
     ''set -g @daneel_tab_pulsed "${pulsed}"''
     ''set -g @daneel_tab_filled "${tab filledLook}"''
@@ -656,7 +659,7 @@ in
   # a tab switch brings its line into view and moves the ctx chip's room and a folded group's pill: the layout each time
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'run-shell -b "#{@daneel_rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "tab_filled" "tab_grouped" "tab_tinted" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+  undrag = drag.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # the configuration's own lines set 0 to 4 again; ours beyond them would stay

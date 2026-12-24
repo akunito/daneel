@@ -1438,3 +1438,60 @@ fn a_drop_on_a_pill_and_on_a_gap_joins_where_the_client_has_a_picture() {
     grouped(&d, "foxtrot", "web", "charlie");
     order(&d, "shell alpha echo bravo charlie foxtrot delta");
 }
+
+/// Which of these screen cells (counted from 1, as `Desk::at` has them) have a background of their own, not the terminal's: there the picture
+/// shows.
+fn painted(d: &Desk, cells: &[(usize, usize)]) -> Vec<bool> {
+    let plain = daneel_lab::parse_capture("x", 1, 1)[0][0].style.bg;
+    let seen = d.out.ok(&["capture-pane", "-p", "-e", "-N", "-t", "lab:0"]);
+    let rows = daneel_lab::parse_capture(&seen, 120, 40);
+    cells
+        .iter()
+        .map(|&(x, y)| rows[y - 1][x - 1].style.bg != plain)
+        .collect()
+}
+
+/// A tab held over another: the hosts line has the carried pill, `echo`'s place is an empty capsule, `delta` is the target and `alpha` rests.
+/// Which of the four are painted by their cells.
+fn held_and_painted(d: &Desk) -> Vec<bool> {
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let (hole, rest) = (d.at("5 echo"), d.at("1 alpha"));
+    let delta = d.at("4 delta");
+    lift(d, "echo");
+    let near = right_half(d, "delta");
+    d.out.press_when(
+        "lab:0",
+        "0 shell",
+        &["-l", &format!("\x1b[<32;{};{}M", near.0, near.1)],
+    );
+    d.out
+        .wait(&SEE, |t| t.contains('⇄') && t.contains("5 echo"));
+    let carried = d.at("5 echo");
+    assert_ne!(carried.1, hole.1, "the carried pill is on the hosts line");
+    painted(d, &[rest, hole, delta, carried])
+}
+
+/// Where the bar has its picture, a drag leaves a resting tab's paper to it as at rest; only the hole, the target and the carried pill are
+/// cells.
+#[test]
+fn a_held_drag_leaves_the_resting_tabs_to_the_picture() {
+    if !draws_pictures() {
+        return;
+    }
+    let Some(d) = grid("droppaper", &TABS) else {
+        return;
+    };
+    picture(&d);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let rest = d.at("1 alpha");
+    assert_eq!(painted(&d, &[rest]), [false], "at rest");
+    assert_eq!(held_and_painted(&d), [false, true, true, true]);
+}
+
+#[test]
+fn a_held_drag_without_a_picture_paints_the_resting_tabs() {
+    let Some(d) = grid("cellpaper", &TABS) else {
+        return;
+    };
+    assert_eq!(held_and_painted(&d), [true, true, true, true]);
+}
