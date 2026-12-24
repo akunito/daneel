@@ -1,0 +1,62 @@
+Allow up to 13 status lines.
+
+The status option takes 2 to 13, and STATUS_LINES_LIMIT follows.
+---
+ options-table.c |  3 ++-
+ tmux.1          | 10 ++++------
+ tmux.h          |  2 +-
+ 3 files changed, 7 insertions(+), 8 deletions(-)
+
+diff --git a/options-table.c b/options-table.c
+index 4c20ce0..6208c59 100644
+--- a/options-table.c
++++ b/options-table.c
+@@ -39,7 +39,8 @@ static const char *options_table_clock_mode_style_list[] = {
+ 	"12", "24", "12-with-seconds", "24-with-seconds", NULL
+ };
+ static const char *options_table_status_list[] = {
+-	"off", "on", "2", "3", "4", "5", NULL
++	"off", "on", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
++	"13", NULL
+ };
+ static const char *options_table_message_line_list[] = {
+ 	"0", "1", "2", "3", "4", NULL
+diff --git a/tmux.1 b/tmux.1
+index b307484..fa520b4 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -5525,17 +5525,15 @@ is on.
+ The values are the same as those for
+ .Ic activity\-action .
+ .It Xo Ic status
+-.Op Ic off | on | 2 | 3 | 4 | 5
++.Op Ic off | on | 2 | ... | 13
+ .Xc
+ Show or hide the status line or specify its size.
+ Using
+ .Ic on
+ gives a status line one row in height;
+-.Ic 2 ,
+-.Ic 3 ,
+-.Ic 4
+-or
+-.Ic 5
++.Ic 2
++up to
++.Ic 13
+ more rows.
+ .It Ic status\-format[] Ar format
+ Specify the format to be used for each line of the status line.
+diff --git a/tmux.h b/tmux.h
+index b577e48..18863f1 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -2088,7 +2088,7 @@ struct cmd_entry {
+ };
+ 
+ /* Status line. */
+-#define STATUS_LINES_LIMIT 5
++#define STATUS_LINES_LIMIT 13
+ struct status_line {
+ 	struct event		 timer;
+ 

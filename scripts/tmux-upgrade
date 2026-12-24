@@ -95,7 +95,7 @@ git -C "$wt" add -A
 # the candidate's tmux binary, from the same recipe as tmuxAt in flake.nix
 echo "tmux-upgrade: building tmux $ver"
 rc=0
-nix build --no-link --print-out-paths --impure --option builders "${DANEEL_BUILDERS-}" --expr "let f = builtins.getFlake \"git+file://$wt\"; p = f.inputs.nixpkgs.legacyPackages.x86_64-linux; in p.tmux.overrideAttrs { version = \"$ver\"; src = p.fetchFromGitHub { owner = \"tmux\"; repo = \"tmux\"; rev = \"$ver\"; hash = \"$hash\"; }; }" >"$dir/tmux-build.out" 2>"$dir/tmux-build.log" || rc=$?
+nix build --no-link --print-out-paths --impure --option builders "${DANEEL_BUILDERS-}" --expr "let f = builtins.getFlake \"git+file://$wt\"; p = f.inputs.nixpkgs.legacyPackages.x86_64-linux; in p.tmux.overrideAttrs (o: { version = \"$ver\"; src = p.fetchFromGitHub { owner = \"tmux\"; repo = \"tmux\"; rev = \"$ver\"; hash = \"$hash\"; }; patches = (o.patches or [ ]) ++ f.lib.tmux.patches; })" >"$dir/tmux-build.out" 2>"$dir/tmux-build.log" || rc=$?
 out=$(tail -n 1 "$dir/tmux-build.out" 2>/dev/null || true)
 if [ "$rc" -ne 0 ] || [ ! -x "$out/bin/tmux" ]; then
 	{

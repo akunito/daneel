@@ -30,8 +30,8 @@
       fullVersion = "${version}-${self.shortRev or self.dirtyShortRev or "unknown"}";
 
       tmuxAt =
-        pkgs: version: hash:
-        pkgs.tmux.overrideAttrs {
+        pkgs: version: hash: patches:
+        pkgs.tmux.overrideAttrs (old: {
           inherit version;
           src = pkgs.fetchFromGitHub {
             owner = "tmux";
@@ -39,21 +39,27 @@
             rev = version;
             inherit hash;
           };
-        };
+          patches = (old.patches or [ ]) ++ patches;
+        });
 
       # The one tmux Daneel supports, here and nowhere else: what is developed and gated on, exported (lib.tmux) for a configuration that
       # pins its hosts' tmux to it. Moving it is scripts/tmux-upgrade's procedure, then one bump with the configuration's pin.
       tmuxSupported = {
         version = "3.8a";
         hash = "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
+        # Our own patches, never sent upstream (nix/tmux-patches/README.md). Daneel runs on the same tmux without them: it tries what a
+        # patch adds and does without it when tmux refuses (measured on 3.8a: `status 13` is "unknown value", a move key "invalid key").
+        patches = [ ./nix/tmux-patches/0001-status-lines-13.patch ];
       };
+      # The patches' names, for the tests (DANEEL_TMUX_PATCHES: those of the tmux on PATH; DANEEL_TMUX_ALT_PATCHES: of DANEEL_TMUX_ALT)
+      patchNames = lib.concatMapStringsSep " " (p: lib.removeSuffix ".patch" (baseNameOf p)) tmuxSupported.patches;
 
       # Every tool the build and the tests depend on. nix/versions.txt says which versions they must be.
       toolsFor = pkgs: {
-        tmux = tmuxAt pkgs tmuxSupported.version tmuxSupported.hash;
+        tmux = tmuxAt pkgs tmuxSupported.version tmuxSupported.hash tmuxSupported.patches;
         # The next candidate (while there is none, the version just left: 3.8, whose crash tests/tmux_facts.rs shows), not in the gate: its checks run on demand (legacyPackages.<system>.candidate, scripts/tmux-upgrade). The gate has it
         # only as DANEEL_TMUX_ALT, the server of another version that three tests need (client/server skew, doctor's warning, the 3.8 menu crash).
-        tmux-next = tmuxAt pkgs "3.8" "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=";
+        tmux-next = tmuxAt pkgs "3.8" "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=" [ ];
         inherit (pkgs)
           bash
           cargo
@@ -255,7 +261,7 @@
             grep -q ':/bin/sh$' "$TMPDIR/passwd"
             export DANEEL_LAB_SSHD="env LD_PRELOAD=${tools.nss_wrapper}/lib/libnss_wrapper.so NSS_WRAPPER_PASSWD=$TMPDIR/passwd NSS_WRAPPER_GROUP=/etc/group ${tools.openssh}/bin/sshd"
           '';
-          require = "export DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_SHELLS=1 DANEEL_REQUIRE_TOML_TEST=1 DANEEL_TOML_TEST=${tools.toml-test.src}/tests DANEEL_RESURRECT=${resurrectLab pkgs}";
+          require = "export DANEEL_TMUX_PATCHES='${patchNames}' DANEEL_TMUX_ALT_PATCHES= DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_SHELLS=1 DANEEL_REQUIRE_TOML_TEST=1 DANEEL_TOML_TEST=${tools.toml-test.src}/tests DANEEL_RESURRECT=${resurrectLab pkgs}";
           rust = [
             tools.cargo
             tools.rustc
@@ -379,6 +385,7 @@
           test-tmux-next = mkCheck "test-tmux-next" (rust ++ testTools ++ [ tools.tmux-next ]) ''
             ${sandboxSshd}
             ${require}
+            export DANEEL_TMUX_PATCHES= DANEEL_TMUX_ALT_PATCHES='${patchNames}'
             export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1 DANEEL_TMUX_CONF_STUB=1
             DANEEL_DECOY_TMP=1 DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features --no-fail-fast
           '';
@@ -621,6 +628,10 @@
               revs = {
                 nixpkgs = nixpkgs.rev;
                 home-manager = home-manager.rev;
+                # each patch by its name and the start of its hash: a changed patch is a changed tmux
+                tmux-patches = lib.concatMapStringsSep " " (
+                  p: "${lib.removeSuffix ".patch" (baseNameOf p)}:${builtins.substring 0 12 (builtins.hashFile "sha256" p)}"
+                ) tmuxSupported.patches;
               };
               found = pkgs.writeText "versions" (
                 lib.concatMapAttrsStringSep "" (name: v: "${name} ${v}\n") (revs // lib.mapAttrs (_: lib.getVersion) (removeAttrs tools [ "dash" ]))
@@ -630,7 +641,7 @@
               same() { diff -u "$1" ${found}; }
               same ${./nix/versions.txt} >&2 || { echo "versions differ from nix/versions.txt" >&2; exit 1; }
               # It can fail, and these cannot drop off the list.
-              for t in nixpkgs home-manager tmux tmux-next openssh rustc; do
+              for t in nixpkgs home-manager tmux tmux-patches tmux-next openssh rustc; do
                 sed "s/^$t .*/$t other/" ${./nix/versions.txt} > "$TMPDIR/other"
                 if same "$TMPDIR/other" >/dev/null; then echo "another $t would pass" >&2; exit 1; fi
               done
@@ -829,6 +840,8 @@
             # The pinned rustc's own library source, for scripts/check-darwin.
             DANEEL_RUST_SRC = "${pkgs.rustPlatform.rustLibSrc}";
             DANEEL_TMUX_ALT = lib.getExe tools.tmux-next;
+            DANEEL_TMUX_PATCHES = patchNames;
+            DANEEL_TMUX_ALT_PATCHES = "";
             shellHook = ''
               if [ -d .githooks ] && [ "$(git config core.hooksPath)" != .githooks ]; then
                 echo "daneel: git runs no checks in this clone: git config core.hooksPath .githooks" >&2

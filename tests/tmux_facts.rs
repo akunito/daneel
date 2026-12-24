@@ -372,3 +372,136 @@ fn a_menu_outlives_the_pane_it_was_opened_for() {
         assert!(died, "20 rounds on 3.8, and its server lived");
     }
 }
+
+/// Whether the tmux on PATH (`DANEEL_TMUX_PATCHES`) or DANEEL_TMUX_ALT (`DANEEL_TMUX_ALT_PATCHES`) carries one of our patches, as the flake says
+/// (patch names, nix/tmux-patches): None when the variable is unset, which DANEEL_REQUIRE_TMUX makes a failure.
+fn has_patch(var: &str, name: &str) -> Option<bool> {
+    match std::env::var(var) {
+        Ok(v) => Some(v.split(' ').any(|p| p == name)),
+        Err(_) => {
+            assert!(
+                std::env::var_os("DANEEL_REQUIRE_TMUX").is_none(),
+                "{var} unset"
+            );
+            None
+        }
+    }
+}
+
+/// A client of `inner` in `out`'s window, 100 by 30: the terminal its mouse events come from.
+fn attach_in(out: &Server, inner: &Server) {
+    out.ok(&["set-option", "-g", "window-size", "manual"]);
+    out.ok(&["resize-window", "-t", "lab", "-x", "100", "-y", "30"]);
+    let attach = format!(
+        "exec env -u TMUX TERM=xterm-256color tmux -u -S {} attach -t lab",
+        inner.sock()
+    );
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    inner.wait(&["list-clients", "-F", "#{client_height}"], |h| h == "30");
+}
+
+/// Our patch 0001 (nix/tmux-patches): `status` takes up to 13 lines, each drawn from its `status-format` and clicked like the first. A stock tmux
+/// refuses 6 and up ("unknown value: 13", measured on 3.8 and 3.8a): Daneel tries the number and keeps 5 lines when it is refused.
+#[test]
+fn status_takes_up_to_13_lines() {
+    if !tmux_present() {
+        return;
+    }
+    const P: &str = "0001-status-lines-13";
+    let out = Server::start("slo");
+    if let (Some(false), Some(alt)) = (
+        has_patch("DANEEL_TMUX_ALT_PATCHES", P),
+        std::env::var_os("DANEEL_TMUX_ALT"),
+    ) {
+        let o = stock(
+            &out,
+            alt.to_str().expect("utf-8 path"),
+            "set-option -g status 13",
+        );
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("unknown value: 13"),
+            "{o:?}"
+        );
+    }
+    let inner = Server::start("sli");
+    match has_patch("DANEEL_TMUX_PATCHES", P) {
+        Some(true) => {}
+        Some(false) => {
+            let o = inner.tmux(&["set-option", "-g", "status", "13"]);
+            assert!(
+                String::from_utf8_lossy(&o.stderr).contains("unknown value: 13"),
+                "{o:?}"
+            );
+            return;
+        }
+        None => {
+            eprintln!("note: DANEEL_TMUX_PATCHES unset, the patch not tested");
+            return;
+        }
+    }
+    for (k, v) in [
+        ("mouse", "on"),
+        ("status", "13"),
+        ("status-format[9]", "#[range=user|ten]TEN#[norange] line 10"),
+        ("status-format[12]", "LAST line 13"),
+    ] {
+        inner.ok(&["set-option", "-g", k, v]);
+    }
+    let hit = "set-option -gF @hit '#{mouse_status_line} #{mouse_status_range}'";
+    inner.ok(&["bind-key", "-n", "MouseDown1Status", hit]);
+    attach_in(&out, &inner);
+    let screen = out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        t.lines()
+            .nth(29)
+            .is_some_and(|l| l.starts_with("LAST line 13"))
+    });
+    assert!(
+        screen
+            .lines()
+            .nth(26)
+            .is_some_and(|l| l.starts_with("TEN line 10")),
+        "{screen}"
+    );
+    assert_eq!(
+        inner.ok(&["display-message", "-p", "-t", "lab", "#{pane_height}"]),
+        "17"
+    );
+    // a click on line 10 (y 27) is a click on its range
+    out.press_when(
+        "lab:0",
+        "TEN line 10",
+        &["-l", "\x1b[<0;2;27M\x1b[<0;2;27m"],
+    );
+    inner.wait(&["show-options", "-gqv", "@hit"], |h| h == "9 ten");
+    let o = inner.tmux(&["set-option", "-g", "status", "14"]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("unknown value: 14"),
+        "{o:?}"
+    );
+}
+
+/// A server of the stock tmux `alt` in `out`'s lab root, which runs `command` and stops (a refused command ends a sequence, so three calls): the
+/// command's output.
+fn stock(out: &Server, alt: &str, command: &str) -> std::process::Output {
+    let sock = out.root().join("s.stock"); // `s.*`: a panic's clean-up finds it
+    let run = |args: &[&str]| {
+        let mut c = Command::new(alt);
+        daneel_lab::lab_env(&mut c, out.root())
+            .arg("-S")
+            .arg(&sock)
+            .args(args);
+        c.output().expect("alt tmux")
+    };
+    daneel_lab::assert_ok(&run(&[
+        "-f",
+        "/dev/null",
+        "new-session",
+        "-d",
+        "-s",
+        "st",
+        "exec cat",
+    ]));
+    let o = run(&command.split(' ').collect::<Vec<_>>());
+    daneel_lab::assert_ok(&run(&["kill-server"]));
+    o
+}
