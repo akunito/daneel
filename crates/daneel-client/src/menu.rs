@@ -24,7 +24,7 @@ const ROOM: u32 = 2;
 
 /// The rows a menu may use: the smaller of the window's height and the client's minus its status lines (`off`, `on` or 2 to 13), as bar.nix
 /// `room` has it; unknown is no limit.
-fn room(window: Option<&str>, client: Option<&str>, status: Option<&str>) -> u32 {
+pub(crate) fn room(window: Option<&str>, client: Option<&str>, status: Option<&str>) -> u32 {
     let num = |s: Option<&str>| s.and_then(|s| s.parse::<u32>().ok());
     let lines = match status {
         Some("off") => 0,

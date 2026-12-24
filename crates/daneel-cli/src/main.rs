@@ -25,9 +25,9 @@ const HELP: &str = "\
 usage: daneel [--json] [--config FILE] COMMAND
 
   ls [--format fzf]       list the tmux panes of every host
-  group set NAME [WINDOW] a tab of this tmux in a group, moved after the group's last tab; WINDOW: @ and its number (default: the current one);
+  group set NAME [WINDOW…] tabs of this tmux in a group, moved after the group's last tab; WINDOW: @ and its number (default: the current one);
                           NAME: 1 to 24 characters, no blank at an end, no control or invisible character, # or %
-  group clear [WINDOW]    take the tab out of its group
+  group clear [WINDOW…]   take the tabs out of their groups
   group ls                the groups of this tmux and their tabs (--json too)
   group colour NAME SLOT  the group's colour on this desktop: 1 to 8, or 0 automatic
   group fold NAME         fold the group on this desktop; group unfold NAME
@@ -736,6 +736,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["group", rest @ ..] => group(a, rest),
         #[cfg(feature = "client")]
         ["select", rest @ ..] => select(rest),
+        #[cfg(feature = "client")]
+        ["bar-menu", rest @ ..] => bar_menu(a, rest),
         // The tab bar's layout, run by its hooks (nix/tmux/bar.nix): no configuration is read, nothing is printed and nothing fails.
         #[cfg(feature = "client")]
         ["bar", "layout"] => {
@@ -1403,16 +1405,75 @@ fn select(words: &[&str]) -> Result<Output, Error> {
     }
 }
 
+/// `daneel bar-menu …`: the right-click menus of the bar over tabs and groups, and what their items run. A failure is said to the client, which
+/// clicked and sees nothing else.
+#[cfg(feature = "client")]
+fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
+    use daneel_client::bar_menu as menus;
+    let c = load(a)?;
+    daneel_client::install_bar_theme(&c);
+    daneel_client::lang::install(&c);
+    let var = |k| {
+        std::env::var(k)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| usage("the bar's menus run this: DANEEL_CLIENT names their client"))
+    };
+    let client = var("DANEEL_CLIENT")?;
+    let program = || {
+        std::env::current_exe()
+            .map(|p| p.to_string_lossy().into_owned())
+            .map_err(|e| Error::new(Code::Unknown, e.to_string()))
+    };
+    let done = match *words {
+        [what @ ("tabs" | "group" | "one"), session, on, x] => {
+            menus::open(&c, &client, session, what, on, x, &program()?)
+        }
+        ["add-menu", session, x, ref windows @ ..] => {
+            menus::open_add(&c, &client, session, x, windows, &program()?)
+        }
+        ["add", member, ref windows @ ..] => menus::add(&c, member, windows),
+        ["out", ref windows @ ..] => menus::out(&c, windows),
+        ["named", ref windows @ ..] => menus::named(&c, &var("DANEEL_PROMPTED")?, windows),
+        ["end"] => daneel_client::select::clear(&client),
+        ["select", session, on] => daneel_client::select::clicked(
+            daneel_client::select::How::One,
+            &client,
+            session,
+            on,
+            "",
+        ),
+        ["colours", session, x, member] => {
+            menus::open_colours(&c, &client, session, x, member, &program()?)
+        }
+        ["colour", member, slot] => menus::colour(&c, member, slot),
+        ["fold", member] => menus::fold(&c, &[member], true),
+        ["unfold", member] => menus::fold(&c, &[member], false),
+        ["fold-each", ref members @ ..] => menus::fold(&c, members, true),
+        ["renamed", ref windows @ ..] => menus::renamed(&c, &var("DANEEL_PROMPTED")?, windows),
+        ["swap", one, other] => daneel_client::group::swap(&c, one, other),
+        ["seen", ref windows @ ..] => menus::seen(&c, windows),
+        _ => {
+            return Err(usage(
+                "wrong arguments; `daneel bar-menu` is run by the bar's menus",
+            ));
+        }
+    };
+    if let Err(e) = &done {
+        let kind = daneel_client::toast::Kind::Failure;
+        daneel_client::own::tell(&c, &client, kind, "group", &e.message);
+    }
+    done.map(|()| Output::ok(String::new(), Value::Null))
+}
+
 /// `daneel group …`: the tabs' groups on this machine's tmux, and each group's colour and fold on this desktop.
 #[cfg(feature = "client")]
 fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
     use daneel_client::group;
     let done = || Output::ok(String::new(), Value::Null);
     match *words {
-        ["set", name] => group::set(&load(a)?, name, None).map(|()| done()),
-        ["set", name, window] => group::set(&load(a)?, name, Some(window)).map(|()| done()),
-        ["clear"] => group::clear(&load(a)?, None).map(|()| done()),
-        ["clear", window] => group::clear(&load(a)?, Some(window)).map(|()| done()),
+        ["set", name, ref windows @ ..] => group::set(&load(a)?, name, windows).map(|()| done()),
+        ["clear", ref windows @ ..] => group::clear(&load(a)?, windows).map(|()| done()),
         ["colour", name, slot] => group::colour(&load(a)?, name, slot).map(|()| done()),
         ["fold", name] => group::fold(&load(a)?, name, true).map(|()| done()),
         ["unfold", name] => group::fold(&load(a)?, name, false).map(|()| done()),

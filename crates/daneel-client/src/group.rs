@@ -459,6 +459,12 @@ fn number_after(sign: char, s: &str) -> bool {
 /// the client a key names (`DANEEL_CLIENT`).
 fn window_of(config: &Config, window: Option<&str>) -> Result<(String, Option<String>), Error> {
     if let Some(w) = window {
+        if let Some((session, id)) = w.split_once(':')
+            && number_after('$', session)
+            && number_after('@', id)
+        {
+            return Ok((id.to_owned(), Some(session.to_owned())));
+        }
         return if number_after('@', w) {
             Ok((w.to_owned(), None))
         } else {
@@ -497,7 +503,7 @@ fn window_of(config: &Config, window: Option<&str>) -> Result<(String, Option<St
 
 /// Each window's own value, where it is a name. `#{@daneel_group}` would fall back to the session's and the global options, so each window is
 /// asked with `show-options -w`, which prints the value raw; all in one command list (100 a time), each after a line of a nonce and its id.
-fn own_groups(config: &Config, ids: &[&str]) -> Result<BTreeMap<String, String>, Error> {
+pub(crate) fn own_groups(config: &Config, ids: &[&str]) -> Result<BTreeMap<String, String>, Error> {
     let nonce = daneel_proto::nonce();
     let mut groups = BTreeMap::new();
     for some in ids.chunks(AT_ONCE) {
@@ -583,11 +589,61 @@ enum To<'a> {
     Of(&'a str),
 }
 
-/// The window's group to `to_be`, the move that keeps groups together, and after a move what the tab drag runs: all one command list.
+/// One window's part of a change: its option is written, and it goes after `after` (of its own session), when the groups must stand together.
+#[derive(Debug, PartialEq, Eq)]
+struct Step<'a> {
+    session: &'a str,
+    id: &'a str,
+    after: Option<&'a str>,
+}
+
+/// The steps that put `targets` (session, window) into `new`, or take them out: each by `move_after` on the order as the steps before left it.
+/// Joining goes forward and leaving backward, so that the tabs keep the order they were given in. `placed`: a drop's, see `move_after`.
+fn plan<'a>(
+    mut windows: Vec<Window<'a>>,
+    targets: &[(&'a str, &'a str)],
+    new: Option<&'a str>,
+    placed: bool,
+) -> Vec<Step<'a>> {
+    let mut steps = Vec::with_capacity(targets.len());
+    let mut order: Vec<usize> = (0..targets.len()).collect();
+    if new.is_none() {
+        order.reverse();
+    }
+    for &(session, id) in order.iter().map(|&n| &targets[n]) {
+        let after = move_after(&windows, session, id, new, placed);
+        let at = |windows: &[Window], id| {
+            windows
+                .iter()
+                .position(|w| w.session == session && w.id == id)
+        };
+        if let Some(from) = at(&windows, id) {
+            windows[from].group = new.unwrap_or("");
+            if let Some(after) = after {
+                let moved = windows.remove(from);
+                let to = at(&windows, after).map_or(from, |n| n + 1);
+                windows.insert(to, moved);
+            }
+        }
+        steps.push(Step { session, id, after });
+    }
+    steps
+}
+
+/// The windows a verb was given, each with the session it is meant in; none: the caller's.
+fn given(config: &Config, windows: &[&str]) -> Result<Vec<(String, Option<String>)>, Error> {
+    if windows.is_empty() {
+        return Ok(vec![window_of(config, None)?]);
+    }
+    windows.iter().map(|w| window_of(config, Some(w))).collect()
+}
+
+/// The windows' group to `to_be`, the moves that keep groups together, and after them what the tab drag runs: all one command list. One
+/// window that is gone is left out, while another is there.
 fn regroup(
     config: &Config,
     to_be: To,
-    (target, caller): (String, Option<String>),
+    given: Vec<(String, Option<String>)>,
     placed: bool,
 ) -> Result<(), Error> {
     let (listed, groups) = read(config)?;
@@ -600,50 +656,91 @@ fn regroup(
                 return Ok(());
             };
             // a member dropped on its own group's name stays where it is
-            if !placed && groups.get(&target) == Some(name) {
+            if !placed && given.iter().all(|(t, _)| groups.get(t) == Some(name)) {
                 return Ok(());
             }
             Some(name.as_str())
         }
     };
     let all: Vec<Row> = rows(&listed, &groups).collect();
-    let mine = |r: &&Row| r.window.id == target;
-    // the caller's session, where the window is linked into several
-    let here = all
+    // each in the session named with it, or of the caller, where the window is linked into several
+    let here: Vec<&Row> = given
         .iter()
-        .find(|r| mine(r) && caller.as_deref() == Some(r.window.session))
-        .or_else(|| all.iter().find(mine))
-        .ok_or_else(gone)?;
-    let session = here.window.session;
-    let windows: Vec<Window> = all.iter().map(|r| r.window).collect();
+        .filter_map(|(target, session)| {
+            let mine = |r: &&Row| r.window.id == target;
+            all.iter()
+                .find(|r| mine(r) && session.as_deref() == Some(r.window.session))
+                .or_else(|| all.iter().find(mine))
+        })
+        .collect();
+    if here.is_empty() {
+        return Err(gone());
+    }
+    let targets: Vec<(&str, &str)> = here
+        .iter()
+        .map(|r| (r.window.session, r.window.id))
+        .collect();
+    let steps = plan(
+        all.iter().map(|r| r.window).collect(),
+        &targets,
+        new,
+        placed,
+    );
     let value = new.map(last_arg);
-    let mut args = match &value {
-        Some(v) => vec!["set-option", "-w", "-t", &target, OPTION, v],
-        None => vec!["set-option", "-w", "-u", "-t", &target, OPTION],
-    };
-    let (from, to, whole);
-    if let Some(after) = move_after(&windows, session, &target, new, placed) {
-        from = format!("{session}:{target}");
-        to = format!("{session}:{after}");
-        whole = format!("{session}:");
-        args.extend([";", "move-window", "-a", "-s", &from, "-t", &to]);
-        // without -d the moved tab becomes the current one
-        if !here.active {
-            args.push("-d");
+    let names: Vec<[String; 3]> = steps
+        .iter()
+        .map(|s| {
+            let of = |id| format!("{}:{id}", s.session);
+            [
+                of(s.id),
+                of(s.after.unwrap_or("")),
+                format!("{}:", s.session),
+            ]
+        })
+        .collect();
+    let mut args: Vec<&str> = Vec::with_capacity(steps.len() * 14 + 12);
+    for (step, [target, after, _]) in steps.iter().zip(&names) {
+        if !args.is_empty() {
+            args.push(";");
         }
-        args.extend([";", "move-window", "-r", "-t", &whole]);
+        match &value {
+            Some(v) => args.extend(["set-option", "-w", "-t", target, OPTION, v]),
+            None => args.extend(["set-option", "-w", "-u", "-t", target, OPTION]),
+        }
+        if step.after.is_some() {
+            args.extend([";", "move-window", "-a", "-s", target, "-t", after]);
+            // without -d the moved tab becomes the current one
+            if !here.iter().any(|r| r.window.id == step.id && r.active) {
+                args.push("-d");
+            }
+        }
+    }
+    for (n, (step, [_, _, whole])) in steps.iter().zip(&names).enumerate() {
+        let first = !steps[..n]
+            .iter()
+            .any(|s| s.after.is_some() && s.session == step.session);
+        if step.after.is_some() && first {
+            args.extend([";", "move-window", "-r", "-t", whole]);
+        }
     }
     // with a move or without one, the grid and the save record are of the groups
-    args.extend([";", "if-shell", "-F", "#{@daneel_rows}", LAYOUT]);
-    args.extend([
-        ";",
-        "if-shell",
-        "-F",
-        "#{@daneel_save}",
-        "run-shell -b \"#{@daneel_save}\"",
-    ]);
+    args.extend(AFTER);
     tmux(config, &args).map(drop)
 }
+
+/// The end of a command list that changed what stands where: the bar laid out again, and the saver.
+const AFTER: [&str; 10] = [
+    ";",
+    "if-shell",
+    "-F",
+    "#{@daneel_rows}",
+    LAYOUT,
+    ";",
+    "if-shell",
+    "-F",
+    "#{@daneel_save}",
+    "run-shell -b \"#{@daneel_save}\"",
+];
 
 /// The bar laid out again (`@daneel_rows`, nix/tmux/bar.nix), where there is one.
 const LAYOUT: &str = "run-shell -b \"#{@daneel_rows}\"";
@@ -657,13 +754,14 @@ fn lay_out(config: &Config) {
     );
 }
 
-pub fn set(config: &Config, name: &str, window: Option<&str>) -> Result<(), Error> {
+/// `windows`: each `@N` or `$S:@N`; none: the caller's.
+pub fn set(config: &Config, name: &str, windows: &[&str]) -> Result<(), Error> {
     checked(name)?;
-    regroup(config, To::Named(name), window_of(config, window)?, false)
+    regroup(config, To::Named(name), given(config, windows)?, false)
 }
 
-pub fn clear(config: &Config, window: Option<&str>) -> Result<(), Error> {
-    regroup(config, To::Nothing, window_of(config, window)?, false)
+pub fn clear(config: &Config, windows: &[&str]) -> Result<(), Error> {
+    regroup(config, To::Nothing, given(config, windows)?, false)
 }
 
 /// What a drop says the dragged tab takes: `none` no group (not `-`, which the arguments refuse as an option); `@N` that window's group, the tab staying where the drop put it; `=@N` that window's
@@ -693,8 +791,8 @@ pub fn drop_at(config: &Config, window: &str, session: &str, target: &str) -> Re
     }
     let here = (window.to_owned(), Some(session.to_owned()));
     match dropped(target).ok_or_else(bad)? {
-        Dropped::Leave => regroup(config, To::Nothing, here, true),
-        Dropped::Join(other, placed) => regroup(config, To::Of(other), here, placed),
+        Dropped::Leave => regroup(config, To::Nothing, vec![here], true),
+        Dropped::Join(other, placed) => regroup(config, To::Of(other), vec![here], placed),
     }
 }
 
@@ -742,6 +840,73 @@ pub fn fold_at(config: &Config, ordinal: &str, session: &str) -> Result<(), Erro
         .map_err(|(code, why)| Error::new(code, format!("{} {why}", file.display())))?;
     lay_out(config);
     Ok(())
+}
+
+/// The group of that window, `@N`.
+pub fn name_of(config: &Config, window: &str) -> Result<String, Error> {
+    let gone = || Error::new(Code::PaneGone, "that group is gone");
+    if !number_after('@', window) {
+        return Err(usage("WINDOW is @ and its number"));
+    }
+    let mut groups = own_groups(config, &[window]).map_err(|_| gone())?;
+    groups.remove(window).ok_or_else(gone)
+}
+
+/// The group of `member` takes the name `new` on every tab of this server that is in it, and keeps this desktop's colour and fold. A name that
+/// some tab has already is that group: its own colour and fold stay.
+pub fn rename(config: &Config, member: &str, new: &str) -> Result<(), Error> {
+    checked(new)?;
+    let old = name_of(config, member)?;
+    if old == new {
+        return Ok(());
+    }
+    let (listed, groups) = read(config)?;
+    let mut ids = BTreeSet::new();
+    let windows: Vec<String> = rows(&listed, &groups)
+        .filter(|r| r.window.group == old && ids.insert(r.window.id))
+        .map(|r| format!("{}:{}", r.window.session, r.window.id))
+        .collect();
+    if !groups.values().any(|g| g == new) {
+        let look = looks().of(&old);
+        keep(new, |l| *l = look)?;
+    }
+    let windows: Vec<&str> = windows.iter().map(String::as_str).collect();
+    set(config, new, &windows)
+}
+
+/// Two windows of one session, each `$S:@N`, take each other's place; the current tab stays the one it was.
+pub fn swap(config: &Config, one: &str, other: &str) -> Result<(), Error> {
+    let bad = || usage("swap takes two windows, $S:@N");
+    let parts = |w: &str| {
+        w.split_once(':')
+            .filter(|(s, id)| number_after('$', s) && number_after('@', id))
+            .map(|(s, _)| s.to_owned())
+            .ok_or_else(bad)
+    };
+    let session = parts(one)?;
+    if parts(other)? != session {
+        return Err(bad());
+    }
+    let target = format!("{session}:");
+    let current = tmux(
+        config,
+        &["display-message", "-p", "-t", &target, "#{window_id}"],
+    )?;
+    let current = format!("{session}:{}", current.trim());
+    let mut args = vec![
+        "swap-window",
+        "-d",
+        "-s",
+        one,
+        "-t",
+        other,
+        ";",
+        "select-window",
+        "-t",
+        &current,
+    ];
+    args.extend(AFTER);
+    tmux(config, &args).map(drop)
 }
 
 /// `daneel group ls`.
@@ -1152,5 +1317,50 @@ mod tests {
         for bad in ["", "-", "7", "=", "=none", "@07", "@", "@1;x", "$1"] {
             assert_eq!(dropped(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn several_tabs_join_and_leave_in_their_order() {
+        fn w<'a>(id: &'a str, group: &'a str) -> Window<'a> {
+            Window {
+                session: "$0",
+                id,
+                group,
+            }
+        }
+        let list = vec![
+            w("@0", ""),
+            w("@1", "api"),
+            w("@2", "api"),
+            w("@3", ""),
+            w("@4", ""),
+        ];
+        let order = |steps: &[Step]| {
+            steps
+                .iter()
+                .map(|s| format!("{}>{}", s.id, s.after.unwrap_or("-")))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        // a new group: the first stays, the next comes to it
+        let new = plan(
+            list.clone(),
+            &[("$0", "@0"), ("$0", "@4")],
+            Some("new"),
+            false,
+        );
+        assert_eq!(order(&new), "@0>- @4>@0");
+        // each after the last one that joined before it
+        let api = plan(
+            list.clone(),
+            &[("$0", "@4"), ("$0", "@0")],
+            Some("api"),
+            false,
+        );
+        assert_eq!(order(&api), "@4>@2 @0>@4");
+        // leaving: the last first
+        let all = vec![w("@0", "a"), w("@1", "a"), w("@2", "a"), w("@3", "a")];
+        let out = plan(all, &[("$0", "@1"), ("$0", "@2")], None, false);
+        assert_eq!(order(&out), "@2>@3 @1>@3");
     }
 }

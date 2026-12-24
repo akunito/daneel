@@ -632,11 +632,20 @@ fn the_nix_menus_run_through_the_parser() {
             .map(str::to_owned)
             .into()
     });
+    // `@daneel_barmenu_cmd` too: the right clicks and the tab menu's Group ▸ say `tabs`, `group` or `one`
+    let menus = ["bar-menu".to_owned()];
+    let opens: [Vec<String>; 3] = [
+        ("tabs", "@1", "7"),
+        ("group", "g1", "7"),
+        ("one", "@1", "W"),
+    ]
+    .map(|(what, on, x)| ["bar-menu", what, "$0", on, x].map(str::to_owned).into());
     let refused: Vec<String> = found
         .iter()
-        .filter(|a| a[..] != alone[..] && a[..] != choose[..])
+        .filter(|a| a[..] != alone[..] && a[..] != choose[..] && a[..] != menus[..])
         .chain([&fold, &drop, &leave])
         .chain(&clicks)
+        .chain(&opens)
         .filter_map(|a| lab.refusal(a))
         .collect();
     assert!(
@@ -651,6 +660,12 @@ fn the_nix_menus_run_through_the_parser() {
         text.contains("#{@daneel_select_cmd} #{?"),
         "the choosing click runs another verb"
     );
+    for what in ["tabs", "group", "one"] {
+        assert!(
+            text.contains(&format!("#{{@daneel_barmenu_cmd}} {what} ")),
+            "no right click opens the {what} menu"
+        );
+    }
     assert!(
         refused.is_empty(),
         "the parser refuses:\n{}",

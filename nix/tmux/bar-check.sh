@@ -15,11 +15,11 @@
 set -euo pipefail
 # as nixpkgs' setup has them, under which this was written
 shopt -s inherit_errexit nullglob
-# The tab menu's keys are board 26's (letter table), of what is built: ⏎ v i Space │ r x z e @ │ < > t n │ R X (e and @: board 30's submenus; v View only
-# and i Type into it on a view's tab, board 45, one of them at a time; Space Peek, board 45). Never j k g G q: tmux reads an
+# The tab menu's keys are board 26's (letter table), of what is built: ⏎ v i Space │ r g x z e @ │ < > t n │ R X (e and @: board 30's submenus; v View only
+# and i Type into it on a view's tab, board 45, one of them at a time; Space Peek, board 45).  g is Group ▸. Never j k g G q: tmux reads an
 # item's key before its own moves (menu.c). The keys are what follows each item's quoted name. The y after R and X is their question's (its n has no command).
 keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{}]+) \{' "$TAB_MENU" | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
-[ "$keys" = "Enter v i Space r x z e Y < > t n @ R y X y " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
+[ "$keys" = "Enter v i Space r g x z e Y < > t n @ R y X y " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
 # snooze.minutes reaches the menu: what the service pushed, else the registry's default (nix/settings-defaults.json)
 grep -qF 'Snooze #{?#{!=:#{DANEEL_SNOOZE_M},},#{DANEEL_SNOOZE_M},15} m' "$TAB_MENU" || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
 # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
@@ -201,6 +201,12 @@ for t in $TMUXES; do
     printf '%s' "$u3" | grep -qF "$want" || { echo "$t: the right release has no '$want'" >&2; exit 1; }
     if printf '%s' "$r3" | grep -qF "$want"; then echo "$t: '$want' opens on the press, and closes at the release" >&2; exit 1; fi
   done
+  # a chosen tab's menu and a group name's (`daneel bar-menu`) open at the release too, and a chosen tab's press opens no tab menu
+  for want in '@daneel_barmenu_cmd} tabs ' '@daneel_barmenu_cmd} group '; do
+    printf '%s' "$u3" | grep -qF "$want" || { echo "$t: the right release has no '$want'" >&2; exit 1; }
+    if printf '%s' "$r3" | grep -qF "$want"; then echo "$t: '$want' opens on the press, and closes at the release" >&2; exit 1; fi
+  done
+  printf '%s' "$r3" | grep -qF '#{E:@daneel_chosen}' || { echo "$t: a chosen tab's right press opens the tab menu" >&2; exit 1; }
   tm list-keys -T root | grep ' MouseUp3StatusDefault ' | grep -qF 'menu bar #{mouse_x}' || { echo "$t: a right-click on the bare bar opens no menu" >&2; exit 1; }
   if tm list-keys -T root | grep -q ' MouseDown3StatusDefault '; then echo "$t: the bare bar's press is bound" >&2; exit 1; fi
   # a toast goes at the release, not the press (audit of the hand check D4: the release then opened the bar's menu)

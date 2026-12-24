@@ -67,10 +67,55 @@ crate::texts! {
     ALIAS_PROMPT = "alias of {0} (empty: the name):", "alias de {0} (vacío: el nombre):", "alias {0} (pusty: nazwa):";
     /// a host chip menu's title: {0} the host as shown, {1} its state (both are texts of this table); one text, so that a language can order them its way
     HOST_TITLE [same] = "{0} — {1}", "{0} — {1}", "{0} — {1}";
+    /// the right-click menu on tabs: a new group of them, named in tmux's prompt
+    NEW_GROUP_THESE = "New group with these…";
+    /// the same for one tab
+    NEW_GROUP_THIS = "New group with this…";
+    /// the item that opens the groups there are
+    ADD_TO_GROUP = "Add to ▸";
+    /// that submenu's title; {0}: what is added, as the first menu's title says it
+    ADD_TITLE = "add {0} to";
+    /// the item that takes tabs out of their groups
+    TAKE_OUT = "Take out of the group";
+    /// the item that ends the selection
+    END_SELECTION = "End the selection";
+    /// after an item that holds for some of them only: {0} how many, {1} of how many
+    SOME_OF = "{0} of {1}";
+    /// the menu's title on a group's name: {0} the group, {1} its tab count piece
+    GROUP_TITLE = "{0} group · {1}";
+    /// tmux's prompt for a new group's name; {0}: how many tabs join it (no name goes into the prompt's command)
+    NEW_GROUP_PROMPT = "new group with {0} ›";
+    /// a group's menu: choose its tabs
+    SELECT_TABS = "Select its tabs";
+    /// a group's menu
+    FOLD = "Fold";
+    /// a group's menu
+    UNFOLD = "Unfold";
+    /// a group's menu: a new name in tmux's prompt
+    RENAME_GROUP = "Rename…";
+    /// tmux's prompt for it
+    RENAME_PROMPT = "rename the group to ›";
+    /// a group's menu: the item that opens the colours
+    GROUP_COLOUR = "Colour ▸";
+    /// that submenu's title; {0}: the group
+    COLOUR_TITLE = "colour of {0}";
+    /// that submenu's last item: the group takes a colour by itself
+    COLOUR_AUTOMATIC = "Automatic";
+    /// two tabs: each takes the other's place
+    SWAP_TWO = "Swap the two";
+    /// two whole groups or more: all their tabs into one group, named in tmux's prompt
+    JOIN_GROUPS = "Join the groups into one…";
+    /// tmux's prompt for it; {0}: how many groups
+    JOIN_PROMPT = "join {0} groups into ›";
+    /// two whole groups or more
+    FOLD_GROUPS = "Fold the groups";
 
     @plural BAR_TITLE "the bar menu's title: {0} this machine's own name with its leading dot, or empty; {1} the host count; {2} how many are online" = ["daneel{0} · {1} host, {2} online", "daneel{0} · {1} hosts, {2} online"], ["daneel{0} · {1} equipo, {2} en línea", "daneel{0} · {1} equipos, {2} en línea"], ["daneel{0} · {1} komputer, {2} online", "daneel{0} · {1} komputery, {2} online", "daneel{0} · {1} komputerów, {2} online"];
     @plural WORKING_PIECE "the toast's piece after \"nothing needs you\": panes that are working; {0}: how many" = [" · {0} working", " · {0} working"], [" · {0} en curso", " · {0} en curso"], [" · {0} pracuje", " · {0} pracują", " · {0} pracuje"];
     @plural SNOOZED_PIECE "after a host's line in a menu: its snoozed panes; {0}: how many" = [" · {0} snoozed", " · {0} snoozed"], [" · {0} pospuesto", " · {0} pospuestos"], [" · {0} odłożony", " · {0} odłożone", " · {0} odłożonych"];
+    @plural TABS_PIECE "a menu's title: how many tabs it acts on; {0}: how many" = ["{0} tab", "{0} tabs"];
+    @plural WHOLE_GROUPS "after it: groups with every tab in the menu's set; {0}: how many" = [" · {0} whole group", " · {0} whole groups"];
+    @plural MACHINES "after it, when there is more than one: the machines of those tabs; {0}: how many" = [" · {0} machine", " · {0} machines"];
     @plural COUNTS_ASKS "the counts menu's title, after its head: panes that ask" = ["{0} asks", "{0} asks"], ["{0} pregunta", "{0} preguntas"], ["{0} pyta", "{0} pytają", "{0} pyta"];
     @plural COUNTS_ERRORS [same] "the counts menu's title: panes with an error" = ["{0} error", "{0} error"], ["{0} error", "{0} errores"], ["{0} błąd", "{0} błędy", "{0} błędów"];
     @plural COUNTS_DONE "the counts menu's title: panes that are done" = ["{0} done", "{0} done"], ["{0} hecho", "{0} hechos"], ["{0} zrobiony", "{0} zrobione", "{0} zrobionych"];

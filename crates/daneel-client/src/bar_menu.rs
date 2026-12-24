@@ -1,0 +1,731 @@
+//! The right-click menus of the tab bar over a selection, a group, or one tab (`daneel bar-menu`; nix/tmux/bar.nix binds them). A menu acts on
+//! what its title says: on a chosen tab the selection; on a tab that is not chosen that tab alone (its tab menu's Group ▸), and the selection
+//! stays; on a group's name that group, unless it is wholly chosen with others: then the selection. An item shows only where it holds for at
+//! least one of them, says `2 of 7` where not for all, and acts on those only.
+//!
+//! Items carry ids (`$S:@N`) and nothing that a person or a program chose: a group to join is named by one of its windows, and a new group's
+//! name goes from tmux's prompt into a variable that the verb reads.
+//!
+//! A group's own items (Select its tabs, Fold, Rename…, Colour ▸) are on its name's menu only. Swap the two shows for two tabs of one group (or
+//! of none): the bar orders by group first, so two tabs of different groups cannot trade places.
+//!
+//! Still to come: Close… and Restart… in these menus, and a drop of a chosen tab moving the whole selection: a drop (nix/tmux/drag.nix) moves and joins the dragged tab alone.
+
+use crate::group::Looks;
+use crate::line::{ShellLine, TmuxLine, Value};
+use crate::menu::{Entry, Menu, room};
+use crate::{group, select};
+use daneel_core::config::Config;
+use daneel_core::theme;
+use daneel_core::{Code, Error};
+use daneel_i18n::menus as text;
+use daneel_transport::{local_tmux, local_tmux_opened};
+use std::time::Duration;
+
+const DEADLINE: Duration = Duration::from_secs(3);
+/// The variable, with the client's pid after it, that the new group's prompt leaves the typed name in.
+const NAMED: &str = "DANEEL_MNAME_";
+
+/// A tab of the session that the bar draws.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Tab {
+    pub id: u32,
+    pub index: u32,
+    /// `@daneel_gi`: the group's place on the bar.
+    pub gi: Option<u32>,
+    pub group: Option<String>,
+    /// As its pill shows it.
+    pub name: String,
+    /// The machine of a view's tab; empty: this one.
+    pub machine: String,
+    /// Its agent is done and nobody has looked: what Mark seen holds for.
+    pub done: bool,
+}
+
+/// What was right-clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clicked {
+    Tab(u32),
+    /// A group's name: its place on the bar.
+    Group(u32),
+    /// One tab whatever is chosen: its tab menu's Group ▸.
+    One(u32),
+}
+
+/// The tabs that a right click there acts on, in the bar's order (`tabs` is in it).
+pub fn acts_on<'a>(tabs: &'a [Tab], chosen: &[u32], clicked: Clicked) -> Vec<&'a Tab> {
+    let the_chosen = || tabs.iter().filter(|t| chosen.contains(&t.id)).collect();
+    match clicked {
+        Clicked::Tab(id) if chosen.contains(&id) => the_chosen(),
+        Clicked::Tab(id) | Clicked::One(id) => tabs.iter().filter(|t| t.id == id).collect(),
+        Clicked::Group(n) => {
+            let members: Vec<&Tab> = tabs.iter().filter(|t| t.gi == Some(n)).collect();
+            let chosen_count = tabs.iter().filter(|t| chosen.contains(&t.id)).count();
+            if chosen_count > members.len() && members.iter().all(|t| chosen.contains(&t.id)) {
+                the_chosen()
+            } else {
+                members
+            }
+        }
+    }
+}
+
+/// The group that the menu is of: its name was clicked, and the menu acts on it alone.
+fn of_group<'a>(targets: &[&'a Tab], clicked: Clicked) -> Option<&'a str> {
+    match clicked {
+        Clicked::Group(gi) if targets.iter().all(|t| t.gi == Some(gi)) => {
+            targets.first().and_then(|t| t.group.as_deref())
+        }
+        _ => None,
+    }
+}
+
+/// The groups that have every one of their tabs among the targets.
+fn whole<'a>(tabs: &[Tab], targets: &[&'a Tab]) -> Vec<&'a str> {
+    let mut whole: Vec<&str> = Vec::new();
+    for t in targets {
+        if let Some(g) = t.group.as_deref()
+            && !whole.contains(&g)
+            && tabs
+                .iter()
+                .filter(|o| o.group.as_deref() == Some(g))
+                .all(|o| targets.iter().any(|t| t.id == o.id))
+        {
+            whole.push(g);
+        }
+    }
+    whole
+}
+
+/// The menu's title: the one tab's name, `web group · 5 tabs` for a group's name, else `7 tabs · 2 whole groups · 2 machines`.
+pub fn title(tabs: &[Tab], targets: &[&Tab], clicked: Clicked) -> String {
+    let n = targets.len() as u64;
+    let count = text::TABS_PIECE.fill(n, &[&n]).to_string();
+    if let Some(name) = of_group(targets, clicked) {
+        return text::GROUP_TITLE.fill(&[&name, &count]).to_string();
+    }
+    if let [one] = targets {
+        return one.name.clone();
+    }
+    let mut out = count;
+    let whole = whole(tabs, targets);
+    let mut machines: Vec<&str> = Vec::new();
+    for t in targets {
+        if !machines.contains(&t.machine.as_str()) {
+            machines.push(&t.machine);
+        }
+    }
+    let many = |p: &daneel_i18n::P, n: usize| p.fill(n as u64, &[&n]).to_string();
+    if !whole.is_empty() {
+        out.push_str(&many(&text::WHOLE_GROUPS, whole.len()));
+    }
+    if machines.len() > 1 {
+        out.push_str(&many(&text::MACHINES, machines.len()));
+    }
+    out
+}
+
+/// The groups there are on the bar, in its order, each with one of its windows and the targets that are not in it (none: left out).
+pub fn joins<'a>(tabs: &'a [Tab], targets: &[&'a Tab]) -> Vec<(&'a str, u32, Vec<u32>)> {
+    let mut out: Vec<(&str, u32, Vec<u32>)> = Vec::new();
+    for t in tabs {
+        let Some(name) = t.group.as_deref() else {
+            continue;
+        };
+        if out.iter().any(|g| g.0 == name) {
+            continue;
+        }
+        let ids: Vec<u32> = targets
+            .iter()
+            .filter(|t| t.group.as_deref() != Some(name))
+            .map(|t| t.id)
+            .collect();
+        out.push((name, t.id, ids));
+    }
+    out.retain(|g| !g.2.is_empty());
+    out
+}
+
+/// How the items reach the verbs.
+pub struct Reach<'a> {
+    pub program: &'a str,
+    /// `$N`, of the clicked bar.
+    pub session: &'a str,
+    /// The pointer's column, or `W`: for the submenu to open where this one did.
+    pub x: &'a str,
+}
+
+impl Reach<'_> {
+    fn words(&self, head: &[&str], ids: &[u32]) -> ShellLine {
+        let ids = ids.iter().map(|id| format!("{}:@{id}", self.session));
+        let words: Vec<String> = [self.program, "bar-menu"]
+            .iter()
+            .chain(head)
+            .map(|w| (*w).to_owned())
+            .chain(ids)
+            .collect();
+        ShellLine::new(words.iter().map(String::as_str))
+    }
+
+    fn run(&self, head: &[&str], ids: &[u32]) -> TmuxLine {
+        let who = [("DANEEL_CLIENT", Value::Format("#{client_name}"))];
+        TmuxLine::background(&who, &self.words(head, ids))
+    }
+}
+
+fn item(label: String, key: &'static str, run: TmuxLine) -> Entry {
+    Entry::Item {
+        label,
+        key,
+        run,
+        grey: false,
+        unbuilt: false,
+    }
+}
+
+/// `label  2 of 7` where it holds for `some` of `all` only.
+fn counted(label: &str, some: usize, all: usize) -> String {
+    if some == all {
+        label.to_owned()
+    } else {
+        format!("{label}  {}", text::SOME_OF.fill(&[&some, &all]))
+    }
+}
+
+/// A prompt whose answer a verb takes from the variable; `asks` holds numbers only.
+fn prompt(r: &Reach, asks: &str, head: &str, ids: &[u32]) -> TmuxLine {
+    let env = [
+        ("DANEEL_CLIENT", Value::Format("#{client_name}")),
+        ("DANEEL_PROMPTED", Value::Format("#{client_pid}")),
+    ];
+    TmuxLine::prompt(
+        None,
+        ("", asks),
+        (NAMED, Value::Format("#{client_pid}")),
+        &env,
+        &r.words(&[head], ids),
+    )
+}
+
+/// The items that only a group's name has; `ids`: its tabs.
+fn group_items(
+    r: &Reach,
+    name: &str,
+    gi: u32,
+    ids: &[u32],
+    chosen: &[u32],
+    looks: &Looks,
+) -> Vec<Entry> {
+    let mut out = Vec::with_capacity(4);
+    let not = ids.iter().filter(|id| !chosen.contains(id)).count();
+    let ordinal = format!("g{gi}");
+    if not > 0 {
+        out.push(item(
+            counted(text::SELECT_TABS.get(), not, ids.len()),
+            "s",
+            r.run(&["select", r.session, &ordinal], &[]),
+        ));
+    }
+    // by one of its windows: its place on the bar may be another's by the time the item is chosen
+    let member = format!("@{}", ids.first().copied().unwrap_or_default());
+    let (label, verb) = if looks.of(name).folded {
+        (&text::UNFOLD, "unfold")
+    } else {
+        (&text::FOLD, "fold")
+    };
+    out.push(item(
+        label.get().to_owned(),
+        "f",
+        r.run(&[verb, &member], &[]),
+    ));
+    out.push(item(
+        text::RENAME_GROUP.get().to_owned(),
+        "r",
+        prompt(r, text::RENAME_PROMPT.get(), "renamed", ids),
+    ));
+    out.push(item(
+        text::GROUP_COLOUR.get().to_owned(),
+        "c",
+        r.run(&["colours", r.session, r.x, &member], &[]),
+    ));
+    out
+}
+
+/// The menu over `targets`; `chosen`: what this client has chosen.
+pub fn menu(
+    tabs: &[Tab],
+    targets: &[&Tab],
+    clicked: Clicked,
+    chosen: &[u32],
+    looks: &Looks,
+    r: &Reach,
+) -> Menu {
+    let title = title(tabs, targets, clicked);
+    let ids: Vec<u32> = targets.iter().map(|t| t.id).collect();
+    let grouped: Vec<u32> = targets
+        .iter()
+        .filter(|t| t.group.is_some())
+        .map(|t| t.id)
+        .collect();
+    let new = if ids.len() == 1 {
+        text::NEW_GROUP_THIS.get()
+    } else {
+        text::NEW_GROUP_THESE.get()
+    };
+    let n = ids.len() as u64;
+    let many = text::TABS_PIECE.fill(n, &[&n]).to_string();
+    let asks = text::NEW_GROUP_PROMPT.fill(&[&many]).to_string();
+    let mut entries = match (of_group(targets, clicked), clicked) {
+        (Some(name), Clicked::Group(gi)) => group_items(r, name, gi, &ids, chosen, looks),
+        _ => Vec::new(),
+    };
+    if let [a, b] = targets
+        && a.group == b.group
+    {
+        entries.push(item(
+            text::SWAP_TWO.get().to_owned(),
+            "w",
+            r.run(&["swap"], &ids),
+        ));
+    }
+    let groups = whole(tabs, targets);
+    if groups.len() > 1 {
+        let of_them: Vec<u32> = targets
+            .iter()
+            .filter(|t| t.group.as_deref().is_some_and(|g| groups.contains(&g)))
+            .map(|t| t.id)
+            .collect();
+        let asks = text::JOIN_PROMPT.fill(&[&groups.len()]).to_string();
+        entries.push(item(
+            counted(text::JOIN_GROUPS.get(), of_them.len(), ids.len()),
+            "j",
+            prompt(r, &asks, "named", &of_them),
+        ));
+        // one window of each that is open
+        let open: Vec<u32> = groups
+            .iter()
+            .filter(|g| !looks.of(g).folded)
+            .filter_map(|g| targets.iter().find(|t| t.group.as_deref() == Some(g)))
+            .map(|t| t.id)
+            .collect();
+        if !open.is_empty() {
+            entries.push(item(
+                counted(text::FOLD_GROUPS.get(), open.len(), groups.len()),
+                "f",
+                r.run(&["fold-each"], &open),
+            ));
+        }
+    }
+    entries.push(item(new.to_owned(), "n", prompt(r, &asks, "named", &ids)));
+    if !joins(tabs, targets).is_empty() {
+        entries.push(item(
+            text::ADD_TO_GROUP.get().to_owned(),
+            "a",
+            r.run(&["add-menu", r.session, r.x], &ids),
+        ));
+    }
+    if !grouped.is_empty() {
+        entries.push(item(
+            counted(text::TAKE_OUT.get(), grouped.len(), ids.len()),
+            "o",
+            r.run(&["out"], &grouped),
+        ));
+    }
+    let done: Vec<u32> = targets.iter().filter(|t| t.done).map(|t| t.id).collect();
+    if !done.is_empty() {
+        entries.push(item(
+            counted(daneel_i18n::rowmenu::MARK_SEEN.get(), done.len(), ids.len()),
+            "x",
+            r.run(&["seen"], &done),
+        ));
+    }
+    if !chosen.is_empty() {
+        entries.push(Entry::Line);
+        entries.push(item(
+            text::END_SELECTION.get().to_owned(),
+            "e",
+            r.run(&["end"], &[]),
+        ));
+    }
+    Menu { title, entries }
+}
+
+/// Add to ▸: a line a group, as many as `rows` of room hold (a menu that does not fit is not drawn at all).
+pub fn add_menu(tabs: &[Tab], targets: &[&Tab], rows: usize, r: &Reach) -> Menu {
+    const KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    // one tab by its name, several by their number: the first menu said what they are
+    let what = match targets {
+        [one] => one.name.clone(),
+        _ => {
+            let n = targets.len() as u64;
+            text::TABS_PIECE.fill(n, &[&n]).to_string()
+        }
+    };
+    let entries = joins(tabs, targets)
+        .into_iter()
+        .take(rows.max(1))
+        .enumerate()
+        .map(|(n, (name, window, ids))| {
+            let window = format!("@{window}");
+            item(
+                // ▸ first: tmux greys an item whose name begins with `-`
+                counted(&format!("▸ {name}"), ids.len(), targets.len()),
+                KEYS.get(n).copied().unwrap_or(""),
+                r.run(&["add", &window], &ids),
+            )
+        })
+        .collect();
+    Menu {
+        title: text::ADD_TITLE.fill(&[&what]).to_string(),
+        entries,
+    }
+}
+
+/// The theme's colour of each slot, as the bar draws it.
+fn slot_colour(slot: u8) -> u32 {
+    match slot {
+        1 => theme::group_1(),
+        2 => theme::group_2(),
+        3 => theme::group_3(),
+        4 => theme::group_4(),
+        5 => theme::group_5(),
+        6 => theme::group_6(),
+        7 => theme::group_7(),
+        _ => theme::group_8(),
+    }
+}
+
+/// Colour ▸ of the group `name`: a swatch a slot, ✓ on the one it shows, the other groups' names on theirs. `shown`: each group's slot. The
+/// items' labels are only places: `styled` writes the swatches into the argv, as a label is plain text to `Menu`.
+pub fn colour_menu(name: &str, member: u32, rows: usize, r: &Reach) -> Menu {
+    const KEYS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "7", "8"];
+    let member = format!("@{member}");
+    let entries = (1..=8u8)
+        .chain([0])
+        .take(rows.max(1))
+        .map(|slot| {
+            let label = if slot == 0 {
+                text::COLOUR_AUTOMATIC.get().to_owned()
+            } else {
+                place(slot)
+            };
+            let n = slot.to_string();
+            item(
+                label,
+                KEYS[usize::from(slot)],
+                r.run(&["colour", &member, &n], &[]),
+            )
+        })
+        .collect();
+    Menu {
+        title: text::COLOUR_TITLE.fill(&[&name]).to_string(),
+        entries,
+    }
+}
+
+fn place(slot: u8) -> String {
+    format!("swatch {slot}")
+}
+
+/// The swatches in place of `colour_menu`'s labels. `shown`: the groups and the slot each shows.
+pub fn styled(argv: &mut [String], name: &str, shown: &[(&str, u8)]) {
+    for slot in 1..=8u8 {
+        let place = place(slot);
+        let Some(label) = argv.iter_mut().find(|a| **a == place) else {
+            continue;
+        };
+        let mut s = format!(
+            "#[fg=#{:06x}]■■■■#[fg=#{:06x}]",
+            slot_colour(slot),
+            theme::text()
+        );
+        // a group's name holds no `#` (group::name_ok), so nothing of it is a format
+        for (user, _) in shown.iter().filter(|g| g.1 == slot) {
+            s.push(' ');
+            s.push_str(if *user == name { "✓" } else { user });
+        }
+        *label = s;
+    }
+}
+
+fn tmux(config: &Config, args: &[&str]) -> Result<String, Error> {
+    local_tmux(config, args, DEADLINE)
+        .ok_or_else(|| Error::new(Code::Unknown, "tmux did not answer"))
+}
+
+/// The drawn tabs of the session, in the bar's order.
+fn read(config: &Config, session: &str) -> Result<Vec<Tab>, Error> {
+    // the name last: it is the only field that may hold the `|`
+    let format = concat!(
+        "#{window_id}|#{window_index}|#{@daneel_gi}|#{?#{@daneel_host},#{@daneel_gline},1}|#{@daneel_host}|#{E:@daneel_tab_state}|",
+        "#{?#{&&:#{@daneel_host},#{&&:#{m:* view #{@daneel_host} *,#{pane_start_command}},#{m:*|*,#{pane_title}}}},",
+        "#{s/^[^|]*[|]//;s/[|][0-9]* [^|]*$//:pane_title},#{window_name}}"
+    );
+    let listed = tmux(config, &["list-windows", "-t", session, "-F", format])?;
+    let mut tabs: Vec<Tab> = listed.lines().filter_map(row).collect();
+    let ids: Vec<String> = tabs.iter().map(|t| format!("@{}", t.id)).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut groups = group::own_groups(config, &ids)?;
+    for (tab, id) in tabs.iter_mut().zip(&ids) {
+        tab.group = groups.remove(*id);
+    }
+    tabs.sort_by_key(|t| (t.gi.map_or(0, |g| g.saturating_add(1)), t.index));
+    Ok(tabs)
+}
+
+/// One line of `read`'s list; none where the bar leaves the tab out.
+fn row(line: &str) -> Option<Tab> {
+    let mut f = line.splitn(7, '|');
+    let id = f.next()?.strip_prefix('@')?.parse().ok()?;
+    let index = f.next()?.parse().ok()?;
+    let gi = f.next()?.parse().ok();
+    if f.next()?.is_empty() {
+        return None;
+    }
+    Some(Tab {
+        id,
+        index,
+        gi,
+        group: None,
+        machine: f.next()?.to_owned(),
+        done: f.next()? == "done",
+        name: f.next()?.to_owned(),
+    })
+}
+
+/// `@N` out of `@N` or `$S:@N`.
+fn number(window: &str) -> Option<u32> {
+    let id = window.rsplit(':').next()?;
+    id.strip_prefix('@')?.parse().ok()
+}
+
+struct Client<'a> {
+    name: &'a str,
+    pane: String,
+    height: u32,
+}
+
+fn client<'a>(config: &Config, name: &'a str) -> Result<Client<'a>, Error> {
+    let format = "#{window_height} #{client_height} #{status} #{pane_id}";
+    let got = tmux(config, &["display-message", "-p", "-c", name, format])?;
+    let mut f = got.trim_end().split(' ');
+    let height = room(f.next(), f.next(), f.next());
+    let pane = f
+        .next()
+        .filter(|p| p.starts_with('%'))
+        .ok_or_else(|| Error::new(Code::PaneGone, "that client is gone"))?
+        .to_owned();
+    Ok(Client { name, pane, height })
+}
+
+/// A menu taller than its room is not drawn at all: its rules go first.
+fn show(config: &Config, mut m: Menu, c: &Client, x: &str) -> Result<(), Error> {
+    if m.entries.len() + 2 > c.height as usize {
+        m.entries.retain(|e| !matches!(e, Entry::Line));
+    }
+    let argv = m.argv_for(c.name, x, &c.pane, c.height);
+    run(config, &argv)
+}
+
+fn run(config: &Config, argv: &[String]) -> Result<(), Error> {
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    local_tmux_opened(config, &args, Duration::from_millis(200))
+        .map_err(|e| Error::new(Code::Unknown, format!("tmux did not open the menu: {e}")))
+}
+
+/// Opens the menu of what was right-clicked. `what`: `tabs @N`, `group gN` or `one @N`; nothing where there is nothing of it left.
+pub fn open(
+    config: &Config,
+    client_name: &str,
+    session: &str,
+    what: &str,
+    on: &str,
+    x: &str,
+    program: &str,
+) -> Result<(), Error> {
+    let bad = || {
+        Error::new(
+            Code::Usage,
+            "bar-menu tabs|one SESSION @WINDOW X, bar-menu group SESSION gN X",
+        )
+    };
+    let clicked = match what {
+        "tabs" => number(on).map(Clicked::Tab),
+        "one" => number(on).map(Clicked::One),
+        "group" => on
+            .strip_prefix('g')
+            .and_then(|n| n.parse().ok())
+            .map(Clicked::Group),
+        _ => None,
+    }
+    .ok_or_else(bad)?;
+    let c = client(config, client_name)?;
+    let tabs = read(config, session)?;
+    let chosen: Vec<u32> = select::chosen(client_name, session)?
+        .iter()
+        .filter_map(|w| number(w))
+        .collect();
+    let targets = acts_on(&tabs, &chosen, clicked);
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let r = Reach {
+        program,
+        session,
+        x,
+    };
+    let m = menu(&tabs, &targets, clicked, &chosen, &group::looks(), &r);
+    show(config, m, &c, x)
+}
+
+/// The Add to ▸ submenu over those windows.
+pub fn open_add(
+    config: &Config,
+    client_name: &str,
+    session: &str,
+    x: &str,
+    windows: &[&str],
+    program: &str,
+) -> Result<(), Error> {
+    let c = client(config, client_name)?;
+    let tabs = read(config, session)?;
+    let ids: Vec<u32> = windows.iter().filter_map(|w| number(w)).collect();
+    let targets: Vec<&Tab> = tabs.iter().filter(|t| ids.contains(&t.id)).collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let r = Reach {
+        program,
+        session,
+        x,
+    };
+    // its border takes two rows
+    let rows = c.height.saturating_sub(2) as usize;
+    show(config, add_menu(&tabs, &targets, rows, &r), &c, x)
+}
+
+/// The Colour ▸ submenu of the group that `member` is in.
+pub fn open_colours(
+    config: &Config,
+    client_name: &str,
+    session: &str,
+    x: &str,
+    member: &str,
+    program: &str,
+) -> Result<(), Error> {
+    let c = client(config, client_name)?;
+    let tabs = read(config, session)?;
+    let id = number(member);
+    let Some((id, name)) = tabs
+        .iter()
+        .find(|t| Some(t.id) == id)
+        .and_then(|t| Some((t.id, t.group.as_deref()?)))
+    else {
+        return Ok(());
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for g in tabs.iter().filter_map(|t| t.group.as_deref()) {
+        if !names.contains(&g) {
+            names.push(g);
+        }
+    }
+    let kept = tmux(config, &["show-options", "-gqv", group::KEPT])?;
+    let slots = group::slots(&names, &group::looks(), kept.trim_end_matches('\n'));
+    let shown: Vec<(&str, u8)> = names.into_iter().zip(slots).collect();
+    let r = Reach {
+        program,
+        session,
+        x,
+    };
+    let rows = c.height.saturating_sub(2) as usize;
+    let mut argv = colour_menu(name, id, rows, &r).argv_for(c.name, x, &c.pane, c.height);
+    styled(&mut argv, name, &shown);
+    run(config, &argv)
+}
+
+pub fn fold(config: &Config, members: &[&str], folded: bool) -> Result<(), Error> {
+    for member in members {
+        let member = member.rsplit(':').next().unwrap_or(member);
+        group::fold(config, &group::name_of(config, member)?, folded)?;
+    }
+    Ok(())
+}
+
+pub fn colour(config: &Config, member: &str, slot: &str) -> Result<(), Error> {
+    group::colour(config, &group::name_of(config, member)?, slot)
+}
+
+/// Those tabs, done ones, seen.
+pub fn seen(config: &Config, windows: &[&str]) -> Result<(), Error> {
+    for w in windows {
+        let id = w.rsplit(':').next().unwrap_or(w);
+        crate::own::seen_tab(config, id)?;
+    }
+    Ok(())
+}
+
+/// Into the group that `member` is in, read here.
+pub fn add(config: &Config, member: &str, windows: &[&str]) -> Result<(), Error> {
+    if windows.is_empty() {
+        return Err(Error::new(Code::Usage, "bar-menu add @MEMBER WINDOW…"));
+    }
+    group::set(config, &group::name_of(config, member)?, windows)
+}
+
+pub fn out(config: &Config, windows: &[&str]) -> Result<(), Error> {
+    if windows.is_empty() {
+        return Ok(());
+    }
+    group::clear(config, windows)
+}
+
+/// The name that the prompt of the client of that pid left, taken out; `None`: nothing was typed, so nothing was asked for.
+fn typed(config: &Config, pid: &str, windows: &[&str]) -> Result<Option<String>, Error> {
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) || windows.is_empty() {
+        return Err(Error::new(
+            Code::Usage,
+            "bar-menu named WINDOW…, from the menu's prompt",
+        ));
+    }
+    let var = format!("{NAMED}{pid}");
+    let got = tmux(
+        config,
+        &[
+            "show-environment",
+            "-gh",
+            &var,
+            ";",
+            "set-environment",
+            "-ghu",
+            &var,
+        ],
+    )?;
+    let typed = got
+        .trim_end_matches('\n')
+        .strip_prefix(&var)
+        .and_then(|v| v.strip_prefix('='))
+        .unwrap_or("")
+        .trim();
+    Ok((!typed.is_empty()).then(|| typed.to_owned()))
+}
+
+/// Those windows into the group of the typed name.
+pub fn named(config: &Config, pid: &str, windows: &[&str]) -> Result<(), Error> {
+    match typed(config, pid, windows)? {
+        Some(name) => group::set(config, &name, windows),
+        None => Ok(()),
+    }
+}
+
+/// The group of the first of those windows, under the typed name.
+pub fn renamed(config: &Config, pid: &str, windows: &[&str]) -> Result<(), Error> {
+    let member = windows.first().and_then(|w| w.rsplit(':').next());
+    match (typed(config, pid, windows)?, member) {
+        (Some(name), Some(member)) => group::rename(config, member, &name),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[path = "bar_menu_tests.rs"]
+mod tests;

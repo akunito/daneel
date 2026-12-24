@@ -34,6 +34,7 @@ pub fn desk(name: &str) -> Option<Desk> {
         ("@daneel_rows", "bar layout"),
         ("@daneel_group_cmd", "group"),
         ("@daneel_select_cmd", "select"),
+        ("@daneel_barmenu_cmd", "bar-menu"),
     ] {
         here.ok(&["set-option", "-g", option, &format!("'{daneel}' {verb}")]);
     }
