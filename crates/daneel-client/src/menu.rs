@@ -1468,6 +1468,12 @@ mod tests {
         let m = host_menu(&h, HostState::Online);
         let a = m.argv("client-1", "12", "%3");
         assert_eq!(&a[..4], ["display-menu", "-O", "-M", "-b"]);
+        // a tab menu's submenu opens above its parent, not over the item that opened it (tests/tab_menu.rs stands in for this argv)
+        let above = m.argv("client-1", "W", "%3");
+        assert!(
+            above.windows(2).any(|w| w == ["-y", super::ABOVE_PARENT]),
+            "{above:?}"
+        );
         assert!(a.windows(2).any(|w| w == ["-t", "%3"]), "{a:?}");
         assert!(
             a.iter().any(|s| s.ends_with("host-####x — online")),
