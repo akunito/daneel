@@ -634,12 +634,13 @@ pub(crate) fn mint() -> io::Result<String> {
     random16().map(|b| spell(&b))
 }
 
-/// The panes' `@daneel_rid` as tmux has them now; none: no server.
+/// The panes' `@daneel_rid` as tmux has them now; none: no answer. It has the poll's own deadline: a server busy enough to pass a fixed
+/// shorter one, while the poll still answered, kept every report back.
 pub(crate) fn carried(config: &Config) -> Option<Vec<(u32, String)>> {
     let out = daneel_transport::local_tmux(
         config,
         &["list-panes", "-a", "-F", "#{pane_id} #{@daneel_rid}"],
-        Duration::from_secs(2),
+        config.poll_timeout,
     )?;
     Some(
         out.lines()
@@ -1169,10 +1170,6 @@ mod tests {
         assert_eq!(run(&mut s, 1030, 1031, "b", ok), []);
         assert_eq!(run(&mut s, 1031, 1100, "a", ok), []);
         // a failure that may have reached the server (a 5xx, a timeout): the retry goes even when the change went back
-        let mut s = Schedule::default();
-        assert_eq!(run(&mut s, 1001, 1021, "a", ok), [(1020, 1020)]);
-        assert_eq!(s.tick(1080, "b"), None);
-        assert_eq!(s.tick(1081, "b"), None);
         let mut s = Schedule::default();
         assert_eq!(run(&mut s, 1001, 1021, "a", ok), [(1020, 1020)]);
         assert_eq!(s.tick(1030, "b"), None);

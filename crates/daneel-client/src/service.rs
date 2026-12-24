@@ -237,11 +237,13 @@ struct InboxLoop {
     /// past its margin would end them all, and bring them back a minute later).
     gone_since: Option<i64>,
     unwritten: bool,
+    /// tmux did not answer at the last work: said once a run (the report holds its last list meanwhile).
+    no_tmux: bool,
     list: Vec<crate::inbox::Session>,
 }
 
 impl InboxLoop {
-    /// `at`: the time of the host's last answer; `hold`: how long a gone host must stay so.
+    /// `now`: seconds of the boot clock; `at`: the time of the host's last answer; `hold`: how long a gone host must stay so.
     fn wants(&mut self, now: i64, view: InboxView, at: Option<Duration>, hold: i64) -> Want {
         match view {
             InboxView::NoAnswer => Want::Nothing,
@@ -271,24 +273,31 @@ impl InboxLoop {
     }
 
     /// After the list was worked out from the answer of `at`: none when tmux did not answer, which keeps the list as it was (a slow or
-    /// failed list-panes is no end of every session) and tries again at the next answer. Returns what to log: why a pane was left out,
-    /// once a run.
+    /// failed list-panes is no end of every session) and tries again at the next answer. Returns what to log, each once a run: that tmux
+    /// did not answer, or why a pane was left out.
     fn worked(
         &mut self,
         view: InboxView,
         at: Duration,
         worked: Option<(Vec<crate::inbox::Session>, Option<String>)>,
-    ) -> Option<String> {
+    ) -> Option<(&'static str, String)> {
         self.from = Some(view);
         let Some((list, left_out)) = worked else {
             self.redo = Some(at);
-            return None;
+            let first = !self.no_tmux;
+            self.no_tmux = true;
+            return first.then(|| {
+                (
+                    "inbox.no_tmux",
+                    "tmux did not answer list-panes: the report holds its last list".to_owned(),
+                )
+            });
         };
-        (self.list, self.ready) = (list, true);
+        (self.list, self.ready, self.no_tmux) = (list, true, false);
         self.redo = left_out.is_some().then_some(at);
         let said = left_out.filter(|_| !self.unwritten);
         self.unwritten = self.redo.is_some();
-        said
+        said.map(|why| ("inbox.unwritten", why))
     }
 }
 
@@ -377,7 +386,9 @@ fn keep_inbox(
         let (view, want, reply) = {
             let held = lock(&states[here]);
             let view = inbox_view(&held, since_boot(), limit, inbox.report_window);
-            let want = state.wants(now, view, held.last.as_ref().map(|(_, at)| *at), hold);
+            // the boot clock: a step of the wall clock (NTP after a resume) neither ends the sessions at once nor holds them back
+            let boot = i64::try_from(since_boot().as_secs()).unwrap_or(i64::MAX);
+            let want = state.wants(boot, view, held.last.as_ref().map(|(_, at)| *at), hold);
             let reply = (want == Want::Work)
                 .then(|| held.last.as_ref().map(|(r, at)| (r.clone(), *at)))
                 .flatten();
@@ -414,8 +425,8 @@ fn keep_inbox(
                     }
                     (sessions, left_out)
                 });
-                if let Some(why) = state.worked(view, at, worked) {
-                    warn("inbox.unwritten", why);
+                if let Some((what, why)) = state.worked(view, at, worked) {
+                    warn(what, why);
                 }
                 what = crate::inbox::report(name, 0, &state.list);
             }
@@ -3030,7 +3041,11 @@ mod tests {
         assert_eq!(l.wants(100, InboxView::NoAnswer, None, 8), Want::Nothing);
         // the first answer, tmux slow: nothing ready, tried again at the next answer and only then
         assert_eq!(l.wants(100, a, Some(t1), 8), Want::Work);
-        assert_eq!(l.worked(a, t1, None), None);
+        assert_eq!(
+            l.worked(a, t1, None).map(|w| w.0),
+            Some("inbox.no_tmux"),
+            "said"
+        );
         assert!(!l.ready, "no report before a list");
         assert_eq!(
             l.wants(101, a, Some(t1), 8),
@@ -3047,7 +3062,11 @@ mod tests {
         );
         // a change, and tmux fails: the list stays, tried again at the next answer
         assert_eq!(l.wants(104, b, Some(t3), 8), Want::Work);
-        assert_eq!(l.worked(b, t3, None), None);
+        assert_eq!(
+            l.worked(b, t3, None).map(|w| w.0),
+            Some("inbox.no_tmux"),
+            "said again: tmux answered between"
+        );
         assert_eq!(
             l.list.len(),
             1,
@@ -3055,6 +3074,8 @@ mod tests {
         );
         assert_eq!(l.wants(105, b, Some(t3), 8), Want::Nothing);
         assert_eq!(l.wants(106, b, Some(t3 + t1), 8), Want::Work);
+        assert_eq!(l.worked(b, t3 + t1, None), None, "said once a run");
+        assert_eq!(l.wants(107, b, Some(t3 + t2), 8), Want::Work);
         // gone: only once it has held 8 s; back before that, nothing at all
         assert_eq!(
             l.worked(b, t3 + t1, Some((vec![s("r1"), s("r2")], None))),
@@ -3080,7 +3101,10 @@ mod tests {
         assert_eq!(l.wants(310, b, Some(t3), 8), Want::Work, "and back");
         // a pane left out: said once, worked out again at each new answer until it is not
         let left = || Some((vec![s("r1")], Some("full".to_owned())));
-        assert_eq!(l.worked(b, t3, left()).as_deref(), Some("full"));
+        assert_eq!(
+            l.worked(b, t3, left()),
+            Some(("inbox.unwritten", "full".to_owned()))
+        );
         assert_eq!(l.wants(311, b, Some(t3), 8), Want::Nothing);
         assert_eq!(l.wants(312, b, Some(t3 + t1), 8), Want::Work);
         assert_eq!(l.worked(b, t3 + t1, left()), None, "said once");
