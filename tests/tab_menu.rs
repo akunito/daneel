@@ -300,3 +300,70 @@ fn a_slip_off_a_tab_is_forgotten() {
     let seen = settled(&d, "zulu1");
     assert!(!seen.contains("Export as"), "{seen}");
 }
+
+/// A right press on a tab whose drag ends at `end`, then a right drag from elsewhere that ends on that tab: it opens nothing.
+fn drag_off_then_back(name: &str, end: impl Fn(&Desk) -> (usize, usize)) {
+    let Some(d) = menu_desk(name, 8) else {
+        return;
+    };
+    let (x, y) = d.at_settled("zulu");
+    let x = x + 1;
+    let (ex, ey) = end(&d);
+    mouse(&d, RIGHT, x, y, false);
+    mouse(&d, RIGHT + 32, ex, ey, false);
+    mouse(&d, RIGHT, ex, ey, true);
+    hold(350);
+    // from the hosts line: a right press on the pane would open its menu, which takes what follows
+    mouse(&d, RIGHT, 70, y + 1, false);
+    mouse(&d, RIGHT + 32, x, y, false);
+    mouse(&d, RIGHT, x, y, true);
+    let seen = settled(&d, "zulu1");
+    assert!(!seen.contains("Export as"), "{seen}");
+}
+
+/// A cell of the bar in no range is MouseDragEnd3StatusDefault, which no release binding of the tabs sees.
+#[test]
+fn a_slip_that_ends_beside_the_tabs_is_forgotten() {
+    drag_off_then_back("tabbeside", |d| d.at("not running"));
+}
+
+#[test]
+fn a_slip_that_ends_on_a_pane_in_copy_mode_is_forgotten() {
+    drag_off_then_back("tabcopy", |d| {
+        d.here.ok(&["copy-mode", "-t", "lab:0"]);
+        (40, 3)
+    });
+}
+
+/// The mark of a press says which client pressed: another client's drag that ends on the same tab opens nothing.
+#[test]
+fn another_clients_drag_onto_a_held_tab_opens_nothing() {
+    let Some(d) = menu_desk("tabtwo", 8) else {
+        return;
+    };
+    let attach = format!("exec env -u TMUX tmux -u -S '{}' attach", d.here.sock());
+    // of the first client's size: a new window has the server's default, and the bar's lines then stand elsewhere on the second screen
+    d.out
+        .ok(&["new-window", "-d", "-t", "lab:1", "exec sleep 1000"]);
+    d.out
+        .ok(&["resize-window", "-t", "lab:1", "-x", "120", "-y", "40"]);
+    d.out.ok(&["respawn-pane", "-k", "-t", "lab:1", &attach]);
+    d.here.wait(&["list-clients"], |t| t.lines().count() == 2);
+    let other = ["capture-pane", "-p", "-t", "lab:1"];
+    d.out.wait(&other, |t| t.contains(READY));
+    let (x, y) = d.at_settled("zulu");
+    let x = x + 1;
+    mouse(&d, RIGHT, x, y, false);
+    hold(350);
+    for (button, x, y, end) in [
+        (RIGHT, 70, y + 1, 'M'),
+        (RIGHT + 32, x, y, 'M'),
+        (RIGHT, x, y, 'm'),
+    ] {
+        let keys = format!("\x1b[<{button};{x};{y}{end}");
+        d.out.press_when("lab:1", READY, &["-l", &keys]);
+    }
+    d.here.ok(&["rename-window", "-t", "lab:0", "zulu1"]);
+    let seen = d.out.wait(&other, |t| t.contains("zulu1"));
+    assert!(!seen.contains("Export as"), "{seen}");
+}

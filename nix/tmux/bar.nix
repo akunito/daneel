@@ -557,6 +557,9 @@ let
   # The tab menu opens at the release too: opened at the press without -O, that click's release is outside it and closes it. So the press only
   # says which client and tab it was on, for a hand that slips a cell: tmux then sends MouseDragEnd3 and no MouseUp3. A release anywhere takes it
   # (pane.nix, release, for a drag that ends over a pane), so that a later drag from elsewhere that ends on the tab opens nothing.
+  # Where else a right drag from a tab can end: each takes the press's mark, or a later drag onto that tab would open its menu. Pane ends are
+  # pane.nix's (release), also over a pane in copy mode: its table has no binding of this key, so tmux takes the root one (server-client.c).
+  slipElsewhere = [ "StatusLeft" "StatusRight" "StatusDefault" "Empty" "Border" "ScrollbarUp" "ScrollbarSlider" "ScrollbarDown" ] ++ map (n: "Control${toString n}") (lib.range 0 9);
   rightPress = "if -F \"#{==:#{mouse_status_range},window}\" { set-environment -ghF DANEEL_RDOWN \"#{client_name} #{window_id}\" }";
   # a tab's own menu, or the selection's on a chosen one: at the release and at a slipped one's
   tabRelease = "if -F \"#{E:@daneel_chosen}\" { ${barMenu "tabs" "#{window_id}"} } { ${menu} }";
@@ -717,6 +720,7 @@ in
     + "bind -n MouseDown3Status { set-environment -gu DANEEL_PRESSED ; if -F \"#{!=:#{mouse_status_range},toast}\" { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightPress} } { ${stockMenuBody} } } }\n"
     + "bind -n MouseUp3Status { set-environment -gu DANEEL_RDOWN ; if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightRelease} } } }\n"
     + "bind -n MouseDragEnd3Status { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightSlipped} } ; set-environment -gu DANEEL_RDOWN }\n"
+    + lib.concatMapStrings (p: "bind -n MouseDragEnd3${p} { set-environment -gu DANEEL_RDOWN }\n") slipElsewhere
     + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
   tabMenu = "bind u { ${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${menuItems} }";
   # tmux's own (list-keys of a fresh server, the same on 3.7b and 3.8): nothing in tmux puts a key back
@@ -737,7 +741,7 @@ in
   # and the layout's two options: the dotfiles' undo runs this list. @daneel_panes, the pane titles' switch (pane.nix), goes with
   # @daneel_rows at the head: the off's resizes fire their hook long before unpane. @daneel_rows goes first: the layout writes only while it is set, and
   # traces' `run-shell -C` lines let another client's commands in between (measured on 3.8a: 9 among 2000, none among 2000 `set` lines)
-  undrag = [ "set -gu @daneel_rows" "set -gu @daneel_panes" ] ++ drag.undo ++ select.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseDragEnd3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+  undrag = [ "set -gu @daneel_rows" "set -gu @daneel_panes" ] ++ drag.undo ++ select.undo ++ traces ++ map (p: "unbind -q -n MouseDragEnd3${p}") slipElsewhere ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseDragEnd3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # the configuration's own lines set 0 to 4 again; ours beyond them would stay
