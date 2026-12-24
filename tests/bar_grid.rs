@@ -1628,3 +1628,59 @@ fn a_drop_past_a_groups_line_that_is_not_its_last_shows_no_caret() {
     );
     order(&d, "shell ant bee cat dog elk fox gnu hen zed");
 }
+
+/// The marks of the hidden lines are never what the hosts line has no room for, without a service and with one that has much to say.
+#[test]
+fn the_marks_are_whole_on_a_narrow_hosts_line() {
+    let Some(d) = grid("gridmarkroom", &TABS) else {
+        return;
+    };
+    for (option, value) in [
+        ("DANEEL_BAR_GROUPS", "off"),
+        ("DANEEL_CELL_MIN", "60"),
+        ("DANEEL_ROWS_MAX", "2"),
+    ] {
+        d.here.ok(&["set-environment", "-gh", option, value]);
+    }
+    // a line in the middle: lines are hidden above and below
+    d.here.ok(&["select-window", "-t", &id(&d, "charlie")]);
+    lay_out(&d);
+    let pill = |t: &str| {
+        t.lines()
+            .find(|l| l.contains("3 charlie"))
+            .map_or(0, |l| l.chars().count())
+    };
+    let whole = |w: usize| {
+        // through a narrower client, so that the screen of the width before is not taken for this one's
+        d.size(60, 30);
+        d.out.wait(&SEE, |t| (1..=60).contains(&pill(t)));
+        d.size(w, 30);
+        d.out.wait(&SEE, |t| {
+            let hosts = t.trim_end().lines().last().unwrap_or_default();
+            pill(t) > 70 && hosts.contains("▲2") && hosts.contains("▼3")
+        });
+    };
+    for w in [78, 79, 80, 81, 82] {
+        whole(w);
+    }
+    // where there is room they stay on the right, past what the line says
+    whole(110);
+    d.out.wait(&SEE, |t| {
+        let hosts = t.trim_end().lines().last().unwrap_or_default();
+        hosts
+            .find("daneel is not")
+            .zip(hosts.find('▲'))
+            .is_some_and(|(a, b)| a < b)
+    });
+    for (option, value) in [
+        ("DANEEL_UNTIL", "99999999999"),
+        ("DANEEL_COUNTS", "!1"),
+        ("DANEEL_SELF", "host-a"),
+        ("DANEEL_HOSTS", "host-a ● host-b ● host-c ● host-d ● host-e"),
+    ] {
+        d.here.ok(&["set-environment", "-gh", option, value]);
+    }
+    for w in [80, 90, 100] {
+        whole(w);
+    }
+}

@@ -21,7 +21,7 @@ let
   inherit (palette) ground status text dim active blend ui asks done error working host bright hostTag ctxChip pill panel slot selection lifted tintDone tintAsks tintError groups tints;
   # the counts and the hosts line in this bar's own palette: a configuration builds the dark bar and the light one. The counts stand on the
   # hosts line, before the chips, and the marks of the lines scrolled away before this machine's name.
-  formats = import ./formats.nix { inherit palette; marks = "#{?#{e|<|:#{client_width},80},,#{E:@daneel_gmarks}}"; beside = "#{?#{e|>=|:#{client_width},${toString minCols}},${toString countsCols},0}"; };
+  formats = import ./formats.nix { inherit palette; marks = "#{?#{E:@daneel_gtight},,#{E:@daneel_gmarks}}"; beside = "#{?#{e|>=|:#{client_width},${toString minCols}},${toString countsCols},0}"; };
   # hosts.<n>.alias of a view tab's machine (DANEEL_ALIASES, `␞NAME␟ALIAS` records pushed by the service, taken out as a toast is), else
   # its name
   hostLabel = "#{?#{m/r:␞#{@daneel_host}␟,#{DANEEL_ALIASES}},#{s/␞.*//:#{s/^.*␞#{@daneel_host}␟//:DANEEL_ALIASES}},#{@daneel_host}}";
@@ -275,11 +275,16 @@ let
   selectedCols = 18;
   # On the hosts line, before the counts: what was at the end of the first line. Room: the counts, the chips, this machine's name and the clock.
   fits = n: "#{e|<|:#{e|+|:#{w:#{E:DANEEL_HOSTS}},#{e|+|:#{w:#{DANEEL_SELF}},${toString (n + countsCols + 9)}}},#{client_width}}";
-  # Where the line is narrow tmux cuts its right part from the left, the marks first: they lead the line there.
-  narrow = "#{e|<|:#{client_width},80}";
-  lead = "#{?${narrow}, #{E:@daneel_gmarks},}#{?${drag.hinting}, ${drag.hint},#{?${drag.cancelledHere},#[fg=${dim}] cancelled,#{?#{&&:#{!=:${select.says},0},${fits selectedCols}}, ${select.text select.says},#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{client_width}}},${strip},#{?${fits (builtins.stringLength hint + 1)}, #[fg=${dim}]${hint},}}}}}#[default]";
-  machines = "#{?${drag.on},${drag.line}#{?${drag.hinting},#{?${drag.hintFits},#[align=right]${drag.hint},},},#[align=left]${lead}"
-    + "#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default],}${formats.hosts}}";
+  # Where the line has no room for both, tmux cuts its right part from the left, the marks first: they lead the line there, and always on a
+  # client under 80 columns. What stands left is in an option (@daneel_gleft), drawn and measured; asked only while lines are hidden. The marks
+  # are measured as their digits, without the loops that colour them.
+  marksText = "#{?#{e|>|:#{@daneel_bar_top},0},▲#{@daneel_bar_top} ,}#{?#{e|>|:${below},0},▼${below} ,}";
+  rightFixed = "#{e|+|:#{w:#{DANEEL_SELF}},#{?#{==:#{DANEEL_CLOCK},0},1,8}}";
+  tight = "#{?#{@daneel_ghidden_any},#{||:#{e|<|:#{client_width},80},#{e|<|:#{client_width},#{e|+|:#{w:#{E:@daneel_gleft}},#{e|+|:#{w:${marksText}},${rightFixed}}}}},0}";
+  lead = "#{?${drag.hinting}, ${drag.hint},#{?${drag.cancelledHere},#[fg=${dim}] cancelled,#{?#{&&:#{!=:${select.says},0},${fits selectedCols}}, ${select.text select.says},#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{client_width}}},${strip},#{?${fits (builtins.stringLength hint + 1)}, #[fg=${dim}]${hint},}}}}}#[default]";
+  hostsLeft = "${lead}#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default],}${formats.body}";
+  machines = "#{?${drag.on},${drag.line}#{?${drag.hinting},#{?${drag.hintFits},#[align=right]${drag.hint},},},#[align=left]"
+    + "#{?#{E:@daneel_gtight}, #{E:@daneel_gmarks},}#{E:@daneel_gleft}${formats.right}}";
   # how many of the status lines are tabs'; 1 before the first layout
   shownLines = "#{?#{@daneel_gshown},#{@daneel_gshown},1}";
   # The most lines of tabs: 13 status lines on our tmux (patch 0001), less the hosts line. A stock tmux has 5, and the layout holds to that
@@ -648,6 +653,8 @@ in
     ''set -g @daneel_gpre "${pre " "}"''
     ''set -g @daneel_ghead "${head}"''
     ''set -g @daneel_gmarks "${marks}"''
+    ''set -g @daneel_gtight "${tight}"''
+    ''set -g @daneel_gleft "${hostsLeft}"''
     # `daneel group`, for the click that folds; by an option, as @daneel_rows
     ''set -g @daneel_group_cmd "${program} group"''
     ''set -g @daneel_barmenu_cmd "${program} bar-menu"''
@@ -691,7 +698,7 @@ in
   # a tab switch brings its line into view and moves the ctx chip's room and a folded group's pill: the layout each time
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'run-shell -b "#{@daneel_rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ select.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+  undrag = drag.undo ++ select.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # the configuration's own lines set 0 to 4 again; ours beyond them would stay
