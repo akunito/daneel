@@ -1495,3 +1495,88 @@ fn a_held_drag_without_a_picture_paints_the_resting_tabs() {
     };
     assert_eq!(held_and_painted(&d), [true, true, true, true]);
 }
+
+/// On a line of folded entries, past an entry that follows the current tab, that entry decides, as a drop on it does; between the two, the tab.
+#[test]
+fn a_drop_past_an_entry_on_a_folded_line_goes_by_the_entry() {
+    let Some(d) = grid("dropentry", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    d.click("▾ web", 2);
+    d.out.wait(&SEE, |t| t.contains("▸ web 2"));
+    d.click("▾ api", 2);
+    d.out
+        .wait(&SEE, |t| t.contains("▸ api 2") && t.contains("▸ web 2"));
+    d.here.ok(&["select-window", "-t", &id(&d, "alpha")]);
+    lay_out(&d);
+    d.out.wait(&SEE, |t| {
+        t.lines()
+            .any(|l| l.contains("1 alpha") && l.contains("▸ web 2"))
+    });
+    lift(&d, "foxtrot");
+    let (x, y) = d.at("▸ web");
+    over(&d, (x - 2, y), "release joins api");
+    over(&d, (100, y), "release joins web");
+    release(&d, (100, y), "release joins web");
+    d.here.wait(
+        &[
+            "show-options",
+            "-wqv",
+            "-t",
+            &id(&d, "foxtrot"),
+            "@daneel_group",
+        ],
+        |v| v.trim() == "web",
+    );
+    order(&d, "shell alpha bravo charlie delta foxtrot echo");
+}
+
+/// Past the last pill of a group's line: on its last line the caret stands there; on another the release goes to the group's end, and no caret
+/// says otherwise.
+#[test]
+fn a_drop_past_a_groups_line_that_is_not_its_last_shows_no_caret() {
+    let names = ["ant", "bee", "cat", "dog", "elk", "fox", "gnu", "hen"];
+    let mut tabs = vec![("zed", "")];
+    tabs.extend(names.iter().map(|n| (*n, "api")));
+    let Some(d) = grid("dropcaret", &tabs) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("9 hen"));
+    let (first, last) = (d.at("2 ant").1, d.at("9 hen").1);
+    assert_ne!(first, last, "the group is on two lines at least");
+    let cell: usize = d
+        .here
+        .ok(&["show-options", "-v", "@daneel_gcell"])
+        .trim()
+        .parse()
+        .expect("a cell");
+    let past = |y: usize| {
+        let end = names
+            .iter()
+            .filter(|n| d.at(&format!(" {n}")).1 == y)
+            .map(|n| column(&d, n))
+            .max()
+            .expect("a pill on the line");
+        (end + cell + 2, y)
+    };
+    let (of_first, of_last) = (past(first), past(last));
+    lift(&d, "zed");
+    let motion = |(x, y): (usize, usize)| {
+        d.out
+            .press_when("lab:0", "0 shell", &["-l", &format!("\x1b[<32;{x};{y}M")]);
+    };
+    motion(of_last);
+    d.out
+        .wait(&SEE, |t| t.contains("release joins api") && t.contains('┃'));
+    motion(of_first);
+    d.out.wait(&SEE, |t| {
+        t.contains("release joins api") && !t.contains('┃')
+    });
+    d.out.press_when(
+        "lab:0",
+        "0 shell",
+        &["-l", &format!("\x1b[<0;{};{}m", of_first.0, of_first.1)],
+    );
+    order(&d, "shell ant bee cat dog elk fox gnu hen zed");
+}

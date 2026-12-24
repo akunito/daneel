@@ -106,6 +106,7 @@ let
   # only.
   giOf = w: "#{W:#{?#{==:#{window_id},${w}},#{@daneel_gi},}}";
   sourceGi = giOf (var "S");
+  takenFrom = "#{s/^=//:DND_GT}";
   atName = "#{W:#{?#{&&:#{==:#{@daneel_gi},${var "GN"}},#{@daneel_gct}},=#{window_id},}}";
   atPill = n: "#{W:#{?#{==:#{window_index},${n}},#{?#{m:?*,#{@daneel_gi}},#{window_id},none},}}";
   onLine = "#{?#{m:* ${var "GK"}=*,#{@daneel_gdrop}},#{s/^.* ${var "GK"}=([^ ]*) .*$/\\\\1/:@daneel_gdrop},}";
@@ -113,19 +114,27 @@ let
   # A blank of the bar is by the pointer, not by the last half that was crossed. GK its layout line. GA the index of the pill to the right
   # where it is the blank before one (its column is one more): the drop goes before it, and is a drop on it. Else GB the index of the line's
   # last pill left of the pointer: the drop goes after it. Neither: it stays where it was taken from. A folded tab has its entry's column
-  # and is no pill. GZ: what the line says (empty: nothing, as a line of folded entries and a current tab does not).
+  # and is no pill. GZ: what the line says (empty: nothing, as a line of folded entries and a current tab does not). GE: the folded entry that
+  # stands between that last pill and the pointer (its tabs have its column), the last one: it decides then, as a drop on it does.
   pillsOfLine = col: "#{&&:#{==:#{@daneel_gline},${var "GK"}},#{&&:${col},#{?#{@daneel_gfold},0,1}}}";
   gapRight = "#{W:#{?${pillsOfLine "#{==:#{@daneel_gcol},#{e|+|:#{mouse_x},1}}"},#{window_index},}}";
   leftOf = "#{W:#{?${pillsOfLine "#{e|<=|:#{@daneel_gcol},#{mouse_x}}"}, #{window_index},}}";
+  columnOfLast = "#{W:#{?#{==:#{window_index},${var "GB"}},#{@daneel_gcol},}}";
+  entriesPast = "#{W:#{?#{&&:#{==:#{@daneel_gline},${var "GK"}},#{&&:#{@daneel_gfold},#{&&:#{e|>|:#{@daneel_gcol},${columnOfLast}},#{e|<=|:#{@daneel_gcol},#{mouse_x}}}}}, #{window_id},}}";
   aimBlank = lib.concatStringsSep " ; " [
     (set "GK" (sum "#{@daneel_bar_top}" "#{mouse_status_line}")) (set "GA" "#{?${blankInBar},${gapRight},}")
-    (set "GB" "#{?#{&&:${blankInBar},${noGap}},${leftOf},}") (set "GB" "#{s/^.* //:DND_GB}") (set "GZ" "#{?${blankInBar},${onLine},}")
+    (set "GB" "#{?#{&&:${blankInBar},${noGap}},${leftOf},}") (set "GB" "#{s/^.* //:DND_GB}")
+    (set "GE" "#{?${noLast},,${entriesPast}}") (set "GE" "#{s/^.* //:DND_GE}") (set "GZ" "#{?${blankInBar},${onLine},}")
   ];
   noGap = "#{==:${var "GA"},}";
   noLast = "#{==:${var "GB"},}";
-  blankPlace = "#{?${noGap},#{?${noLast},${var "I"},${sum (var "GB") "1"}},${var "GA"}}";
+  noEntry = "#{==:${var "GE"},}";
+  # no caret where the release goes to a group's end that is on a later line: tabs of the group joined stand past the line's last pill
+  membersPast = "#{W:#{?#{&&:#{==:#{@daneel_gi},${giOf takenFrom}},#{e|>|:#{window_index},${var "GB"}}},1,}}";
+  endElsewhere = "#{&&:#{m:=*,${var "GT"}},#{!=:${membersPast},}}";
+  blankPlace = "#{?${noGap},#{?#{||:${noLast},#{||:#{!:${noEntry}},${endElsewhere}}},${var "I"},${sum (var "GB") "1"}},${var "GA"}}";
   # the line's word first (its group: at the group's end, `=`), else the pill the drop is beside
-  onBlank = "#{?${noGap},#{?#{m:?*,${var "GZ"}},#{?#{m:@*,${var "GZ"}},=,}${var "GZ"},#{?${noLast},,${atPill (var "GB")}}},${atPill (var "GA")}}";
+  onBlank = "#{?${noGap},#{?#{m:?*,${var "GZ"}},#{?#{m:@*,${var "GZ"}},=,}${var "GZ"},#{?${noLast},,#{?${noEntry},${atPill (var "GB")},=${var "GE"}}}},${atPill (var "GA")}}";
   pointed = "#{?#{@daneel_gdrop},#{?#{m:g[0-9]*,#{mouse_status_range}},${atName},#{?#{m:[lr][0-9]*,#{mouse_status_range}},${atPill (var "GN")},#{?${blankInBar},${onBlank},}}},}";
   # a tab in no group leaves none
   aimGroup = lib.concatStringsSep " ; " [
@@ -134,7 +143,6 @@ let
     (set "GT" "#{?#{&&:#{m:*@*,${var "GT"}},#{==:${giOf takenFrom},${sourceGi}}},,${var "GT"}}")
   ];
   # and for the hint: joins or leaves (GW), and a window that has the name (GH)
-  takenFrom = "#{s/^=//:DND_GT}";
   hintGroup = lib.concatStringsSep " ; " [
     aimGroup
     (set "GH" "#{?${same (var "GT") "none"},${var "S"},${takenFrom}}")
@@ -164,7 +172,7 @@ let
   # - the finish's copies (FK FS FB FM FT FC), which a press of another client in the middle of it must not take (audit D3d): the finish
   #   takes them itself.
   # Values a timer needs are in its command, expanded when it was set (laterMs), and so are a drop menu's (expanded when it opens).
-  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GZ" "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
+  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
   copies = [ "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
   over = lib.subtractLists ([ "E" "F" "V" "G" "N" "SG" ] ++ copies) all;
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
@@ -313,7 +321,7 @@ let
   # timer in the same loop turn run it once.
   finish = ''if -F "${var "SE"}" { ${lib.concatStringsSep " ; " [
     (set "FK" (var "SK")) (set "FS" (var "S")) (set "FB" (var "B")) (set "FM" (var "SM")) (set "FT" (var "ST")) (set "FC" (var "C")) (set "FG" (var "GT"))
-    (unset [ "S" "L" "O" "T" "Z" "A" "J" "SE" "SK" "SM" "ST" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GZ" ])
+    (unset [ "S" "L" "O" "T" "Z" "A" "J" "SE" "SK" "SM" "ST" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" ])
     ''if -F "${same (var "FK") "m"}" { ${lib.concatStringsSep " ; " ([
       (do "move-window ${var "FM"} -s '${var "FB"}:${var "FS"}' -t '${var "FB"}:${var "FT"}'") (do "move-window -r -t '${var "FB"}:'") (flashOf "FS" "FC") ] ++ settle ++ [ (groupDrop "FS" "FB" "FG") ])} }''
     # a timer's client is named; -t takes no format (3.7b: "can't find client: #{DND_C}", and the error stopped the list), so through
