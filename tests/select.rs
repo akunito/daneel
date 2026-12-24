@@ -336,6 +336,11 @@ fn second(d: &Desk) -> String {
         .to_owned()
 }
 
+/// A client's record as it stands in the variable: a tty's name alone is the start of another's (`/dev/pts/1`, `/dev/pts/11`).
+fn record(client: &str) -> String {
+    format!(" {client}@")
+}
+
 #[test]
 fn two_clients_have_their_own_selections_and_each_goes_with_its_client() {
     let Some(d) = tabs("seltwo") else {
@@ -366,9 +371,9 @@ fn two_clients_have_their_own_selections_and_each_goes_with_its_client() {
     let left = d
         .here
         .wait(&["show-environment", "-gh", "DANEEL_SEL"], |t| {
-            !t.contains(&two)
+            !t.contains(&record(&two))
         });
-    assert!(left.contains(&one), "{left}");
+    assert!(left.contains(&record(&one)), "{left}");
     d.here.ok(&["detach-client", "-t", &one]);
     no_variable(&d);
     wait_escape(&d, false);
