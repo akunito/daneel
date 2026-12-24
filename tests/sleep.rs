@@ -102,7 +102,9 @@ fn lab(test: &str, set: Set, more: &str) -> Option<Lab> {
 
 /// What the stub says of host-a's peer.
 fn peer(l: &Lab, online: bool) {
-    let json = format!(r#"{{"Peer":{{"k":{{"HostName":"host-a","Online":{online}}}}}}}"#);
+    let json = format!(
+        r#"{{"BackendState":"Running","Self":{{"Online":true}},"Peer":{{"k":{{"HostName":"host-a","Online":{online}}}}}}}"#
+    );
     std::fs::write(l.h.path("ts.json"), json).expect("write");
 }
 
@@ -266,7 +268,7 @@ fn a_host_that_goes_silent_while_it_works_is_said_at_once() {
     peer(&l, false);
     down(&l, true);
     let seen = toasts_until(&l, "the toast", |t| {
-        t.contains("host-a went silent with 1 session working")
+        t.contains("host-a went silent, 1 working: asleep or off")
     });
     assert!(!seen.contains("lost"), "{seen}");
     let said = "-- host-a went silent with 1 session working: asleep or off";
@@ -301,7 +303,7 @@ fn quiet_hours_hold_the_notification_not_the_toast() {
     peer(&l, false);
     down(&l, true);
     toasts_until(&l, "the toast", |t| {
-        t.contains("host-a went silent with 1 session working")
+        t.contains("host-a went silent, 1 working: asleep or off")
     });
     std::thread::sleep(Duration::from_secs(3)); // sleep: a notification, which must not come, is given the notification thread's turns
     let n = read(&l, "notified");
@@ -364,4 +366,35 @@ fn without_the_setting_a_host_never_answered_is_said_lost() {
     toasts_until(&l, "lost", |t| t.contains("host-a lost · retrying"));
     let (_, v) = l.ls();
     assert!(a(&v, "unanswered_since").is_none(), "{v}");
+}
+
+/// A machine back on the network whose ssh still fails (its sshd down, a key refused): the program is asked again at the next try, the hint
+/// goes, and the host is lost as one never asleep would be: told once.
+#[test]
+fn an_asleep_host_back_on_the_network_that_still_fails_is_lost() {
+    let Some(l) = lab("sl-woke", Set::Stub, "") else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    peer(&l, false);
+    down(&l, true);
+    l.wait("asleep", |v| {
+        a(v, "asleep_since").and_then(Value::as_i64).is_some()
+    });
+    try_again(&l);
+    let quiet = toasts_for(&l, Duration::from_secs(1));
+    assert!(!quiet.contains("lost"), "lost while asleep: {quiet}");
+    peer(&l, true);
+    try_again(&l);
+    l.wait("the hint gone, the host failing", |v| {
+        a(v, "asleep_since").is_none() && a(v, "error").is_some()
+    });
+    let seen = toasts_until(&l, "the lost toast", |s| s.contains("host-a lost"));
+    assert!(!seen.contains("asleep"), "{seen}");
+    assert!(
+        read(&l, "ts.log").lines().count() >= 2,
+        "asked again while asleep: {}",
+        read(&l, "ts.log")
+    );
 }

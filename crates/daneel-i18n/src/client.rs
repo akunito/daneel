@@ -20,6 +20,9 @@ crate::texts! {
 
     /// bar chip, panel, ls, menu titles: the host's machine is off the network; {0}: since when (HH:MM)
     ASLEEP_SINCE = "asleep or off since {0}";
+    /// toast (Host, ◐): a host that went silent while sessions worked, short enough for the toast's 48 cells with a host of up to 7; {0}: the
+    /// host, {1}: how many sessions (the desktop notification says WENT_SILENT)
+    WENT_SILENT_TOAST = "{0} went silent, {1} working: asleep or off";
     /// panel and ls: a host that has not answered this service yet; {0}: when the service started (HH:MM)
     UNANSWERED_SINCE = "not answered since the service started at {0}";
     /// bar chip, the counts' words: done but not yet seen

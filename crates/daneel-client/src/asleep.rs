@@ -33,6 +33,9 @@ pub(crate) fn ask(program: &str, config: &Config, ssh: &str) -> Hint {
     let Ok(status) = parse_bytes(&said) else {
         return Hint::No;
     };
+    if !here_online(&status) {
+        return Hint::No;
+    }
     let mut c = Command::new(&config.ssh_program);
     if let Some(f) = &config.ssh_config {
         c.arg("-F").arg(f);
@@ -60,6 +63,18 @@ fn target(ssh_g: &str) -> Option<&str> {
         }
     }
     name
+}
+
+/// This machine's own tailscale runs and is on the network. Off it (asleep a moment ago, its own link down, logged out), every peer reads
+/// `Online: false`, and every host that fails would be said asleep: no hint then. Keys measured on 1.106.3: `BackendState` "Running",
+/// `Self.Online` true.
+fn here_online(status: &Value) -> bool {
+    status.get("BackendState").and_then(Value::as_str) == Some("Running")
+        && status
+            .get("Self")
+            .and_then(|s| s.get("Online"))
+            .and_then(Value::as_bool)
+            == Some(true)
 }
 
 /// Whether the peers that are `hostname` are all offline (`Online: false`), and there is one.
@@ -99,7 +114,7 @@ mod tests {
     /// The shape of `tailscale status --json` (keys and types measured on 1.106.3).
     fn peers(online: bool) -> Value {
         status(&format!(
-            r#"{{"Version":"x","Self":{{"Online":true}},"Peer":{{"k1":{{"HostName":"Host-A","DNSName":"alpha.tail.example.org.","TailscaleIPs":["addr-7","addr-six"],"Online":{online},"RxBytes":1.5}},"k2":{{"HostName":"host-b","DNSName":"beta.tail.example.org.","TailscaleIPs":["addr-8"],"Online":true}}}}}}"#
+            r#"{{"Version":"x","BackendState":"Running","Self":{{"Online":true}},"Peer":{{"k1":{{"HostName":"Host-A","DNSName":"alpha.tail.example.org.","TailscaleIPs":["addr-7","addr-six"],"Online":{online},"RxBytes":1.5}},"k2":{{"HostName":"host-b","DNSName":"beta.tail.example.org.","TailscaleIPs":["addr-8"],"Online":true}}}}}}"#
         ))
     }
 
@@ -145,6 +160,22 @@ mod tests {
     }
 
     #[test]
+    fn only_while_this_machine_is_on_the_network() {
+        assert!(here_online(&peers(false)));
+        for here in [
+            r#"{"Peer":{}}"#,
+            r#"{"BackendState":"Running","Peer":{}}"#,
+            r#"{"BackendState":"Running","Self":{"Online":false}}"#,
+            r#"{"BackendState":"Running","Self":{"Online":"true"}}"#,
+            r#"{"BackendState":"Stopped","Self":{"Online":true}}"#,
+            r#"{"BackendState":"NeedsLogin","Self":{"Online":true}}"#,
+            r#"{"Self":{"Online":true}}"#,
+        ] {
+            assert!(!here_online(&status(here)), "{here}");
+        }
+    }
+
+    #[test]
     fn the_target_is_ssh_gs_hostname_and_none_through_a_jump() {
         let plain = "user u\nhostname alpha.tail.example.org\nport 22\n";
         assert_eq!(target(plain), Some("alpha.tail.example.org"));
@@ -172,12 +203,15 @@ mod tests {
             daneel_lab::write_program(&program, &format!("#!/bin/sh\n{body}\n"));
             ask(p, &config, "host-a")
         };
-        let off = r#"{"Peer":{"k":{"HostName":"host-a","Online":false}}}"#;
+        let off = r#"{"BackendState":"Running","Self":{"Online":true},"Peer":{"k":{"HostName":"host-a","Online":false}}}"#;
         assert_eq!(
             asks(&format!("[ \"$*\" = 'status --json' ] && echo '{off}'")),
             Hint::Offline
         );
         assert_eq!(asks("echo 'not json'"), Hint::No);
+        // this machine off the network: every peer reads offline
+        let alone = r#"{"BackendState":"Running","Self":{"Online":false},"Peer":{"k":{"HostName":"host-a","Online":false}}}"#;
+        assert_eq!(asks(&format!("echo '{alone}'")), Hint::No);
         assert_eq!(asks(&format!("echo '{off}'; exit 1")), Hint::No);
         // valid JSON and the peer offline, but over the cap
         assert_eq!(

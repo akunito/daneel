@@ -1155,14 +1155,10 @@ fn watch(
             }
             Err(e) => {
                 let human = e.needs_person();
-                // before the state is locked: two programs run. Only an ssh poll's failure that waiting may mend, and until the hint holds
+                // before the state is locked: two programs run. Only an ssh poll's failure that waiting may mend; while the hint holds too
+                // (at most every 120 s then), so that a machine back on the network whose ssh still fails is said so
                 let hint = match &config.tailscale_program {
-                    Some(p)
-                        if !host.local && !human && {
-                            let s = lock(state);
-                            s.asleep.is_none() && !s.parked
-                        } =>
-                    {
+                    Some(p) if !host.local && !human && !lock(state).parked => {
                         Some(asleep::ask(p, config, &host.ssh))
                     }
                     _ => None,
@@ -1218,7 +1214,15 @@ fn watch(
                     held.asleep = None;
                     held.unanswered = None;
                 }
+                // the machine is on the network again (or the program cannot tell) and ssh still fails: an ordinary failure from here on,
+                // told as one that was not asleep would have been
+                let woke =
+                    held.asleep.is_some() && hint.is_some() && hint != Some(asleep::Hint::Offline);
+                if woke {
+                    held.asleep = None;
+                }
                 match hint {
+                    Some(asleep::Hint::Offline) if held.asleep.is_some() => {}
                     Some(asleep::Hint::Offline) => {
                         held.asleep = Some(unix_now());
                         held.unanswered = None;
@@ -1227,7 +1231,10 @@ fn watch(
                             let said = daneel_i18n::client::WENT_SILENT
                                 .fill(sessions as u64, &[&host.name, &sessions])
                                 .to_string();
-                            host_toast(toasting, '◐', &host.name, &said);
+                            let short = daneel_i18n::client::WENT_SILENT_TOAST
+                                .fill(&[&host.name, &sessions])
+                                .to_string();
+                            host_toast(toasting, '◐', &host.name, &short);
                             if config.notify.desktop {
                                 lock(&toasting.silent).push((at, said));
                             }
@@ -1240,8 +1247,11 @@ fn watch(
                     _ => {}
                 }
                 held.misses = held.misses.saturating_add(1);
-                if held.misses == 2 && !blip {
-                    held.down = Some(unix_now());
+                let second = held.misses == 2 && !blip;
+                if second || (woke && held.misses >= 2) {
+                    if second || held.down.is_none() {
+                        held.down = Some(unix_now());
+                    }
                     if !human && held.asleep.is_none() && held.unanswered.is_none() {
                         held.lost = true;
                         host_toast(
