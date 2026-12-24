@@ -3,7 +3,8 @@
 #   land [--dry-run]    --dry-run stops after the check and prints what it would push
 # DANEEL_HEAVY_LOCK   path of the machine's lock for timed and heavy work: the land orders itself on <that path>.land round the whole land (fetch,
 #                     rebase, check, push), by re-executing this script once, so two lands keep their order and never push over each other; and
-#                     scripts/flake-check takes the machine's lock itself round the one timed check only. The land lock has no setting of its own
+#                     scripts/flake-check takes the machine's lock itself round the one timed check only, shared, and refuses to run inside a
+#                     holder of it (DANEEL_HEAVY_HELD set): it would wait on itself. The land lock has no setting of its own
 #                     (DANEEL_LAND_LOCK is refused): two lands on two different land locks would not exclude each other (2026-12-23 review).
 # DANEEL_BUILDERS     a Nix remote-builder spec line, several builders separated by ` ; ` as nix.conf has them: the check runs with NIX_CONFIG `builders = ...`, builders-use-substitutes and max-jobs
 # DANEEL_MAX_JOBS     max-jobs with DANEEL_BUILDERS (default 1); 2 when two builders take the checks. Host names stay in these variables, never in this public script

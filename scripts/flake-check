@@ -37,20 +37,48 @@ case $(uname -m) in
 x86_64 | aarch64) system=$(uname -m)-linux ;;
 *) echo "flake-check: the flake has no checks for $(uname -m): run it on x86_64 or aarch64" >&2; exit 1 ;;
 esac
+case ${DANEEL_HEAVY_LOCK:-/} in /*) ;; *) echo "flake-check: DANEEL_HEAVY_LOCK must be an absolute path: $DANEEL_HEAVY_LOCK" >&2; exit 2 ;; esac
+# Inside a command that holds that lock (the owner's wrapper marks it with DANEEL_HEAVY_HELD) the steps below wait on themselves: the run alone
+# wants the lock whole under its parent's shared hold, and the turn waits for a timed run that waits for that parent (measured 2026-12-24 with
+# throwaway lock files: stuck until a timeout, the timed run after it)
+if [ -n "${DANEEL_HEAVY_LOCK:-}" ] && [ -n "${DANEEL_HEAVY_HELD:-}" ]; then
+	echo "flake-check: DANEEL_HEAVY_LOCK inside a holder of that lock (DANEEL_HEAVY_HELD is set): it would wait on itself; run it outside the holder, or under a kind that holds no lock" >&2
+	exit 2
+fi
 logdir="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs"
 mkdir -p "$logdir"
 log="$logdir/$(printf %.12s "$tree")-$(date +%s).log"
 echo "flake-check: log $log"
 rc=0
 : >"$log"
-case ${DANEEL_HEAVY_LOCK:-/} in /*) ;; *) echo "flake-check: DANEEL_HEAVY_LOCK must be an absolute path: $DANEEL_HEAVY_LOCK" >&2; exit 2 ;; esac
 if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
-	# the one timed check that runs on this machine (tmux-bar: the benchmark feature), alone: built first, from the same commit, under the lock;
+	# the one timed check that runs on this machine (tmux-bar: the benchmark feature): built first, from the same commit, under the lock;
 	# the flake check after it finds it built and runs nothing timed here, so it takes no lock (2026-12-23: the lock round whole lands and
 	# gates held about three hours of waits a day, mostly for work done on the builders)
-	# with the lock's turn first, as the owner's `heavy timed` takes it: flock is not fair, and shared holders that overlap would keep a
-	# plain flock out for good; a shared one passes through the turn and so queues behind this
-	flock -o "$DANEEL_HEAVY_LOCK.turn" flock -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.tmux-bar" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
+	# Its inputs first, with no lock: they build on the builders (measured 2026-12-24: 85 s of a gate's five minutes alone were these, with
+	# eight jobs waiting behind it). Then the check as a shared holder: its paired measure read 6.24 against the bound 6.458 at load 15.6, and
+	# it mostly sleeps. A red there is run once more alone, as `heavy timed` takes the lock (through the turn first: flock is not fair, and
+	# shared holders that overlap would keep a plain flock out for good), and that result counts; the log says both.
+	# With no builders the inputs build here, so as a shared holder like any other build. With builders, no lock: that assumes they answer (with
+	# builders down, or a machines file with none in it, nix builds here, unlocked).
+	if [ -n "$(nix config show builders 2>/dev/null)" ]; then
+		nix build "$url#checks.$system.tmux-bar.inputDerivation" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
+	else
+		flock "$DANEEL_HEAVY_LOCK.turn" true
+		flock -s -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.tmux-bar.inputDerivation" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
+	fi
+	if [ "$rc" -eq 0 ]; then
+		flock "$DANEEL_HEAVY_LOCK.turn" true
+		flock -s -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.tmux-bar" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
+		[ "$rc" -ne 0 ] || echo "flake-check: tmux-bar beside other work (the lock shared): green" | tee -a "$log"
+		if [ "$rc" -ne 0 ]; then
+			echo "flake-check: tmux-bar red beside other work (nix exit code $rc): once more alone" | tee -a "$log"
+			rc=0
+			flock -o "$DANEEL_HEAVY_LOCK.turn" flock -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.tmux-bar" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
+			if [ "$rc" -eq 0 ]; then res=green; else res="red too (nix exit code $rc)"; fi
+			echo "flake-check: tmux-bar alone: $res" | tee -a "$log"
+		fi
+	fi
 fi
 [ "$rc" -ne 0 ] || nix flake check "$url" --no-update-lock-file --system "$system" "$@" >>"$log" 2>&1 || rc=$?
 # newest first, the 21st on goes; log names have no spaces
