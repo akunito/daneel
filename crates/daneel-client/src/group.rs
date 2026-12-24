@@ -638,13 +638,36 @@ fn given(config: &Config, windows: &[&str]) -> Result<Vec<(String, Option<String
     windows.iter().map(|w| window_of(config, Some(w))).collect()
 }
 
-/// The windows' group to `to_be`, the moves that keep groups together, and after them what the tab drag runs: all one command list. One
-/// window that is gone is left out, while another is there.
+/// Bytes that one command list's arguments may take, each with its NUL: they go to the server in one message of 16 KiB less its two headers
+/// (measured on 3.8a: 16364 passes, one more is refused). With every tab moved and a long name that is some 70 tabs.
+const LIST_MOST: usize = 16364;
+
+fn bytes(args: &[&str]) -> usize {
+    args.iter().map(|a| a.len() + 1).sum()
+}
+
+/// A list past `LIST_MOST` is refused before it is sent, saying for how many of its tabs it would have held. `ends`: the bytes up to the end
+/// of each tab's own part; what follows the last is in every list.
+fn fits(total: usize, ends: &[usize]) -> Result<(), Error> {
+    if total <= LIST_MOST {
+        return Ok(());
+    }
+    let after = total - ends.last().copied().unwrap_or(0);
+    let most = ends.iter().take_while(|&&e| e + after <= LIST_MOST).count();
+    let tabs = ends.len();
+    Err(usage(&format!(
+        "too many tabs at once: {tabs}; at most {most} for this change"
+    )))
+}
+
+/// `first`, the windows' group to `to_be`, the moves that keep groups together, and after them what the tab drag runs: all one command list.
+/// One window that is gone is left out, while another is there.
 fn regroup(
     config: &Config,
     to_be: To,
     given: Vec<(String, Option<String>)>,
     placed: bool,
+    first: &[&str],
 ) -> Result<(), Error> {
     let (listed, groups) = read(config)?;
     let new = match to_be {
@@ -698,7 +721,9 @@ fn regroup(
             ]
         })
         .collect();
-    let mut args: Vec<&str> = Vec::with_capacity(steps.len() * 14 + 12);
+    let mut args: Vec<&str> = Vec::with_capacity(first.len() + steps.len() * 14 + 12);
+    args.extend_from_slice(first);
+    let mut ends = Vec::with_capacity(steps.len());
     for (step, [target, after, _]) in steps.iter().zip(&names) {
         if !args.is_empty() {
             args.push(";");
@@ -714,6 +739,7 @@ fn regroup(
                 args.push("-d");
             }
         }
+        ends.push(bytes(&args));
     }
     for (n, (step, [_, _, whole])) in steps.iter().zip(&names).enumerate() {
         let first = !steps[..n]
@@ -725,6 +751,7 @@ fn regroup(
     }
     // with a move or without one, the grid and the save record are of the groups
     args.extend(AFTER);
+    fits(bytes(&args), &ends)?;
     tmux(config, &args).map(drop)
 }
 
@@ -757,11 +784,11 @@ fn lay_out(config: &Config) {
 /// `windows`: each `@N` or `$S:@N`; none: the caller's.
 pub fn set(config: &Config, name: &str, windows: &[&str]) -> Result<(), Error> {
     checked(name)?;
-    regroup(config, To::Named(name), given(config, windows)?, false)
+    regroup(config, To::Named(name), given(config, windows)?, false, &[])
 }
 
 pub fn clear(config: &Config, windows: &[&str]) -> Result<(), Error> {
-    regroup(config, To::Nothing, given(config, windows)?, false)
+    regroup(config, To::Nothing, given(config, windows)?, false, &[])
 }
 
 /// What a drop says the dragged tab takes: `none` no group (not `-`, which the arguments refuse as an option); `@N` that window's group, the tab staying where the drop put it; `=@N` that window's
@@ -791,8 +818,8 @@ pub fn drop_at(config: &Config, window: &str, session: &str, target: &str) -> Re
     }
     let here = (window.to_owned(), Some(session.to_owned()));
     match dropped(target).ok_or_else(bad)? {
-        Dropped::Leave => regroup(config, To::Nothing, vec![here], true),
-        Dropped::Join(other, placed) => regroup(config, To::Of(other), vec![here], placed),
+        Dropped::Leave => regroup(config, To::Nothing, vec![here], true, &[]),
+        Dropped::Join(other, placed) => regroup(config, To::Of(other), vec![here], placed, &[]),
     }
 }
 
@@ -852,8 +879,8 @@ pub fn name_of(config: &Config, window: &str) -> Result<String, Error> {
     groups.remove(window).ok_or_else(gone)
 }
 
-/// The group of `member` takes the name `new` on every tab of this server that is in it, and keeps this desktop's colour and fold. A name that
-/// some tab has already is that group: its own colour and fold stay.
+/// The group of `member` takes the name `new` on every tab of this server that is in it, and keeps this desktop's colour, set by hand or
+/// given by itself, and fold. A name that some tab has already is that group: its own stay.
 pub fn rename(config: &Config, member: &str, new: &str) -> Result<(), Error> {
     checked(new)?;
     let old = name_of(config, member)?;
@@ -866,12 +893,39 @@ pub fn rename(config: &Config, member: &str, new: &str) -> Result<(), Error> {
         .filter(|r| r.window.group == old && ids.insert(r.window.id))
         .map(|r| format!("{}:{}", r.window.session, r.window.id))
         .collect();
-    if !groups.values().any(|g| g == new) {
-        let look = looks().of(&old);
-        keep(new, |l| *l = look)?;
-    }
     let windows: Vec<&str> = windows.iter().map(String::as_str).collect();
-    set(config, new, &windows)
+    let given = given(config, &windows)?;
+    if groups.values().any(|g| g == new) {
+        return regroup(config, To::Named(new), given, false, &[]);
+    }
+    // a colour given by itself is kept by name in `KEPT`: the layout that follows the change reads it
+    let kept = tmux(config, &["show-options", "-gqv", KEPT])?;
+    let kept = renamed_in(kept.trim_end_matches('\n'), &old, new);
+    let first = ["set-option", "-g", KEPT, &kept, ";"];
+    let first: &[&str] = if kept.is_empty() { &[] } else { &first };
+    let look = looks().of(&old);
+    let before = looks().of(new);
+    keep(new, |l| *l = look)?;
+    let done = regroup(config, To::Named(new), given, false, first);
+    if done.is_err() {
+        keep(new, |l| *l = before)?;
+    }
+    done
+}
+
+/// `KEPT`'s `SLOT NAME#` entries with `old`'s under `new`, and no other of `new`'s.
+fn renamed_in(kept: &str, old: &str, new: &str) -> String {
+    let entries = || kept.split('#').filter_map(|e| e.split_once(' '));
+    let taken = entries().any(|e| e.1 == old);
+    let mut out = String::with_capacity(kept.len() + new.len());
+    for (slot, name) in entries() {
+        if taken && name == new {
+            continue;
+        }
+        let name = if name == old { new } else { name };
+        let _ = write!(out, "{slot} {name}#");
+    }
+    out
 }
 
 /// Two windows of one session, each `$S:@N`, take each other's place; the current tab stays the one it was.

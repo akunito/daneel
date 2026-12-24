@@ -1426,7 +1426,7 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
             .map_err(|e| Error::new(Code::Unknown, e.to_string()))
     };
     let done = match *words {
-        [what @ ("tabs" | "group" | "one"), session, on, x] => {
+        [what @ ("tabs" | "group"), session, on, x] => {
             menus::open(&c, &client, session, what, on, x, &program()?)
         }
         ["add-menu", session, x, ref windows @ ..] => {
@@ -1436,13 +1436,7 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["out", ref windows @ ..] => menus::out(&c, windows),
         ["named", ref windows @ ..] => menus::named(&c, &var("DANEEL_PROMPTED")?, windows),
         ["end"] => daneel_client::select::clear(&client),
-        ["select", session, on] => daneel_client::select::clicked(
-            daneel_client::select::How::One,
-            &client,
-            session,
-            on,
-            "",
-        ),
+        ["select", session, member] => menus::select(&c, &client, session, member),
         ["colours", session, x, member] => {
             menus::open_colours(&c, &client, session, x, member, &program()?)
         }

@@ -1,13 +1,13 @@
 //! The right-click menus of the tab bar over a selection, a group, or one tab (`daneel bar-menu`; nix/tmux/bar.nix binds them). A menu acts on
-//! what its title says: on a chosen tab the selection; on a tab that is not chosen that tab alone (its tab menu's Group ▸), and the selection
-//! stays; on a group's name that group, unless it is wholly chosen with others: then the selection. An item shows only where it holds for at
+//! what its title says: on a chosen tab the selection; on a tab that is not chosen that tab alone (its tab menu, with its own Put in group ▸
+//! and Take out), and the selection stays; on a group's name that group, unless it is wholly chosen with others: then the selection. An item shows only where it holds for at
 //! least one of them, says `2 of 7` where not for all, and acts on those only.
 //!
 //! Items carry ids (`$S:@N`) and nothing that a person or a program chose: a group to join is named by one of its windows, and a new group's
 //! name goes from tmux's prompt into a variable that the verb reads.
 //!
-//! A group's own items (Select its tabs, Fold, Rename…, Colour ▸) are on its name's menu only. Swap the two shows for two tabs of one group (or
-//! of none): the bar orders by group first, so two tabs of different groups cannot trade places.
+//! A group's own items (Select its tabs, Fold, Rename…, Colour ▸) are on its name's menu only. Swap the two is greyed for two tabs of
+//! different groups: the bar orders by group first, so they cannot trade places.
 //!
 //! Still to come: Close… and Restart… in these menus, and a drop of a chosen tab moving the whole selection: a drop (nix/tmux/drag.nix) moves and joins the dragged tab alone.
 
@@ -19,10 +19,12 @@ use daneel_core::config::Config;
 use daneel_core::theme;
 use daneel_core::{Code, Error};
 use daneel_i18n::menus as text;
-use daneel_transport::{local_tmux, local_tmux_opened};
+use daneel_transport::{last_arg, local_tmux, local_tmux_opened};
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(3);
+/// Columns of a swatch's line that are not for names.
+const AROUND_NAMES: usize = 14;
 /// The variable, with the client's pid after it, that the new group's prompt leaves the typed name in.
 const NAMED: &str = "DANEEL_MNAME_";
 
@@ -48,8 +50,6 @@ pub enum Clicked {
     Tab(u32),
     /// A group's name: its place on the bar.
     Group(u32),
-    /// One tab whatever is chosen: its tab menu's Group ▸.
-    One(u32),
 }
 
 /// The tabs that a right click there acts on, in the bar's order (`tabs` is in it).
@@ -57,7 +57,7 @@ pub fn acts_on<'a>(tabs: &'a [Tab], chosen: &[u32], clicked: Clicked) -> Vec<&'a
     let the_chosen = || tabs.iter().filter(|t| chosen.contains(&t.id)).collect();
     match clicked {
         Clicked::Tab(id) if chosen.contains(&id) => the_chosen(),
-        Clicked::Tab(id) | Clicked::One(id) => tabs.iter().filter(|t| t.id == id).collect(),
+        Clicked::Tab(id) => tabs.iter().filter(|t| t.id == id).collect(),
         Clicked::Group(n) => {
             let members: Vec<&Tab> = tabs.iter().filter(|t| t.gi == Some(n)).collect();
             let chosen_count = tabs.iter().filter(|t| chosen.contains(&t.id)).count();
@@ -208,26 +208,18 @@ fn prompt(r: &Reach, asks: &str, head: &str, ids: &[u32]) -> TmuxLine {
 }
 
 /// The items that only a group's name has; `ids`: its tabs.
-fn group_items(
-    r: &Reach,
-    name: &str,
-    gi: u32,
-    ids: &[u32],
-    chosen: &[u32],
-    looks: &Looks,
-) -> Vec<Entry> {
+fn group_items(r: &Reach, name: &str, ids: &[u32], chosen: &[u32], looks: &Looks) -> Vec<Entry> {
     let mut out = Vec::with_capacity(4);
     let not = ids.iter().filter(|id| !chosen.contains(id)).count();
-    let ordinal = format!("g{gi}");
+    // by one of its windows: its place on the bar may be another's by the time the item is chosen
+    let member = format!("@{}", ids.first().copied().unwrap_or_default());
     if not > 0 {
         out.push(item(
             counted(text::SELECT_TABS.get(), not, ids.len()),
             "s",
-            r.run(&["select", r.session, &ordinal], &[]),
+            r.run(&["select", r.session, &member], &[]),
         ));
     }
-    // by one of its windows: its place on the bar may be another's by the time the item is chosen
-    let member = format!("@{}", ids.first().copied().unwrap_or_default());
     let (label, verb) = if looks.of(name).folded {
         (&text::UNFOLD, "unfold")
     } else {
@@ -267,26 +259,25 @@ pub fn menu(
         .filter(|t| t.group.is_some())
         .map(|t| t.id)
         .collect();
-    let new = if ids.len() == 1 {
-        text::NEW_GROUP_THIS.get()
-    } else {
-        text::NEW_GROUP_THESE.get()
+    let mut entries = match of_group(targets, clicked) {
+        Some(name) => group_items(r, name, &ids, chosen, looks),
+        None => Vec::new(),
     };
-    let n = ids.len() as u64;
-    let many = text::TABS_PIECE.fill(n, &[&n]).to_string();
-    let asks = text::NEW_GROUP_PROMPT.fill(&[&many]).to_string();
-    let mut entries = match (of_group(targets, clicked), clicked) {
-        (Some(name), Clicked::Group(gi)) => group_items(r, name, gi, &ids, chosen, looks),
-        _ => Vec::new(),
-    };
-    if let [a, b] = targets
-        && a.group == b.group
-    {
-        entries.push(item(
-            text::SWAP_TWO.get().to_owned(),
-            "w",
-            r.run(&["swap"], &ids),
-        ));
+    if let [a, b] = targets {
+        // the bar orders by group first: two tabs of different groups cannot trade places, and the item says so
+        let one_group = a.group == b.group;
+        let label = if one_group {
+            &text::SWAP_TWO
+        } else {
+            &text::SWAP_NOT_ONE_GROUP
+        };
+        entries.push(Entry::Item {
+            label: label.get().to_owned(),
+            key: "w",
+            run: r.run(&["swap"], &ids),
+            grey: !one_group,
+            unbuilt: false,
+        });
     }
     let groups = whole(tabs, targets);
     if groups.len() > 1 {
@@ -298,7 +289,7 @@ pub fn menu(
         let asks = text::JOIN_PROMPT.fill(&[&groups.len()]).to_string();
         entries.push(item(
             counted(text::JOIN_GROUPS.get(), of_them.len(), ids.len()),
-            "j",
+            "i",
             prompt(r, &asks, "named", &of_them),
         ));
         // one window of each that is open
@@ -316,14 +307,11 @@ pub fn menu(
             ));
         }
     }
-    entries.push(item(new.to_owned(), "n", prompt(r, &asks, "named", &ids)));
-    if !joins(tabs, targets).is_empty() {
-        entries.push(item(
-            text::ADD_TO_GROUP.get().to_owned(),
-            "a",
-            r.run(&["add-menu", r.session, r.x], &ids),
-        ));
-    }
+    entries.push(item(
+        text::PUT_IN_GROUP.get().to_owned(),
+        "p",
+        r.run(&["add-menu", r.session, r.x], &ids),
+    ));
     if !grouped.is_empty() {
         entries.push(item(
             counted(text::TAKE_OUT.get(), grouped.len(), ids.len()),
@@ -343,14 +331,15 @@ pub fn menu(
         entries.push(Entry::Line);
         entries.push(item(
             text::END_SELECTION.get().to_owned(),
-            "e",
+            "d",
             r.run(&["end"], &[]),
         ));
     }
     Menu { title, entries }
 }
 
-/// Add to ▸: a line a group, as many as `rows` of room hold (a menu that does not fit is not drawn at all).
+/// Put in group ▸: a line a group that would take one of them, as many as `rows` of room hold (a menu that does not fit is not drawn at
+/// all), then the new group, which always has its line.
 pub fn add_menu(tabs: &[Tab], targets: &[&Tab], rows: usize, r: &Reach) -> Menu {
     const KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
     // one tab by its name, several by their number: the first menu said what they are
@@ -361,9 +350,9 @@ pub fn add_menu(tabs: &[Tab], targets: &[&Tab], rows: usize, r: &Reach) -> Menu 
             text::TABS_PIECE.fill(n, &[&n]).to_string()
         }
     };
-    let entries = joins(tabs, targets)
+    let mut entries: Vec<Entry> = joins(tabs, targets)
         .into_iter()
-        .take(rows.max(1))
+        .take(rows.saturating_sub(1))
         .enumerate()
         .map(|(n, (name, window, ids))| {
             let window = format!("@{window}");
@@ -375,8 +364,25 @@ pub fn add_menu(tabs: &[Tab], targets: &[&Tab], rows: usize, r: &Reach) -> Menu 
             )
         })
         .collect();
+    if !entries.is_empty() && entries.len() + 1 < rows {
+        entries.push(Entry::Line);
+    }
+    let ids: Vec<u32> = targets.iter().map(|t| t.id).collect();
+    let new = if ids.len() == 1 {
+        &text::NEW_GROUP_THIS
+    } else {
+        &text::NEW_GROUP_THESE
+    };
+    let n = ids.len() as u64;
+    let many = text::TABS_PIECE.fill(n, &[&n]).to_string();
+    let asks = text::NEW_GROUP_PROMPT.fill(&[&many]).to_string();
+    entries.push(item(
+        new.get().to_owned(),
+        "n",
+        prompt(r, &asks, "named", &ids),
+    ));
     Menu {
-        title: text::ADD_TITLE.fill(&[&what]).to_string(),
+        title: text::PUT_TITLE.fill(&[&what]).to_string(),
         entries,
     }
 }
@@ -427,8 +433,11 @@ fn place(slot: u8) -> String {
     format!("swatch {slot}")
 }
 
-/// The swatches in place of `colour_menu`'s labels. `shown`: the groups and the slot each shows.
-pub fn styled(argv: &mut [String], name: &str, shown: &[(&str, u8)]) {
+/// The swatches in place of `colour_menu`'s labels. `shown`: the groups and the slot each shows. A line's names are cut to what `width`
+/// columns (the client's) hold: a menu wider than its client is not drawn at all.
+pub fn styled(argv: &mut [String], name: &str, shown: &[(&str, u8)], width: usize) {
+    // the borders and their blanks, the key, the blocks and their blank
+    let room = width.saturating_sub(AROUND_NAMES).max(4);
     for slot in 1..=8u8 {
         let place = place(slot);
         let Some(label) = argv.iter_mut().find(|a| **a == place) else {
@@ -439,12 +448,22 @@ pub fn styled(argv: &mut [String], name: &str, shown: &[(&str, u8)]) {
             slot_colour(slot),
             theme::text()
         );
+        let mine = shown.iter().filter(|g| g.1 == slot && g.0 == name);
+        let others = shown.iter().filter(|g| g.1 == slot && g.0 != name);
+        let mut left = room;
         // a group's name holds no `#` (group::name_ok), so nothing of it is a format
-        for (user, _) in shown.iter().filter(|g| g.1 == slot) {
+        for user in mine.map(|_| "✓").chain(others.map(|g| g.0)) {
+            let columns = daneel_term::columns(user) + 1;
             s.push(' ');
-            s.push_str(if *user == name { "✓" } else { user });
+            if columns > left {
+                s.push('…');
+                break;
+            }
+            s.push_str(user);
+            left -= columns;
         }
-        *label = s;
+        // a name may end in `;`, which tmux takes for the end of a command
+        *label = last_arg(&s).into_owned();
     }
 }
 
@@ -503,10 +522,11 @@ struct Client<'a> {
     name: &'a str,
     pane: String,
     height: u32,
+    width: usize,
 }
 
 fn client<'a>(config: &Config, name: &'a str) -> Result<Client<'a>, Error> {
-    let format = "#{window_height} #{client_height} #{status} #{pane_id}";
+    let format = "#{window_height} #{client_height} #{status} #{pane_id} #{client_width}";
     let got = tmux(config, &["display-message", "-p", "-c", name, format])?;
     let mut f = got.trim_end().split(' ');
     let height = room(f.next(), f.next(), f.next());
@@ -515,7 +535,13 @@ fn client<'a>(config: &Config, name: &'a str) -> Result<Client<'a>, Error> {
         .filter(|p| p.starts_with('%'))
         .ok_or_else(|| Error::new(Code::PaneGone, "that client is gone"))?
         .to_owned();
-    Ok(Client { name, pane, height })
+    let width = f.next().and_then(|w| w.parse().ok()).unwrap_or(80);
+    Ok(Client {
+        name,
+        pane,
+        height,
+        width,
+    })
 }
 
 /// A menu taller than its room is not drawn at all: its rules go first.
@@ -533,7 +559,7 @@ fn run(config: &Config, argv: &[String]) -> Result<(), Error> {
         .map_err(|e| Error::new(Code::Unknown, format!("tmux did not open the menu: {e}")))
 }
 
-/// Opens the menu of what was right-clicked. `what`: `tabs @N`, `group gN` or `one @N`; nothing where there is nothing of it left.
+/// Opens the menu of what was right-clicked. `what`: `tabs @N` or `group gN`; nothing where there is nothing of it left.
 pub fn open(
     config: &Config,
     client_name: &str,
@@ -546,12 +572,11 @@ pub fn open(
     let bad = || {
         Error::new(
             Code::Usage,
-            "bar-menu tabs|one SESSION @WINDOW X, bar-menu group SESSION gN X",
+            "bar-menu tabs SESSION @WINDOW X, bar-menu group SESSION gN X",
         )
     };
     let clicked = match what {
         "tabs" => number(on).map(Clicked::Tab),
-        "one" => number(on).map(Clicked::One),
         "group" => on
             .strip_prefix('g')
             .and_then(|n| n.parse().ok())
@@ -578,7 +603,7 @@ pub fn open(
     show(config, m, &c, x)
 }
 
-/// The Add to ▸ submenu over those windows.
+/// The Put in group ▸ submenu over those windows.
 pub fn open_add(
     config: &Config,
     client_name: &str,
@@ -639,16 +664,64 @@ pub fn open_colours(
     };
     let rows = c.height.saturating_sub(2) as usize;
     let mut argv = colour_menu(name, id, rows, &r).argv_for(c.name, x, &c.pane, c.height);
-    styled(&mut argv, name, &shown);
+    styled(&mut argv, name, &shown, c.width);
     run(config, &argv)
 }
 
-pub fn fold(config: &Config, members: &[&str], folded: bool) -> Result<(), Error> {
-    for member in members {
-        let member = member.rsplit(':').next().unwrap_or(member);
-        group::fold(config, &group::name_of(config, member)?, folded)?;
+/// `act` on each of those windows, whatever the ones before came to. Where one of several failed, the error says how many were done, how many
+/// not, and why the first of those was not.
+fn each(
+    windows: &[&str],
+    counted: &daneel_i18n::T,
+    mut act: impl FnMut(&str) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let (mut done, mut not, mut first) = (0u32, 0u32, None);
+    for w in windows {
+        match act(w.rsplit(':').next().unwrap_or(w)) {
+            Ok(()) => done += 1,
+            Err(e) => {
+                not += 1;
+                first.get_or_insert(e);
+            }
+        }
     }
-    Ok(())
+    match first {
+        None => Ok(()),
+        Some(e) if windows.len() == 1 => Err(e),
+        Some(e) => Err(Error::new(
+            e.code,
+            counted.fill(&[&done, &not, &e.message]).to_string(),
+        )),
+    }
+}
+
+pub fn fold(config: &Config, members: &[&str], folded: bool) -> Result<(), Error> {
+    each(members, &text::FOLD_SOME, |member| {
+        group::fold(config, &group::name_of(config, member)?, folded)
+    })
+}
+
+/// The tabs of the group that `member` is in, chosen: the group is found where it stands now.
+pub fn select(
+    config: &Config,
+    client_name: &str,
+    session: &str,
+    member: &str,
+) -> Result<(), Error> {
+    let gone = || Error::new(Code::PaneGone, "that group is gone");
+    number(member).ok_or_else(gone)?;
+    let place = tmux(
+        config,
+        &["display-message", "-p", "-t", member, "#{@daneel_gi}"],
+    )?;
+    let place: u32 = place.trim().parse().map_err(|_| gone())?;
+    select::clicked(
+        select::How::One,
+        client_name,
+        session,
+        &format!("g{place}"),
+        "",
+    )
 }
 
 pub fn colour(config: &Config, member: &str, slot: &str) -> Result<(), Error> {
@@ -657,11 +730,9 @@ pub fn colour(config: &Config, member: &str, slot: &str) -> Result<(), Error> {
 
 /// Those tabs, done ones, seen.
 pub fn seen(config: &Config, windows: &[&str]) -> Result<(), Error> {
-    for w in windows {
-        let id = w.rsplit(':').next().unwrap_or(w);
-        crate::own::seen_tab(config, id)?;
-    }
-    Ok(())
+    each(windows, &text::SEEN_SOME, |id| {
+        crate::own::seen_tab(config, id).map(drop)
+    })
 }
 
 /// Into the group that `member` is in, read here.

@@ -833,3 +833,34 @@ fn inside_a_tmux_the_group_goes_to_that_server() {
         );
     }
 }
+
+/// tmux takes 16 KiB of arguments in one command list. More tabs than that holds are refused before anything is changed, saying how many would
+/// do, and that many do.
+#[test]
+fn more_tabs_than_one_command_list_holds_are_refused_with_the_number() {
+    if !tmux_present() {
+        return;
+    }
+    let d = Desk::new("grplimit");
+    for _ in 0..135 {
+        d.s.ok(&["new-window", "-d", "exec sleep 1000"]);
+    }
+    let ids =
+        d.s.ok(&["list-windows", "-t", "=main:", "-F", "#{window_id}"]);
+    let ids: Vec<&str> = ids.lines().collect();
+    assert_eq!(ids.len(), 140);
+    // 96 bytes of name
+    let name = "𝒜".repeat(24);
+    let out = d.daneel(&[&["group", "set", &name], &ids[..]].concat());
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_ne!(out.status.code(), Some(0), "{said}");
+    let most: usize = said
+        .split_once("too many tabs at once: 140; at most ")
+        .and_then(|(_, rest)| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no number in: {said}"));
+    assert!((40..140).contains(&most), "{said}");
+    assert!(!d.tabs().contains(':'), "something changed: {}", d.tabs());
+    d.done(&[&["group", "set", &name], &ids[..most]].concat());
+    assert_eq!(d.tabs().matches(':').count(), most);
+}

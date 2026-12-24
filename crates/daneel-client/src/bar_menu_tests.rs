@@ -65,8 +65,6 @@ fn a_menu_acts_on_what_its_title_says() {
         on(&[5, 1, 2], Clicked::Group(0)),
         said(&[5, 1, 2], "3 tabs · 1 whole group")
     );
-    // the tab menu's Group ▸ is of its tab, chosen or not
-    assert_eq!(on(&[1, 2], Clicked::One(1)), said(&[1], "alpha"));
 }
 
 fn labels(m: &Menu) -> Vec<&str> {
@@ -98,35 +96,24 @@ fn shown(chosen: &[u32], clicked: Clicked) -> Vec<String> {
 
 #[test]
 fn an_item_shows_where_it_holds_and_says_for_how_many() {
-    assert_eq!(
-        shown(&[], Clicked::Tab(5)),
-        ["New group with this…", "Add to ▸", "Mark seen"]
-    );
+    assert_eq!(shown(&[], Clicked::Tab(5)), ["Put in group ▸", "Mark seen"]);
     assert_eq!(
         shown(&[5, 1, 3], Clicked::Tab(5)),
         [
-            "New group with these…",
-            "Add to ▸",
+            "Put in group ▸",
             "Take out of the group  2 of 3",
             "Mark seen  1 of 3",
             "-",
             "End the selection"
         ]
     );
-    // no group there is to join: no Add to
+    // no group there is to join: the submenu still has the new one
     let mut none = tabs();
     none.iter_mut()
         .for_each(|t| (t.group, t.gi, t.done) = (None, None, false));
     let targets = acts_on(&none, &[], Clicked::Tab(5));
-    let m = menu(
-        &none,
-        &targets,
-        Clicked::Tab(5),
-        &[],
-        &Looks::default(),
-        &REACH,
-    );
-    assert_eq!(labels(&m), ["New group with this…"]);
+    let put = add_menu(&none, &targets, 9, &REACH);
+    assert_eq!(labels(&put), ["New group from this…"]);
 }
 
 #[test]
@@ -139,8 +126,7 @@ fn a_groups_menu_has_its_own_items() {
             "Rename…",
             "Colour ▸",
             "Swap the two",
-            "New group with these…",
-            "Add to ▸",
+            "Put in group ▸",
             "Take out of the group",
             "Mark seen  1 of 2"
         ]
@@ -164,8 +150,28 @@ fn a_groups_menu_has_its_own_items() {
 
 #[test]
 fn two_tabs_swap_in_one_group_and_two_groups_join_and_fold() {
-    // of two groups: the bar orders by group, so there is no place to trade
-    assert!(!shown(&[1, 3], Clicked::Tab(1)).contains(&"Swap the two".to_owned()));
+    // of two groups: the bar orders by group, so there is no place to trade, and the item says it
+    assert_eq!(
+        shown(&[1, 3], Clicked::Tab(1))[0],
+        "Swap the two · not in one group"
+    );
+    let greyed = |chosen: &[u32]| {
+        let tabs = tabs();
+        let targets = acts_on(&tabs, chosen, Clicked::Tab(chosen[0]));
+        let looks = Looks::default();
+        let m = menu(
+            &tabs,
+            &targets,
+            Clicked::Tab(chosen[0]),
+            chosen,
+            &looks,
+            &REACH,
+        );
+        m.entries.iter().any(
+            |e| matches!(e, Entry::Item { label, grey: true, .. } if label.starts_with("Swap")),
+        )
+    };
+    assert!(greyed(&[1, 3]) && !greyed(&[1, 2]));
     let both = shown(&[5, 1, 2, 3, 4], Clicked::Tab(5));
     assert_eq!(
         both[..2],
@@ -181,7 +187,7 @@ fn two_tabs_swap_in_one_group_and_two_groups_join_and_fold() {
     assert_eq!(one[1], "Fold the groups  1 of 2");
     looks.put("web", folded);
     let none = shown_with(&[1, 2, 3, 4], Clicked::Tab(1), &looks);
-    assert_eq!(none[1], "New group with these…");
+    assert_eq!(none[1], "Put in group ▸");
 }
 
 #[test]
@@ -190,7 +196,7 @@ fn the_colours_say_who_has_them() {
     assert_eq!(m.title, "colour of api");
     assert_eq!(m.entries.len(), 9);
     let mut argv = m.argv_for("/dev/pts/1", "7", "%1", 40);
-    styled(&mut argv, "api", &[("api", 1), ("web", 2)]);
+    styled(&mut argv, "api", &[("api", 1), ("web", 2)], 80);
     let of = |slot: &str| {
         argv.iter()
             .find(|a| a.contains("■■■■") && a.ends_with(slot))
@@ -203,6 +209,22 @@ fn the_colours_say_who_has_them() {
 }
 
 #[test]
+fn a_swatchs_names_are_cut_to_the_clients_width() {
+    let m = colour_menu("api", 1, 20, &REACH);
+    let mut argv = m.argv_for("/dev/pts/1", "7", "%1", 40);
+    let long = "a-group-with-a-long-name";
+    let other = "x;";
+    let shown = [(long, 1), ("web", 1), ("api", 1), (other, 2)];
+    styled(&mut argv, "api", &shown, 44);
+    let of = |end: &str| argv.iter().find(|a| a.contains("■■■■") && a.ends_with(end));
+    // this group's mark first, then the others while they fit
+    let first = of("…").expect("cut");
+    assert!(first.ends_with(" ✓ a-group-with-a-long-name …"), "{first}");
+    // an argument that ends in `;` ends a command for tmux
+    assert!(of(" x\\;").is_some(), "{argv:?}");
+}
+
+#[test]
 fn add_to_lists_the_groups_that_would_take_one_of_them() {
     let tabs = tabs();
     let of = |ids: &[u32]| {
@@ -211,12 +233,22 @@ fn add_to_lists_the_groups_that_would_take_one_of_them() {
             .collect::<Vec<_>>()
     };
     let m = add_menu(&tabs, &of(&[5, 1]), 9, &REACH);
-    assert_eq!(m.title, "add 2 tabs to");
-    assert_eq!(labels(&m), ["▸ api  1 of 2", "▸ web"]);
+    assert_eq!(m.title, "put 2 tabs in");
+    assert_eq!(
+        labels(&m),
+        ["▸ api  1 of 2", "▸ web", "-", "New group from these…"]
+    );
     // all of them in it already: that group is no choice
-    assert_eq!(labels(&add_menu(&tabs, &of(&[1, 2]), 9, &REACH)), ["▸ web"]);
+    assert_eq!(
+        labels(&add_menu(&tabs, &of(&[1, 2]), 9, &REACH)),
+        ["▸ web", "-", "New group from these…"]
+    );
     // no more lines than there is room for
-    assert_eq!(labels(&add_menu(&tabs, &of(&[5]), 1, &REACH)), ["▸ api"]);
+    // and the new group keeps its line
+    assert_eq!(
+        labels(&add_menu(&tabs, &of(&[5]), 2, &REACH)),
+        ["▸ api", "New group from this…"]
+    );
 }
 
 #[test]
@@ -257,4 +289,49 @@ fn a_line_of_the_list_is_read_name_last() {
     // a view that the bar leaves out
     assert_eq!(row("@3|2|||host-b||x"), None);
     assert_eq!(number("$0:@7"), Some(7));
+}
+
+/// The windows in the command of the item whose label begins so.
+fn carried(m: &Menu, label: &str) -> Vec<u32> {
+    let run = m.entries.iter().find_map(|e| match e {
+        Entry::Item { label: l, run, .. } if l.starts_with(label) => Some(run.as_str()),
+        _ => None,
+    });
+    let run = run.expect("an item of that label");
+    run.split("$0:@")
+        .skip(1)
+        .filter_map(|w| {
+            let end = w.find(|c: char| !c.is_ascii_digit()).unwrap_or(w.len());
+            w[..end].parse().ok()
+        })
+        .collect()
+}
+
+/// An item that says `N of M` acts on those N.
+#[test]
+fn an_item_carries_only_the_tabs_it_holds_for() {
+    let tabs = tabs();
+    let of = |chosen: &[u32]| {
+        let targets = acts_on(&tabs, chosen, Clicked::Tab(chosen[0]));
+        let m = menu(
+            &tabs,
+            &targets,
+            Clicked::Tab(chosen[0]),
+            chosen,
+            &Looks::default(),
+            &REACH,
+        );
+        (targets, m)
+    };
+    // docs-site (no group, done), alpha, bravo (done), charlie, delta
+    let (_, m) = of(&[5, 1, 2, 3, 4]);
+    assert_eq!(carried(&m, "Join"), [1, 2, 3, 4]);
+    assert_eq!(carried(&m, "Take out"), [1, 2, 3, 4]);
+    assert_eq!(carried(&m, "Mark seen"), [5, 2]);
+    // one window of each open group
+    assert_eq!(carried(&m, "Fold the groups"), [1, 3]);
+    let (targets, _) = of(&[5, 1]);
+    let add = add_menu(&tabs, &targets, 9, &REACH);
+    assert_eq!(carried(&add, "▸ api"), [5]);
+    assert_eq!(carried(&add, "▸ web"), [5, 1]);
 }

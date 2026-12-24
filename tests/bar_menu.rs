@@ -70,6 +70,12 @@ fn choose(d: &Desk, names: &[&str]) {
     }
 }
 
+/// Put in group ▸, then New group from these…, from the menu of a selection that is on the screen.
+fn new_group(d: &Desk) {
+    key(d, "Put in group ▸", "p");
+    key(d, "New group from these…", "n");
+}
+
 fn chosen(d: &Desk) -> String {
     let format = "#{W:#{?#{E:@daneel_chosen},#{window_name} ,}}";
     let c = client(d);
@@ -129,7 +135,7 @@ fn a_right_click_opens_the_menu_of_what_its_title_says() {
     // a chosen tab: the selection
     right_click(&d, "echo");
     let seen = opened(&d, "2 tabs");
-    for item in ["New group with these…", "Add to ▸", "End the selection"] {
+    for item in ["Put in group ▸", "End the selection"] {
         assert!(seen.contains(item), "{item}:\n{seen}");
     }
     assert!(
@@ -141,13 +147,15 @@ fn a_right_click_opens_the_menu_of_what_its_title_says() {
     // a tab that is not chosen: its own tab menu, and the selection stays
     right_click(&d, "alpha");
     opened(&d, "alpha");
-    d.out.wait(&SEE, |t| t.contains("Open here"));
-    key(&d, "Group ▸", "g");
-    let seen = d.out.wait(&SEE, |t| t.contains("New group with this…"));
+    let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
     assert!(seen.contains("Take out of the group"), "{seen}");
+    key(&d, "Put in group ▸", "p");
+    let seen = opened(&d, "put alpha in");
+    assert!(seen.contains("New group from this…"), "{seen}");
+    assert!(seen.contains("▸ web"), "{seen}");
     assert!(!seen.contains("Open here"), "{seen}");
-    key(&d, "New group with this…", "Escape");
-    d.out.wait(&SEE, |t| !t.contains("New group with this…"));
+    key(&d, "New group from this…", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("New group from this…"));
     assert_eq!(chosen(&d), "echo foxtrot");
     // a group's name: that group, though others are chosen
     right_click(&d, "▾ web");
@@ -185,7 +193,7 @@ fn escape_closes_the_menu_and_keeps_the_selection() {
     choose(&d, &["echo"]);
     right_click(&d, "echo");
     opened(&d, "echo");
-    key(&d, "End the selection", "e");
+    key(&d, "End the selection", "d");
     d.out.wait(&SEE, |t| !t.contains("selected"));
 }
 
@@ -198,8 +206,16 @@ fn a_new_group_takes_exactly_the_chosen_tabs() {
     };
     choose(&d, &["foxtrot", "bravo"]);
     right_click(&d, "bravo");
-    opened(&d, "2 tabs");
-    key(&d, "New group with these…", "n");
+    // of two groups: Swap the two is greyed, says why, and the rest of the menu is there
+    let seen = opened(&d, "2 tabs");
+    for item in [
+        "Swap the two · not in one group",
+        "Put in group ▸",
+        "Take out of the group  1 of 2",
+    ] {
+        assert!(seen.contains(item), "{item}:\n{seen}");
+    }
+    new_group(&d);
     d.out
         .press_when("lab:0", "new group with 2 tabs ›", &["-l", name]);
     d.out.press_when("lab:0", "$(>p)", &["Enter"]);
@@ -224,7 +240,7 @@ fn a_name_with_a_hash_is_refused_and_runs_nothing() {
     choose(&d, &["echo", "foxtrot"]);
     right_click(&d, "echo");
     opened(&d, "2 tabs");
-    key(&d, "New group with these…", "n");
+    new_group(&d);
     d.out
         .press_when("lab:0", "new group with 2 tabs ›", &["-l", "#(touch p)"]);
     d.out.press_when("lab:0", "#(touch p)", &["Enter"]);
@@ -242,8 +258,8 @@ fn add_to_joins_the_chosen_tabs_to_a_group() {
     choose(&d, &["echo", "charlie"]);
     right_click(&d, "echo");
     opened(&d, "2 tabs");
-    d.click("Add to ▸", 2);
-    let seen = opened(&d, "add 2 tabs to");
+    d.click("Put in group ▸", 2);
+    let seen = opened(&d, "put 2 tabs in");
     assert!(seen.contains("▸ api"), "{seen}");
     assert!(seen.contains("▸ web  1 of 2"), "{seen}");
     d.click("▸ web  1 of 2", 2);
@@ -399,7 +415,7 @@ fn two_tabs_swap_two_groups_join_or_fold_and_a_done_tab_is_seen() {
         .wait(&SEE, |t| t.contains("▸ api 2") && t.contains("▸ web 2"));
     right_click(&d, "▸ api");
     opened(&d, "4 tabs · 2 whole groups");
-    key(&d, "Join the groups into one…", "j");
+    key(&d, "Join the groups into one…", "i");
     d.out
         .press_when("lab:0", "join 2 groups into ›", &["-l", "all"]);
     d.out.press_when("lab:0", "all", &["Enter"]);
@@ -426,4 +442,149 @@ fn wait_listed_members(d: &Desk, want: &str) {
             }
         },
     );
+}
+
+/// A group's name may end in `;`, which tmux takes for the end of a command in an argument: the colours, which list it, still open.
+#[test]
+fn colours_open_beside_a_name_that_ends_in_a_semicolon() {
+    let Some(d) = tabs("menusemi") else {
+        return;
+    };
+    let w = d.here.ok(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{window_id}",
+        "-n",
+        "golf",
+        "exec sleep 1000",
+    ]);
+    d.here
+        .ok(&["set-option", "-w", "-t", &w, "@daneel_group", "x\\;"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.out.wait(&SEE, |t| t.contains("▾ x;"));
+    right_click(&d, "▾ web");
+    opened(&d, "web group · 2 tabs");
+    key(&d, "Colour ▸", "c");
+    let seen = opened(&d, "colour of web");
+    assert!(seen.contains("x;"), "{seen}");
+}
+
+/// Those groups chosen by Ctrl+clicks on their names, after the tabs already chosen.
+fn choose_groups(d: &Desk, names: &[&str], chosen: usize) {
+    for (n, name) in names.iter().enumerate() {
+        let (x, y) = d.at(name);
+        let keys = format!("\x1b[<{CTRL};{x};{y}M\x1b[<{CTRL};{x};{y}m");
+        d.out.press_when("lab:0", READY, &["-l", &keys]);
+        let all = chosen + 2 * (n + 1);
+        d.out.wait(&SEE, |t| t.contains(&format!("{all} selected")));
+    }
+}
+
+fn done(d: &Desk, windows: &[&str]) {
+    for w in windows {
+        d.here.ok(&["set-option", "-p", "-t", w, "@claude", "done"]);
+    }
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+}
+
+/// A tab that stopped being done between the menu and the choice is counted out, with the reason, and the others are still marked.
+#[test]
+fn mark_seen_goes_on_past_one_that_cannot_be_marked() {
+    let Some(d) = tabs("menuseen") else {
+        return;
+    };
+    done(&d, &[":1", ":2"]);
+    right_click(&d, "▾ api");
+    let seen = opened(&d, "api group · 2 tabs");
+    assert!(seen.contains("Mark seen"), "{seen}");
+    d.here
+        .ok(&["set-option", "-p", "-t", ":1", "@claude", "idle"]);
+    key(&d, "Mark seen", "x");
+    d.here
+        .wait(&["show-options", "-pv", "-t", ":2", "@claude"], |t| {
+            t.trim() == "idle"
+        });
+    d.out.wait(&SEE, |t| t.contains("Marked seen 1 · 1 not:"));
+}
+
+#[test]
+fn fold_the_groups_goes_on_past_one_that_is_gone() {
+    let Some(d) = tabs("menufold") else {
+        return;
+    };
+    choose_groups(&d, &["▾ api", "▾ web"], 0);
+    right_click(&d, "alpha");
+    opened(&d, "4 tabs · 2 whole groups");
+    // the window that the item names api by
+    d.here.ok(&["kill-window", "-t", ":1"]);
+    d.click("Fold the groups", 2);
+    // the toast first: it stands for a moment only
+    d.out.wait(&SEE, |t| t.contains("Folded 1 · 1 not:"));
+    d.out.wait(&SEE, |t| t.contains("▸ web 2"));
+}
+
+/// Join takes the tabs of the whole groups only: a chosen tab of no group stays in none.
+#[test]
+fn join_takes_the_whole_groups_and_no_other_chosen_tab() {
+    let Some(d) = tabs("menujoin") else {
+        return;
+    };
+    choose(&d, &["echo"]);
+    choose_groups(&d, &["▾ api", "▾ web"], 1);
+    right_click(&d, "alpha");
+    opened(&d, "5 tabs · 2 whole groups");
+    d.click("Join the groups into one…  4 of 5", 2);
+    d.out.press_when("lab:0", "join 2 groups into ›", &["C-u"]);
+    d.out
+        .press_when("lab:0", "join 2 groups into ›", &["-l", "all"]);
+    d.out.press_when("lab:0", "all", &["Enter"]);
+    wait_listed_members(&d, "alpha bravo charlie delta");
+    assert!(groups(&d).contains("echo= "), "{}", groups(&d));
+}
+
+/// A group that has a colour of its own by place keeps it under its new name, also where its place alone would give it another.
+#[test]
+fn rename_keeps_an_automatic_colour() {
+    let Some(d) = tabs("menuauto") else {
+        return;
+    };
+    wait_listed(&d, "web  colour 2");
+    // api goes: web stands first now, and keeps its colour
+    right_click(&d, "▾ api");
+    opened(&d, "api group · 2 tabs");
+    d.click("Take out of the group", 2);
+    wait_groups(
+        &d,
+        "zulu= alpha= bravo= charlie=web delta=web echo= foxtrot=",
+    );
+    wait_listed(&d, "web  colour 2");
+    right_click(&d, "▾ web");
+    opened(&d, "web group · 2 tabs");
+    key(&d, "Rename…", "r");
+    d.out.press_when("lab:0", "rename the group to ›", &["C-u"]);
+    d.out
+        .press_when("lab:0", "rename the group to ›", &["-l", "ui"]);
+    d.out.press_when("lab:0", "ui", &["Enter"]);
+    wait_groups(&d, "zulu= alpha= bravo= charlie=ui delta=ui echo= foxtrot=");
+    wait_listed(&d, "ui  colour 2");
+}
+
+/// The groups may change places while the menu is open: Select its tabs takes the group that the menu is of.
+#[test]
+fn select_its_tabs_takes_the_group_wherever_it_stands_now() {
+    let Some(d) = tabs("menuplace") else {
+        return;
+    };
+    right_click(&d, "▾ api");
+    opened(&d, "api group · 2 tabs");
+    for tab in ["charlie", "delta"] {
+        d.here
+            .ok(&["move-window", "-d", "-b", "-s", tab, "-t", "alpha"]);
+    }
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    key(&d, "Select its tabs", "s");
+    d.out.wait(&SEE, |t| t.contains("2 selected"));
+    assert_eq!(chosen(&d), "alpha bravo");
 }

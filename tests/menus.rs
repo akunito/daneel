@@ -632,14 +632,22 @@ fn the_nix_menus_run_through_the_parser() {
             .map(str::to_owned)
             .into()
     });
-    // `@daneel_barmenu_cmd` too: the right clicks and the tab menu's Group ▸ say `tabs`, `group` or `one`
+    // `@daneel_barmenu_cmd` too: the right clicks say `tabs` or `group`, the tab menu `add-menu` or `out`
     let menus = ["bar-menu".to_owned()];
-    let opens: [Vec<String>; 3] = [
-        ("tabs", "@1", "7"),
-        ("group", "g1", "7"),
-        ("one", "@1", "W"),
+    let opens: [Vec<String>; 4] = [
+        &["tabs", "$0", "@1", "7"][..],
+        &["group", "$0", "g1", "7"],
+        // the tab menu's two
+        &["add-menu", "$0", "W", "$0:@1"],
+        &["out", "$0:@1"],
     ]
-    .map(|(what, on, x)| ["bar-menu", what, "$0", on, x].map(str::to_owned).into());
+    .map(|words| {
+        [&["bar-menu"][..], words]
+            .concat()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    });
     let refused: Vec<String> = found
         .iter()
         .filter(|a| a[..] != alone[..] && a[..] != choose[..] && a[..] != menus[..])
@@ -660,7 +668,7 @@ fn the_nix_menus_run_through_the_parser() {
         text.contains("#{@daneel_select_cmd} #{?"),
         "the choosing click runs another verb"
     );
-    for what in ["tabs", "group", "one"] {
+    for what in ["tabs", "group", "add-menu", "out"] {
         assert!(
             text.contains(&format!("#{{@daneel_barmenu_cmd}} {what} ")),
             "no right click opens the {what} menu"

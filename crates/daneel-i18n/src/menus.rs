@@ -68,13 +68,13 @@ crate::texts! {
     /// a host chip menu's title: {0} the host as shown, {1} its state (both are texts of this table); one text, so that a language can order them its way
     HOST_TITLE [same] = "{0} — {1}", "{0} — {1}", "{0} — {1}";
     /// the right-click menu on tabs: a new group of them, named in tmux's prompt
-    NEW_GROUP_THESE = "New group with these…";
+    NEW_GROUP_THESE = "New group from these…";
     /// the same for one tab
-    NEW_GROUP_THIS = "New group with this…";
+    NEW_GROUP_THIS = "New group from this…";
     /// the item that opens the groups there are
-    ADD_TO_GROUP = "Add to ▸";
+    PUT_IN_GROUP = "Put in group ▸";
     /// that submenu's title; {0}: what is added, as the first menu's title says it
-    ADD_TITLE = "add {0} to";
+    PUT_TITLE = "put {0} in";
     /// the item that takes tabs out of their groups
     TAKE_OUT = "Take out of the group";
     /// the item that ends the selection
@@ -103,12 +103,18 @@ crate::texts! {
     COLOUR_AUTOMATIC = "Automatic";
     /// two tabs: each takes the other's place
     SWAP_TWO = "Swap the two";
+    /// the same, greyed, for two tabs of different groups
+    SWAP_NOT_ONE_GROUP = "Swap the two · not in one group";
     /// two whole groups or more: all their tabs into one group, named in tmux's prompt
     JOIN_GROUPS = "Join the groups into one…";
     /// tmux's prompt for it; {0}: how many groups
     JOIN_PROMPT = "join {0} groups into ›";
     /// two whole groups or more
     FOLD_GROUPS = "Fold the groups";
+    /// Mark seen over several, some of which failed; {0}: how many were marked, {1}: how many not, {2}: why the first of those
+    SEEN_SOME = "Marked seen {0} · {1} not: {2}";
+    /// the same for Fold the groups
+    FOLD_SOME = "Folded {0} · {1} not: {2}";
 
     @plural BAR_TITLE "the bar menu's title: {0} this machine's own name with its leading dot, or empty; {1} the host count; {2} how many are online" = ["daneel{0} · {1} host, {2} online", "daneel{0} · {1} hosts, {2} online"], ["daneel{0} · {1} equipo, {2} en línea", "daneel{0} · {1} equipos, {2} en línea"], ["daneel{0} · {1} komputer, {2} online", "daneel{0} · {1} komputery, {2} online", "daneel{0} · {1} komputerów, {2} online"];
     @plural WORKING_PIECE "the toast's piece after \"nothing needs you\": panes that are working; {0}: how many" = [" · {0} working", " · {0} working"], [" · {0} en curso", " · {0} en curso"], [" · {0} pracuje", " · {0} pracują", " · {0} pracuje"];

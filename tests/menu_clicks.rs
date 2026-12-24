@@ -206,7 +206,7 @@ fn the_tab_menu_drops_what_is_not_built_on_a_short_screen() {
 
 /// Panel release check F4: with three rows of tabs at 45 columns (four status lines) the window is 16 lines at 45×20, 15 at 45×19 or with a
 /// fourth row. The menu without its not-built items (15 rows and its border) is whole from 17 lines; at 16 it leaves out Copy target id, under
-/// that the two swaps too, and under 14 Group ▸, so that it is whole down to 13 (measured on 3.8a, on a tab of this machine and on a view's).
+/// that the two swaps too, and under 14 Put in group ▸, so that it is whole down to 13 (measured on 3.8a, on a tab of this machine and on a view's).
 #[test]
 fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
     let Some(d) = desk("tabtight") else { return };
@@ -241,20 +241,41 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
             if n.trim() == "4" { Ok(()) } else { Err(n) }
         },
     );
-    for (h, copy, swaps, group) in [
+    // a tab in a group has Take out of the group as well: every step is one line higher
+    for (grouped, (h, copy, swaps, group)) in [
         (17, true, true, true),
         (16, false, true, true),
         (15, false, false, true),
         (14, false, false, true),
         (13, false, false, false),
-    ] {
+    ]
+    .into_iter()
+    .map(|step| (false, step))
+    .chain(
+        [
+            (18, true, true, true),
+            (17, false, true, true),
+            (16, false, false, true),
+            (15, false, false, true),
+            (14, false, false, false),
+        ]
+        .into_iter()
+        .map(|step| (true, step)),
+    ) {
+        if grouped {
+            for tab in ["lab:0", w.as_str()] {
+                d.here
+                    .ok(&["set-option", "-w", "-t", tab, "@daneel_group", "api"]);
+            }
+        }
         window_of(&d, 45, h);
         for (tab, last, own) in [
             ("lab:0", "Kill", "New tab after this"),
             (w.as_str(), "Close view", "Host host-b"),
         ] {
             d.here.ok(&["select-window", "-t", tab]);
-            d.out.press_when("lab:0", READY, &["C-b", "u"]);
+            // not READY: with the tabs grouped, the scroll marks before it cut its last letter at this width
+            d.out.press_when("lab:0", "daneel ?", &["C-b", "u"]);
             let seen = d.out.wait(&SEE, |t| t.contains(last));
             for item in [
                 "Open here",
@@ -274,7 +295,8 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
                 ("Copy target id", copy),
                 ("Swap left", swaps),
                 ("Swap right", swaps),
-                ("Group ▸", group),
+                ("Put in group ▸", group),
+                ("Take out of the group", group && grouped),
             ] {
                 assert_eq!(
                     seen.contains(item),

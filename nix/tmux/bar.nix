@@ -463,14 +463,16 @@ let
   };
   # 19 rows on either (13 items, 4 not built and 2 rules): a view's tab has Host ▸ instead of New tab after this and Respawn, and View only or
   # Type into it, which a tab of this machine has not
-  tabNeed = "21";
+  # a tab in a group has one row more (Take out of the group): each of these is one higher for it
+  inGroup = need: "#{e|+|:${need},#{?#{!=:${ofTab "#{@daneel_group}"},},1,0}}";
+  tabNeed = inGroup "21";
   # Without them, 13 items and 2 rules on either: whole from 17 lines. At 16 Copy target id goes (copyLeast), under that the two swaps too, and
-  # under 14 Group ▸ (groupLeast), with which the menu is whole down to 13 as before it. Measured before Group ▸: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
+  # under 14 Put in group ▸ and Take out (groupLeast), with which the menu is whole down to 13 as before them. Measured before Put in group ▸: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
   # cut at 15). Under that its least used go too (Copy target id, Swap left, Swap right: Panel release check F4), whole down to 13; the rules
   # cannot go, as tmux takes an empty name for a rule before it expands it (menu.c menu_add_item).
-  tabLeast = "16";
-  copyLeast = "17";
-  groupLeast = "14";
+  tabLeast = inGroup "16";
+  copyLeast = inGroup "17";
+  groupLeast = inGroup "14";
   # the view's pane of the tab is View only (its option: tab.rs keeps it); the first's, which viewOfTab names (audit: any one's offered Type into
   # it for a first that types)
   roOfTab = "#{==:#{=1:${ofTab "#{P:#{?${view},#{?#{@daneel_view_ro},1,0},}}"}},1}";
@@ -489,8 +491,9 @@ let
     ''"#{?${short tabNeed},,#{?#{==:#{DANEEL_TAB},#{window_id}},-Peek · it is this tab,Peek}}" Space { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} peek #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     '' ${unbuilt tabNeed "Move to ▸ · not built yet"} m "" ${unbuilt tabNeed "Fork here… · not built yet"} f ""''
     ''"Rename…" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
-    # this one tab's groups, chosen or not (the menus of a chosen tab and of a group's name are bar-menu's own, at the release)
-    ''"#{?${short groupLeast},,Group ▸}" g { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} one '#{session_id}' '#{DANEEL_TAB}' W >/dev/null 2>&1 || :" }''
+    # this one tab's, chosen or not (the menus of a chosen tab and of a group's name are bar-menu's own, at the release)
+    ''"#{?${short groupLeast},,Put in group ▸}" p { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} add-menu '#{session_id}' W '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
+    ''"#{?#{||:${short groupLeast},#{==:${ofTab "#{@daneel_group}"},}},,Take out of the group}" o { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} out '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
     # a greyed item says why, as the panel's do (b4e55fa), after " · " as "not built yet" (Panel release check F5); short: the menu fits 45
     # columns
     ''"#{?${ofTab (is "done")},,-}Mark seen#{?${ofTab (is "done")},, · it is not done}" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
