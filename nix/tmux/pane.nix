@@ -168,7 +168,7 @@ let
   # and a tab menu item's release reached the program)
   echoed = [ "DoubleClick2Pane" "DoubleClick3Pane" ];
   echo = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M }'';
-  release = ''if -F -t = "#{&&:#{||:#{pane_in_mode},${app}},#{==:#{DANEEL_PRESSED},#{pane_id}}}" { send-keys -M } ; set-environment -gu DANEEL_PRESSED ; set-environment -gu DPD_A'';
+  release = ''if -F -t = "#{&&:#{||:#{pane_in_mode},${app}},#{==:#{DANEEL_PRESSED},#{pane_id}}}" { send-keys -M } ; set-environment -gu DANEEL_PRESSED ; set-environment -gu DPD_A ; set-environment -gu DANEEL_RDOWN'';
   # tmux's own bindings of those keys, as list-keys prints them on the supported tmux: nothing in tmux puts a key back. checks.tmux-bar
   # compares the file with a fresh server. Sourced, not written into the block: tmux parses a { } block when it reads the file, even where
   # it does not run. A file's store path is its name and content: a copy of it elsewhere is the same path.

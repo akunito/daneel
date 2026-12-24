@@ -16,18 +16,20 @@ use std::time::Duration;
 const RIGHT: u8 = 2;
 
 /// A desk whose tab menu runs a stand-in for `daneel`: `menu export` and `menu tab-host` open, as `daneel menu` does (menu.rs argv_for: -O -M,
-/// at the tab), a submenu taller than the window, so that it lies under the pointer wherever that is; a row of it that is chosen says which.
+/// at the tab), a submenu of `rows` rows (36: taller than the window, so that it lies under the pointer wherever that is); a row of it that is
+/// chosen says which.
 /// Its first tab, `zulu`, is current, and shows another machine by its options (so that the menu has Host ▸).
-fn menu_desk(name: &str) -> Option<Desk> {
+fn menu_desk(name: &str, rows: usize) -> Option<Desk> {
     let d = desk(name)?;
     d.here.ok(&["set-option", "-g", "automatic-rename", "off"]);
-    let rows: String = (1..=36)
+    let rows: String = (1..=rows)
         .map(|n| format!(" 'row-{n:02} of the submenu' '' 'set -g @chosen {n}'"))
         .collect();
     let script = d.here.root().join("standin");
     let text = format!(
-        "#!/bin/sh\ncase \"$1 $2\" in 'menu export' | 'menu tab-host') exec tmux -S '{}' display-menu -O -M -c \"$DANEEL_CLIENT\" -t lab: -x W -y W -T sub{rows} ;; esac\n",
+        "#!/bin/sh\ncase \"$1 $2\" in 'menu export' | 'menu tab-host') exec tmux -S '{}' display-menu -O -M -c \"$DANEEL_CLIENT\" -t lab: -x W -y '{}' -T sub{rows} ;; esac\n",
         d.here.sock(),
+        daneel_client::menu::ABOVE_PARENT,
     );
     std::fs::write(&script, text).expect("write");
     let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
@@ -79,6 +81,13 @@ fn mouse(d: &Desk, button: u8, x: usize, y: usize, up: bool) {
     d.out.press_when("lab:0", READY, &["-l", &keys]);
 }
 
+/// As `mouse`, where the bar's lines may have no room for READY.
+fn mouse_on(d: &Desk, button: u8, x: usize, y: usize, up: bool) {
+    let end = if up { 'm' } else { 'M' };
+    let keys = format!("\x1b[<{button};{x};{y}{end}");
+    d.out.press_when("lab:0", "tab", &["-l", &keys]);
+}
+
 fn hold(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms)); // sleep: a button is held for about that long
 }
@@ -92,7 +101,9 @@ fn settled(d: &Desk, mark: &str) -> String {
 /// Export as ▸ and Host ▸, held and quick, with the submenu under the pointer: nothing is chosen, and the submenu is open.
 #[test]
 fn a_click_that_opens_a_submenu_chooses_nothing_in_it() {
-    let Some(d) = menu_desk("tabsub") else { return };
+    let Some(d) = menu_desk("tabsub", 36) else {
+        return;
+    };
     let mut n = 0;
     for item in ["Export as", "Host host-b"] {
         for held in [600, 80] {
@@ -135,7 +146,9 @@ fn a_click_that_opens_a_submenu_chooses_nothing_in_it() {
 /// ends on a tab opens none, also after a right click on that tab.
 #[test]
 fn the_tab_menu_opens_at_the_release() {
-    let Some(d) = menu_desk("tabrel") else { return };
+    let Some(d) = menu_desk("tabrel", 36) else {
+        return;
+    };
     let (x, y) = d.at_settled("zulu");
     let x = x + 1;
     mouse(&d, RIGHT, x, y, false);
@@ -163,4 +176,127 @@ fn the_tab_menu_opens_at_the_release() {
         !seen.contains("Export as"),
         "a drag from elsewhere:\n{seen}"
     );
+}
+
+/// A double click on an item that opens a submenu, the hand moving by a cell between the two: the second press is in the submenu where it
+/// covers the item, and a -O menu takes what a motion highlighted as a button goes down. So a submenu goes above the menu it comes from
+/// (menu.rs ABOVE_PARENT): nothing is chosen. 16 rows, about what Export as ▸ and Host ▸ have.
+#[test]
+fn a_double_click_on_a_submenus_item_chooses_nothing() {
+    let Some(d) = menu_desk("tabdouble", 16) else {
+        return;
+    };
+    let chosen = || d.here.ok(&["show-options", "-gqv", "@chosen"]);
+    for (n, item) in ["Export as", "Host host-b"].into_iter().enumerate() {
+        let (x, y) = d.at_settled("zulu");
+        d.right_click_tab(x + 1, y, item);
+        let (ix, iy) = d.at(item);
+        hold(350);
+        mouse(&d, 35, ix, iy, false);
+        mouse(&d, 0, ix, iy, false);
+        mouse(&d, 0, ix, iy, true);
+        // the worst case of a double click: the submenu is there when the second press comes
+        d.out.wait(&SEE, |t| t.contains("of the submenu"));
+        mouse(&d, 35, ix + 1, iy, false);
+        mouse(&d, 0, ix + 1, iy, false);
+        mouse(&d, 0, ix + 1, iy, true);
+        settled(&d, &format!("zulu{n}"));
+        assert_eq!(chosen(), "", "{item}: the second click chose a row");
+        // a press outside a -O menu closes it
+        d.out.wait(&SEE, |t| !t.contains("of the submenu"));
+        d.here.ok(&["rename-window", "-t", "lab:0", "zulu"]);
+    }
+}
+
+/// A double right click on a tab of an upper line of a tall bar chooses nothing, the menu open when the second click comes: tmux gives a menu
+/// no position for the status lines (3.8a server-client.c, server_client_handle_menu_key), so a click there is outside it.
+#[test]
+fn a_double_right_click_on_an_upper_bar_line_chooses_nothing() {
+    let Some(d) = menu_desk("tabupper", 8) else {
+        return;
+    };
+    for n in 1..24 {
+        let name = format!("tab{n:02}");
+        d.here
+            .ok(&["new-window", "-d", "-n", &name, "exec sleep 1000"]);
+    }
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_ROWS_MAX", "6"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.size(45, 40);
+    let tabs = || {
+        d.here.ok(&[
+            "list-windows",
+            "-F",
+            "#{window_index} #{window_name} #{window_active}",
+        ])
+    };
+    let before = tabs();
+    for line in [2, 4] {
+        daneel_lab::until(
+            "a tall bar",
+            Duration::from_secs(10),
+            Duration::from_millis(50),
+            || {
+                let n = d.here.ok(&["display-message", "-p", "#{status}"]);
+                if n.trim().parse::<usize>().is_ok_and(|n| n >= 5) {
+                    Ok(())
+                } else {
+                    Err(n)
+                }
+            },
+        );
+        d.at_settled("tab");
+        let bar: usize = d
+            .here
+            .ok(&["display-message", "-p", "#{status}"])
+            .trim()
+            .parse()
+            .expect("lines");
+        // 1-based: the bar's first line is the row after the window's
+        let y = 40 - bar + line;
+        let seen = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+        let row = seen.lines().nth(y - 1).expect("the line");
+        let at = row.find("tab").unwrap_or_else(|| panic!("no tab:\n{seen}"));
+        let x = row[..at].chars().count() + 2;
+        hold(350);
+        mouse_on(&d, RIGHT, x, y, false);
+        mouse_on(&d, RIGHT, x, y, true);
+        let seen = d.out.wait(&SEE, |t| t.contains("Export as"));
+        let bottom = seen
+            .lines()
+            .collect::<Vec<_>>()
+            .iter()
+            .rposition(|l| l.contains('╰'))
+            .expect("the menu's border");
+        assert!(
+            bottom + 1 < y,
+            "line {line}: the menu covers the pointer:\n{seen}"
+        );
+        mouse_on(&d, RIGHT, x, y, false);
+        mouse_on(&d, RIGHT, x, y, true);
+        d.out.wait(&SEE, |t| !t.contains("Export as"));
+        assert_eq!(tabs(), before, "line {line}");
+        assert_eq!(d.here.ok(&["show-options", "-gqv", "@chosen"]), "");
+    }
+}
+
+/// A right drag from a tab to a pane ends where no tab menu binding is: what it left must not open that tab's menu when a later drag, from
+/// elsewhere, ends on the tab.
+#[test]
+fn a_slip_off_a_tab_is_forgotten() {
+    let Some(d) = menu_desk("tabforget", 8) else {
+        return;
+    };
+    let (x, y) = d.at_settled("zulu");
+    let x = x + 1;
+    mouse(&d, RIGHT, x, y, false);
+    mouse(&d, RIGHT + 32, 40, 3, false);
+    mouse(&d, RIGHT, 40, 3, true);
+    hold(350);
+    mouse(&d, RIGHT, 70, y + 1, false);
+    mouse(&d, RIGHT + 32, x, y, false);
+    mouse(&d, RIGHT, x, y, true);
+    let seen = settled(&d, "zulu1");
+    assert!(!seen.contains("Export as"), "{seen}");
 }

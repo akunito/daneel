@@ -199,6 +199,12 @@ pub enum Entry {
     Line,
 }
 
+/// display-menu's -y for a submenu of the tab menu: its bottom at the top of the menu it comes from, or the menu at the top of the window
+/// where there is less room above. Not over the parent's item: a double click's second press is in the submenu otherwise, where -O takes the
+/// row a move between the two clicks highlighted (3.8a menu.c; tests/tab_menu.rs). Without -O it is worse: the second release chooses with no
+/// move at all.
+pub const ABOVE_PARENT: &str = "#{e|-|:#{popup_last_y},#{popup_height}}";
+
 #[derive(Debug)]
 pub struct Menu {
     pub title: String,
@@ -857,7 +863,7 @@ impl Menu {
             x,
             "-y",
             match x {
-                "W" => "W",
+                "W" => ABOVE_PARENT,
                 // the client's centre, with `x` = C (bar_menu/close.rs)
                 "C" => "C",
                 _ => "S",

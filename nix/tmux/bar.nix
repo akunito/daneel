@@ -557,9 +557,10 @@ let
   menuOf = what: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu ${what} #{mouse_x} >/dev/null 2>&1 || :"'';
   # on a chosen tab the menu is the selection's, built by `daneel bar-menu` at the release (rightRelease)
   # The tab menu opens at the release too: opened at the press without -O, that click's release is outside it and closes it. So the press only
-  # says which tab it was on, for a hand that slips a cell: tmux then sends MouseDragEnd3 and no MouseUp3.
-  rightPress = "if -F \"#{==:#{mouse_status_range},window}\" { set-environment -ghF DANEEL_RDOWN \"#{window_id}\" }";
-  rightSlipped = "if -F \"#{&&:#{==:#{mouse_status_range},window},#{==:#{window_id},#{DANEEL_RDOWN}}}\" { ${menu} }";
+  # says which client and tab it was on, for a hand that slips a cell: tmux then sends MouseDragEnd3 and no MouseUp3. A release anywhere takes it
+  # (pane.nix, release, for a drag that ends over a pane), so that a later drag from elsewhere that ends on the tab opens nothing.
+  rightPress = "if -F \"#{==:#{mouse_status_range},window}\" { set-environment -ghF DANEEL_RDOWN \"#{client_name} #{window_id}\" }";
+  rightSlipped = "if -F \"#{&&:#{==:#{mouse_status_range},window},#{==:#{client_name} #{window_id},#{DANEEL_RDOWN}}}\" { ${menu} }";
   # ids only: what the menu says and does is read by the program (crates/daneel-client/src/bar_menu.rs)
   barMenu = what: on: ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ${what} '#{session_id}' '${on}' #{mouse_x} >/dev/null 2>&1 || :"'';
   rightRelease = lib.concatStrings [
