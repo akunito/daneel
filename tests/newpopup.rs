@@ -509,3 +509,52 @@ fn the_time_counts_from_enter() {
         "{said} s: under 0.5 it was not counted, over 2.4 from the dialog's start"
     );
 }
+
+/// New session…'s name field: a name that begins with a minus and reads as a command line is the new window's name, and nothing else changes.
+#[test]
+fn a_new_session_takes_a_name_that_is_a_command_line() {
+    if !tmux_present() {
+        return;
+    }
+    let l = Lab::new("newminus");
+    let client = l.client();
+    l.me.ok(&["set-option", "-g", "automatic-rename", "off"]);
+    let tabs = || {
+        l.me.ok(&["list-windows", "-a", "-F", "#{window_id} #{window_name}"])
+    };
+    let server = || l.me.ok(&["display-message", "-p", "#{pid}"]);
+    let (before, was) = (tabs(), server());
+    let line = format!(
+        "DANEEL_CLIENT='{client}' {} new --popup --on host-b '{}'; echo rc $?; exec sleep 1000",
+        env!("CARGO_BIN_EXE_daneel"),
+        l.me.root().join("home/proj").display()
+    );
+    l.me.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+    l.me.press_when("lab:0", "go to it", &["Tab"]);
+    for program in ["(•) claude", "(•) opencode", "(•) codex"] {
+        l.me.press_when("lab:0", program, &["Right"]);
+    }
+    let name = "-t x; kill-server #{pid}";
+    l.me.press_when("lab:0", "(•) shell", &["Tab"]);
+    l.me.press_when("lab:0", "(•) shell", &["-l", "--", name]);
+    l.me.press_when("lab:0", name, &["Enter"]);
+    let after = l.me.wait(
+        &["list-windows", "-a", "-F", "#{window_id} #{window_name}"],
+        |t| t.lines().count() > before.lines().count(),
+    );
+    let new: Vec<&str> = after
+        .lines()
+        .filter(|l| !before.lines().any(|b| b == *l))
+        .collect();
+    assert_eq!(new.len(), 1, "{before}\n--\n{after}");
+    assert_eq!(
+        new[0].split_once(' ').map(|(_, n)| n),
+        Some(name),
+        "{after}"
+    );
+    assert!(
+        before.lines().all(|b| after.lines().any(|a| a == b)),
+        "{after}"
+    );
+    assert_eq!(server(), was);
+}
