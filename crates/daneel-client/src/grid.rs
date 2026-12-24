@@ -9,7 +9,7 @@ pub const SLOTS: u8 = 8;
 /// Columns of a group's name in the side column, at most; the column is that plus `SIDE_PAD`.
 pub const SIDE_NAME: u16 = 8;
 const SIDE_PAD: u16 = 3;
-/// " ctx 100% " and the blank before it (nix/tmux/bar.nix, ctxCols).
+/// " ctx 100% " and the blank before it (nix/tmux/bar.nix, currentRoom, which takes it only where there is a chip: an agent's tab with no @claude_ctx keeps its name's room).
 pub const CTX_CHIP: u16 = 11;
 /// The chip's two ends, 8 columns of host name and the blank after it. The format has to hold the name to 8: `#{=/8/…:}` draws 9 when it cuts.
 pub const HOST_CHIP: u16 = 11;
