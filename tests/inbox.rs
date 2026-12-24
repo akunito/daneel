@@ -45,10 +45,35 @@ fn lab(test: &str, inbox: bool) -> Option<Lab> {
     std::fs::write(l.h.path("token"), format!("{TOKEN}\n")).expect("write");
     let root = l.h.path("");
     let root = root.display();
+    // a small server: the URL in curl's config decides; every path is logged; the report's argv and config are kept as files (whole, by
+    // rename); the long poll answers the offers the test wrote, once, else none; a claim answers the order the test wrote for that id
     write_program(
         &l.h.path("guard").join("curl"),
         &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >'{root}/curl.argv.t'\ncat >'{root}/curl.in.t'\nmv '{root}/curl.argv.t' '{root}/curl.argv'\nmv '{root}/curl.in.t' '{root}/curl.in'\nprintf '\\n204'\n"
+            r#"#!/bin/sh
+cat >'{root}/call.'$$
+url=$(sed -n 's/^url = "\(.*\)"$/\1/p' '{root}/call.'$$)
+path=${{url#https://inbox.example.org}}
+echo "$path" >>'{root}/curl.calls'
+case $path in
+/v1/report)
+  printf '%s\n' "$@" >'{root}/curl.argv.t'
+  mv '{root}/call.'$$ '{root}/curl.in.t'
+  mv '{root}/curl.argv.t' '{root}/curl.argv'
+  mv '{root}/curl.in.t' '{root}/curl.in'
+  printf '\n204' ;;
+'/v1/orders?wait=25')
+  if mv '{root}/offers' '{root}/offers.'$$ 2>/dev/null; then cat '{root}/offers.'$$; else printf '{{"v":1,"orders":[]}}'; fi
+  printf '\n200' ;;
+/v1/orders/*/claim)
+  id=${{path#/v1/orders/}}
+  cat "{root}/claim-${{id%/claim}}"
+  printf '\n200' ;;
+*)
+  printf '\n204' ;;
+esac
+rm -f '{root}/call.'$$
+"#
         ),
     );
     let folder = l.h.path(SECRETS[2]);
@@ -227,6 +252,102 @@ fn without_inbox_url_nothing_of_it_runs() {
     });
     std::thread::sleep(Duration::from_secs(65)); // sleep: a minute boundary passes, where a report would go
     assert_eq!(read(&l, "curl.argv"), "", "curl ran");
+    assert_eq!(read(&l, "curl.calls"), "", "no call of any kind");
     assert!(!l.h.path("state/daneel/rids").exists(), "a rid file");
     assert_eq!(rid_of_pane(&l), "", "an option set");
+}
+
+/// An order (section 2) for this machine's session is claimed once, read, stored whole and this user's alone, and said delivered; nothing
+/// reaches the pane (the key is a later step).
+#[test]
+fn an_order_is_claimed_stored_and_said_delivered() {
+    let Some(l) = lab("ib-order", true) else {
+        return;
+    };
+    let _s = l.service();
+    until(
+        "a report",
+        Duration::from_secs(100),
+        Duration::from_millis(100),
+        || {
+            if read(&l, "curl.in").contains("data-binary") {
+                Ok(())
+            } else {
+                Err(read(&l, "service.log"))
+            }
+        },
+    );
+    let rid = rid_of_pane(&l);
+    let (id, nonce) = ("hjw2mpu6vk3zraro6vkz3fho3q", "2zprmzu2xhmttglplpv52knbfi");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let line = format!(
+        r#"{{"v":1,"id":"{id}","host":"host-c","act":"leave","session":"{rid}","project":null,"agent":"claude","text":"look at the failing test","origin":"own","notify":"normal","materials":[],"nonce":"{nonce}","created_at":{},"expires_at":{}}}
+"#,
+        now - 60,
+        now + 3600
+    );
+    std::fs::write(
+        l.h.path(&format!("claim-{id}")),
+        format!(
+            r#"{{"v":1,"order":{},"sig":null}}"#,
+            Value::from(line.as_str())
+        ),
+    )
+    .expect("write");
+    // whole, by rename: the long poll may read it any moment
+    std::fs::write(
+        l.h.path("offers.t"),
+        format!(
+            r#"{{"v":1,"orders":[{{"id":"{id}","length":{}}}]}}"#,
+            line.len()
+        ),
+    )
+    .expect("write");
+    std::fs::rename(l.h.path("offers.t"), l.h.path("offers")).expect("rename");
+    until(
+        "delivered posted",
+        Duration::from_secs(30),
+        Duration::from_millis(100),
+        || {
+            let calls = read(&l, "curl.calls");
+            if calls.contains(&format!("/v1/orders/{id}/delivered")) {
+                Ok(())
+            } else {
+                Err(format!("{calls}\n{}", read(&l, "service.log")))
+            }
+        },
+    );
+    let calls = read(&l, "curl.calls");
+    assert_eq!(
+        calls.matches(&format!("/v1/orders/{id}/claim")).count(),
+        1,
+        "{calls}"
+    );
+    let folder = l.h.path(&format!("state/daneel/inbox/{id}"));
+    assert_eq!(
+        std::fs::read_to_string(folder.join("order")).expect("stored"),
+        line
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("state")).expect("state"),
+        "delivered"
+    );
+    use std::os::unix::fs::PermissionsExt;
+    for (p, m) in [
+        (folder.clone(), 0o700),
+        (folder.join("order"), 0o600),
+        (folder.join("state"), 0o600),
+    ] {
+        assert_eq!(
+            std::fs::metadata(&p).expect("meta").permissions().mode() & 0o777,
+            m,
+            "{}",
+            p.display()
+        );
+    }
+    let pane = l.h.tmux("host-c", &["capture-pane", "-p", "-t", "main:0"]);
+    assert!(!pane.contains("failing test"), "nothing pasted: {pane}");
 }
