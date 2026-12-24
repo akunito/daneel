@@ -46,6 +46,41 @@ fn config_defaults_and_values() {
     assert_eq!(t.tailscale_program.as_deref(), Some("tailscale"));
     let o = cfg(r#"{"hosts":{"host-a":{}},"tailscale":{"program":"none"}}"#).expect("valid");
     assert_eq!(o.tailscale_program, None);
+    // the inbox: off until a URL is set, which needs a token file and this machine's name; https only, no pattern curl would expand
+    assert_eq!(c.inbox, None);
+    let inbox = |url: &str, more: &str| {
+        cfg(&format!(
+            r#"{{"hosts":{{"host-a":{{}}}},"self":{{"name":"host-a"}},"inbox":{{"url":"{url}","token_file":"/run/t"{more}}}}}"#
+        ))
+    };
+    let i = inbox("https://inbox.example.org/", "").expect("valid");
+    let i = i.inbox.expect("on");
+    assert_eq!(
+        (i.url.as_str(), i.token_file.to_str(), i.report_window),
+        ("https://inbox.example.org", Some("/run/t"), false)
+    );
+    assert!(
+        inbox("https://inbox.example.org", r#","report_window":true"#)
+            .expect("valid")
+            .inbox
+            .expect("on")
+            .report_window
+    );
+    assert_eq!(inbox("none", "").expect("valid").inbox, None);
+    for bad in [
+        "http://inbox.example.org",
+        "https://",
+        "https:///x",
+        "https://{inbox.example.org,other.example}",
+        "https://inbox.example.org/[1-2]",
+        "https://inbox.example.org/a b",
+        "https://inbox.example.org/'x",
+        "ftp://inbox.example.org",
+    ] {
+        assert!(inbox(bad, "").is_err(), "{bad}");
+    }
+    assert!(cfg(r#"{"hosts":{"host-a":{}},"self":{"name":"host-a"},"inbox":{"url":"https://inbox.example.org"}}"#).is_err(), "no token file");
+    assert!(cfg(r#"{"hosts":{"host-a":{}},"inbox":{"url":"https://inbox.example.org","token_file":"/run/t"}}"#).is_err(), "no self.name");
     let h: Vec<_> = c
         .hosts
         .iter()
@@ -738,7 +773,12 @@ fn the_hash_holds_what_the_service_reads_and_nothing_else() {
         c.hash(&mut h);
         h.finish()
     };
-    let base = cfg(r#"{"self":{"name":"host-a"},"hosts":{"host-a":{}}}"#).expect("valid");
+    // the inbox on, so that its keys count (inbox.report_window does nothing without inbox.url)
+    const INBOX: &str = r#""url":"https://inbox.example.org","token_file":"/run/t""#;
+    let base = cfg(&format!(
+        r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}},"inbox":{{{INBOX}}}}}"#
+    ))
+    .expect("valid");
     let mut n = 0;
     for k in ALL {
         let Some(d) = k.default else { continue };
@@ -787,6 +827,11 @@ fn the_hash_holds_what_the_service_reads_and_nothing_else() {
             &tree[1..]
         );
         let tree = tree.replacen(r#""hosts":{"host-a":{}},"hosts":"#, r#""hosts":"#, 1);
+        let tree = if k.name.starts_with("inbox.") {
+            tree.replacen(r#""inbox":{"#, &format!(r#""inbox":{{{INBOX},"#), 1)
+        } else {
+            format!(r#"{},"inbox":{{{INBOX}}}}}"#, &tree[..tree.len() - 1])
+        };
         let c = cfg(&tree).unwrap_or_else(|e| panic!("{}: {tree}: {e:?}", k.name));
         assert_ne!(c, base, "{} = {other} changes nothing", k.name);
         let same = hash(&c) == hash(&base);

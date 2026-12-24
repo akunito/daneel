@@ -1077,13 +1077,16 @@ pub fn ssh_name_ok(ssh: &str) -> bool {
         || ssh.contains('\u{fffd}'))
 }
 
-/// inbox.url: https only; nothing curl's config or a shell could read as its own syntax.
+/// inbox.url: https only; nothing curl's config or a shell could read as its own syntax, and no `{}` `[]`, which curl would read as a pattern of
+/// several URLs (no IPv6 literal host, then: a name is needed).
 pub fn valid_url(u: &str) -> bool {
     u.len() <= 512
         && u.strip_prefix("https://")
             .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
         && !u.contains(|c: char| {
-            c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '\'')
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '"' | '\\' | '\'' | '{' | '}' | '[' | ']')
         })
 }
 

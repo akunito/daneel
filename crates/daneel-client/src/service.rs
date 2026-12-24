@@ -214,9 +214,9 @@ fn held(r: &Reply, snoozed: &[Snooze], now: i64) -> Vec<(u32, i64)> {
     out
 }
 
-/// The inbox's report of this machine's sessions (docs/inbox.md, section 1): their ids kept (inbox.rs), the report sent on the minute after
-/// a change, every ten minutes otherwise, and when the server asks. A rid file that cannot be read: no report at all (an id must never be
-/// made twice for one conversation), said once in the log.
+/// The inbox's report of this machine's sessions (docs/inbox.md, section 1; inbox.rs). The sessions are worked out again only when the
+/// local poll brings a new answer; while the local host fails (or its tmux is gone) the report says no session, so the server keeps none
+/// that may have ended. A rid file that cannot be read: no report at all (an id must never be made twice for one conversation).
 fn keep_inbox(
     config: &Config,
     inbox: &daneel_core::config::Inbox,
@@ -228,6 +228,7 @@ fn keep_inbox(
         lock(log).event(Level::Warn, what, &[("error", Value::Str(why))]);
     };
     let (Some(here), Some(name)) = (hosts.iter().position(|h| h.local), &config.self_name) else {
+        warn("inbox.no_local_host", "no host is this machine".to_owned());
         return;
     };
     let Some(path) = crate::inbox::rids_path() else {
@@ -245,49 +246,92 @@ fn keep_inbox(
         }
     };
     let mut seen = Vec::new();
-    let mut sent: Option<(i64, String)> = None;
-    let (mut pending, mut retry_at, mut failures): (Option<i64>, i64, u32) = (None, 0, 0);
+    let mut schedule = crate::inbox::Schedule::default();
+    let mut list: Vec<crate::inbox::Session> = Vec::new();
+    let mut what = crate::inbox::report(name, 0, &list);
+    // the answer the list was worked out from (its time), or that the host was failing
+    let mut from: Option<Option<Duration>> = None;
+    let mut unwritten = false;
     loop {
-        std::thread::sleep(Duration::from_secs(1));
+        // to the next whole second: a tick's own work does not push the boundary's second past
+        let into = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        std::thread::sleep(Duration::from_nanos(u64::from(
+            1_000_000_000 - into.min(999_999_999),
+        )));
         let now = unix_now();
-        let Some(reply) = lock(&states[here]).last.as_ref().map(|(r, _)| r.clone()) else {
-            continue;
+        let answer = {
+            let held = lock(&states[here]);
+            let at = held
+                .last
+                .as_ref()
+                .map(|(_, at)| *at)
+                .filter(|_| held.error.is_none());
+            (from != Some(at)).then(|| {
+                (
+                    at,
+                    held.last
+                        .as_ref()
+                        .filter(|_| held.error.is_none())
+                        .map(|(r, _)| r.clone()),
+                )
+            })
         };
-        let Some(carried) = crate::inbox::carried(config) else {
-            continue;
-        };
-        let list =
-            crate::inbox::sessions(config, inbox, &reply, &carried, &mut rids, &mut seen, now);
-        let what = crate::inbox::report(name, 0, &list);
-        let last = sent.as_ref().map(|(at, _)| *at);
-        if sent.as_ref().is_none_or(|(_, w)| *w != what) && pending.is_none() {
-            pending = Some(crate::inbox::due(now, last, true, false));
+        if let Some((at, reply)) = answer {
+            from = Some(at);
+            let carried = reply.as_ref().and_then(|_| crate::inbox::carried(config));
+            list = match (reply, carried) {
+                (Some(reply), Some(carried)) => {
+                    let (sessions, set, left_out) = crate::inbox::sessions(
+                        inbox,
+                        &reply,
+                        &carried,
+                        &mut rids,
+                        &mut seen,
+                        now,
+                        &mut crate::inbox::mint,
+                    );
+                    for (pane_id, rid) in set {
+                        crate::inbox::set_rid(config, pane_id, &rid);
+                    }
+                    if left_out {
+                        // that pane waits for the next answer of the poll; said once
+                        if !unwritten {
+                            warn(
+                                "inbox.unwritten",
+                                "a session's id could not be made or written to the rid file"
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                    unwritten = left_out;
+                    sessions
+                }
+                // the server ends the sessions it knows of this machine
+                _ => {
+                    from = None;
+                    Vec::new()
+                }
+            };
+            what = crate::inbox::report(name, 0, &list);
         }
-        let at = match (pending, last) {
-            (Some(p), _) => p,
-            (None, Some(l)) => crate::inbox::due(now, Some(l), false, false),
-            (None, None) => continue,
-        };
-        if now < at.max(retry_at) {
+        let Some(at) = schedule.tick(now, &what) else {
             continue;
-        }
-        match crate::inbox::post(inbox, &crate::inbox::report(name, now, &list)) {
-            crate::inbox::Sent::Ok { asked } => {
-                sent = Some((now, what));
-                pending = asked.then(|| crate::inbox::due(now, Some(now), false, true));
-                (retry_at, failures) = (0, 0);
-            }
+        };
+        let sent = crate::inbox::post(inbox, &crate::inbox::report(name, at, &list));
+        let why = match &sent {
             crate::inbox::Sent::Refused(code) => {
-                warn(
-                    "inbox.refused",
-                    format!("the server answered {code}: a token to fix (daneel doctor)"),
-                );
-                retry_at = now + crate::inbox::REFUSED_WAIT;
+                format!("the server answered {code}: a token to fix (daneel doctor)")
             }
-            crate::inbox::Sent::Failed => {
-                retry_at = now + crate::inbox::backoff(failures);
-                failures = failures.saturating_add(1);
+            crate::inbox::Sent::NoToken => {
+                "inbox.token_file holds no token (one printable line)".to_owned()
             }
+            crate::inbox::Sent::Failed(why) => why.clone(),
+            crate::inbox::Sent::Ok { .. } => String::new(),
+        };
+        if schedule.done(now, at, what.clone(), &sent) {
+            warn("inbox.not_sent", why);
         }
     }
 }

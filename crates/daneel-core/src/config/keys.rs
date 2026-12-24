@@ -591,7 +591,7 @@ pub const ALL: &[Key] = &[
         "inbox.token_file",
         Path,
         None,
-        None,
+        Some(&daneel_i18n::keys::INBOX_TOKEN_FILE_UNSET),
         Machine,
         Reload,
         &daneel_i18n::keys::INBOX_TOKEN_FILE,

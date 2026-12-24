@@ -126,7 +126,8 @@ fn a_report_goes_out_on_the_minute_with_only_what_it_may_say() {
     // the first goes on the first minute boundary
     until(
         "a report",
-        Duration::from_secs(75),
+        // the first boundary is up to a minute away, and the lab's first answer comes before it: room for a loaded machine
+        Duration::from_secs(100),
         Duration::from_millis(100),
         || {
             if read(&l, "curl.in").contains("data-binary") {
@@ -139,7 +140,7 @@ fn a_report_goes_out_on_the_minute_with_only_what_it_may_say() {
     let argv = read(&l, "curl.argv");
     assert_eq!(
         argv,
-        "-q\n--proto\n=https\n--max-time\n20\n--max-filesize\n65536\n-sS\n-w\n\n%{http_code}\n-K\n-\n"
+        "-q\n--proto\n=https\n--globoff\n--max-time\n20\n--max-filesize\n65536\n-sS\n-w\n\n%{http_code}\n-K\n-\n"
     );
     assert!(!argv.contains(TOKEN));
     let config = read(&l, "curl.in");
@@ -155,7 +156,10 @@ fn a_report_goes_out_on_the_minute_with_only_what_it_may_say() {
         ]
     );
     let body = config_value(&config, "data-binary").pop().expect("a body");
-    for s in SECRETS.iter().chain(["conv-1", "sleep 600"].iter()) {
+    for s in SECRETS
+        .iter()
+        .chain(["conv-1", "sleep 600", TOKEN, "\"main\"", "%"].iter())
+    {
         assert!(!body.contains(s), "{s} in {body}");
     }
     let v = daneel_json::parse(&body).expect("json");
@@ -168,6 +172,11 @@ fn a_report_goes_out_on_the_minute_with_only_what_it_may_say() {
     };
     assert_eq!(keys(&v), ["v", "speaks", "host", "at", "sessions"]);
     assert_eq!(v.get("host").and_then(Value::as_str), Some("host-c"));
+    assert_eq!(v.get("v").and_then(Value::as_i64), Some(1));
+    assert_eq!(
+        v.get("speaks").map(|s| s.to_string()).as_deref(),
+        Some("[1]")
+    );
     let at = v.get("at").and_then(Value::as_i64).expect("at");
     assert_eq!(at % 60, 0, "on a minute boundary: {at}");
     let sessions = v
@@ -185,10 +194,8 @@ fn a_report_goes_out_on_the_minute_with_only_what_it_may_say() {
     );
     assert_eq!(one.get("agent").and_then(Value::as_str), Some("claude"));
     assert_eq!(one.get("state").and_then(Value::as_str), Some("working"));
-    assert_eq!(
-        one.get("since").and_then(Value::as_i64).map(|s| s % 60),
-        Some(0)
-    );
+    let since = one.get("since").and_then(Value::as_i64).expect("since");
+    assert!(since % 60 == 0 && since <= at, "since {since}, at {at}");
     // the id is in the rid file, which only this user can read
     let file = l.h.path("state/daneel/rids");
     let lines = std::fs::read_to_string(&file).expect("the rid file");

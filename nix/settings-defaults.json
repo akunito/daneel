@@ -9,6 +9,7 @@
   "ssh.program": "ssh",
   "window.terminal": "kitty",
   "window.session": "main",
+  "inbox.report_window": false,
   "log.level": "info",
   "stale.after_s": 600,
   "counts.stale_hosts": true,

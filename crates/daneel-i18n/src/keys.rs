@@ -127,6 +127,8 @@ crate::texts! {
     INBOX_URL_UNSET = "none: no inbox, nothing is sent";
     /// settings: the file with this machine's inbox token
     INBOX_TOKEN_FILE = "the file holding this machine's inbox token (0600, read at each call, never on a command line)";
+    /// settings: what an unset inbox.token_file amounts to
+    INBOX_TOKEN_FILE_UNSET = "none: needed with inbox.url";
     /// settings: whether the report names each session's window
     INBOX_REPORT_WINDOW = "whether the inbox report names each session's window (what its name says goes to the server)";
     /// settings, log: how much the service logs

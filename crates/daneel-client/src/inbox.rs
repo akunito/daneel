@@ -15,7 +15,7 @@ const MINUTE: i64 = 60;
 /// Without a change, once in this long.
 const QUIET: i64 = 10 * MINUTE;
 /// After a 401 or a 403: the token is the owner's to fix.
-const REFUSED: i64 = 3600;
+pub(crate) const REFUSED: i64 = 3600;
 /// Any other failure: from this, doubling, up to `QUIET`.
 const FIRST_RETRY: i64 = 5;
 /// The server's answer to a report: a 204, or a small JSON object.
@@ -78,6 +78,11 @@ pub(crate) struct Line {
 pub(crate) struct Rids {
     path: PathBuf,
     pub lines: Vec<Line>,
+    /// The lines of each conversation, oldest first: looked up for every pane at every report.
+    by_conv: std::collections::HashMap<String, Vec<usize>>,
+    /// The file ends with a whole line (or is empty): after a write torn half-way the next line starts on a line of its own, else it would
+    /// join the fragment, be dropped at the next load, and its id be made again.
+    clean: bool,
 }
 
 impl Rids {
@@ -88,7 +93,8 @@ impl Rids {
             Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(e),
         };
-        let lines = text
+        let clean = text.is_empty() || text.ends_with('\n');
+        let lines: Vec<Line> = text
             .lines()
             .filter_map(|l| {
                 let mut f = l.split('\t');
@@ -103,30 +109,69 @@ impl Rids {
                 })
             })
             .collect();
-        Ok(Rids { path, lines })
+        let mut by_conv: std::collections::HashMap<String, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (i, l) in lines.iter().enumerate() {
+            by_conv.entry(l.conv.clone()).or_default().push(i);
+        }
+        Ok(Rids {
+            path,
+            lines,
+            by_conv,
+            clean,
+        })
+    }
+
+    /// The ids of a conversation, oldest first.
+    fn of(&self, conv: &str) -> impl Iterator<Item = &str> {
+        self.by_conv
+            .get(conv)
+            .into_iter()
+            .flatten()
+            .map(|&i| self.lines[i].rid.as_str())
     }
 
     fn add(&mut self, line: Line) -> io::Result<()> {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
         let dir = self.path.parent().unwrap_or(Path::new("/"));
         let fresh = !self.path.exists();
-        if fresh {
+        if fresh && !dir.exists() {
             std::fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(dir)?;
+            if let Some(up) = dir.parent() {
+                std::fs::File::open(up)?.sync_all()?;
+            }
         }
         let mut f = std::fs::OpenOptions::new()
             .append(true)
             .create(true)
             .mode(0o600)
             .open(&self.path)?;
-        f.write_all(format!("{}\t{}\t{}\n", line.conv, line.seen, line.rid).as_bytes())?;
+        // the mode only applies to a file it makes: one there already is made this user's alone
+        if f.metadata()?.permissions().mode() & 0o777 != 0o600 {
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        let text = format!(
+            "{}{}\t{}\t{}\n",
+            if self.clean { "" } else { "\n" },
+            line.conv,
+            line.seen,
+            line.rid
+        );
+        self.clean = false;
+        f.write_all(text.as_bytes())?;
         f.sync_all()?;
+        self.clean = true;
         if fresh {
             // the new name is kept too
             std::fs::File::open(dir)?.sync_all()?;
         }
+        self.by_conv
+            .entry(line.conv.clone())
+            .or_default()
+            .push(self.lines.len());
         self.lines.push(line);
         Ok(())
     }
@@ -159,9 +204,7 @@ pub(crate) fn assign(
     mint: &mut dyn FnMut() -> io::Result<String>,
 ) -> Vec<(u32, String)> {
     panes.sort_by_key(|p| p.pane_id);
-    let known = |rids: &Rids, conv: &str, rid: &str| {
-        rids.lines.iter().any(|l| l.conv == conv && l.rid == rid)
-    };
+    let known = |rids: &Rids, conv: &str, rid: &str| rids.of(conv).any(|r| r == rid);
     // the ids carried rightly, the first pane of each keeping it
     let mut kept: Vec<Option<String>> = vec![None; panes.len()];
     let mut taken: Vec<String> = Vec::new();
@@ -180,10 +223,9 @@ pub(crate) fn assign(
             Some(r) => r,
             None => {
                 let free = rids
-                    .lines
-                    .iter()
-                    .find(|l| l.conv == p.conv && !taken.contains(&l.rid))
-                    .map(|l| l.rid.clone());
+                    .of(p.conv)
+                    .find(|r| !taken.iter().any(|t| t == r))
+                    .map(str::to_owned);
                 match free {
                     Some(r) => r,
                     None => {
@@ -280,15 +322,19 @@ pub(crate) fn report(host: &str, at: i64, sessions: &[Session]) -> String {
     .to_string()
 }
 
-/// When the next report goes, from what is known now: a change waits for the next minute boundary; the server's asking too, but never
-/// within a minute of the last; without either, ten minutes after the last. `None` before the first report: at the first boundary.
+/// The first minute boundary at or after `t`.
+fn on_minute(t: i64) -> i64 {
+    (t + MINUTE - 1).div_euclid(MINUTE) * MINUTE
+}
+
+/// When the next report goes, from what is known now, always on a minute boundary: a change waits for the next one; the server's asking
+/// too; neither within a minute of the last; without either, ten minutes after the last. Before the first report: at the first boundary.
 pub(crate) fn due(now: i64, last: Option<i64>, changed: bool, asked: bool) -> i64 {
-    let boundary = (now / MINUTE + 1) * MINUTE;
+    let boundary = (now.div_euclid(MINUTE) + 1) * MINUTE;
     match last {
         None => boundary,
-        Some(l) if changed => boundary.max(l + MINUTE),
-        Some(l) if asked => boundary.max(l + MINUTE),
-        Some(l) => l + QUIET,
+        Some(l) if changed || asked => boundary.max(on_minute(l + MINUTE)),
+        Some(l) => on_minute(l + QUIET),
     }
 }
 
@@ -299,8 +345,60 @@ pub(crate) enum Sent {
     Ok { asked: bool },
     /// 401 or 403: tried again in an hour.
     Refused(u16),
-    /// Anything else: the poll's backoff.
-    Failed,
+    /// The token file holds no token (missing, empty, or not one printable line): tried again in an hour.
+    NoToken,
+    /// Anything else, and what it was (curl's exit or the HTTP status): the poll's backoff.
+    Failed(String),
+}
+
+/// The reports' timing, apart from the calls: what is due, and what a call's end changes.
+#[derive(Debug, Default)]
+pub(crate) struct Schedule {
+    /// The last report that went: its time and what it said (without `at`).
+    sent: Option<(i64, String)>,
+    pending: Option<i64>,
+    retry_at: i64,
+    failures: u32,
+}
+
+impl Schedule {
+    /// A report to send now, and the time it carries (a minute boundary, also when it goes late), or none yet.
+    pub(crate) fn tick(&mut self, now: i64, what: &str) -> Option<i64> {
+        let last = self.sent.as_ref().map(|(at, _)| *at);
+        if self.pending.is_none() && self.sent.as_ref().is_none_or(|(_, w)| w != what) {
+            self.pending = Some(due(now, last, true, false));
+        }
+        let at = match (self.pending, last) {
+            (Some(p), _) => p,
+            (None, Some(l)) => due(now, Some(l), false, false),
+            (None, None) => return None,
+        };
+        (now >= at.max(self.retry_at)).then_some(at)
+    }
+
+    /// After the call for the report of `at` that said `what`. Returns whether this failure is the first in a row (to be logged once).
+    pub(crate) fn done(&mut self, now: i64, at: i64, what: String, sent: &Sent) -> bool {
+        match sent {
+            Sent::Ok { asked } => {
+                self.sent = Some((at, what));
+                self.pending = asked.then(|| due(now, Some(at), false, true));
+                (self.retry_at, self.failures) = (0, 0);
+                false
+            }
+            Sent::Refused(_) | Sent::NoToken => {
+                self.retry_at = now + REFUSED;
+                let first = self.failures == 0;
+                self.failures = self.failures.saturating_add(1);
+                first
+            }
+            Sent::Failed(_) => {
+                self.retry_at = now + backoff(self.failures);
+                let first = self.failures == 0;
+                self.failures = self.failures.saturating_add(1);
+                first
+            }
+        }
+    }
 }
 
 /// The token as the file holds it: printable ASCII but space, quote and backslash, one line; anything else is no token.
@@ -314,7 +412,9 @@ fn token(path: &Path) -> Option<String> {
     .then(|| t.to_owned())
 }
 
-/// A string as curl's config file reads one between double quotes.
+/// A string as curl's config file reads one between double quotes. Measured on curl 8.23.0 (its --libcurl output): `\"`, `\\`, `\n`,
+/// `\r` and `\t` read as those; a backslash before another character is dropped; other bytes pass as they are; a line over 10 MiB ends
+/// curl (exit 26) with nothing sent.
 fn quoted(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -342,11 +442,13 @@ pub(crate) fn curl_config(url: &str, token: &str, body: &str) -> String {
     )
 }
 
-/// curl's argv: `-q` first (no .curlrc of the user's adds `-k`, a proxy or a redirect), https only, no `-L`, its limits.
-pub(crate) const CURL_ARGS: [&str; 12] = [
+/// curl's argv: `-q` first (no .curlrc of the user's adds `-k`, a proxy or a redirect), https only, no `-L`, no URL globbing (measured on
+/// curl 8.23.0: `{a,b}[1-2]` in a config's url made four requests, one with `--globoff`), its limits.
+pub(crate) const CURL_ARGS: [&str; 13] = [
     "-q",
     "--proto",
     "=https",
+    "--globoff",
     "--max-time",
     "20",
     "--max-filesize",
@@ -358,24 +460,32 @@ pub(crate) const CURL_ARGS: [&str; 12] = [
     "-",
 ];
 
-/// One report, POSTed. The token is read at each call.
+/// One report, POSTed. The token is read at each call. curl gets no environment of the service's but PATH and HOME (an SSLKEYLOGFILE
+/// would write the keys that guard the token).
 pub(crate) fn post(inbox: &Inbox, body: &str) -> Sent {
     let Some(token) = token(&inbox.token_file) else {
-        return Sent::Refused(0);
+        return Sent::NoToken;
     };
     let config = curl_config(&inbox.url, &token, body);
-    let Ok(input) = daneel_sys::memory_file(config.as_bytes()) else {
-        return Sent::Failed;
+    let input = match daneel_sys::memory_file(config.as_bytes()) {
+        Ok(f) => f,
+        Err(e) => return Sent::Failed(format!("no file for curl's input: {e}")),
     };
     let mut c = std::process::Command::new("curl");
-    c.args(CURL_ARGS);
-    let Ok(f) = daneel_transport::run_with(
+    c.args(CURL_ARGS).env_clear();
+    for k in ["PATH", "HOME"] {
+        if let Some(v) = std::env::var_os(k) {
+            c.env(k, v);
+        }
+    }
+    let f = match daneel_transport::run_with(
         &mut c,
         input.into(),
         Duration::from_secs(25),
         MAX_ANSWER + 16,
-    ) else {
-        return Sent::Failed;
+    ) {
+        Ok(f) => f,
+        Err(e) => return Sent::Failed(format!("curl: {e:?}")),
     };
     let out = String::from_utf8_lossy(&f.stdout);
     let (answer, code) = out.rsplit_once('\n').unwrap_or(("", &out));
@@ -387,7 +497,8 @@ pub(crate) fn post(inbox: &Inbox, body: &str) -> Sent {
                 == Some(true),
         },
         Ok(c @ (401 | 403)) => Sent::Refused(c),
-        _ => Sent::Failed,
+        Ok(c) if c > 0 => Sent::Failed(format!("HTTP {c}")),
+        _ => Sent::Failed(format!("curl exit {}", f.status.code().unwrap_or(-1))),
     }
 }
 
@@ -396,17 +507,24 @@ pub(crate) fn rids_path() -> Option<PathBuf> {
     crate::terminal::state_path("rids")
 }
 
-/// The sessions of this machine's last answer, each pane once (a session group lists a pane in each of its sessions), with an id each,
-/// the panes given their `@daneel_rid` where they lack it. `since`: kept per id, the minute its state was first seen.
+/// The sessions of this machine's answer, each pane once (a session group lists a pane in each of its sessions), with an id each; and the
+/// panes whose `@daneel_rid` is to be set to theirs (only the service sets it; any program may, which is why the rid file decides).
+/// `since`: kept per id, the minute its state was first seen. The flag: a pane was left out, its id not made or not written.
 pub(crate) fn sessions(
-    config: &Config,
     inbox: &Inbox,
     reply: &Reply,
     carried: &[(u32, String)],
     rids: &mut Rids,
     seen: &mut Vec<(String, &'static str, Option<&'static str>, i64)>,
     now: i64,
-) -> Vec<Session> {
+    mint: &mut dyn FnMut() -> io::Result<String>,
+) -> (Vec<Session>, Vec<(u32, String)>, bool) {
+    let carried_by = |id: u32| {
+        carried
+            .iter()
+            .find(|(p, _)| *p == id)
+            .map(|(_, r)| r.as_str())
+    };
     let mut panes: Vec<Pane<'_>> = Vec::new();
     for p in &reply.panes {
         if panes.iter().any(|q| q.pane_id == p.pane_id) {
@@ -421,34 +539,17 @@ pub(crate) fn sessions(
         panes.push(Pane {
             pane_id: p.pane_id,
             conv,
-            carried: carried
-                .iter()
-                .find(|(id, _)| *id == p.pane_id)
-                .map(|(_, r)| r.as_str()),
+            carried: carried_by(p.pane_id),
         });
     }
-    let given = assign(&mut panes, rids, now, &mut || random16().map(|b| spell(&b)));
+    let given = assign(&mut panes, rids, now, mint);
+    let left_out = given.len() < panes.len();
     let mut out = Vec::with_capacity(given.len());
+    let mut set = Vec::new();
+    let minute = now.div_euclid(MINUTE) * MINUTE;
     for (pane_id, rid) in given {
-        if carried
-            .iter()
-            .find(|(id, _)| *id == pane_id)
-            .map(|(_, r)| r.as_str())
-            != Some(&rid)
-        {
-            // only the service sets it; any other program may too, which is why the rid file decides
-            let _ = daneel_transport::local_tmux(
-                config,
-                &[
-                    "set-option",
-                    "-p",
-                    "-t",
-                    &format!("%{pane_id}"),
-                    "@daneel_rid",
-                    &rid,
-                ],
-                Duration::from_secs(2),
-            );
+        if carried_by(pane_id) != Some(rid.as_str()) {
+            set.push((pane_id, rid.clone()));
         }
         let Some(p) = reply.panes.iter().find(|p| p.pane_id == pane_id) else {
             continue;
@@ -456,7 +557,6 @@ pub(crate) fn sessions(
         let (Some((agent, _)), Some((state, kind))) = (agent_of(p), words(&p.state)) else {
             continue;
         };
-        let minute = now / MINUTE * MINUTE;
         let since = match seen.iter_mut().find(|s| s.0 == rid) {
             Some(s) if s.1 == state && s.2 == kind => s.3,
             Some(s) => {
@@ -479,10 +579,15 @@ pub(crate) fn sessions(
     }
     seen.retain(|s| out.iter().any(|o| o.rid == s.0));
     out.sort_by(|a, b| a.rid.cmp(&b.rid));
-    out
+    (out, set, left_out)
 }
 
-/// The panes' `@daneel_rid` as tmux has them now.
+/// A new id, from the system's random source.
+pub(crate) fn mint() -> io::Result<String> {
+    random16().map(|b| spell(&b))
+}
+
+/// The panes' `@daneel_rid` as tmux has them now; none: no server.
 pub(crate) fn carried(config: &Config) -> Option<Vec<(u32, String)>> {
     let out = daneel_transport::local_tmux(
         config,
@@ -500,13 +605,26 @@ pub(crate) fn carried(config: &Config) -> Option<Vec<(u32, String)>> {
     )
 }
 
+/// Sets a pane's `@daneel_rid`.
+pub(crate) fn set_rid(config: &Config, pane_id: u32, rid: &str) {
+    let _ = daneel_transport::local_tmux(
+        config,
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{pane_id}"),
+            "@daneel_rid",
+            rid,
+        ],
+        Duration::from_secs(2),
+    );
+}
+
 /// The next wait after a failure: from 5 s, doubling, up to ten minutes.
 pub(crate) fn backoff(failures: u32) -> i64 {
     (FIRST_RETRY << failures.min(10)).min(QUIET)
 }
-
-/// After a 401 or a 403.
-pub(crate) const REFUSED_WAIT: i64 = REFUSED;
 
 #[cfg(test)]
 mod tests {
@@ -703,7 +821,27 @@ mod tests {
         assert_eq!(window("a\u{1b}[31mb"), daneel_proto::clean("a\u{1b}[31mb"));
     }
 
-    /// The coordinator's condition: a session with everything a pane can say goes out with only what section 1 names.
+    fn reply() -> Reply {
+        Reply {
+            agent: daneel_proto::Agent {
+                version: "1".to_owned(),
+                capabilities: Vec::new(),
+            },
+            server: None,
+            panes: Vec::new(),
+            rejected: 0,
+        }
+    }
+
+    fn on(report_window: bool) -> Inbox {
+        Inbox {
+            url: "https://inbox.example.org".to_owned(),
+            token_file: PathBuf::from("/run/t"),
+            report_window,
+        }
+    }
+
+    /// The owner's condition: a pane with everything a pane can say goes out, through sessions(), with only what section 1 names.
     #[test]
     fn a_rich_session_says_only_the_allowed_fields() {
         let secret = [
@@ -712,21 +850,19 @@ mod tests {
             "feature/secret-branch",
             "Do you want to delete production.db?",
             "conversation-id-123",
+            "cargo run --release",
+            "main",
         ];
-        let mut p = pane(7, "main", "blocked:question", secret[4]);
+        let mut p = pane(7, secret[6], "blocked:question", secret[4]);
         p.window_name = format!("{} {}", secret[0], secret[2]);
         p.path = secret[1].to_owned();
         p.title = format!("{} {}", secret[3], secret[2]);
-        let s = Session {
-            rid: spell(&[3; 16]),
-            agent: agent_of(&p).expect("agent").0,
-            state: words(&p.state).expect("words").0,
-            kind: words(&p.state).expect("words").1,
-            since: 120,
-            window: None,
+        p.command = secret[5].to_owned();
+        p.activity = 4242;
+        let reply = Reply {
+            panes: vec![p.clone()],
+            ..reply()
         };
-        let body = report("host-a", 180, std::slice::from_ref(&s));
-        let v = daneel_json::parse(&body).expect("json");
         let keys = |v: &Value| {
             v.as_object()
                 .expect("object")
@@ -734,53 +870,223 @@ mod tests {
                 .map(|(k, _)| k.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(keys(&v), ["v", "speaks", "host", "at", "sessions"]);
-        let one = &v
-            .get("sessions")
-            .and_then(Value::as_array)
-            .expect("sessions")[0];
-        assert_eq!(keys(one), ["id", "agent", "state", "since", "kind"]);
-        for x in secret {
-            assert!(!body.contains(x), "{x} in {body}");
+        for report_window in [false, true] {
+            let (_d, mut r) = rids(&format!("inbox-rich-{report_window}"));
+            let mut seen = Vec::new();
+            let (list, set, left_out) = sessions(
+                &on(report_window),
+                &reply,
+                &[],
+                &mut r,
+                &mut seen,
+                150,
+                &mut || Ok(spell(&[3; 16])),
+            );
+            assert!(!left_out);
+            assert_eq!(set, [(7, list[0].rid.clone())], "the pane is given its id");
+            let body = report("host-a", 180, &list);
+            let v = daneel_json::parse(&body).expect("json");
+            assert_eq!(keys(&v), ["v", "speaks", "host", "at", "sessions"]);
+            assert_eq!(v.get("v").and_then(Value::as_i64), Some(1));
+            assert_eq!(
+                v.get("speaks").map(|s| s.to_string()).as_deref(),
+                Some("[1]")
+            );
+            let one = &v
+                .get("sessions")
+                .and_then(Value::as_array)
+                .expect("sessions")[0];
+            let mut want = vec!["id", "agent", "state", "since", "kind"];
+            if report_window {
+                want.push("window");
+            }
+            assert_eq!(keys(one), want);
+            assert_eq!(
+                (
+                    one.get("agent").and_then(Value::as_str),
+                    one.get("state").and_then(Value::as_str),
+                    one.get("kind").and_then(Value::as_str)
+                ),
+                (Some("claude"), Some("asks"), Some("question"))
+            );
+            assert_eq!(
+                one.get("since").and_then(Value::as_i64),
+                Some(120),
+                "to the minute"
+            );
+            // with the window's name: it, cleaned and cut to 64, and still nothing else
+            let skip = usize::from(report_window);
+            for x in &secret[skip..] {
+                assert!(!body.contains(x), "{x} in {body}");
+            }
+            assert!(!body.contains("4242") && !body.contains("\"7\""), "{body}");
+            if report_window {
+                assert_eq!(
+                    one.get("window")
+                        .and_then(Value::as_str)
+                        .map(|w| w.chars().count()),
+                    Some(64)
+                );
+            }
         }
-        assert_eq!(
-            body,
-            format!(
-                r#"{{"v":1,"speaks":[1],"host":"host-a","at":180,"sessions":[{{"id":"{}","agent":"claude","state":"asks","since":120,"kind":"question"}}]}}"#,
-                s.rid
-            )
-        );
-        // with inbox.report_window: the name, cleaned and cut, and still nothing else
-        let with = Session {
-            window: Some(window(&p.window_name)),
-            ..s
+    }
+
+    #[test]
+    fn a_pane_without_an_id_waits_and_says_so() {
+        let (_d, mut r) = rids("inbox-unwritten");
+        let reply = Reply {
+            panes: vec![pane(1, "s", "busy", "c1"), pane(2, "s", "busy", "")],
+            ..reply()
         };
-        let body = report("host-a", 180, &[with]);
-        let one = &daneel_json::parse(&body)
-            .expect("json")
-            .get("sessions")
-            .and_then(Value::as_array)
-            .expect("sessions")[0]
-            .clone();
-        assert_eq!(
-            keys(one),
-            ["id", "agent", "state", "since", "kind", "window"]
+        let (list, set, left_out) = sessions(
+            &on(false),
+            &reply,
+            &[],
+            &mut r,
+            &mut Vec::new(),
+            100,
+            &mut || Err(io::Error::other("full")),
         );
-        assert_eq!(
-            one.get("window")
-                .and_then(Value::as_str)
-                .map(|w| w.chars().count()),
-            Some(64)
+        assert!(list.is_empty() && set.is_empty() && left_out);
+        // a pane without a conversation is no session, and leaves nothing out
+        let (list, _, left_out) = sessions(
+            &on(false),
+            &reply,
+            &[],
+            &mut r,
+            &mut Vec::new(),
+            100,
+            &mut mint,
         );
-        for x in &secret[1..] {
-            assert!(!body.contains(x), "{x} in {body}");
-        }
+        assert_eq!((list.len(), left_out), (1, false));
+    }
+
+    /// Torn write: the next line starts on a line of its own, so the line is kept at the next load and no id is made twice.
+    #[test]
+    fn a_torn_last_line_does_not_swallow_the_next() {
+        let (d, _) = rids("inbox-torn");
+        let path = d.path().join("state").join("rids");
+        std::fs::create_dir_all(path.parent().expect("dir")).expect("mkdir");
+        std::fs::write(&path, format!("c0\t1\t{}\nc9\t1\tabc", spell(&[1; 16]))).expect("write");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        let mut r = Rids::load(path.clone()).expect("load");
+        assert_eq!(r.lines.len(), 1);
+        let rid = spell(&[2; 16]);
+        r.add(Line {
+            conv: "c1".to_owned(),
+            seen: 5,
+            rid: rid.clone(),
+        })
+        .expect("add");
+        let again = Rids::load(path.clone()).expect("load");
+        assert_eq!(again.of("c1").collect::<Vec<_>>(), [rid.as_str()]);
+        assert_eq!(again.of("c0").count(), 1);
+        assert_eq!(
+            std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777,
+            0o600,
+            "made this user's alone"
+        );
+    }
+
+    /// The schedule as keep_inbox runs it, a second at a time.
+    #[test]
+    fn the_schedule_goes_on_boundaries_and_backs_off() {
+        let run = |s: &mut Schedule,
+                   from: i64,
+                   to: i64,
+                   what: &str,
+                   answer: &mut dyn FnMut(i64) -> Sent| {
+            let mut sent = Vec::new();
+            for now in from..to {
+                if let Some(at) = s.tick(now, what) {
+                    let r = answer(now);
+                    sent.push((now, at));
+                    s.done(now, at, what.to_owned(), &r);
+                }
+            }
+            sent
+        };
+        let ok = &mut |_| Sent::Ok { asked: false };
+        let mut s = Schedule::default();
+        // the first at the first boundary, then quiet: ten minutes after it
+        assert_eq!(
+            run(&mut s, 1001, 1700, "a", ok),
+            [(1020, 1020), (1620, 1620)]
+        );
+        // a change: the next boundary
+        assert_eq!(run(&mut s, 1700, 1800, "b", ok), [(1740, 1740)]);
+        // a change within a minute of the last: not before a minute has passed
+        let mut s = Schedule::default();
+        assert_eq!(run(&mut s, 1019, 1021, "a", ok), [(1020, 1020)]);
+        assert_eq!(run(&mut s, 1021, 1200, "b", ok), [(1080, 1080)]);
+        // a tick that came late: sent then, but saying the boundary, and the next stays on boundaries
+        let mut s = Schedule::default();
+        assert_eq!(
+            s.tick(1021, "a"),
+            None,
+            "before the first boundary it planned"
+        );
+        let mut s = Schedule::default();
+        assert_eq!(s.tick(1019, "a"), None);
+        assert_eq!(s.tick(1021, "a"), Some(1020));
+        s.done(1021, 1020, "a".to_owned(), &Sent::Ok { asked: false });
+        assert_eq!(run(&mut s, 1022, 1100, "b", ok), [(1080, 1080)]);
+        // asked: the next boundary a minute on
+        let mut s = Schedule::default();
+        let mut asked = true;
+        let ask = &mut |_| {
+            let a = asked;
+            asked = false;
+            Sent::Ok { asked: a }
+        };
+        assert_eq!(
+            run(&mut s, 1001, 1100, "a", ask),
+            [(1020, 1020), (1080, 1080)]
+        );
+        // failures: 5 s, 10 s, … then the report goes, still saying its boundary; a refusal waits an hour
+        let mut s = Schedule::default();
+        let mut n = 0;
+        let flaky = &mut |_| {
+            n += 1;
+            if n < 4 {
+                Sent::Failed("HTTP 502".to_owned())
+            } else {
+                Sent::Ok { asked: false }
+            }
+        };
+        assert_eq!(
+            run(&mut s, 1001, 1100, "a", flaky),
+            [(1020, 1020), (1025, 1020), (1035, 1020), (1055, 1020)]
+        );
+        let mut s = Schedule::default();
+        assert_eq!(
+            run(&mut s, 1001, 1020 + 3600 + 1, "a", &mut |_| Sent::Refused(
+                401
+            )),
+            [(1020, 1020), (4620, 1020)]
+        );
+        let mut s = Schedule::default();
+        assert_eq!(s.tick(1019, "a"), None);
+        assert_eq!(s.tick(1020, "a"), Some(1020));
+        assert!(
+            s.done(1020, 1020, "a".to_owned(), &Sent::NoToken),
+            "the first failure is said"
+        );
+        assert_eq!(s.tick(1021, "a"), None);
+        assert!(
+            !s.done(4620, 1020, "a".to_owned(), &Sent::NoToken),
+            "the second is not"
+        );
     }
 
     #[test]
     fn when_the_report_goes() {
         // the first at the next minute boundary
         assert_eq!(due(1000, None, false, false), 1020);
+        // a last report off a boundary: the next ones still on one
+        assert_eq!(due(1030, Some(1021), true, false), 1140);
+        assert_eq!(due(1030, Some(1021), false, false), 1680);
         // a change at 10:00:30 goes at 10:01:00; right after a report, not within its minute
         assert_eq!(due(630, Some(600), true, false), 660);
         assert_eq!(due(660, Some(660), true, false), 720);
@@ -802,7 +1108,7 @@ mod tests {
             c,
             "url = \"https://inbox.example.org/v1/report\"\nheader = \"Authorization: Bearer t0k.en-_~+/=\"\nheader = \"Content-Type: application/json\"\ndata-binary = \"{\\\"v\\\":1,\\\"host\\\":\\\"a\\\\\\\"b\\\\\\\\c\\\"}\"\n"
         );
-        assert_eq!(&CURL_ARGS[..3], ["-q", "--proto", "=https"]);
+        assert_eq!(&CURL_ARGS[..4], ["-q", "--proto", "=https", "--globoff"]);
         assert!(
             !CURL_ARGS
                 .iter()
