@@ -158,7 +158,9 @@ impl Panel {
             HostState::Online => {}
             HostState::Reconnecting => return Some(t::NOT_ANSWERING_NOW.get()),
             HostState::Auth => return Some(t::MUST_BE_FIXED.get()),
-            HostState::Off | HostState::Here => return Some(t::OFF_MAYBE_OPEN.get()),
+            HostState::Off => return Some(t::OFF_MAYBE_OPEN.get()),
+            // `here` above has said it already
+            HostState::Here => return Some(t::HERE_ALREADY.get()),
             HostState::Asleep => return Some(t::ASLEEP_OR_OFF.get()),
         }
         let open = |p: &PaneRow| {
