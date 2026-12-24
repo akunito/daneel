@@ -805,22 +805,22 @@ impl Panel {
             let na: [&dyn std::fmt::Display; 1] = [&taken];
             t::TAKEN.fill(taken as u64, &na).to_string()
         });
-        let (full, check) = match &n {
-            None => (
-                t::HELP_TITLE.fill(&[&self.keys_preset, &c]).to_string(),
-                c.clone(),
-            ),
-            Some(n) => (
-                t::HELP_TITLE_TAKEN
-                    .fill(&[&self.keys_preset, &c, n])
-                    .to_string(),
-                format!("{c}, {n}"),
-            ),
+        // each form is built only if the one before it did not fit
+        let full = match &n {
+            None => t::HELP_TITLE.fill(&[&self.keys_preset, &c]).to_string(),
+            Some(n) => t::HELP_TITLE_TAKEN
+                .fill(&[&self.keys_preset, &c, n])
+                .to_string(),
         };
         let fits = |s: &String| columns(s) <= room;
-        Some(full)
+        if fits(&full) {
+            return full;
+        }
+        let check = n
+            .as_ref()
+            .map_or_else(|| c.clone(), |n| format!("{c}, {n}"));
+        Some(t::HELP_TITLE_NO_PRESET.fill(&[&check]).to_string())
             .filter(fits)
-            .or_else(|| Some(t::HELP_TITLE_NO_PRESET.fill(&[&check]).to_string()).filter(fits))
             .or_else(|| Some(t::HELP_TITLE_CHECK.fill(&[&check]).to_string()).filter(fits))
             .or_else(|| Some(check).filter(fits))
             .or_else(|| Some(c).filter(fits))

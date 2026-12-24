@@ -3275,6 +3275,18 @@ mod tests {
         held.since.clear();
         since_after(&mut held, &asks, false, true, 100);
         assert!(held.since[0].least, "resumed");
+        held.since.clear();
+        since_after(&mut held, &asks, true, false, 100);
+        assert!(held.since[0].least, "came back");
+        held.since.clear();
+        held.parked = true;
+        since_after(&mut held, &asks, false, false, 100);
+        assert!(held.since[0].least, "parked");
+        held.since.clear();
+        held.parked = false;
+        held.error = Some((Error::new(Code::HostTimeout, "no answer"), Duration::ZERO));
+        since_after(&mut held, &asks, false, false, 100);
+        assert!(held.since[0].least, "failed");
     }
 
     /// Two polls through what the service keeps, then the row the panel's wire is made of: the second poll keeps the first's time.
