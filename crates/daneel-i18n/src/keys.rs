@@ -189,6 +189,7 @@ crate::texts! {
     MOUSE_RIGHT_CLICK_MENU = "a right click on a tab opens Daneel's tab menu; false: tmux's own", "un clic derecho en una pestaña abre el menú de pestaña de Daneel; false: el propio de tmux", "prawy klik na kartę otwiera menu karty Daneela; false: własne tmux";
     /// settings, mouse: a double click on a tab renames it; off: nothing
     MOUSE_DOUBLE_CLICK = "a double click on a tab renames it; off: nothing", "un doble clic en una pestaña la renombra; off: nada", "podwójny klik na kartę zmienia jej nazwę; off: nic";
+    MOUSE_SELECT_ONE = "the click on the bar that chooses a tab or takes it out; the other one takes all up to it, as Shift does", "el clic en la barra que elige una pestaña o la quita; el otro toma todas hasta ella, como Shift", "które kliknięcie na pasku wybiera kartę lub ją usuwa; drugie bierze wszystkie do niej, tak jak Shift";
     /// settings, mouse: a tab can be dragged; false: a press on it does what tmux does
     MOUSE_DRAG_ENABLED = "a tab can be dragged; false: a press on it does what tmux does", "una pestaña se puede arrastrar; false: pulsarla hace lo que hace tmux", "kartę można przeciągać; false: naciśnięcie robi to, co robi tmux";
     /// settings, away: the line of what happened while you were away

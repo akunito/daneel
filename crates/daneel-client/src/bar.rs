@@ -552,6 +552,13 @@ pub(crate) fn show(
         &[
             "set-environment",
             "-gh",
+            "DANEEL_SELECT_ONE",
+            config.bar.select_one,
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
             "DANEEL_DRAG_ON",
             flag(config.bar.drag_on),
             ";",

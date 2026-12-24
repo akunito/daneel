@@ -242,6 +242,8 @@ pub struct BarSettings {
     pub counts_click: bool,
     pub right_menu: bool,
     pub double_click: bool,
+    /// `mouse.select_one`: the modifier of the click on the bar that chooses one tab; the other takes the range.
+    pub select_one: &'static str,
     pub drag_on: bool,
     pub away_on: bool,
     /// `bar.rows_max`: lines of tabs at most; the wheel on the bar scrolls the rest by lines.
@@ -688,6 +690,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         counts_click: word(&mo, "counts_click", "panel")?,
         right_menu: mo.bool("right_click_menu")?.unwrap_or(true),
         double_click: word(&mo, "double_click", "rename")?,
+        select_one: choice(&mo, "select_one", &["ctrl", "alt"])?,
         drag_on: md.bool("enabled")?.unwrap_or(true),
         away_on: aw.bool("enabled")?.unwrap_or(true),
         rows_max: bt.int("rows_max", 1, 12)?.unwrap_or(4) as u8,

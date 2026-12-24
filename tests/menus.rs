@@ -625,10 +625,18 @@ fn the_nix_menus_run_through_the_parser() {
         .map(str::to_owned)
         .into();
     let alone = ["group".to_owned()];
+    // `@daneel_select_cmd` likewise: its clicks say `one` or `range` (nix/tmux/select.nix)
+    let choose = ["select".to_owned()];
+    let clicks: [Vec<String>; 2] = ["one", "range"].map(|how| {
+        ["select", how, "/dev/pts/0", "$0", "window", "@1"]
+            .map(str::to_owned)
+            .into()
+    });
     let refused: Vec<String> = found
         .iter()
-        .filter(|a| a[..] != alone[..])
+        .filter(|a| a[..] != alone[..] && a[..] != choose[..])
         .chain([&fold, &drop, &leave])
+        .chain(&clicks)
         .filter_map(|a| lab.refusal(a))
         .collect();
     assert!(
@@ -638,6 +646,10 @@ fn the_nix_menus_run_through_the_parser() {
     assert!(
         text.contains("#{@daneel_group_cmd} drop "),
         "the drag's finish runs another verb"
+    );
+    assert!(
+        text.contains("#{@daneel_select_cmd} #{?"),
+        "the choosing click runs another verb"
     );
     assert!(
         refused.is_empty(),

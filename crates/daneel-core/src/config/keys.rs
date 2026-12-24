@@ -858,6 +858,15 @@ pub const ALL: &[Key] = &[
         &daneel_i18n::keys::MOUSE_DOUBLE_CLICK,
     ),
     key(
+        "mouse.select_one",
+        Enum(&["ctrl", "alt"]),
+        Some("\"ctrl\""),
+        None,
+        Shared,
+        Reload,
+        &daneel_i18n::keys::MOUSE_SELECT_ONE,
+    ),
+    key(
         "mouse.drag.enabled",
         Bool,
         Some("true"),

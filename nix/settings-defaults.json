@@ -37,6 +37,7 @@
   "mouse.counts_click": "panel",
   "mouse.right_click_menu": true,
   "mouse.double_click": "rename",
+  "mouse.select_one": "ctrl",
   "mouse.drag.enabled": true,
   "away.enabled": true,
   "mouse.drag.threshold_cells": 2,

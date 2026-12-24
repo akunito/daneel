@@ -50,7 +50,9 @@ for t in $TMUXES; do
   tm set -g default-shell /bin/sh
   stock=$(rootKey MouseDown3Status) stockRoot=$(tm list-keys -T root)
   stockWheel=$(tm list-keys -T root | grep -E ' Wheel(Up|Down)Status' | tr -s ' ')
+  stockCtrl=$(rootKey C-MouseDown1Status)
   tm source-file "$BAR_ON"
+  rootKey C-MouseDown1Status | grep -qF '@daneel_select_cmd' || { echo "$t: Ctrl+click does not choose a tab" >&2; exit 1; }
   [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
   [ "$(tm list-keys -T daneel-pane-drag | wc -l)" -gt 10 ] || { echo "$t: no pane drag table" >&2; exit 1; }
   # a line with a % in it is blank past 8191 bytes (tmux's strftime, measured): every option of the drag's that #{E:} reads stays under
@@ -156,7 +158,7 @@ for t in $TMUXES; do
       # shellcheck disable=SC2254 # the glob is the argument's
       case $k in $2) ;; *) continue ;; esac
       n=$((n + 1)); takesFirst "$b" || { echo "$t: $k ($1) does not take DANEEL_PRESSED first: ${b:0:120}" >&2; return 1; }
-    done < <(tm list-keys -T "$1" | grep -vxF -f <(printf '%s\n' "$stockRoot") | sed -nE "s/^bind-key +(-r +)?-T $1 +((M-)?(MouseDown|SecondClick|TripleClick)[0-9][A-Za-z0-9]*) +/\\2 /p")
+    done < <(tm list-keys -T "$1" | grep -vxF -f <(printf '%s\n' "$stockRoot") | sed -nE "s/^bind-key +(-r +)?-T $1 +(([CMS]-)?(MouseDown|SecondClick|TripleClick)[0-9][A-Za-z0-9]*) +/\\2 /p")
     [ "$n" -ge "$3" ] || { echo "$t: only $n presses of $1 were read, $3 at least" >&2; return 1; }
   }
   pressGuard root '*' 15 || exit 1
@@ -433,7 +435,7 @@ for t in $TMUXES; do
   [ -n "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: a window's option left passed the check" >&2; exit 1; }
   tm set -uw -t main:0 pane-border-status
   # nothing in the hidden environment, nor of the layout on a session (what a service pushed: set here by hand)
-  for v in COUNTS UNTIL ROWS_MAX HIDDEN; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
+  for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
   tm set -w -t main:0 @daneel_gline 1; tm set -w -t main:0 @daneel_gct 1
   traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; tm show -w -t main:0 | grep -E '^@daneel_g' || true; }
   [ "$(traces | wc -l)" -ge 11 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
@@ -445,6 +447,13 @@ for t in $TMUXES; do
   ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)3StatusDefault | MouseUp3Status ' || { echo "$t: the undo left a right-click binding" >&2; exit 1; }
   left=$(tm show -g | grep -E '^@daneel_' || true)
   [ -z "$left" ] || { echo "$t: the undo left: $left" >&2; exit 1; }
+  # the selection's (select.nix): tmux's Ctrl+click swaps windows again, its other keys and Escape are bound to nothing, no detach hook
+  [ "$(rootKey C-MouseDown1Status)" = "$stockCtrl" ] || { echo "$t: the undo did not put tmux's Ctrl+click back" >&2; exit 1; }
+  selectKeys() { tm list-keys -T root | grep -E ' -T root +([MS]-(MouseDown1|SecondClick1|TripleClick1)Status|C-(SecondClick1|TripleClick1)Status|Escape) ' || true; }
+  [ -z "$(selectKeys)" ] || { echo "$t: the undo left:" >&2; selectKeys >&2; exit 1; }
+  if tm show-hooks -g | grep -q 'client-detached\[15\]'; then echo "$t: the undo left the selection's detach hook" >&2; exit 1; fi
+  tm bind -n Escape send-keys Escape; [ -n "$(selectKeys)" ] || { echo "$t: a selection's key left behind passed the check" >&2; exit 1; }
+  tm unbind -n Escape
   [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
   [ "$(rootKey MouseDown3Status)" = "$stock" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
   # a line that tmux refuses fails the load, as it must. Measured on 3.7b: an unterminated "…" at the end of a file loads
@@ -573,6 +582,18 @@ for t in $TMUXES; do
   done
   ti set-environment -gu DANEEL_BAR_GROUPS
   for w in 1 2 3 4 5 6 7; do ti set -wu -t main:$w @daneel_group; done
+  # A chosen tab (select.nix) is a light pill, the current one with its own colour on its ends; how many, on the hosts line. Another
+  # client's records draw nothing here. The record is written by hand: the clicks are tests/select.rs's.
+  layout
+  ti set-environment -gh DANEEL_SEL " $c$(ti display -p -t main:0 '#{window_id}') $c$(ti display -p -t main:2 '#{window_id}') /dev/other$(ti display -p -t main:1 '#{window_id}') "
+  redraw; await "the count of the chosen tabs" 5 on_screen '2 selected · esc'
+  drawn() { ti display -p -c "$c" -t "main:$1" "#{E:window-status$2-format}"; }
+  grep -qF '#[bg=#eef2f7]' <<<"$(drawn 2 '')" || { echo "$t: a chosen tab is not light: $(drawn 2 '')" >&2; exit 1; }
+  if grep -qF '#[bg=#eef2f7]' <<<"$(drawn 1 '')"; then echo "$t: another client's choice is drawn: $(drawn 1 '')" >&2; exit 1; fi
+  { grep -qF '#[bg=#eef2f7]' <<<"$(drawn 0 -current)" && grep -qF '#[fg=#82aaff]' <<<"$(drawn 0 -current)"; } || { echo "$t: the current tab, chosen, is not light with its own ends: $(drawn 0 -current)" >&2; exit 1; }
+  "$t" -S "$o" capture-pane -p -e -t lab | grep -qF '48;2;238;242;247' || { echo "$t: no chosen pill is on the screen" >&2; exit 1; }
+  ti set-environment -gu DANEEL_SEL; redraw
+  if "$t" -S "$o" capture-pane -p -e -t lab | grep -qF '48;2;238;242;247'; then echo "$t: a light pill with nothing chosen" >&2; exit 1; fi
   "$t" -S "$o" resize-window -t lab -x 45
   await "45 columns again" 5 eq 45 client width; layout
   ti set-environment -gh DANEEL_ROWS_MAX 2; layout
@@ -1484,6 +1505,11 @@ for t in $TMUXES; do
       tp set-environment -gh DANEEL_PILL_STYLE fill
     fi
     [ "$mode" = stock ] || { tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1; }
+    if [ "$mode" = selected ]; then
+      # every other tab chosen by this client: each pill is matched against the records, and the count walks the windows once more
+      k=" "; for w in $(tp list-windows -t main -F '#{window_id}' | awk 'NR % 2'); do k="$k$c$w "; done
+      tp set-environment -gh DANEEL_SEL "$k"
+    fi
     if [ "$tall" = tall ]; then
       # the run above can be the one that tries the room, and then the twelve lines come from the run it asks for, in the background: waited
       # for, or that run writes over the wheel's place set below
@@ -1544,6 +1570,13 @@ for t in $TMUXES; do
   # quiet, so it catches some 20 % more work and up. 6 % here, not more: one run read the heavier one 12.7 % over (audit)
   [ $(( heavy * 100 )) -ge $(( usHeavy * 106 )) ] || { echo "$t: the frame-cost check does not see a heavier format: $heavy µs against $usHeavy (tmux's own $ownHeavy)" >&2; exit 1; }
   echo "$t: a redraw $us µs, tmux's own $own (the slowed one $slow over $ownSlow; the heavier one $heavy against $usHeavy, over $ownHeavy)"
+  # With half the 30 tabs chosen (select.nix): measured alone in batches (2026-12-24, after the picture and the twelve lines) 8000 µs where the
+  # bar with nothing chosen took 7400 and tmux's own 1200. No bound.
+  perfStart own30 stock 30; perfStart sel selected 30
+  pairs "sel sel own30"
+  sel=${perfBest[sel.sel]} own30=${perfBest[sel.own30]}
+  perfStop own30 sel
+  echo "$t: a redraw with half the 30 tabs chosen $sel µs, tmux's own $own30 (no bound)"
   # the grid's worst case at 60 tabs, within the bound below of tmux's own with 60
   perfStart own60 stock 60; perfStart worst worst 60
   tall="not measured"

@@ -1,0 +1,407 @@
+//! Choosing several tabs on the bar (nix/tmux/select.nix binds the clicks and draws them): `daneel select`.
+//!
+//! **The interface for what acts on a selection.** A client's selection is in the server's hidden variable `DANEEL_SEL`, records ` NAME@ID`
+//! (a chosen tab) and ` NAME^ID` (where a range begins), NAME being `#{client_name}`, the whole value ending in a blank. Two ways to read it,
+//! one call each: the format `#{E:@daneel_chosen}` (1 where the window it is expanded for is chosen by the client it is expanded for: a menu,
+//! `#{W:…}`), and `daneel select ls CLIENT SESSION`, which prints the chosen windows of that session, one `@ID` a line, in the bar's order
+//! (`ids` of `--json`). `daneel select clear CLIENT` ends it. A tab that was closed leaves a record that nothing matches.
+//!
+//! Per client, measured on tmux 3.8a: there are no client options (server, session, window, pane), a format cannot build an option's name,
+//! and a `client-detached` hook knows `#{hook_client}` (the name) but neither `client_pid` nor `client_created`: hence one variable, records
+//! by name, and a hook that takes the name's records out. A variable and not an option: an option redraws every client (drag.nix's measure).
+//! Each write is a format that the server evaluates against the value as it is then (`set-environment -F`), taking out this client's records
+//! and adding its new ones: another client's click or detach in between is not undone. One client's clicks come one after another, as the
+//! binding's `run-shell` without `-b` holds its queue (measured).
+
+use daneel_core::{Code, Error};
+use daneel_transport::{local_tmux_at, tmux_inside};
+use std::fmt::Write as _;
+use std::time::Duration;
+
+const VAR: &str = "DANEEL_SEL";
+const DEADLINE: Duration = Duration::from_secs(3);
+
+/// One tab, adding or taking it out; or every tab from the last chosen to this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    One,
+    Range,
+}
+
+/// What was clicked: a tab, or a group's name (its ordinal on the bar, `user|gN`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    Tab(u32),
+    Group(u32),
+}
+
+/// A tab of the session as the bar has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub id: u32,
+    pub index: u32,
+    /// `@daneel_gi`: the group's place on the bar; none with no group, or with `bar.groups` off.
+    pub group: Option<u32>,
+    pub current: bool,
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub chosen: Vec<u32>,
+    /// The last tab that was chosen one by one: a range begins there.
+    pub anchor: Option<u32>,
+}
+
+/// The bar's order: tabs of no group first, then each group, all by their number.
+fn order(rows: &[Row]) -> Vec<u32> {
+    let mut all: Vec<(u32, u32, u32)> = rows
+        .iter()
+        .map(|r| (r.group.map_or(0, |g| g.saturating_add(1)), r.index, r.id))
+        .collect();
+    all.sort_unstable();
+    all.into_iter().map(|r| r.2).collect()
+}
+
+/// The selection after a click.
+pub fn click(sel: &Selection, how: How, on: On, rows: &[Row]) -> Selection {
+    let order = order(rows);
+    let place = |id: u32| order.iter().position(|&o| o == id);
+    let group: Vec<u32>;
+    let targets: &[u32] = match on {
+        On::Tab(id) if place(id).is_some() => &[id],
+        On::Tab(_) => &[],
+        On::Group(n) => {
+            group = order
+                .iter()
+                .copied()
+                .filter(|&id| rows.iter().any(|r| r.id == id && r.group == Some(n)))
+                .collect();
+            &group
+        }
+    };
+    let mut next = sel.clone();
+    let Some(&first) = targets.first() else {
+        return next;
+    };
+    match how {
+        How::One => {
+            if targets.iter().all(|id| next.chosen.contains(id)) {
+                next.chosen.retain(|id| !targets.contains(id));
+            } else {
+                add(&mut next.chosen, targets);
+            }
+            next.anchor = Some(first);
+        }
+        How::Range => {
+            // nothing chosen, or the tab it began at is gone: from the current one
+            let from = next
+                .anchor
+                .filter(|&a| !next.chosen.is_empty() && place(a).is_some())
+                .or_else(|| rows.iter().find(|r| r.current).map(|r| r.id))
+                .unwrap_or(first);
+            let mut lo = place(from).unwrap_or(usize::MAX);
+            let mut hi = place(from).unwrap_or(0);
+            for n in targets.iter().filter_map(|&id| place(id)) {
+                lo = lo.min(n);
+                hi = hi.max(n);
+            }
+            add(&mut next.chosen, order.get(lo..=hi).unwrap_or(targets));
+            next.anchor = Some(from);
+        }
+    }
+    if next.chosen.is_empty() {
+        next.anchor = None;
+    }
+    next
+}
+
+fn add(chosen: &mut Vec<u32>, ids: &[u32]) {
+    for &id in ids {
+        if !chosen.contains(&id) {
+            chosen.push(id);
+        }
+    }
+}
+
+/// This client's records in the variable's value.
+pub fn parse(value: &str, client: &str) -> Selection {
+    let mut sel = Selection::default();
+    for record in value.split(' ') {
+        let Some(rest) = record.strip_prefix(client) else {
+            continue;
+        };
+        let id = |mark| rest.strip_prefix(mark).and_then(|n: &str| n.parse().ok());
+        if let Some(chosen) = id('@') {
+            sel.chosen.push(chosen);
+        } else if let Some(anchor) = id('^') {
+            sel.anchor = Some(anchor);
+        }
+    }
+    sel
+}
+
+/// The value for `set-environment -F`: what is there less this client's records, then its new ones.
+fn written(client: &str, sel: &Selection) -> String {
+    let mut value = format!("#{{?#{{{VAR}}},#{{s| {client}[@^][0-9]*||:{VAR}}}, }}");
+    if !sel.chosen.is_empty() {
+        for id in &sel.chosen {
+            let _ = write!(value, "{client}@{id} ");
+        }
+        if let Some(anchor) = sel.anchor {
+            let _ = write!(value, "{client}^{anchor} ");
+        }
+    }
+    value
+}
+
+/// A client's name as it can stand in a format and in the variable: a tty's path, or a control client's name.
+fn checked(client: &str) -> Result<(), Error> {
+    let ok = !client.is_empty()
+        && client
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::new(Code::Usage, "not a tmux client's name"))
+    }
+}
+
+/// The server this runs in, and no other: a selection is a matter of the bar that was clicked.
+fn here(args: &[&str]) -> Result<String, Error> {
+    let socket = std::env::var_os("TMUX")
+        .as_deref()
+        .and_then(tmux_inside)
+        .ok_or_else(|| Error::new(Code::Unknown, "not inside tmux"))?;
+    local_tmux_at(&socket, args, DEADLINE)
+        .ok_or_else(|| Error::new(Code::Unknown, "tmux did not answer"))
+}
+
+/// The variable's value and the session's tabs, in one call. A blank between fields: a client with no UTF-8 locale gets a tab printed as _.
+/// The last field is empty for a view that the bar leaves out (hidden: it has no line); such a tab is in no range.
+fn read(session: &str) -> Result<(String, Vec<Row>), Error> {
+    let out = here(&[
+        "display-message",
+        "-p",
+        "S#{DANEEL_SEL}",
+        ";",
+        "list-windows",
+        "-t",
+        session,
+        "-F",
+        "W #{window_id} #{window_index} #{window_active} #{@daneel_gi} #{?#{@daneel_host},#{@daneel_gline},1}",
+    ])?;
+    Ok(rows(&out))
+}
+
+fn rows(out: &str) -> (String, Vec<Row>) {
+    let mut value = String::new();
+    let mut rows = Vec::new();
+    for line in out.lines() {
+        if let Some(v) = line.strip_prefix('S') {
+            v.clone_into(&mut value);
+            continue;
+        }
+        let mut f = line.split(' ').skip(1);
+        let id = f.next().and_then(|w| w.strip_prefix('@')?.parse().ok());
+        let index = f.next().and_then(|w| w.parse().ok());
+        let (Some(id), Some(index)) = (id, index) else {
+            continue;
+        };
+        let current = f.next() == Some("1");
+        let group = f.next().and_then(|w| w.parse().ok());
+        if f.next().is_some_and(|drawn| !drawn.is_empty()) {
+            rows.push(Row {
+                id,
+                index,
+                group,
+                current,
+            });
+        }
+    }
+    (value, rows)
+}
+
+fn write_back(client: &str, sel: &Selection) -> Result<(), Error> {
+    let value = written(client, sel);
+    here(&[
+        "set-environment",
+        "-ghF",
+        VAR,
+        &value,
+        ";",
+        "if-shell",
+        "-F",
+        "#{==:#{DANEEL_SEL}, }",
+        "set-environment -gu DANEEL_SEL",
+        ";",
+        "refresh-client",
+        "-S",
+        "-t",
+        client,
+    ])
+    .map(|_| ())
+}
+
+/// A click that chooses: `range` is `#{mouse_status_range}` (`window`, or `gN` on a group's name), `window` the one clicked.
+pub fn clicked(
+    how: How,
+    client: &str,
+    session: &str,
+    range: &str,
+    window: &str,
+) -> Result<(), Error> {
+    checked(client)?;
+    let number = |s: &str, sign| s.strip_prefix(sign).and_then(|n: &str| n.parse().ok());
+    let on = if range == "window" {
+        number(window, '@').map(On::Tab)
+    } else {
+        number(range, 'g').map(On::Group)
+    };
+    let Some(on) = on else {
+        return Err(Error::new(Code::Usage, "neither a tab nor a group"));
+    };
+    let (value, rows) = read(session)?;
+    let next = click(&parse(&value, client), how, on, &rows);
+    write_back(client, &next)
+}
+
+/// The windows of that session that the client has chosen, `@ID`, in the bar's order.
+pub fn chosen(client: &str, session: &str) -> Result<Vec<String>, Error> {
+    checked(client)?;
+    let (value, rows) = read(session)?;
+    let sel = parse(&value, client);
+    Ok(order(&rows)
+        .into_iter()
+        .filter(|id| sel.chosen.contains(id))
+        .map(|id| format!("@{id}"))
+        .collect())
+}
+
+/// Ends the client's selection.
+pub fn clear(client: &str) -> Result<(), Error> {
+    checked(client)?;
+    write_back(client, &Selection::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On the bar: 4 and 5 of no group, then group 0 (1, 2), then group 1 (3, 6): not the order of their numbers. 2 is current.
+    const ROWS: [(u32, u32, Option<u32>); 6] = [
+        (1, 0, Some(0)),
+        (2, 1, Some(0)),
+        (3, 2, Some(1)),
+        (4, 3, None),
+        (5, 4, None),
+        (6, 5, Some(1)),
+    ];
+
+    fn rows() -> Vec<Row> {
+        ROWS.iter()
+            .map(|&(id, index, group)| Row {
+                id,
+                index,
+                group,
+                current: id == 2,
+            })
+            .collect()
+    }
+
+    fn sel(chosen: &[u32], anchor: Option<u32>) -> Selection {
+        Selection {
+            chosen: chosen.to_vec(),
+            anchor,
+        }
+    }
+
+    #[test]
+    fn a_click_adds_a_tab_and_again_takes_it_out() {
+        let rows = rows();
+        let one = click(&Selection::default(), How::One, On::Tab(3), &rows);
+        assert_eq!(one, sel(&[3], Some(3)));
+        let two = click(&one, How::One, On::Tab(1), &rows);
+        assert_eq!(two, sel(&[3, 1], Some(1)));
+        assert_eq!(click(&two, How::One, On::Tab(3), &rows), sel(&[1], Some(3)));
+        // the last one out: nothing is left, no place for a range to begin either
+        assert_eq!(
+            click(&one, How::One, On::Tab(3), &rows),
+            Selection::default()
+        );
+    }
+
+    #[test]
+    fn a_range_goes_from_the_last_chosen_across_lines_and_groups() {
+        let rows = rows();
+        let from = sel(&[5], Some(5));
+        // the bar's order is 4 5 | 1 2 | 3 6
+        let got = click(&from, How::Range, On::Tab(3), &rows);
+        assert_eq!(got, sel(&[5, 1, 2, 3], Some(5)));
+        // backwards, and again from the same place: added to what there is
+        let back = click(&got, How::Range, On::Tab(4), &rows);
+        assert_eq!(back, sel(&[5, 1, 2, 3, 4], Some(5)));
+    }
+
+    #[test]
+    fn a_range_with_nothing_chosen_begins_at_the_current_tab() {
+        let got = click(&Selection::default(), How::Range, On::Tab(5), &rows());
+        assert_eq!(got, sel(&[5, 1, 2], Some(2)));
+        // and so does one whose place was closed
+        let gone = sel(&[9], Some(9));
+        let got = click(&gone, How::Range, On::Tab(1), &rows());
+        assert_eq!(got, sel(&[9, 1, 2], Some(2)));
+    }
+
+    #[test]
+    fn a_header_takes_its_group_in_and_out() {
+        let rows = rows();
+        let some = sel(&[4, 6], Some(6));
+        let all = click(&some, How::One, On::Group(1), &rows);
+        assert_eq!(all, sel(&[4, 6, 3], Some(3)));
+        assert_eq!(
+            click(&all, How::One, On::Group(1), &rows),
+            sel(&[4], Some(3))
+        );
+        // a group that is not there changes nothing
+        assert_eq!(click(&some, How::One, On::Group(7), &rows), some);
+    }
+
+    #[test]
+    fn a_range_to_a_header_takes_the_whole_group() {
+        let got = click(&sel(&[5], Some(5)), How::Range, On::Group(1), &rows());
+        assert_eq!(got, sel(&[5, 1, 2, 3, 6], Some(5)));
+    }
+
+    #[test]
+    fn the_read_takes_the_tabs_the_bar_draws() {
+        let out = "S a@1 \nW @1 0 1  1\nW @2 1 0 0 1\nW @3 2 0 1 \n";
+        let (value, got) = super::rows(out);
+        assert_eq!(value, " a@1 ");
+        let row = |id, index, group, current| Row {
+            id,
+            index,
+            group,
+            current,
+        };
+        assert_eq!(got, [row(1, 0, None, true), row(2, 1, Some(0), false)]);
+    }
+
+    #[test]
+    fn the_records_are_this_clients_alone() {
+        let value = " /dev/pts/1@3 /dev/pts/12@4 /dev/pts/1^3 /dev/pts/1@7 ";
+        assert_eq!(parse(value, "/dev/pts/1"), sel(&[3, 7], Some(3)));
+        assert_eq!(parse(value, "/dev/pts/12"), sel(&[4], None));
+        assert_eq!(parse("", "/dev/pts/1"), Selection::default());
+    }
+
+    #[test]
+    fn a_write_takes_out_this_clients_records_and_clearing_adds_none() {
+        let keeps = "#{?#{DANEEL_SEL},#{s| /dev/pts/1[@^][0-9]*||:DANEEL_SEL}, }";
+        assert_eq!(
+            written("/dev/pts/1", &sel(&[3, 7], Some(3))),
+            format!("{keeps}/dev/pts/1@3 /dev/pts/1@7 /dev/pts/1^3 ")
+        );
+        assert_eq!(written("/dev/pts/1", &Selection::default()), keeps);
+    }
+}

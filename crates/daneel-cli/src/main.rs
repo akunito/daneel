@@ -31,6 +31,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   group ls                the groups of this tmux and their tabs (--json too)
   group colour NAME SLOT  the group's colour on this desktop: 1 to 8, or 0 automatic
   group fold NAME         fold the group on this desktop; group unfold NAME
+  select ls CLIENT SESSION  the tabs that client has chosen on the bar in that session (--json too); select clear CLIENT ends the selection
   status                  one line for the tmux status bar, from the running service
   next                    the client goes to the next pane that waits for somebody, on any host
   back                    the client goes back to where it was before next
@@ -733,6 +734,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         #[cfg(feature = "client")]
         ["group", rest @ ..] => group(a, rest),
+        #[cfg(feature = "client")]
+        ["select", rest @ ..] => select(rest),
         // The tab bar's layout, run by its hooks (nix/tmux/bar.nix): no configuration is read, nothing is printed and nothing fails.
         #[cfg(feature = "client")]
         ["bar", "layout"] => {
@@ -1372,6 +1375,32 @@ fn terminal_check(a: &Args) -> Result<Output, Error> {
         ("hint", hint),
     ]);
     Ok(Output::ok(text, data))
+}
+
+/// `daneel select …`: the tabs a client has chosen on the bar, in the tmux it runs in (nix/tmux/select.nix).
+#[cfg(feature = "client")]
+fn select(words: &[&str]) -> Result<Output, Error> {
+    use daneel_client::select::{self, How};
+    let done = || Output::ok(String::new(), Value::Null);
+    match *words {
+        ["one", client, session, range, window] => {
+            select::clicked(How::One, client, session, range, window).map(|()| done())
+        }
+        ["range", client, session, range, window] => {
+            select::clicked(How::Range, client, session, range, window).map(|()| done())
+        }
+        ["ls", client, session] => {
+            let ids = select::chosen(client, session)?;
+            let text = ids.iter().map(|id| format!("{id}\n")).collect();
+            let ids = Value::Array(ids.into_iter().map(Value::Str).collect());
+            Ok(Output::ok(
+                text,
+                Value::Object(vec![("ids".to_owned(), ids)]),
+            ))
+        }
+        ["clear", client] => select::clear(client).map(|()| done()),
+        _ => Err(usage("wrong arguments; try `daneel help`")),
+    }
 }
 
 /// `daneel group …`: the tabs' groups on this machine's tmux, and each group's colour and fold on this desktop.

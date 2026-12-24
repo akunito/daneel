@@ -154,6 +154,9 @@ let
   # in an option, as the state: it is written five times in the current tab
   paperText = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${picPaper active}}";
   current = let paper = "#{E:@daneel_paper}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; shown = nameCurrent; };
+  # A chosen tab (select.nix), the mock-up's white ring in cells: a white pill; the current one of them keeps its own colour on its ends
+  picked = { paper = bright; caps = "#{?${renaming},${ui},${bright}}"; ink = ground; mark = _: ground; };
+  pickedCurrent = { paper = bright; caps = "#{?${renaming},${ui},#{E:@daneel_paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx bright; shown = nameCurrent; };
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
   # bar.ctx.show and bar.ctx.warn_pct (85: board Legend; it was 80).
@@ -181,6 +184,8 @@ let
     inherit lib;
     bar = { inherit ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet; };
   };
+
+  select = import ./select.nix { inherit lib program pushed dim bright; };
 
   drag = import ./drag.nix {
     inherit lib pkgs save;
@@ -265,11 +270,13 @@ let
   below = "#{e|-|:#{e|-|:#{@daneel_glines},#{@daneel_bar_top}},#{@daneel_gshown}}";
   marks = "#{?#{@daneel_ghidden_any},#{?#{e|>|:#{@daneel_bar_top},0},#[range=user|scroll-u]#[fg=${markColour above}]▲#{@daneel_bar_top}#[norange] ,}"
     + "#{?#{e|>|:${below},0},#[range=user|scroll-d]#[fg=${markColour under}]▼${below}#[norange] ,},}";
+  # " 12 selected · esc", a blank before it
+  selectedCols = 18;
   # On the hosts line, before the counts: what was at the end of the first line. Room: the counts, the chips, this machine's name and the clock.
   fits = n: "#{e|<|:#{e|+|:#{w:#{E:DANEEL_HOSTS}},#{e|+|:#{w:#{DANEEL_SELF}},${toString (n + countsCols + 9)}}},#{client_width}}";
   # Where the line is narrow tmux cuts its right part from the left, the marks first: they lead the line there.
   narrow = "#{e|<|:#{client_width},80}";
-  lead = "#{?${narrow}, #{E:@daneel_gmarks},}#{?${drag.hinting}, ${drag.hint},#{?${drag.cancelledHere},#[fg=${dim}] cancelled,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{client_width}}},${strip},#{?${fits (builtins.stringLength hint + 1)}, #[fg=${dim}]${hint},}}}}#[default]";
+  lead = "#{?${narrow}, #{E:@daneel_gmarks},}#{?${drag.hinting}, ${drag.hint},#{?${drag.cancelledHere},#[fg=${dim}] cancelled,#{?#{&&:#{!=:${select.says},0},${fits selectedCols}}, ${select.text select.says},#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{client_width}}},${strip},#{?${fits (builtins.stringLength hint + 1)}, #[fg=${dim}]${hint},}}}}}#[default]";
   machines = "#{?${drag.on},${drag.line}#{?${drag.hinting},#{?${drag.hintFits},#[align=right]${drag.hint},},},#[align=left]${lead}"
     + "#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default],}${formats.hosts}}";
   # how many of the status lines are tabs'; 1 before the first layout
@@ -536,7 +543,7 @@ let
   optionsOf = scope: map (lib.removePrefix "${scope} ") (lib.filter (lib.hasPrefix "${scope} ") layoutOptions);
   gridWindow = optionsOf "window";
   gridSession = optionsOf "session";
-  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
+  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SEL" "SELECT_ONE" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; }"''
       ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") ([ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ] ++ gridSession)}}"''
@@ -622,6 +629,8 @@ in
     # `daneel group`, for the click that folds; by an option, as @daneel_rows
     ''set -g @daneel_group_cmd "${program} group"''
     ''set -g @daneel_tab "${tab (look (picPaper pill))}"''
+    ''set -g @daneel_tab_picked "${tab picked}"''
+    ''set -g @daneel_tab_picked_current "${tab pickedCurrent}"''
     ''set -g @daneel_tab_grouped "${tab (bordered (picPaper pill))}"''
     ''set -g @daneel_tab_tinted "${tab (bordered (picPaper ground))}"''
     # the panel's and the palette's popups, for the menus `daneel menu` builds (` @ARGS@`: where the panel's arguments go)
@@ -629,9 +638,9 @@ in
     "set -g @daneel_palette_cmd { ${paletteCommand} }"
     # both tabs in options: a conditional around the tab itself would scan all of it once more (8.4 ms a frame against 7.0, measured)
     # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
-    ''setw -g window-status-format "#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},${restingEither}},${restingEither}}"''
-    ''setw -g window-status-current-format "${tab current}"''
-  ] ++ wheel ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
+    ''setw -g window-status-format "#{?#{E:@daneel_chosen},#{E:@daneel_tab_picked},#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},${restingEither}},${restingEither}}}"''
+    ''setw -g window-status-current-format "#{?#{E:@daneel_chosen},#{E:@daneel_tab_picked_current},${tab current}}"''
+  ] ++ select.lines ++ wheel ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
   # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
@@ -649,7 +658,7 @@ in
   # mouse.counts_click (panel, or off: nothing) and mouse.drag.enabled (off: tmux's own press, switch-client -t =, and no drag)
   # a click on a toast opens the panel (board 23: what it is about)
   # every press takes DANEEL_PRESSED first, whichever branch it runs (the toast's and the counts' too: pane.nix)
-  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m:g[0-9]*,#{mouse_status_range}}\" { ${foldClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } }");
+  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; ${select.plain} ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m:g[0-9]*,#{mouse_status_range}}\" { ${foldClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } }");
   # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
   awayLines = [
     "set-hook -g 'client-focus-out[11]' \"run-shell -b '${away} out #{s/[$]//:session_id}'\""
@@ -659,7 +668,7 @@ in
   # a tab switch brings its line into view and moves the ctx chip's room and a folded group's pill: the layout each time
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'run-shell -b "#{@daneel_rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+  undrag = drag.undo ++ select.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # the configuration's own lines set 0 to 4 again; ours beyond them would stay

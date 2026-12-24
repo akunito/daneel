@@ -1,0 +1,416 @@
+//! Choosing several tabs on the bar (nix/tmux/select.nix, `daneel select`), on the real configuration: the clicks as a terminal sends them,
+//! what is chosen read back as whatever acts on it reads it, and the screen.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
+
+#[path = "support/desk.rs"]
+mod desk;
+
+use desk::{Desk, READY, SEE, desk};
+
+const SHIFT: u8 = 4;
+const ALT: u8 = 8;
+const CTRL: u8 = 16;
+
+/// A desk with these tabs after its first one, each `(name, group)`, laid out: the bar's order is zulu, echo, foxtrot, then api, then web.
+fn tabs(name: &str) -> Option<Desk> {
+    let d = desk(name)?;
+    // for the fold's `daneel group`, as tests/bar_grid.rs has it
+    let dir = d.here.root().join("home/.config/daneel");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let config = format!(r#"{{"tmux":{{"socket":"{}"}}}}"#, d.here.sock());
+    std::fs::write(dir.join("config.json"), config).expect("write");
+    d.here.ok(&["set-option", "-g", "automatic-rename", "off"]);
+    // a name that no pane prints: a sandbox's shell greets with "built-in shell", which was clicked in the tab's place
+    d.here.ok(&["rename-window", "-t", ":0", "zulu"]);
+    for (tab, group) in [
+        ("alpha", "api"),
+        ("bravo", "api"),
+        ("charlie", "web"),
+        ("delta", "web"),
+        ("echo", ""),
+        ("foxtrot", ""),
+    ] {
+        let made = d.here.ok(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-n",
+            tab,
+            "exec sleep 1000",
+        ]);
+        if !group.is_empty() {
+            d.here
+                .ok(&["set-option", "-w", "-t", &made, "@daneel_group", group]);
+        }
+    }
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.out
+        .wait(&SEE, |t| t.contains("foxtrot") && t.contains("▾ web"));
+    Some(d)
+}
+
+fn client(d: &Desk) -> String {
+    d.here.ok(&["list-clients", "-F", "#{client_name}"])
+}
+
+/// What that client has chosen, by the format that the menus read it by, in the tabs' own order.
+fn chosen(d: &Desk, client: &str) -> String {
+    let format = "#{W:#{?#{E:@daneel_chosen},#{window_name} ,}}";
+    d.here.ok(&["display-message", "-p", "-c", client, format])
+}
+
+fn wait_chosen(d: &Desk, client: &str, names: &str) {
+    daneel_lab::until(
+        &format!("chosen: {names}"),
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(30),
+        || match chosen(d, client) {
+            got if got.trim() == names => Ok(()),
+            got => Err(format!("chosen: {got:?}")),
+        },
+    );
+}
+
+/// A press and release of the left button with those modifiers, as a terminal writes them.
+fn bytes(cb: u8, (x, y): (usize, usize)) -> String {
+    format!("\x1b[<{cb};{x};{y}M\x1b[<{cb};{x};{y}m")
+}
+
+fn send(d: &Desk, pane: &str, keys: &str) {
+    d.out.press_when(pane, READY, &["-l", keys]);
+}
+
+fn click(d: &Desk, cb: u8, on: &str) {
+    send(d, "lab:0", &bytes(cb, d.at(on)));
+}
+
+fn current(d: &Desk, tab: &str) {
+    d.here
+        .wait(&["display-message", "-p", "#{window_name}"], |t| {
+            t.trim() == tab
+        });
+}
+
+fn windows(d: &Desk) -> String {
+    d.here
+        .ok(&["list-windows", "-F", "#{window_index}:#{window_name}"])
+}
+
+fn no_variable(d: &Desk) {
+    d.here
+        .wait(&["show-environment", "-gh"], |t| !t.contains("DANEEL_SEL="));
+}
+
+/// Three presses that reach tmux at once are a click, a second and a third one: each toggles its tab, and nothing comes late to undo it.
+#[test]
+fn three_fast_ctrl_clicks_toggle_three_tabs() {
+    let Some(d) = tabs("selfast") else {
+        return;
+    };
+    let before = windows(&d);
+    let all: String = ["alpha", "charlie", "echo"]
+        .iter()
+        .map(|t| bytes(CTRL, d.at(t)))
+        .collect();
+    send(&d, "lab:0", &all);
+    wait_chosen(&d, &client(&d), "alpha charlie echo");
+    // a click on one of them again takes it out; two fast ones are two changes, the late double click none
+    let twice = bytes(CTRL, d.at("charlie")).repeat(2);
+    send(&d, "lab:0", &twice);
+    wait_chosen(&d, &client(&d), "alpha charlie echo");
+    send(&d, "lab:0", &bytes(CTRL, d.at("echo")).repeat(2));
+    d.out.wait(&SEE, |t| t.contains("3 selected · esc"));
+    wait_chosen(&d, &client(&d), "alpha charlie echo");
+    // tmux's own Ctrl+click swaps the tab with the current one
+    assert_eq!(windows(&d), before);
+    current(&d, "zulu");
+}
+
+#[test]
+fn alt_and_shift_take_the_range_in_the_bars_order() {
+    for modifier in [ALT, SHIFT] {
+        let Some(d) = tabs(&format!("selrange{modifier}")) else {
+            return;
+        };
+        let c = client(&d);
+        click(&d, CTRL, "foxtrot");
+        wait_chosen(&d, &c, "foxtrot");
+        // on the bar: zulu echo foxtrot | alpha bravo | charlie delta
+        click(&d, modifier, "charlie");
+        wait_chosen(&d, &c, "alpha bravo charlie foxtrot");
+        d.out.wait(&SEE, |t| t.contains("4 selected · esc"));
+        // the verb gives them in the bar's order
+        let session = d.here.ok(&["list-sessions", "-F", "#{session_id}"]);
+        let ls = format!(
+            "'{}' select ls '{c}' '{session}'",
+            env!("CARGO_BIN_EXE_daneel")
+        );
+        let ids = d.here.ok(&["run-shell", &ls]);
+        let names: Vec<String> = ids
+            .lines()
+            .map(|id| {
+                d.here
+                    .ok(&["display-message", "-p", "-t", id, "#{window_name}"])
+            })
+            .collect();
+        assert_eq!(names, ["foxtrot", "alpha", "bravo", "charlie"], "{ids}");
+        // a plain click ends it and goes there
+        click(&d, 0, "delta");
+        current(&d, "delta");
+        no_variable(&d);
+        d.out.wait(&SEE, |t| !t.contains("selected"));
+        // with nothing chosen a range begins at the current tab
+        click(&d, modifier, "bravo");
+        wait_chosen(&d, &c, "bravo charlie delta");
+    }
+}
+
+#[test]
+fn a_ctrl_click_on_a_groups_name_takes_its_tabs_in_and_out() {
+    let Some(d) = tabs("selgroup") else {
+        return;
+    };
+    let c = client(&d);
+    click(&d, CTRL, "echo");
+    wait_chosen(&d, &c, "echo");
+    click(&d, CTRL, "▾ api");
+    wait_chosen(&d, &c, "alpha bravo echo");
+    click(&d, CTRL, "▾ web");
+    wait_chosen(&d, &c, "alpha bravo charlie delta echo");
+    click(&d, CTRL, "▾ api");
+    wait_chosen(&d, &c, "charlie delta echo");
+    // a plain click on the name still folds, and the selection stays
+    click(&d, 0, "▾ api");
+    d.out
+        .wait(&SEE, |t| t.contains("▸ api 2") && t.contains("3 selected"));
+    wait_chosen(&d, &c, "charlie delta echo");
+    // chosen while folded: all of it, though no pill shows it
+    click(&d, CTRL, "▸ api");
+    wait_chosen(&d, &c, "alpha bravo charlie delta echo");
+}
+
+/// Escape is taken from the program only where there is something to end; and a paste while tabs are chosen keeps both its markers.
+#[test]
+fn esc_ends_a_selection_and_else_reaches_the_program() {
+    let Some(d) = tabs("selesc") else {
+        return;
+    };
+    let c = client(&d);
+    d.here
+        .press_when(":0", "$", &["-l", "printf '\\033[?2004h'; exec cat -v\n"]);
+    d.here
+        .wait(&["display-message", "-p", "#{pane_current_command}"], |t| {
+            t.trim() == "cat"
+        });
+    let shows = |text: &str| {
+        d.here
+            .wait(&["capture-pane", "-p", "-t", ":0"], |t| t.contains(text));
+    };
+    d.out.press_when("lab:0", READY, &["Escape"]);
+    d.out.press_when("lab:0", "^[", &["-l", "one\r"]);
+    shows("^[one");
+    click(&d, CTRL, "echo");
+    wait_chosen(&d, &c, "echo");
+    send(&d, "lab:0", "\x1b[200~pasted\x1b[201~\r");
+    shows("^[[200~pasted^[[201~");
+    wait_chosen(&d, &c, "echo");
+    d.out.press_when("lab:0", "1 selected · esc", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+    no_variable(&d);
+    send(&d, "lab:0", "two\r");
+    shows("two");
+    let pane = d.here.ok(&["capture-pane", "-p", "-t", ":0"]);
+    assert!(!pane.contains("^[two"), "{pane}");
+}
+
+/// A second terminal on the same session.
+fn second(d: &Desk) -> String {
+    let first = client(d);
+    let attach = format!("exec env -u TMUX tmux -u -S '{}' attach", d.here.sock());
+    d.out.ok(&["new-window", "-d", "-t", "lab:1", &attach]);
+    d.out
+        .ok(&["resize-window", "-t", "lab:1", "-x", "120", "-y", "40"]);
+    let both = d.here.wait(&["list-clients", "-F", "#{client_name}"], |t| {
+        t.lines().count() == 2
+    });
+    d.out.wait(&["capture-pane", "-p", "-t", "lab:1"], |t| {
+        t.contains("foxtrot") && t.contains(READY)
+    });
+    both.lines()
+        .find(|c| *c != first)
+        .expect("the other")
+        .to_owned()
+}
+
+#[test]
+fn two_clients_have_their_own_selections_and_each_goes_with_its_client() {
+    let Some(d) = tabs("seltwo") else {
+        return;
+    };
+    let one = client(&d);
+    let two = second(&d);
+    click(&d, CTRL, "alpha");
+    wait_chosen(&d, &one, "alpha");
+    for tab in ["bravo", "echo"] {
+        send(&d, "lab:1", &bytes(CTRL, d.at(tab)));
+    }
+    wait_chosen(&d, &two, "bravo echo");
+    wait_chosen(&d, &one, "alpha");
+    d.out.wait(&SEE, |t| t.contains("1 selected · esc"));
+    d.out.wait(&["capture-pane", "-p", "-t", "lab:1"], |t| {
+        t.contains("2 selected · esc")
+    });
+    // Escape of the one is not the other's
+    d.out.press_when("lab:0", "1 selected", &["Escape"]);
+    wait_chosen(&d, &one, "");
+    wait_chosen(&d, &two, "bravo echo");
+    click(&d, CTRL, "alpha");
+    wait_chosen(&d, &one, "alpha");
+    d.here.ok(&["detach-client", "-t", &two]);
+    let left = d
+        .here
+        .wait(&["show-environment", "-gh", "DANEEL_SEL"], |t| {
+            !t.contains(&two)
+        });
+    assert!(left.contains(&one), "{left}");
+    d.here.ok(&["detach-client", "-t", &one]);
+    no_variable(&d);
+}
+
+#[test]
+fn with_select_one_alt_the_two_clicks_are_swapped() {
+    let Some(d) = tabs("selalt") else {
+        return;
+    };
+    let c = client(&d);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_SELECT_ONE", "alt"]);
+    click(&d, ALT, "foxtrot");
+    wait_chosen(&d, &c, "foxtrot");
+    click(&d, ALT, "bravo");
+    wait_chosen(&d, &c, "bravo foxtrot");
+    click(&d, CTRL, "delta");
+    wait_chosen(&d, &c, "bravo charlie delta foxtrot");
+}
+
+/// The chosen pill is the light one, and the current tab among them keeps its own colour on its ends.
+#[test]
+fn a_chosen_pill_is_light() {
+    let Some(d) = tabs("selpaint") else {
+        return;
+    };
+    let c = client(&d);
+    click(&d, CTRL, "zulu");
+    click(&d, CTRL, "bravo");
+    wait_chosen(&d, &c, "zulu bravo");
+    let light = colour(daneel_core::theme::BRIGHT);
+    let cells = |name: &str| {
+        let seen = d.out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+        let rows = daneel_lab::parse_capture(&seen, 120, 40);
+        rows.iter().rev().find_map(|row| {
+            let text: String = row.iter().map(|c| c.ch).collect();
+            let at = text[..text.find(name)?].chars().count();
+            let left = text.chars().take(at).collect::<Vec<_>>();
+            let cap = left.iter().rposition(|&c| c == '\u{e0b6}')?;
+            Some((row[at].style.bg, row[cap].style.fg))
+        })
+    };
+    daneel_lab::until(
+        "bravo light, zulu light with the current tab's ends, alpha as it was",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(100),
+        || {
+            let (zulu, bravo, alpha) = (cells("zulu"), cells("bravo"), cells("alpha"));
+            let ok = bravo == Some((light, light))
+                && zulu.is_some_and(|s| s.0 == light && s.1 != light)
+                && alpha.is_some_and(|a| a.0 != light);
+            if ok {
+                Ok(())
+            } else {
+                Err(format!("zulu {zulu:?}, bravo {bravo:?}, alpha {alpha:?}"))
+            }
+        },
+    );
+}
+
+/// The colour of a captured cell that has `colour` under it or on it.
+fn colour(colour: u32) -> u32 {
+    let (r, g, b) = (colour >> 16, (colour >> 8) & 0xff, colour & 0xff);
+    daneel_lab::parse_capture(&format!("\x1b[48;2;{r};{g};{b}mx"), 1, 1)[0][0]
+        .style
+        .bg
+}
+
+/// Where our tmux draws the picture under the bar (patch 0004) the pills are cells without a background: a chosen one is painted over the
+/// picture, so it still shows.
+#[test]
+fn a_chosen_pill_shows_over_the_picture() {
+    const P: &str = "0004-client-picture-format";
+    match std::env::var("DANEEL_TMUX_PATCHES") {
+        Ok(v) if v.split(' ').any(|p| p == P) => {}
+        _ => {
+            eprintln!("skipped: this tmux has no {P}");
+            return;
+        }
+    }
+    let Some(d) = tabs("selpicture") else {
+        return;
+    };
+    // the terminal's answer to tmux's kitty graphics query: the client has the feature, and a layout gives it a picture
+    let ok: Vec<String> = "\x1b_Gi=1140850687;OK\x1b\\"
+        .bytes()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let keys: Vec<&str> = std::iter::once("-H")
+        .chain(ok.iter().map(String::as_str))
+        .collect();
+    d.out.press_when("lab:0", READY, &keys);
+    let c = client(&d);
+    daneel_lab::until(
+        "the client has a picture",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(50),
+        || {
+            d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+            match d
+                .here
+                .ok(&["display-message", "-p", "-c", &c, "#{client_picture}"])
+                .trim()
+            {
+                "1" => Ok(()),
+                other => Err(format!("client_picture {other:?}")),
+            }
+        },
+    );
+    click(&d, CTRL, "bravo");
+    wait_chosen(&d, &c, "bravo");
+    d.out.wait(&SEE, |t| t.contains("1 selected · esc"));
+    let light = colour(daneel_core::theme::BRIGHT);
+    daneel_lab::until(
+        "bravo painted, alpha left to the picture",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(100),
+        || {
+            let seen = d.out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+            let rows = daneel_lab::parse_capture(&seen, 120, 40);
+            // the name's cell, and the line's last cell, which nothing paints where there is a picture
+            let cells = |name: &str| {
+                rows.iter().rev().find_map(|row| {
+                    let text: String = row.iter().map(|c| c.ch).collect();
+                    let at = text[..text.find(name)?].chars().count();
+                    Some((row[at].style.bg, row.last()?.style.bg))
+                })
+            };
+            match (cells("alpha"), cells("bravo")) {
+                (Some(a), Some(b)) if a.0 == a.1 && b.0 == light && b.1 != light => Ok(()),
+                got => Err(format!("alpha, bravo: {got:?}")),
+            }
+        },
+    );
+}

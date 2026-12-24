@@ -58,6 +58,11 @@ path = "../../tests/bar_grid.rs"
 required-features = ["client"]
 
 [[test]]
+name = "select"
+path = "../../tests/select.rs"
+required-features = ["client"]
+
+[[test]]
 name = "continue_tab"
 path = "../../tests/continue_tab.rs"
 required-features = ["client"]

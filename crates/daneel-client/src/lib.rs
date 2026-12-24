@@ -36,6 +36,7 @@ pub mod own;
 pub mod panel;
 pub mod picture;
 mod pulse;
+pub mod select;
 mod service;
 mod start;
 mod status;

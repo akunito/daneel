@@ -115,6 +115,7 @@ The same in JSON:
 | `mouse.counts_click` | `panel` | a click on a count of the bar opens the panel with only those; `off`: nothing |
 | `mouse.right_click_menu` | `true` | a right click on a tab opens Daneel's tab menu; `false`: tmux's own |
 | `mouse.double_click` | `rename` | a double click on a tab renames it (below 24 columns the bar moves a tab that becomes current, so a double click on another tab may miss it: the tab menu's Rename is the sure way); `off`: nothing |
+| `mouse.select_one` | `ctrl` | choosing several tabs on the bar: Ctrl+click adds or takes out one tab and Alt+click takes every tab from the last chosen to this one; `alt`: the two swapped. Shift+click takes the range too, in a terminal that passes it (kitty keeps it for its own selection). On a group's name: all its tabs. Esc or a plain click on a tab ends the selection; it is this client's alone and goes with it |
 | `mouse.drag.enabled` | `true` | a tab can be dragged; `false`: a press on it does what tmux does (`switch-client -t =`) |
 | `away.enabled` | `true` | the line of what happened while you were away; it takes a line of the bar only while the tabs take fewer than `bar.rows_max` or 4, whichever is more |
 | `ui.motion` | `full` | every effect (board 22); `reduced`: nothing moves, holds and bold stay; `off`: no timed decoration. Each effect ends in the same static frame, so nothing is lost |

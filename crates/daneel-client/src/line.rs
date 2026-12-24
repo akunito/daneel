@@ -412,6 +412,8 @@ mod tests {
                 r##""run-shell -b \"#{@daneel_save}\"","##,
                 r##"const LAYOUT: &str = "run-shell -b \"#{@daneel_rows}\"";"##,
                 r#""set-environment -gu DANEEL_FRAME","#,
+                // select.rs, the value of its if-shell: a constant
+                r#""set-environment -gu DANEEL_SEL","#,
                 r#""set-hook -g '","#,
                 r###"r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"###,
                 r#"let idle = format!("set-option -p -t {id} @claude idle");"#,
