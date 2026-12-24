@@ -19,13 +19,13 @@ El mismo código da dos binarios: un **cliente fino** (para un contenedor, el en
 
 ## tmux: primero upstream, sin hacer un fork
 
-tmux sigue siendo el motor y Daneel no va a hacer un fork de él. Cuando algo solo se puede arreglar dentro de tmux, el arreglo se propone **upstream**, un tema por parche, con un caso que reproduce el problema escrito al estilo de las pruebas `regress/` de tmux, el cambio en la página de manual, la entrada del registro de cambios y una frase sobre por qué es útil más allá de este proyecto.
+tmux sigue siendo el motor y Daneel no va a hacer un fork de él. Cuando algo solo se puede arreglar dentro de tmux, el arreglo se escribe como un parche pequeño, un tema por parche, que se podría proponer **upstream**; no se ha enviado ninguno. Una propuesta iría con un caso que reproduce el problema escrito al estilo de las pruebas `regress/` de tmux, el cambio en la página de manual, la entrada del registro de cambios y una frase sobre por qué es útil más allá de este proyecto.
 
-Para ser claros sobre cómo se hace ese trabajo, con los mantenedores de tmux y con todo el mundo: buena parte del código de Daneel lo escribe un agente de programación con IA (Claude) bajo la dirección del dueño del proyecto, y así sería también cualquier parche de tmux. Después cada parche recibe dos revisiones independientes hechas por modelos de IA (uno Claude, otro DeepSeek), a los que se pide juzgarlo desde el punto de vista de los mantenedores de tmux; cada hallazgo se comprueba en el código; el parche se compila y se prueba contra la última versión de tmux y contra master; y se envía upstream solo después de que el dueño lo haya revisado y esté de acuerdo. Hecho con ayuda de IA, revisado por IA, aprobado por una persona.
+Para ser claros sobre cómo se hace ese trabajo, con los mantenedores de tmux y con todo el mundo: buena parte del código de Daneel lo escribe un agente de programación con IA (Claude) bajo la dirección del dueño del proyecto, y así también los parches de tmux. Antes de enviar uno upstream recibe dos revisiones independientes hechas por modelos de IA (uno Claude, otro DeepSeek), a los que se pide juzgarlo desde el punto de vista de los mantenedores de tmux; cada hallazgo se comprueba en el código; el parche se compila y se prueba contra la última versión de tmux y contra master; y se envía solo después de que el dueño lo haya revisado y esté de acuerdo. Hecho con ayuda de IA, revisado por IA, aprobado por una persona.
 
-Los parches viven en un directorio propio de este repositorio, `tmux-patches/`, bajo la licencia ISC del propio tmux en vez de la GPL, para poder enviarlos tal cual. Primero upstream: un parche se lleva como una lista corta de parches sobre la última versión de tmux solo hasta que upstream lo publica, y entonces sale de la lista.
+Los parches viven en un directorio propio de este repositorio, [`nix/tmux-patches/`](../nix/tmux-patches/README.md), bajo la licencia ISC del propio tmux en vez de la GPL, para poder enviarlos tal cual. El flake los aplica a la única versión de tmux que soporta (3.8a); si upstream llega a publicar alguno, sale de la lista.
 
-Hoy casi nada necesita un parche: el diseño está pensado para funcionar con tmux 3.8a de serie. Los candidatos son un cambio de una línea en `wait-for` (solo si el empuje en vivo acaba usándolo, ver [Conceptos](concepts.es.md#tmux)) y una asociación opcional del movimiento del ratón que permitiría una vista previa real al pasar el ratón. Cada actualización de tmux reinicia el servidor tmux de cada equipo, así que las actualizaciones se planifican, no son automáticas.
+Hoy hay cinco parches: hasta 13 líneas de estado, movimientos del ratón sobre la línea de estado que se pueden asociar, una imagen bajo la línea de estado y dos más que acompañan a esa imagen. Daneel funciona con un tmux 3.8a de serie, sin ellos: prueba lo que añade un parche y prescinde de ello si tmux lo rechaza (un tmux de serie se queda en 5 líneas de estado, no puede asociar movimientos del ratón y no dibuja ninguna imagen). Un cambio de una línea en `wait-for` sigue siendo solo un candidato, necesario únicamente si el empuje en vivo acaba usándolo (ver [Conceptos](concepts.es.md#tmux)). Cada actualización de tmux reinicia el servidor tmux de cada equipo, así que las actualizaciones se planifican, no son automáticas.
 
 ## Desarrollo guiado por la verificación
 
@@ -54,30 +54,31 @@ Dos reglas pesan más que la tabla. Una prueba de L0–L2 que pasa al repetirla 
 
 ## Estructura del repositorio
 
-Los crates del enrutador, los plugins, la voz, la sincronización, el lado del host, el hub y los proveedores siguen vacíos, e `integrations/`, `tmux-patches/` y `EXCEPTIONS.md` no existen todavía:
+Los crates del enrutador, los plugins, la voz, la sincronización, el lado del host y el hub siguen vacíos. `integrations/` (los hooks previstos de Claude Code y OpenCode) y `EXCEPTIONS.md` (cada programa externo al que llama Daneel) todavía no existen.
 
 | Ruta | Qué |
 |---|---|
+| `agent/` | `daneel-agent`, el programa en sh POSIX que otros equipos ejecutan por SSH; su `save-filter` deja las vistas fuera de los guardados de resurrect |
 | `crates/daneel-sys` | el único código `unsafe`: unas pocas llamadas a la libc con los tipos de C exactos |
 | `crates/daneel-json`, `daneel-toml` | JSON y un parser TOML completo con un editor que no pierde nada |
-| `crates/daneel-core` | modelo de estado, registro de acciones, árbol de configuración, catálogo de idiomas, códigos de error, el núcleo puro |
-| `crates/daneel-proto`, `daneel-engine`, `daneel-transport` | protocolo y formatos de tmux, el adaptador de tmux más un motor falso, maestras SSH por rol |
+| `crates/daneel-core`, `daneel-i18n` | modelo de estado, registro de acciones, árbol de configuración, códigos de error, el núcleo puro; las palabras que dibuja Daneel |
+| `crates/daneel-proto`, `daneel-engine`, `daneel-transport` | el protocolo del agente, el adaptador de tmux más un motor falso, conexiones SSH por rol |
 | `crates/daneel-infra` | proveedores: inventario de equipos, vida, avisos, despertar, persistencia, cada uno con una opción `none` |
-| `crates/daneel-term`, `daneel-tui`, `daneel-client` | entrada y salida del terminal, el panel, el servicio cliente |
-| `crates/daneel-router`, `daneel-plugins`, `daneel-voice` | matriz de enrutado, anfitrión de plugins y aislamiento, voz |
-| `crates/daneel-sync`, `daneel-host`, `daneel-hub-shell` | solo nodo completo: adaptador de sincronización, lado del host, la orden forzada del hub opcional |
+| `crates/daneel-term`, `daneel-tui`, `daneel-client`, `daneel-picture` | entrada y salida del terminal, el panel, el servicio cliente, la imagen de la barra |
+| `crates/daneel-router`, `daneel-plugins`, `daneel-voice` | matriz de enrutado, anfitrión de plugins y aislamiento, voz (vacíos) |
+| `crates/daneel-sync`, `daneel-host`, `daneel-hub-shell` | solo nodo completo: adaptador de sincronización, lado del host, la orden forzada del hub opcional (vacíos) |
 | `crates/daneel-cli` | el binario `daneel` |
-| `agent/daneel-agent` `save-filter` | el filtro del guardado de resurrect que deja las vistas fuera (en el agente, que tiene cada equipo) |
-| `integrations/claude-code/` | previsto: el hook de Claude Code que escribe el estado del agente en su panel, y el paso de reanudar de la restauración |
-| `integrations/opencode/` | previsto: el plugin de OpenCode que escribe el estado del agente en su panel |
-| `tmux-patches/` | parches propuestos a tmux, bajo la licencia ISC de tmux |
-| `nix/` | salidas del flake y el módulo de Home Manager, todas las opciones apagadas por defecto |
-| `tests/` | pruebas de tmux en sockets privados, pruebas de varios equipos en loopback, pruebas de VM de NixOS |
-| `EXCEPTIONS.md` | cada programa externo al que llama Daneel: por qué, versión mínima, cómo se pasan los secretos, qué pasa si falta |
+| `crates/daneel-lab` | solo pruebas: servidores tmux privados y raíces de laboratorio |
+| `docs/` | diseño, conceptos, configuración, hoja de ruta y los demás documentos, con sus diagramas e imágenes |
+| `lab/` | ayudas de shell para servidores tmux privados, y la comprobación de que no se han tocado los vivos |
+| `nix/` | el módulo de Home Manager, las líneas tmux de la barra (`nix/tmux/`), los parches de tmux (`nix/tmux-patches/`), las versiones fijadas y la prueba de VM |
+| `scripts/` | las comprobaciones, los scripts del gate y de entrega, el paso a otro tmux |
+| `tests/` | pruebas de integración en sockets tmux privados, entre ellas varios equipos en loopback |
+| `.githooks/`, `.github/` | los hooks de commit y push; el workflow de macOS bajo demanda |
 
 Reglas de este repositorio:
 
 - **Solo código.** Aquí no vive ninguna configuración de usuario: nombres de equipo, direcciones, claves y ajustes de cada equipo van en la configuración de quien lo use. El repositorio tiene que poder publicarse en cualquier commit.
 - Nada secreto, nada personal, ninguna ruta de un equipo concreto en el código ni en las pruebas; las pruebas usan servidores tmux desechables en sockets privados.
 - Los commits que tocan la persistencia (guardar y restaurar) o los hooks del estado de los agentes necesitan una prueba que corra en un servidor tmux privado.
-- Los parches de tmux viven en `tmux-patches/` bajo la licencia ISC de tmux; el resto del repositorio es GPL-3.0.
+- Los parches de tmux viven en `nix/tmux-patches/` bajo la licencia ISC de tmux; el resto del repositorio es GPL-3.0.

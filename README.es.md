@@ -40,7 +40,7 @@ Licencia: **GPL-3.0** (`LICENSE`). Puedes hacer un fork, modificarlo y redistrib
 
 ## Descarga
 
-Todavía no hay ninguna versión publicada. La primera será la fase **R1a**, la parte de solo lectura (ver [Estado y hoja de ruta](#estado-y-hoja-de-ruta)), empaquetada como flake de Nix con un módulo de Home Manager y todas las opciones apagadas por defecto. Hasta entonces puedes [compilarla desde el código](#compilar-desde-el-código).
+Todavía no hay ninguna versión publicada. La primera será la fase **R1a**, la parte de solo lectura (ver [Estado y hoja de ruta](#estado-y-hoja-de-ruta)), empaquetada como flake de Nix con un módulo de Home Manager que no hace nada hasta que lo activas; una vez activado instala además el agente, arranca el servicio que vigila tus equipos y, en Linux, añade una entrada de escritorio (cada cosa se puede apagar). Hasta entonces puedes [compilarla desde el código](#compilar-desde-el-código).
 
 ## Funciones
 
@@ -125,7 +125,7 @@ Nuevo en este proyecto:
 
 ## Requisitos
 
-- Linux en cada equipo que aloje sesiones o corra el cliente (Windows por WSL y un cliente en contenedor llegan después). macOS compila y pasa sus pruebas en una ejecución de CI bajo demanda (`.github/workflows/macos.yml`), y `scripts/check-darwin` lo compila para los dos Mac desde cualquier sistema; aún no se usa en un Mac.
+- Linux en cada equipo que aloje sesiones o corra el cliente (Windows por WSL y un cliente en contenedor llegan después). `scripts/check-darwin` lo compila para los dos Mac desde cualquier sistema; no se usa en un Mac.
 - **tmux 3.8a** en cada equipo: Daneel soporta y prueba una sola versión de tmux a la vez ([por qué, y cómo se cambia](docs/tmux-versions.md#upgrading-tmux), en inglés). `daneel doctor` nombra el equipo cuyo servidor tmux corre otra.
 - **OpenSSH**: el cliente en todos, `sshd` en los equipos que alojan sesiones, autenticación por clave, claves de equipo declaradas en vez de aceptadas la primera vez.
 - Una red privada en la que los equipos lleguen al `sshd` de los demás: Tailscale, Headscale, WireGuard, cualquier VPN o una red local. Daneel no la proporciona.
@@ -149,11 +149,11 @@ La forma lleva el estado y el color solo lo refuerza. El mismo vocabulario apare
 
 ### Uso
 
-Un clic en una píldora la elige. Al arrastrar una píldora se ve dónde quedará; soltada sobre otra píldora pregunta qué hacer (intercambiar, insertar detrás, dividir dentro, enlazar en una sesión), y soltada en el borde o el centro de un panel se une a esa ventana como división o intercambia su sitio con ella; Escape cancela. Un doble clic renombra una píldora en una línea sobre la barra, y un clic en un contador abre el panel solo con esos paneles. Si el terminal tiene menos de 24 columnas, Rename… del menú de la pestaña (<kbd>prefijo</kbd> <kbd>u</kbd> <kbd>r</kbd>) usa la línea de entrada propia de tmux; ahí un doble clic aún no hace nada. Kill y Respawn en el menú de una píldora y Close pane en el menú de un panel (en gris en el panel propio de una vista: lo cierra Close view del menú de la pestaña) preguntan antes si se perdería algo: un programa que no es un shell, un agente en cualquier estado, varios paneles. Un shell solo y en reposo, una vista o un panel muerto se van sin preguntar; si entró un panel en la pestaña mientras se preguntaba, no se hace nada, y lo dice. Un clic derecho en otro sitio de la barra abre su propio menú (el panel, la paleta de órdenes, nueva sesión, teclas y ayuda, ajustes); en un equipo que aún no vigila ningún otro tiene Add a host… (<kbd>+</kbd>), y el panel lo dice. Settings › Hosts también añade uno con <kbd>+</kbd>. Daneel añade el clic derecho y las teclas de abajo, generadas a partir de preajustes que puedes importar, exportar y comprobar (`daneel keys check`), con un preajuste al estilo vim.
+Un clic en una píldora la elige. Al arrastrar una píldora se ve dónde quedará; soltada sobre otra píldora pregunta qué hacer (intercambiar, insertar detrás, dividir dentro, enlazar en una sesión), y soltada en el borde o el centro de un panel se une a esa ventana como división o intercambia su sitio con ella; Escape cancela. Un doble clic renombra una píldora en una línea sobre la barra, y un clic en un contador abre el panel solo con esos paneles. Si el terminal tiene menos de 24 columnas, Rename… del menú de la pestaña (<kbd>prefijo</kbd> <kbd>u</kbd> <kbd>r</kbd>) usa la línea de entrada propia de tmux; ahí un doble clic aún no hace nada. Kill y Respawn en el menú de una píldora y Close pane en el menú de un panel (en gris en el panel propio de una vista: lo cierra Close view del menú de la pestaña) preguntan antes si se perdería algo: un programa que no es un shell, un agente en cualquier estado, varios paneles. Un shell solo y en reposo, una vista o un panel muerto se van sin preguntar; si entró un panel en la pestaña mientras se preguntaba, no se hace nada, y lo dice. Un clic derecho en otro sitio de la barra abre su propio menú (el panel, la paleta de órdenes, nueva sesión, teclas y ayuda, ajustes); en un equipo que aún no vigila ningún otro tiene Add a host… (<kbd>+</kbd>), y el panel lo dice. Settings › Hosts también añade uno con <kbd>+</kbd>. Activar el módulo no asigna ninguna tecla ni clic en tmux: los clics de arriba, los menús del clic derecho y las teclas con <kbd>prefijo</kbd> de abajo son líneas de la barra que genera el flake (`programs.daneel.tmux.bar`, ver [Configuración](docs/configuration.md)), para que tu configuración de tmux las monte. Las teclas del panel sí son de Daneel: parten de un preajuste (`default`, o `vim`), y puedes cambiarlas, exportarlas (`daneel config export --section keys`), importarlas (`daneel config import`) y comprobarlas (`daneel keys check`).
 
 | | |
 |---|---|
-| <kbd>prefijo</kbd> <kbd>g</kbd> | panel (la tecla la añades tú) |
+| <kbd>prefijo</kbd> <kbd>g</kbd> | panel (la línea `bind` de la barra) |
 | <kbd>prefijo</kbd> <kbd>a</kbd> | siguiente agente que te necesita, en cualquier equipo |
 | <kbd>prefijo</kbd> <kbd>b</kbd> | volver al sitio anterior |
 | <kbd>prefijo</kbd> <kbd>u</kbd> | acciones de esta pestaña (el menú del clic derecho) |
@@ -161,14 +161,14 @@ Un clic en una píldora la elige. Al arrastrar una píldora se ve dónde quedar�
 | <kbd>?</kbd> en el panel (<kbd>prefijo</kbd> <kbd>g</kbd> <kbd>?</kbd>) | todas las teclas de Daneel (<kbd>prefijo</kbd> <kbd>y</kbd> sigue siendo de tmux-yank) |
 | Clic derecho en una píldora | menú de la pestaña: abrir aquí, renombrar, marcar visto, posponer, copiar el id de destino, exportar, intercambiar a izquierda o derecha, pestaña nueva detrás, sesión nueva, Respawn, Kill (en una pestaña de vista: Host ▸, y Close view, <kbd>X</kbd>); en una pestaña de vista, solo ver o escribir en ella; ojear, lo que muestra otra pestaña en una ventana emergente; mover a, bifurcar aquí e intercambiar con salen en gris: aún no construidos |
 | Clic en los recuentos | abrir el panel |
-| <kbd>Alt</kbd>+clic en una ruta o un enlace | vista previa de la ruta o del enlace (plugin) |
+| <kbd>Alt</kbd>+clic en una ruta o un enlace | vista previa de la ruta o del enlace (plugin, previsto) |
 | En el panel: <kbd>Enter</kbd> | abrir: un panel de este equipo, o uno de otro equipo en una pestaña (de momento probado solo en el laboratorio) |
 | En el panel: <kbd>n</kbd> / <kbd>r</kbd> / <kbd>e</kbd> / <kbd>Y</kbd> | sesión nueva en… / renombrar / exportar… / copiar su id |
 | En el panel: <kbd>x</kbd> / <kbd>z</kbd> / <kbd>N</kbd> | marcar visto / posponer / avisos perdidos |
 | En el panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filtrar / por estado / menú de la fila / todas las teclas; <kbd>v</kbd> solo ver: el panel de otra máquina en una pestaña cuyas teclas no llegan allí, <kbd>i</kbd> en ella escribe en él; <kbd>Espacio</kbd> ojear: el panel en una ventana emergente, en vivo y de solo lectura, <kbd>Esc</kbd> la cierra, <kbd>Intro</kbd> lo abre, <kbd>v</kbd> solo ver (lo que aún no está construido sale tenue: <kbd>m</kbd> mover, <kbd>c</kbd> continuar, <kbd>f</kbd> bifurcar, <kbd>w</kbd> despertar) |
-| En el móvil: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | siguiente que te necesita / panel / atrás |
+| En el móvil: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | siguiente que te necesita / panel / atrás (previsto) |
 
-tmux de serie no puede asociar teclas al movimiento del ratón, así que no hay «pasar el ratón por encima»: las vistas previas se abren con <kbd>Alt</kbd>+clic o con <kbd>o</kbd> en copy-mode. La interfaz está en inglés.
+tmux de serie no puede asociar teclas al movimiento del ratón, así que no hay «pasar el ratón por encima»: las vistas previas previstas se abren con <kbd>Alt</kbd>+clic o con <kbd>o</kbd> en copy-mode. La interfaz está en inglés.
 
 ## Flujos de trabajo
 
@@ -264,7 +264,7 @@ Límite honesto: un agente de IA en tu terminal corre con tu usuario Unix, así 
 ## Cómo está construido
 
 - **Rust, solo la biblioteca estándar** — ningún crate de terceros en el binario publicado, `unsafe` solo en un crate pequeño, y todo lo pesado o delicado para la seguridad (`ssh`, `curl`, `tmux`, `git`, bubblewrap, servidores de modelos) corre como programa externo, así SSH, TLS y la criptografía se quedan en programas que tu distribución parchea. *Medido* en una prueba en contenedor: 294 KB, +0,12 ms de arranque y 1,9 MB en reposo, frente a 549 KB, +0,48 ms y 71 crates con una pila de crates de interfaz de terminal muy usada.
-- **tmux: primero upstream, sin hacer un fork** — lo que tenga que cambiar dentro de tmux se propone upstream como un parche pequeño, guardado en `tmux-patches/` bajo la licencia ISC de tmux. Los parches se escriben con un agente de IA, los revisan dos modelos de IA (uno Claude, otro DeepSeek) y solo se envían después de que el dueño los revise.
+- **tmux: primero upstream, sin hacer un fork** — lo que tiene que cambiar dentro de tmux se guarda como parches pequeños en [`nix/tmux-patches/`](nix/tmux-patches/README.md), bajo la licencia ISC de tmux, que se podrían proponer upstream; no se ha enviado ninguno. Daneel también funciona con un tmux sin ellos. Los parches se escriben con un agente de IA, y uno solo se envía después de que lo hayan revisado dos modelos de IA (uno Claude, otro DeepSeek) y luego el dueño.
 - **La verificación primero** — pruebas por capas, desde comprobaciones estáticas hasta tmux real en sockets privados, varios equipos falsos en una sola máquina, VM de NixOS y equipos reales; las pruebas nunca tocan un servidor tmux vivo.
 
 Los detalles, las capas de pruebas y la estructura de crates: [docs/design.es.md](docs/design.es.md).
@@ -339,7 +339,7 @@ Los mismos estados que para Claude Code: OpenCode mediante su hook de plugin en 
 
 ## Compilar desde el código
 
-Con [Nix](https://nixos.org), en un clon:
+Con [Nix](https://nixos.org), en un clon, en Linux (los paquetes y las comprobaciones del flake son solo para Linux x86_64 y aarch64; en un Mac con Apple Silicon solo da la shell de `nix develop`):
 
 ```sh
 nix run . -- help           # la orden daneel

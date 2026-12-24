@@ -38,7 +38,7 @@ Licence: **GPL-3.0** (`LICENSE`). You may fork, modify and redistribute it; fork
 
 ## Download
 
-No release yet. The first one will be phase **R1a**, the read-only part (see [Status and roadmap](#status-and-roadmap)), packaged as a Nix flake with a Home Manager module, every option off by default. Until then you can [build it from source](#building-from-source).
+No release yet. The first one will be phase **R1a**, the read-only part (see [Status and roadmap](#status-and-roadmap)), packaged as a Nix flake with a Home Manager module that does nothing until you enable it; once enabled it also installs the agent, runs the service that watches your machines and, on Linux, adds a desktop entry (each can be turned off). Until then you can [build it from source](#building-from-source).
 
 ## Features
 
@@ -123,7 +123,7 @@ New in this project:
 
 ## Requirements
 
-- Linux on every machine that hosts sessions or runs the client (Windows through WSL and a container client come later). macOS builds and passes its tests in an on-demand CI run (`.github/workflows/macos.yml`), and `scripts/check-darwin` compiles it for both Macs from any system; it is not yet used on a Mac.
+- Linux on every machine that hosts sessions or runs the client (Windows through WSL and a container client come later). `scripts/check-darwin` compiles it for both Macs from any system; it is not used on a Mac.
 - **tmux 3.8a** on every machine: Daneel supports and tests one tmux version at a time ([why, and how it moves](docs/tmux-versions.md#upgrading-tmux)). `daneel doctor` names a machine whose tmux server runs another.
 - **OpenSSH**: the client everywhere, `sshd` on the machines that host sessions, key authentication, host keys declared rather than accepted on first use.
 - A private network in which the machines reach each other's `sshd`: Tailscale, Headscale, WireGuard, any VPN, or a LAN. Daneel does not provide one.
@@ -147,11 +147,11 @@ Shapes carry the state and colour only reinforces it. The same vocabulary appear
 
 ### Using it
 
-A click on a pill selects it. Dragging a pill shows where it will land; dropped on another pill it asks what to do (swap, insert after it, split into it, link into a session), and dropped on the edge or the middle of a pane it joins that window as a split or trades places with it; Escape cancels. A double click renames a pill in one line over the bar, and a click on a count opens the panel with only those panes. Where the terminal is narrower than 24 columns, Rename… in the tab menu (<kbd>prefix</kbd> <kbd>u</kbd> <kbd>r</kbd>) uses tmux's own prompt, and so does a double click; there the bar moves a tab that becomes current, so the tab menu is the sure way for another tab. Kill and Respawn in a pill's menu and Close pane in a pane's menu (greyed on a view's own pane: Close view in the tab menu ends that) ask first where something would be lost: a program that is not a shell, an agent in any state, several panes. A lone idle shell, a view or a dead pane goes at once; if a pane came into the tab while you were asked, nothing is done, and it says so. A right-click elsewhere on the bar opens its own menu (the panel, the command palette, new session, keys and help, settings); on a machine that watches no other host yet it has Add a host… (<kbd>+</kbd>), and the panel says so. Settings › Hosts adds one with <kbd>+</kbd> too. Daneel adds right-click and the keys below, generated from presets you can import, export and check (`daneel keys check`), with a vim-style preset.
+A click on a pill selects it. Dragging a pill shows where it will land; dropped on another pill it asks what to do (swap, insert after it, split into it, link into a session), and dropped on the edge or the middle of a pane it joins that window as a split or trades places with it; Escape cancels. A double click renames a pill in one line over the bar, and a click on a count opens the panel with only those panes. Where the terminal is narrower than 24 columns, Rename… in the tab menu (<kbd>prefix</kbd> <kbd>u</kbd> <kbd>r</kbd>) uses tmux's own prompt, and so does a double click; there the bar moves a tab that becomes current, so the tab menu is the sure way for another tab. Kill and Respawn in a pill's menu and Close pane in a pane's menu (greyed on a view's own pane: Close view in the tab menu ends that) ask first where something would be lost: a program that is not a shell, an agent in any state, several panes. A lone idle shell, a view or a dead pane goes at once; if a pane came into the tab while you were asked, nothing is done, and it says so. A right-click elsewhere on the bar opens its own menu (the panel, the command palette, new session, keys and help, settings); on a machine that watches no other host yet it has Add a host… (<kbd>+</kbd>), and the panel says so. Settings › Hosts adds one with <kbd>+</kbd> too. Enabling the module binds no key or click in tmux: the clicks above, the right-click menus and the <kbd>prefix</kbd> keys below are lines of the bar that the flake generates (`programs.daneel.tmux.bar`, see [Configuration](docs/configuration.md)), for your tmux configuration to put together. The panel's own keys are Daneel's: they start from a preset (`default`, or `vim`), and you can change them, export them (`daneel config export --section keys`), import them (`daneel config import`) and check them (`daneel keys check`).
 
 | | |
 |---|---|
-| <kbd>prefix</kbd> <kbd>g</kbd> | panel (you add the key yourself) |
+| <kbd>prefix</kbd> <kbd>g</kbd> | panel (the bar's `bind` line) |
 | <kbd>prefix</kbd> <kbd>a</kbd> | next agent that needs you, on any machine |
 | <kbd>prefix</kbd> <kbd>b</kbd> | back to the previous place |
 | <kbd>prefix</kbd> <kbd>u</kbd> | actions of this tab (the right-click menu) |
@@ -159,14 +159,14 @@ A click on a pill selects it. Dragging a pill shows where it will land; dropped 
 | <kbd>?</kbd> in the panel (<kbd>prefix</kbd> <kbd>g</kbd> <kbd>?</kbd>) | every Daneel key (<kbd>prefix</kbd> <kbd>y</kbd> stays tmux-yank's) |
 | Right-click a pill | tab menu: open here, rename, mark seen, snooze, copy target id, export, swap left or right, new tab after, new session, respawn, kill (on a view tab: host ▸, and close view, <kbd>X</kbd>); on a view tab view only or type into it; peek, what another tab shows in a popup; move to, fork here and swap with are greyed: not built yet |
 | Click the counts | open the panel |
-| <kbd>Alt</kbd>+click a path or a link | path or link preview (plugin) |
+| <kbd>Alt</kbd>+click a path or a link | path or link preview (plugin, planned) |
 | In the panel: <kbd>Enter</kbd> | open: a pane of this machine, or one of another machine in a tab (tested in the lab only so far) |
 | In the panel: <kbd>n</kbd> / <kbd>r</kbd> / <kbd>e</kbd> / <kbd>Y</kbd> | new session on… / rename / export… / copy its id |
 | In the panel: <kbd>x</kbd> / <kbd>z</kbd> / <kbd>N</kbd> | mark seen / snooze / missed notifications |
 | In the panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filter / by state / menu of the row / every key; <kbd>v</kbd> view only: another machine's pane in a tab whose keys reach nothing there, <kbd>i</kbd> in it types into it; <kbd>Space</kbd> peek: the pane in a popup, live and read-only, <kbd>Esc</kbd> closes it, <kbd>Enter</kbd> opens it, <kbd>v</kbd> view only, <kbd>E</kbd> the sessions that ended (what is not built yet is dim: <kbd>m</kbd> move, <kbd>f</kbd> fork) |
-| On the phone: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | next that needs you / panel / back |
+| On the phone: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | next that needs you / panel / back (planned) |
 
-Stock tmux cannot bind mouse movement, so there is no hover: previews open on <kbd>Alt</kbd>+click or with <kbd>o</kbd> in copy mode. The interface is in English.
+Stock tmux cannot bind mouse movement, so there is no hover: the planned previews open on <kbd>Alt</kbd>+click or with <kbd>o</kbd> in copy mode. The interface is in English.
 
 ## Workflows
 
@@ -262,7 +262,7 @@ Honest limit: an AI agent in your terminal runs as your Unix user, so the "perso
 ## How it is built
 
 - **Rust, standard library only** — no third-party crates in the published binary, `unsafe` in one small crate only, and everything heavy or security-sensitive (`ssh`, `curl`, `tmux`, `git`, bubblewrap, model servers) run as external programs, so SSH, TLS and cryptography stay in programs your distribution patches. *Measured* in a container benchmark: 294 KB, +0.12 ms start-up and 1.9 MB at rest, against 549 KB, +0.48 ms and 71 crates with a popular TUI crate stack.
-- **tmux upstream first, no fork** — anything that must change inside tmux is proposed upstream as a small patch, kept in `tmux-patches/` under tmux's ISC licence. Patches are written with an AI agent, reviewed by two AI models (one Claude, one DeepSeek) and sent only after the owner reviews them.
+- **tmux upstream first, no fork** — what has to change inside tmux is kept as small patches in [`nix/tmux-patches/`](nix/tmux-patches/README.md), under tmux's ISC licence, that could be proposed upstream; none has been sent. Daneel also runs on a tmux without them. Patches are written with an AI agent, and one is sent only after two AI models (one Claude, one DeepSeek) and then the owner have reviewed it.
 - **Verification-first** — tests in layers from static checks to real tmux on private sockets, several fake hosts on one machine, NixOS VMs and real machines; tests never touch a live tmux server.
 
 Details, the test layers and the crate layout: [docs/design.md](docs/design.md).
@@ -337,7 +337,7 @@ The same states as for Claude Code: OpenCode through its plugin hook on tmux 3.8
 
 ## Building from source
 
-With [Nix](https://nixos.org), in a clone:
+With [Nix](https://nixos.org), in a clone, on Linux (the flake's packages and checks are for x86_64 and aarch64 Linux only; on an Apple Silicon Mac it gives just the `nix develop` shell):
 
 ```sh
 nix run . -- help           # the daneel command

@@ -2,7 +2,7 @@
 
 <p><a href="../README.md">← README</a> · <a href="design.md">Design</a> · <a href="concepts.md">Concepts</a> · <a href="roadmap.md">Roadmap</a> · <a href="comparison.md">Compared with</a> · <a href="roadmap.es.md">Español</a></p>
 
-**Where it is** (December 2026): **R1a is built** and passes its tests in the lab, and has just reached its first real desktop. Of the **Panel** phase there is a panel with its keys and presets that opens panes of the machine it is on. Of **Move and continue**, Continue here is built (a session that ended on another machine, resumed here; tested in the lab only); moving a running session has not started. The other phases have not started. [What works today](../README.md#status-and-roadmap).
+**Where it is** (December 2026): **R1a is built** and passes its tests in the lab, and has just reached its first real desktop. Of the **Panel** phase there is a panel with its keys and presets that opens panes of the machine it is on. Of **Move and continue**, Continue here is built (a session that ended on another machine, resumed here; tested in the lab only); moving a running session has not started. The other phases have not started. A light theme (`theme.name = "light"`) is built too, for the bar and for what Daneel draws, and `daneel theme check` checks its contrast. [What works today](../README.md#status-and-roadmap).
 
 Each phase ships only when its tests are green, an independent AI audit of it has been worked through (every finding checked in the code) and the owner approves it.
 
@@ -21,6 +21,5 @@ Each phase ships only when its tests are green, an independent AI audit of it ha
 ## Later, not planned in a phase yet
 
 - **Free memory and load per host**, in the host chips and the panel: one more read-only poll verb of the agent.
-- **A light theme**, with a contrast check that every colour pair of the bar and the panel stays readable.
 - **What changed**: a view of a session's working tree (`git diff --stat`). It reads project files, so it needs its own security analysis first.
 - **New sessions in a git worktree** of the project, so that two agents do not edit the same checkout. It writes to the repository, so it waits for the owner's decision.

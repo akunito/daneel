@@ -132,6 +132,6 @@ Mover una sesión de Claude Code necesita sus ficheros en los dos equipos y una 
 
 ## Empaquetado
 
-- **Flake de Nix y módulo de Home Manager** — el flake compila Daneel; el módulo de Home Manager lo instala por usuario, escribe su configuración y añade las teclas y los formatos de la barra, todo apagado por defecto. Los nombres de equipo, las claves y los ajustes de cada equipo viven en tu propia configuración, nunca en este repositorio.
+- **Flake de Nix y módulo de Home Manager** — el flake compila Daneel; el módulo de Home Manager lo instala por usuario, escribe su configuración y arranca el servicio que vigila los equipos, y ofrece las teclas y las líneas de la barra para que las use tu configuración de tmux; no hace nada hasta que lo activas. Los nombres de equipo, las claves y los ajustes de cada equipo viven en tu propia configuración, nunca en este repositorio.
 - **Configuración en TOML** — por capas (valores por defecto, `config.toml`, `config.d/*.toml`, una sección por equipo, `local.toml`); los secretos solo por referencia (un fichero, una variable de entorno o una orden), nunca escritos dentro. La primera versión lee JSON generado por el módulo de Home Manager con el mismo árbol de claves.
 - **Los hooks conservan sus rutas** — un servidor tmux en marcha conserva las órdenes de hook que se le dieron; tras una actualización las nuevas se vuelven a aplicar al activar la configuración, así los cambios de la barra llegan a un servidor en marcha sin reiniciarlo.

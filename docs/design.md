@@ -19,13 +19,13 @@ The same code builds two binaries: a **thin client** (for a container, a phone's
 
 ## tmux upstream first, no fork
 
-tmux stays the engine, and Daneel will not fork it. When something can only be fixed inside tmux, the fix is proposed **upstream**, one topic per patch, with a case that reproduces the problem written in the style of tmux's own `regress/` tests, a man page change, a change-log entry and one sentence on why it is useful beyond this project.
+tmux stays the engine, and Daneel will not fork it. When something can only be fixed inside tmux, the fix is written as a small patch, one topic per patch, that could be proposed **upstream**; none has been sent. A proposal would come with a case that reproduces the problem written in the style of tmux's own `regress/` tests, a man page change, a change-log entry and one sentence on why it is useful beyond this project.
 
-To be plain about how that work is done, for tmux's maintainers and everyone else: much of Daneel's code is written by an AI coding agent (Claude) under the owner's direction, and so would be any tmux patch. Each patch then gets two independent reviews by AI models (one Claude, one DeepSeek), both briefed to judge it from the point of view of tmux's maintainers; every finding is checked in the code; the patch is built and tested against the latest tmux release and against master; and it is sent upstream only after the owner has reviewed it and agrees. AI-assisted, AI-reviewed, human-approved.
+To be plain about how that work is done, for tmux's maintainers and everyone else: much of Daneel's code is written by an AI coding agent (Claude) under the owner's direction, and so are the tmux patches. Before one is sent upstream it gets two independent reviews by AI models (one Claude, one DeepSeek), both briefed to judge it from the point of view of tmux's maintainers; every finding is checked in the code; the patch is built and tested against the latest tmux release and against master; and it is sent only after the owner has reviewed it and agrees. AI-assisted, AI-reviewed, human-approved.
 
-The patches live in their own directory of this repository, `tmux-patches/`, under tmux's own ISC licence rather than the GPL, so they can be submitted as they are. Upstream comes first: a patch is carried as a short patch list on top of the latest tmux release only until upstream ships it, and then it leaves the list.
+The patches live in their own directory of this repository, [`nix/tmux-patches/`](../nix/tmux-patches/README.md), under tmux's own ISC licence rather than the GPL, so they can be submitted as they are. The flake applies them to the one tmux release it supports (3.8a); if upstream ever ships one, it leaves the list.
 
-Today almost nothing needs a patch: the design is meant to work on stock tmux 3.8a. The candidates are a one-line change to `wait-for` (needed only if live push ends up using it, see [Concepts](concepts.md#tmux)) and an optional mouse-movement binding that would allow a real hover preview. Every tmux upgrade restarts the tmux server on each machine, so upgrades are planned, not automatic.
+There are five patches today: up to 13 status lines, mouse moves over the status line that can be bound, a picture under the status line, and two more that go with that picture. Daneel runs on a stock tmux 3.8a without them: it tries what a patch adds and does without it when tmux refuses (a stock tmux stops at 5 status lines, cannot bind mouse moves and draws no picture). A one-line change to `wait-for` is still only a candidate, needed only if live push ends up using it (see [Concepts](concepts.md#tmux)). Every tmux upgrade restarts the tmux server on each machine, so upgrades are planned, not automatic.
 
 ## Verification-first development
 
@@ -54,30 +54,31 @@ Two rules matter more than the table. A test in L0–L2 that passes on a retry i
 
 ## Repository layout
 
-The crates of the router, the plugins, voice, sync, host side, hub and providers are still empty, and `integrations/`, `tmux-patches/` and `EXCEPTIONS.md` do not exist yet:
+The crates of the router, the plugins, voice, sync, the host side and the hub are still empty. `integrations/` (the planned Claude Code and OpenCode hooks) and `EXCEPTIONS.md` (every external program Daneel calls) do not exist yet.
 
 | Path | What |
 |---|---|
+| `agent/` | `daneel-agent`, the POSIX sh program that other machines run over SSH; its `save-filter` keeps views out of resurrect saves |
 | `crates/daneel-sys` | the only `unsafe` code: a few libc calls with exact C types |
 | `crates/daneel-json`, `daneel-toml` | JSON and a full TOML parser with a lossless editor |
-| `crates/daneel-core` | state model, action registry, config tree, i18n catalogue, error codes, the pure core |
-| `crates/daneel-proto`, `daneel-engine`, `daneel-transport` | protocol and tmux formats, the tmux adapter plus a fake engine, SSH masters per role |
+| `crates/daneel-core`, `daneel-i18n` | state model, action registry, config tree, error codes, the pure core; the words Daneel draws |
+| `crates/daneel-proto`, `daneel-engine`, `daneel-transport` | the agent's protocol, the tmux adapter plus a fake engine, SSH connections per role |
 | `crates/daneel-infra` | providers: host inventory, liveness, notifications, wake, persistence, each with a `none` option |
-| `crates/daneel-term`, `daneel-tui`, `daneel-client` | terminal input and output, the panel, the client service |
-| `crates/daneel-router`, `daneel-plugins`, `daneel-voice` | routing matrix, plugin host and sandbox, voice |
-| `crates/daneel-sync`, `daneel-host`, `daneel-hub-shell` | full-node only: sync adapter, host side, the optional hub's forced command |
+| `crates/daneel-term`, `daneel-tui`, `daneel-client`, `daneel-picture` | terminal input and output, the panel, the client service, the bar's picture |
+| `crates/daneel-router`, `daneel-plugins`, `daneel-voice` | routing matrix, plugin host and sandbox, voice (empty) |
+| `crates/daneel-sync`, `daneel-host`, `daneel-hub-shell` | full node only: sync adapter, host side, the optional hub's forced command (empty) |
 | `crates/daneel-cli` | the `daneel` binary |
-| `agent/daneel-agent` `save-filter` | the resurrect save filter that keeps views out of saves (in the agent, as every host has it) |
-| `integrations/claude-code/` | planned: the Claude Code hook that writes the agent state on its pane, and the resume step of the restore |
-| `integrations/opencode/` | planned: the OpenCode plugin that writes the agent state on its pane |
-| `tmux-patches/` | patches proposed to tmux, under tmux's ISC licence |
-| `nix/` | flake outputs and the Home Manager module, all options off by default |
-| `tests/` | private-socket tmux tests, multi-host loopback tests, NixOS VM tests |
-| `EXCEPTIONS.md` | every external program Daneel calls: why, minimum version, how secrets are passed, what happens without it |
+| `crates/daneel-lab` | test only: private tmux servers and lab roots |
+| `docs/` | design, concepts, configuration, roadmap and the other documents, with their diagrams and pictures |
+| `lab/` | shell helpers for private tmux servers, and the check that the live ones were not touched |
+| `nix/` | the Home Manager module, the bar's tmux lines (`nix/tmux/`), the tmux patches (`nix/tmux-patches/`), the pinned versions and the VM test |
+| `scripts/` | the checks, the gate and landing scripts, the move to another tmux |
+| `tests/` | integration tests on private tmux sockets, several hosts on loopback among them |
+| `.githooks/`, `.github/` | the commit and push hooks; the on-demand macOS workflow |
 
 Rules for this repository:
 
 - **Code only.** No user configuration lives here: host names, addresses, keys and per-machine settings belong to the consumer's own config. The repository must stay publishable at any commit.
 - Nothing secret, nothing personal, no machine-specific paths in code or tests; tests use throwaway tmux servers on private sockets.
 - Commits that touch persistence (save and restore) or the agent-state hooks need a test that runs on a private tmux server.
-- tmux patches live in `tmux-patches/` under tmux's ISC licence; the rest of the repository is GPL-3.0.
+- tmux patches live in `nix/tmux-patches/` under tmux's ISC licence; the rest of the repository is GPL-3.0.

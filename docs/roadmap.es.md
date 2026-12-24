@@ -4,7 +4,7 @@
 
 <p><a href="../README.es.md">← README</a> · <a href="design.es.md">Diseño</a> · <a href="concepts.es.md">Conceptos</a> · <a href="roadmap.es.md">Hoja de ruta</a> · <a href="comparison.es.md">Comparado con</a> · <a href="roadmap.md">English</a></p>
 
-**Por dónde va** (diciembre de 2026): **R1a está construida** y pasa sus pruebas en el laboratorio y acaba de llegar a su primer escritorio real. De la fase **Panel** hay un panel con sus teclas y preajustes que abre los paneles del equipo en el que está. Las demás fases no han empezado. [Qué funciona hoy](../README.es.md#estado-y-hoja-de-ruta).
+**Por dónde va** (diciembre de 2026): **R1a está construida** y pasa sus pruebas en el laboratorio y acaba de llegar a su primer escritorio real. De la fase **Panel** hay un panel con sus teclas y preajustes que abre los paneles del equipo en el que está. Las demás fases no han empezado. También está construido un tema claro (`theme.name = "light"`), para la barra y para lo que dibuja Daneel, y `daneel theme check` comprueba su contraste. [Qué funciona hoy](../README.es.md#estado-y-hoja-de-ruta).
 
 Cada fase sale solo con sus pruebas en verde, una auditoría independiente hecha por IA trabajada (cada hallazgo comprobado en el código) y la aprobación del dueño.
 
@@ -23,6 +23,5 @@ Cada fase sale solo con sus pruebas en verde, una auditoría independiente hecha
 ## Más adelante, aún sin fase
 
 - **Memoria libre y carga de cada equipo**, en las fichas de equipo y en el panel: un verbo más de lectura del agente.
-- **Un tema claro**, con una comprobación de contraste para que cada par de colores de la barra y del panel siga siendo legible.
 - **Qué ha cambiado**: una vista del árbol de trabajo de una sesión (`git diff --stat`). Lee archivos del proyecto, así que antes necesita su propio análisis de seguridad.
 - **Sesiones nuevas en un worktree de git** del proyecto, para que dos agentes no editen la misma copia. Escribe en el repositorio, así que espera a la decisión del propietario.
