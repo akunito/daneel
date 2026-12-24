@@ -212,11 +212,11 @@ for t in $TMUXES; do
   d3=$(tm list-keys -T root | grep ' MouseDragEnd3Status ' || true)
   # the tab menu at the release, and at the release of a hand that slipped, without -O: at the press, or with -O, the submenu that an item
   # opens lies under a button still held (bar.nix)
+  # by its run-shell -C: the questions its Kill and Respawn open are display-menu -O, in the same binding
   for k in "$u3" "$d3"; do
-    printf '%s' "$k" | grep -qF 'display-menu -M ' || { echo "$t: the right release opens no tab menu" >&2; exit 1; }
-    if printf '%s' "$k" | grep -qF 'display-menu -O'; then echo "$t: the tab menu takes an item on the press (-O)" >&2; exit 1; fi
+    printf '%s' "$k" | grep -qF 'run-shell -C "display-menu -M ' || { echo "$t: the right release opens no tab menu without -O" >&2; exit 1; }
   done
-  if printf '%s' "$r3" | grep -qF 'display-menu -M '; then echo "$t: the right press opens the tab menu" >&2; exit 1; fi
+  if printf '%s' "$r3" | grep -qF 'run-shell -C "display-menu'; then echo "$t: the right press opens the tab menu" >&2; exit 1; fi
   # hand check D4: what `daneel menu` opens from the press closed at the release (measured, bar.nix): those open at the release,
   # and nothing of theirs is left on the press
   for want in 'menu counts #{mouse_x}' 'menu host @#{s/^h//:mouse_status_range} #{mouse_x}' 'menu bar #{mouse_x}'; do
