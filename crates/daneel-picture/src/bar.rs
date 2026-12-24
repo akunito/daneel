@@ -148,18 +148,15 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
                     (Style::Border, None) => Some((look.pill, 1)),
                     _ => None,
                 };
-                let half = GAP / 2;
-                let (x, y) = (
-                    (u32::from(col) * cw + half) as i32,
-                    (u32::from(line) * ch + half) as i32,
-                );
-                let (w, h) = (
-                    (u32::from(width) * cw).saturating_sub(GAP),
-                    ch.saturating_sub(GAP),
-                );
+                // 2 px of air at each side; at a side where its group's contour runs, 4: 2 of the gap, 1 of the contour, 1 of air
+                let [left, top, right, bottom] = insets(shapes, g, line, col, width, look.border);
+                let x = u32::from(col) * cw + left;
+                let y = u32::from(line) * ch + top;
+                let w = (u32::from(width) * cw).saturating_sub(left + right);
+                let h = ch.saturating_sub(top + bottom);
                 p.rect(&Rect {
-                    x,
-                    y,
+                    x: x as i32,
+                    y: y as i32,
                     w,
                     h,
                     radius: look.radius,
@@ -189,4 +186,45 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
         }
     }
     p
+}
+
+/// A pill's air at its left, top, right and bottom: `GAP / 2`, and 2 more where it touches the contour of the group it is in (a contour
+/// is drawn only with `border`, and not on a side the scroll left open).
+fn insets(shapes: &[Shape], g: u8, line: u16, col: u16, width: u16, border: bool) -> [u32; 4] {
+    let half = GAP / 2;
+    let mut at = [half; 4];
+    if g == 0 || !border {
+        return at;
+    }
+    for s in shapes {
+        if let &Shape::Group {
+            slot,
+            top,
+            bottom,
+            col: gc,
+            width: gw,
+            open_top,
+            open_bottom,
+        } = s
+        {
+            if slot != g || line < top || line > bottom || col < gc || col + width > gc + gw {
+                continue;
+            }
+            let edge = half + 2;
+            if col == gc {
+                at[0] = edge;
+            }
+            if line == top && !open_top {
+                at[1] = edge;
+            }
+            if col + width == gc + gw {
+                at[2] = edge;
+            }
+            if line == bottom && !open_bottom {
+                at[3] = edge;
+            }
+            return at;
+        }
+    }
+    at
 }
