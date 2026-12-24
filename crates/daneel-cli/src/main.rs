@@ -1690,7 +1690,7 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
 #[cfg(feature = "client")]
 fn paste(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Error> {
     let c = load(a)?;
-    let h = host(&c, name)?;
+    let h = any_host(&c, name)?;
     let pane: u32 = pane
         .strip_prefix('%')
         .unwrap_or(pane)
@@ -1740,10 +1740,17 @@ fn send_plan(a: &Args, to: daneel_client::send_plan::To) -> Result<Output, Error
     Ok(Output::ok(plan.text, plan.data))
 }
 
+/// An enabled host by its name, this machine's own included (paste goes there by its own tmux call).
+#[cfg(feature = "client")]
+fn any_host<'c>(c: &'c Config, name: &str) -> Result<&'c config::Host, Error> {
+    let found = c.enabled_hosts().find(|h| h.name == name);
+    found.ok_or_else(|| usage(format!("no host {name:?} in the configuration")))
+}
+
+/// Another machine's host: what needs an ssh to it refuses this one.
 #[cfg(feature = "client")]
 fn host<'c>(c: &'c Config, name: &str) -> Result<&'c config::Host, Error> {
-    let found = c.enabled_hosts().find(|h| h.name == name);
-    let found = found.ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
+    let found = any_host(c, name)?;
     if found.local {
         return Err(usage(format!("{name} is this machine")));
     }
@@ -3130,4 +3137,20 @@ fn errors() -> Output {
         })
         .collect();
     Output::ok(text, Value::Array(json))
+}
+
+#[cfg(all(test, feature = "client"))]
+mod tests {
+    use super::*;
+
+    /// `daneel paste NAME`: any NAME of the configuration, this machine's own too; `host` (view, open) still refuses it.
+    #[test]
+    fn paste_takes_this_machines_own_name_and_refuses_an_unknown_one() {
+        let json = br#"{"self":{"name":"host-a"},"hosts":{"host-b":{}}}"#;
+        let c = daneel_core::config::from_value(daneel_json::parse_bytes(json).unwrap()).unwrap();
+        assert!(any_host(&c, "host-a").is_ok_and(|h| h.local));
+        assert!(any_host(&c, "host-b").is_ok_and(|h| !h.local));
+        assert!(any_host(&c, "host-z").is_err());
+        assert!(host(&c, "host-a").is_err());
+    }
 }
