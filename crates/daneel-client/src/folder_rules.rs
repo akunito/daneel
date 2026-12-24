@@ -229,13 +229,15 @@ fn the_tab_opens_in_the_folder_itself_in_tmux() {
     let l = Lab::new("tmux");
     let home = l.home.to_str().expect("UTF-8").to_owned();
     let stub = l.root.join("stub");
+    // a file for each run of the stub, moved into place whole: several run at once, and in one shared log two of them joined on a line
     let calls = l.root.join("calls");
+    std::fs::create_dir(&calls).expect("mkdir");
     let code = l.root.join("code");
     // written by another process: one this process wrote was "Text file busy" to the exec (daneel_lab::write_program)
     daneel_lab::write_program(
         &stub,
         &format!(
-            "#!/bin/sh\nprintf '|%s' \"$@\" >> '{c}'\necho >> '{c}'\nrc=$(cat '{k}')\n[ \"$rc\" = sleep ] && exec sleep 30\nexit \"$rc\"\n",
+            "#!/bin/sh\nrc=$(cat '{k}')\nprintf '|%s' \"$@\" > '{c}'/.$$\nmv '{c}'/.$$ '{c}'/$$\n[ \"$rc\" = sleep ] && exec sleep 30\nexit \"$rc\"\n",
             c = calls.display(),
             k = code.display()
         ),
@@ -279,6 +281,20 @@ fn the_tab_opens_in_the_folder_itself_in_tmux() {
             .trim_end_matches('\n')
             .to_owned()
     };
+    // the whole entries there are (a name with a dot is one still being written)
+    let ran = || -> Vec<String> {
+        std::fs::read_dir(&calls)
+            .expect("calls")
+            .map(|e| e.expect("entry").path())
+            .filter(|p| {
+                let name = p.file_name().and_then(|n| n.to_str());
+                name.is_some_and(|n| !n.starts_with('.'))
+            })
+            .map(|p| std::fs::read_to_string(p).expect("an entry"))
+            .collect()
+    };
+    let every = std::time::Duration::from_millis(50);
+    let within = std::time::Duration::from_secs(10);
     std::fs::write(&code, "sleep").expect("code");
     for name in ["#(touch planted)", "#{pane_id}x", "a;", "with space"] {
         let (real, pane) = open(name);
@@ -293,8 +309,14 @@ fn the_tab_opens_in_the_folder_itself_in_tmux() {
         !l.home.join("planted").exists() && !l.root.join("planted").exists(),
         "a format of a folder's name ran"
     );
-    let every = std::time::Duration::from_millis(50);
-    let within = std::time::Duration::from_secs(10);
+    // each has read its code before the next one is written
+    let all_ran = |n: usize| {
+        daneel_lab::until("the stubs to run", within, every, || match ran() {
+            r if r.len() >= n => Ok(()),
+            r => Err(format!("{r:?}")),
+        });
+    };
+    all_ran(4);
     // a refusal, and claude's own failure: the dead pane stays, its end in words
     for (rc, words) in [
         ("21", "the hub gave no lease answer: nothing opened"),
@@ -327,10 +349,11 @@ fn the_tab_opens_in_the_folder_itself_in_tmux() {
         }
     });
     // condition 3: the program's words are the strict wrap's and the id, nothing else, in every tab
-    let log = std::fs::read_to_string(&calls).expect("calls");
+    all_ran(7);
+    let log = ran();
     let want = format!("|wrap-strict|--resume|{}", id.as_str());
-    assert_eq!(log.lines().count(), 7, "{log}");
-    assert!(log.lines().all(|c| c == want), "{log}");
+    assert_eq!(log.len(), 7, "{log:?}");
+    assert!(log.iter().all(|c| *c == want), "{log:?}");
 }
 
 /// The lab's short socket directory is per user, as lab/tmux-lab.sh's: the uid as the id command says it.
