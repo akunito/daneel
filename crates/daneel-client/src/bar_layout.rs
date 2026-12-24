@@ -962,21 +962,27 @@ const AT_ONCE: usize = 12 * 1024;
 /// 1366 words in 8606 bytes, and wrote nothing.
 const MOST_WORDS: usize = 1000;
 
-fn lists(commands: &[Vec<String>]) -> Vec<Vec<&str>> {
+/// The commands as the arguments of as few `if-shell`s as tmux takes: each goes only while the bar is on, so that a run that read before the
+/// undo writes nothing after it (it left a window's pane title row on: the status it wrote resized the windows under hooks not yet gone).
+fn lists(commands: &[Vec<String>]) -> Vec<String> {
     let mut lists = Vec::new();
-    let mut list: Vec<&str> = Vec::new();
-    let mut size = 0;
+    let mut list = String::new();
+    let mut words = 0;
+    let mut one = String::new();
     for c in commands {
-        let adds: usize = c.iter().map(|w| w.len() + 1).sum::<usize>() + 2;
-        if (size + adds > AT_ONCE || list.len() + c.len() >= MOST_WORDS) && !list.is_empty() {
+        one.clear();
+        crate::line::list(&mut one, c);
+        if (list.len() + one.len() + 3 > AT_ONCE || words + c.len() >= MOST_WORDS)
+            && !list.is_empty()
+        {
             lists.push(std::mem::take(&mut list));
-            size = 0;
+            words = 0;
         }
         if !list.is_empty() {
-            list.push(";");
+            list.push_str(" ; ");
         }
-        list.extend(c.iter().map(String::as_str));
-        size += adds;
+        list.push_str(&one);
+        words += c.len() + 1;
     }
     if !list.is_empty() {
         lists.push(list);
@@ -1010,11 +1016,25 @@ fn lock_name(socket: &Path) -> String {
 /// only once it has the lock, so the last position is the one drawn. A layout reads all of the server's clients, so one waiting run a server
 /// serves each client.
 pub fn run(runtime: Option<&Path>, wheel: bool) {
+    // A run that gave up at the deadline (a loaded machine) has written nothing or part, and nothing else may ask for a layout for as long as
+    // the status line's `status-interval`: one more, a moment later, with the runs that came meanwhile (as the wheel's). One, so that a server
+    // that hangs collects no runs.
+    if !pass(runtime, wheel) {
+        std::thread::sleep(AGAIN); // sleep: the moment before the run after a give-up
+        pass(runtime, true);
+    }
+}
+
+/// How long after a give-up the next layout starts.
+const AGAIN: Duration = Duration::from_secs(1);
+
+/// One layout: `false` where a call to tmux was not done in time.
+fn pass(runtime: Option<&Path>, wheel: bool) -> bool {
     let Some(socket) = std::env::var_os("TMUX")
         .as_deref()
         .and_then(daneel_transport::tmux_inside)
     else {
-        return;
+        return true;
     };
     let deadline = Duration::from_secs(3);
     let nonce = daneel_proto::nonce();
@@ -1025,7 +1045,7 @@ pub fn run(runtime: Option<&Path>, wheel: bool) {
     let waiting = if wheel {
         match crate::group::try_lock_at(&wait_name(&socket)) {
             Ok(Some(slot)) => Some(slot),
-            Ok(None) => return,
+            Ok(None) => return true,
             Err(_) => None,
         }
     } else {
@@ -1034,8 +1054,16 @@ pub fn run(runtime: Option<&Path>, wheel: bool) {
     let _held = crate::group::lock_at(&lock_name(&socket)).ok();
     // given up only once this one has the lock: a notch from now on waits behind it, and one before it found it waiting
     drop(waiting);
-    let Some(out) = daneel_transport::local_tmux_at(&socket, &args, deadline) else {
-        return;
+    // no answer: an error (no server, a command it refused) or not done in time, told apart by how long it took
+    let call = |args: &[&str]| {
+        let from = std::time::Instant::now();
+        let out = daneel_transport::local_tmux_at(&socket, args, deadline);
+        let late = out.is_none() && from.elapsed() >= deadline;
+        (out, late)
+    };
+    let (out, late) = call(&args);
+    let Some(out) = out else {
+        return !late;
     };
     let looks = crate::group::looks();
     // one folder a server: a sweep of one server's frames leaves another's alone; made only when a frame is to be written (a stock tmux
@@ -1082,10 +1110,12 @@ pub fn run(runtime: Option<&Path>, wheel: bool) {
             commands.retain(|c| !is_picture(c));
         }
     }
+    let mut done = true;
     for list in lists(&commands) {
         // with -q a window that closed meanwhile is passed over and the list goes on (measured on 3.8a); its own hook lays out again
-        let _ = daneel_transport::local_tmux_at(&socket, &list, deadline);
+        done &= !call(&["if-shell", "-F", "#{@daneel_rows}", &list]).1;
     }
+    done
 }
 
 #[cfg(test)]
@@ -2042,16 +2072,20 @@ mod tests {
         let lists = lists(&many);
         assert!(lists.len() > 1);
         for l in &lists {
-            assert!(l.iter().map(|w| w.len() + 1).sum::<usize>() <= AT_ONCE);
-            assert!(l.len() <= MOST_WORDS, "{}", l.len());
-            assert_ne!(l.last(), Some(&";"));
+            assert!(l.len() <= AT_ONCE);
+            // the words and the `;` between the commands
+            assert!(
+                l.split(' ').count() <= MOST_WORDS,
+                "{}",
+                l.split(' ').count()
+            );
+            assert!(!l.ends_with(';'));
         }
         assert_eq!(
             lists
                 .iter()
-                .flatten()
-                .filter(|&&w| w == "set-option")
-                .count(),
+                .map(|l| l.matches(r#""set-option""#).count())
+                .sum::<usize>(),
             1000
         );
     }

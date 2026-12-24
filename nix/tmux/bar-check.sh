@@ -1500,6 +1500,35 @@ for t in $TMUXES; do
       "$u" -S "$ro" kill-server; tr_ kill-server; rm -f "$ri" "$ro"
     done
   fi
+  # A layout held between its read and its write while Daneel goes off writes nothing after it (bar_layout.rs `lists`): the status it wrote
+  # resized the windows, under hooks of the pane titles that were not all gone. Its tmux waits, for a write, while `hold` is there.
+  li=$TMPDIR/li lo=$TMPDIR/lo b=$TMPDIR/between; tl() { "$t" -S "$li" "$@"; }
+  mkdir -p "$b"; rm -f "$b/hold" "$b/held" "$b/wrote"
+  cat >"$b/tmux" <<EOF
+#!/bin/sh
+case "\$*" in *set-option*)
+  while [ -e "$b/hold" ]; do : >"$b/held"; sleep 0.02; done # sleep: until the undo is in
+  "$t" "\$@"; : >"$b/wrote"; exit ;;
+esac
+exec "$t" "\$@"
+EOF
+  chmod +x "$b/tmux"
+  tl -f /dev/null new-session -d -s main -x 80 -y 10 /bin/sh; tl set -g default-shell /bin/sh
+  for _ in $(seq 29); do tl new-window -d -t main /bin/sh; done
+  tl split-window -d -t main:0 /bin/sh
+  "$t" -S "$lo" -f "$TMPDIR/o.conf" new-session -d -s lab -x 120 -y 30 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $li attach -t main"
+  await "the client of the held layout" 5 not eq "" tl list-clients -F x
+  tl source-file "$BAR_ON"; tl set-environment -gh DANEEL_FRAME 1; tl run-shell "#{@daneel_rows}"
+  rows=$(tl show -gv @daneel_rows); [ "${rows#PATH=}" != "$rows" ] || { echo "$t: the layout's line has no PATH: $rows" >&2; exit 1; }
+  tl set -g @daneel_rows "PATH=$b:${rows#PATH=}"
+  : >"$b/hold"; tl set-environment -gh DANEEL_CELL_MIN 60; tl run-shell -b "#{@daneel_rows}"
+  await "a layout at its write" 10 test -e "$b/held"
+  tl source-file "$BAR_OFF"
+  rm "$b/hold"
+  await "its write" 10 test -e "$b/wrote"
+  left=$({ tl show -qv -t main status; tl list-windows -t main -F '#{@daneel_gcol}#{@daneel_border}'; for w in $(tl list-windows -t main -F '#{window_id}'); do tl show -wqv -t "$w" pane-border-status; done; } | tr '\n' ' ')
+  [ -z "${left// /}" ] || { echo "$t: a layout that read before the undo wrote after it: $left" >&2; exit 1; }
+  "$t" -S "$lo" kill-server; tl kill-server; rm -f "$li" "$lo"
   # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
   # attached; how it is measured is at `pairs` below. Measured on a laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after;
   # board 22's 1.4 and the 5 asked for are not reachable with formats (plan d3-motion, "Frame cost (b)"). Bounded by tmux's own bar in the same place, not in µs: CPU time moves with the machine

@@ -67,6 +67,20 @@ pub(crate) fn picture(client: &str, file: &str, option: &str, value: &str) -> St
     )
 }
 
+/// A list of commands as one argument of `if-shell`, `;` between two left to separate them: onto `out`.
+pub(crate) fn list(out: &mut String, words: &[String]) {
+    for w in words {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        if w == ";" {
+            out.push(';');
+        } else {
+            out.push_str(&word(w));
+        }
+    }
+}
+
 /// A command line for the shell that tmux starts (default-shell: sh, bash, zsh or fish), each word quoted for all of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ShellLine(String);

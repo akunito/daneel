@@ -1823,3 +1823,130 @@ fn the_caret_past_a_groups_last_pill_is_on_its_line() {
     });
     assert_eq!(column(&d, "alpha"), after + 1);
 }
+
+// ---- a layout and the undo, and a layout that gives up (crates/daneel-client/src/bar_layout.rs `run`) ----
+
+/// A `tmux` of the layout's own, before the real one on its PATH: each write of a layout waits while `hold` is there, or hangs while `hang` or
+/// `hang-once` is (the deadline kills it), and `log` has a line for each read and for each write done.
+fn between(d: &Desk) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = d.here.root().join("between");
+    std::fs::create_dir(&dir).expect("mkdir");
+    let path = std::env::var_os("PATH").expect("a PATH");
+    let tmux = std::env::split_paths(&path)
+        .map(|p| p.join("tmux"))
+        .find(|p| p.is_file())
+        .expect("tmux on the PATH");
+    let (at, tmux, path) = (dir.display(), tmux.display(), path.to_string_lossy());
+    let script = format!(
+        "#!/bin/sh\nPATH='{path}'\ncase \"$*\" in\n*set-option*) ;;\n*) echo read >>'{at}/log'; exec '{tmux}' \"$@\" ;;\nesac\n\
+         if rm '{at}/hang-once' 2>/dev/null || [ -e '{at}/hang' ]; then sleep 30; fi\n\
+         while [ -e '{at}/hold' ]; do : >'{at}/held'; sleep 0.02; done\n'{tmux}' \"$@\"\nrc=$?\necho write >>'{at}/log'\nexit $rc\n"
+    );
+    let stub = dir.join("tmux");
+    std::fs::write(&stub, script).expect("write");
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let rows = d.here.ok(&["show-options", "-gv", "@daneel_rows"]);
+    let rows = format!("PATH='{at}':\"$PATH\" {}", rows.trim());
+    // no layout but the ones that a test starts: the status line's own stays out, first, or it starts one through the stub
+    d.here.ok(&["set-environment", "-g", "DANEEL_FRAME", "1"]);
+    d.here.ok(&["set-option", "-g", "@daneel_rows", &rows]);
+    dir
+}
+
+fn logged(dir: &std::path::Path, what: &str) -> usize {
+    std::fs::read_to_string(dir.join("log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|&l| l == what)
+        .count()
+}
+
+fn status(d: &Desk) -> String {
+    d.here
+        .ok(&["show-options", "-v", "status"])
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn a_layout_held_over_the_undo_writes_nothing_after_it() {
+    let Some(d) = grid("gridheld", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let dir = between(&d);
+    let before = (status(&d), option(&d, "delta", "@daneel_gcol"));
+    // one column: every tab moves and the status grows
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "60"]);
+    std::fs::write(dir.join("hold"), "").expect("write");
+    d.here.ok(&["run-shell", "-b", "#{@daneel_rows}"]);
+    daneel_lab::until(
+        "the layout holds its write",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            dir.join("held")
+                .exists()
+                .then_some(())
+                .ok_or_else(|| "not yet".to_owned())
+        },
+    );
+    // what tells the writes of a layout that the bar is gone (bar.nix undrag)
+    d.here.ok(&["set-option", "-gu", "@daneel_rows"]);
+    std::fs::remove_file(dir.join("hold")).expect("release");
+    daneel_lab::until(
+        "the write was made",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            (logged(&dir, "write") > 0)
+                .then_some(())
+                .ok_or_else(|| "not yet".to_owned())
+        },
+    );
+    assert_eq!(
+        (status(&d), option(&d, "delta", "@daneel_gcol")),
+        before,
+        "written after the undo"
+    );
+}
+
+/// A layout that is not done in time has one more run after it, a second later, and no third.
+#[test]
+fn a_layout_that_gave_up_comes_once_more() {
+    let Some(d) = grid("gridagain", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let wide = status(&d);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "60"]);
+    lay_out(&d);
+    let narrow = status(&d);
+    assert_ne!(wide, narrow);
+    d.here.ok(&["set-environment", "-ghu", "DANEEL_CELL_MIN"]);
+    lay_out(&d);
+    assert_eq!(status(&d), wide);
+    let dir = between(&d);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "60"]);
+    std::fs::write(dir.join("hang-once"), "").expect("write");
+    let from = std::time::Instant::now();
+    d.here.ok(&["run-shell", "-b", "#{@daneel_rows}"]);
+    // the deadline (3 s), the wait (1 s) and the run
+    d.here
+        .wait(&["show-options", "-v", "status"], |s| s.trim() == narrow);
+    let took = from.elapsed();
+    assert!(took >= std::time::Duration::from_secs(4), "{took:?}");
+    eprintln!("the layout after a give-up: {took:?} from the start of the one that hung");
+    assert_eq!(logged(&dir, "read"), 2);
+    // a server that goes on hanging gets those two and no more
+    std::fs::write(dir.join("hang"), "").expect("write");
+    d.here.ok(&["set-environment", "-ghu", "DANEEL_CELL_MIN"]);
+    d.here.ok(&["run-shell", "-b", "#{@daneel_rows}"]);
+    // a third would have read by now: two deadlines, two waits and a margin
+    std::thread::sleep(std::time::Duration::from_secs(10)); // sleep: what must not come
+    assert_eq!(logged(&dir, "read"), 4);
+}
