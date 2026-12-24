@@ -445,13 +445,29 @@ pub struct Frames {
     pub keep: Vec<(String, u64)>,
 }
 
-/// `plan`, and with `pictures` each client's picture where this tmux has them (picture.rs): its `refresh-client -P` comes after the options
-/// of its session, in the same lists.
+/// 0003's TTY_PICTURE_MAX: tmux refuses a larger file, and the list stops there.
+const PICTURE_MAX: usize = 128 * 1024;
+/// In the record (`SENT`): the client's picture was removed (an empty `-P`), its frame being over `PICTURE_MAX`.
+const GONE: &str = "-";
+
+/// `plan`, and with `pictures` each client's picture where this tmux has them (picture.rs): the pictures' `refresh-client -P` come after
+/// every other write, so a refused one (a client gone meanwhile: it has no -q) ends the list after the status each frame is drawn for.
 pub fn plan_with(
     out: &str,
     nonce: &str,
     looks: &Looks,
     pictures: Option<&Pictures>,
+) -> (Vec<Vec<String>>, Frames) {
+    plan_sized(out, nonce, looks, pictures, PICTURE_MAX)
+}
+
+/// `plan_with` with the largest frame tmux takes.
+fn plan_sized(
+    out: &str,
+    nonce: &str,
+    looks: &Looks,
+    pictures: Option<&Pictures>,
+    max: usize,
 ) -> (Vec<Vec<String>>, Frames) {
     let read = parse(out, nonce);
     let mut commands = Vec::new();
@@ -488,6 +504,8 @@ pub fn plan_with(
     }
     // The status writes a stock tmux would refuse, after every other write: a refused one ends its list (a room of 13 set by hand, or wrong)
     let mut over: Vec<Vec<String>> = Vec::new();
+    // each client's picture and its record, after all of them (`plan_with`)
+    let mut pics: Vec<Vec<String>> = Vec::new();
     // the session that asks for the server's room (`ROOM`), one for all, and its status
     let mut probe: Option<(&str, u16)> = None;
     let mut layout = Layout::default();
@@ -780,23 +798,34 @@ pub fn plan_with(
                 };
                 let key = frame.key();
                 frames.keep.push((c.key.to_owned(), key));
-                let hex = format!("{key:016x}");
+                let mut hex = format!("{key:016x}");
                 if record.iter().any(|(x, k)| x == c.key && *k == hex) {
                     continue;
                 }
                 let path = crate::picture::path(p.dir, c.key, key);
+                let mut sent_path = path.to_string_lossy().into_owned();
                 if !(p.there)(&path) {
-                    frames.writes.push((path.clone(), frame.png()));
+                    let png = frame.png();
+                    if png.len() <= max {
+                        frames.writes.push((path.clone(), png));
+                    } else if record.iter().any(|(x, k)| x == c.key && k == GONE) {
+                        continue;
+                    } else {
+                        // 0003 keeps a client's picture until an empty one removes it: the old one would stay under a layout that moved on,
+                        // so it goes, once, and the bar is text until a frame fits
+                        sent_path.clear();
+                        hex = GONE.to_owned();
+                    }
                 }
                 let mut value = String::new();
                 for (x, k) in record.iter().filter(|(x, _)| x != c.key) {
                     let _ = write!(value, " {x}={k}");
                 }
                 let _ = write!(value, " {}={hex}", c.key);
-                let file = path.to_string_lossy();
+                let file = sent_path;
                 // the picture and its record in one command, and only while the bar is on: a layout that read before the undo sent -P after
                 // it (audit: 9 of 40 forced); a list split by size never parts them
-                commands.push(vec![
+                pics.push(vec![
                     "if-shell".to_owned(),
                     "-F".to_owned(),
                     "#{@daneel_rows}".to_owned(),
@@ -823,6 +852,7 @@ pub fn plan_with(
         ];
         commands.push(words(&all.join(&";")));
     }
+    commands.append(&mut pics);
     (commands, frames)
 }
 
@@ -1101,6 +1131,102 @@ mod tests {
 
     fn sent(commands: &[Vec<String>]) -> Vec<&Vec<String>> {
         commands.iter().filter(|c| is_picture(c)).collect()
+    }
+
+    /// A refused `refresh-client -P` (a client gone meanwhile; it has no -q) ends the list: the status writes over 5 and the room's probe
+    /// come before the pictures, so they are made whatever a picture does, and each frame after the status it is drawn for.
+    #[test]
+    fn the_pictures_come_after_a_status_over_five_and_the_probe() {
+        let windows: Vec<(u32, u32, bool, &str, &str)> =
+            (0..60).map(|i| (i, i, i == 0, "", "")).collect();
+        let none = |_: &Path| false;
+        let p = Pictures {
+            dir: Path::new("/pics"),
+            there: &none,
+            now: 100,
+        };
+        for room in ["13", ""] {
+            let base = read(
+                120,
+                ("off", ""),
+                &windows,
+                &[("", "rows", "12"), ("", "room", room)],
+            );
+            let (commands, _) = plan_with(
+                &pictured(&base, true, true, ""),
+                NONCE,
+                &Looks::default(),
+                Some(&p),
+            );
+            let first = commands
+                .iter()
+                .position(|c| is_picture(c))
+                .expect("a picture");
+            let last = commands
+                .iter()
+                .rposition(|c| {
+                    c.iter().any(|w| w == "status") || c.iter().any(|w| w == "run-shell")
+                })
+                .expect("a status write or the probe");
+            assert!(last < first, "room {room:?}: {commands:?}");
+        }
+    }
+
+    /// tmux refuses a file over 0003's TTY_PICTURE_MAX (128 KiB) and stops the list there: such a frame is neither written nor sent. 0003
+    /// keeps a client's picture until an empty one removes it, so the one tmux has goes, once (`-` in the record): the bar is text until a
+    /// frame fits, never an old picture under a layout that moved on.
+    #[test]
+    fn a_frame_too_big_for_tmux_is_not_sent_and_the_old_one_goes() {
+        let windows = [(0, 0, true, "", ""), (1, 1, false, "ask", "api")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let none = |_: &Path| false;
+        let p = Pictures {
+            dir: Path::new("/pics"),
+            there: &none,
+            now: 100,
+        };
+        let (commands, frames) = plan_with(
+            &pictured(&base, true, true, ""),
+            NONCE,
+            &Looks::default(),
+            Some(&p),
+        );
+        assert_eq!(
+            sent(&commands).len(),
+            1,
+            "the case draws a picture: {commands:?}"
+        );
+        let png = frames.writes[0].1.len();
+        assert!(png < PICTURE_MAX, "{png}");
+        let big = |record: &str| {
+            plan_sized(
+                &pictured(&base, true, true, record),
+                NONCE,
+                &Looks::default(),
+                Some(&p),
+                png - 1,
+            )
+        };
+        let (commands, frames) = big(" 7.8=0000000000000001");
+        assert!(frames.writes.is_empty(), "{commands:?}");
+        let refresh: Vec<_> = sent(&commands).into_iter().map(|c| c[3].as_str()).collect();
+        assert_eq!(
+            refresh,
+            [format!(
+                "refresh-client -t \"/dev/pts/9\" -P \"\" ; set-option -gq \"{SENT}\" \" 7.8=-\""
+            )],
+            "{commands:?}"
+        );
+        // removed already: nothing again
+        let (commands, frames) = big(" 7.8=-");
+        assert!(
+            sent(&commands).is_empty() && frames.writes.is_empty(),
+            "{commands:?}"
+        );
+        assert!(
+            !commands.iter().flatten().any(|w| w.contains(SENT)),
+            "{commands:?}"
+        );
     }
 
     #[test]
