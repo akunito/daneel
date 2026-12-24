@@ -577,6 +577,18 @@ for t in $TMUXES; do
   ti switch-client -c "$c" -T daneel-drag; ti send-keys -K -c "$c" Escape
   sleep 0.3 # sleep: nothing is to come
   if shows; then echo "$t: cancelled with nothing lifted" >&2; exit 1; fi
+  # The current tab with its ctx chip while another is held is as wide as at rest: the drag's halves took the resting tab's name, 11 columns
+  # wider (the chip's room), so the current tab covered the start of the next one, and a pointer resting there made it the target (measured
+  # on 3.8a in a real drag: DND_O=r1 where "2 web" was drawn, and the current tab drawn with ⇄)
+  ti set-environment -gh DANEEL_CELL_MIN 35; layout
+  ti select-window -t main:1; ti set -p -t main:1 @claude busy; ti set -p -t main:1 @claude_ctx 84
+  plain() { ti display -p -c "$c" -t main:1 "$1" | sed 's/#\[[^]]*\]//g'; }
+  rest=$(plain '#{T:window-status-current-format}')
+  ti set-environment -gh DND_S "$(ti display -p -t main:2 '#{window_id}')"; ti set-environment -gh DND_L 1; ti set-environment -gh DND_C "$c"
+  held=$(plain '#{T:@daneel_drag_current}'); held=${held# } # the drag draws the blank before each tab in the tab's own format
+{ grep -q 'ctx  84%' <<<"$held" && [ "${#held}" = "${#rest}" ]; } || { echo "$t: the current tab while another is held: [$held], at rest: [$rest]" >&2; exit 1; }
+  for v in S L C; do ti set-environment -gu "DND_$v"; done; ti set -pu -t main:1 @claude; ti set -pu -t main:1 @claude_ctx
+  ti set-environment -gu DANEEL_CELL_MIN; layout
   # board 22 "Pre-arm tint": a lifted tab resting on the near half of another, full motion: J at half the dwell (175 ms), T at
   # 350 ms; reduced: no J, T still. Real mouse events (SGR) typed into the client's pane.
   ti set -g mouse on

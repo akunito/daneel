@@ -63,11 +63,12 @@ let
   first = "#[range=user|l#{window_index}]";
   second = "#[norange]#[range=user|r#{window_index}]";
   # the pill's name in its cell, as the resting tab has it (bar.nix), so that the halves split what is drawn
-  label = bar.name;
-  wide = "#{w:${label}}";
-  halves = { paper, ink, ... }: {
-    name = "#{?#{@daneel_host},${bar.machine paper}${second}#[fg=${ink}]${label},#{=/${half wide}/:${label}}${second}#{=/-${diff wide (half wide)}/:${label}}}";
-  };
+  # the current tab's name keeps the ctx chip's room (bar.nix nameCurrent): with the resting one's it filled its cell and the chip fell off
+  # the line while another tab was dragged
+  halves = { paper, ink, shown ? bar.name, ... }:
+    let label = shown; wide = "#{w:${label}}"; in {
+      name = "#{?#{@daneel_host},${bar.machine paper}${second}#[fg=${ink}]${label},#{=/${half wide}/:${label}}${second}#{=/-${diff wide (half wide)}/:${label}}}";
+    };
   aimed = same (var "T") "#{window_index}";
   preArmed = same (var "J") "#{window_index}";
   preArmPill = bar.tab ({ paper = slot; ink = ui; mark = _: ui; marks = false; after = "  "; } // halves { paper = slot; ink = ui; });
