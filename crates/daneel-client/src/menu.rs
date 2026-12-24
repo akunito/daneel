@@ -889,6 +889,10 @@ impl Menu {
                         a.push(String::new());
                         rule = false;
                     }
+                    // a greyed item in the first place begins with `-`, where tmux still reads flags: the rest went missing (bar_menu.rs)
+                    if !any && *grey {
+                        a.push("--".to_owned());
+                    }
                     any = true;
                     let dash = if *grey { "-" } else { "" };
                     let shown = format!("{dash}{}", drawn(label, 1));
