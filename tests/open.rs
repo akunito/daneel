@@ -265,15 +265,27 @@ impl Desk {
 }
 
 /// An APC that an app on the other machine prints by passthrough (a kitty graphics query) is not this machine's: tmux 3.8a makes an APC its
-/// pane's title (input.c), and a tmux that draws kitty pictures would draw it. Views drop it, as a PM, an SOS and a rename string
-/// (daneel-transport's osc).
+/// pane's title (input.c), and a tmux that draws kitty pictures would draw it. Views drop it, as a PM, an SOS and a rename string, also
+/// behind an ESC and a C0 byte, which keep tmux in its escape state (daneel-transport's osc). Every title the panes here take is recorded
+/// as the event gave it (`hook_new_title`: a hook's format is expanded when it runs, and `pane_title` then is the burst's last; a later
+/// title of the view's own would hide one read at the end), and a title by OSC, which passes on purpose, proves that the
+/// passthrough reached this machine. A rename string is sent too but not looked for: Daneel sets allow-rename off on a view's window
+/// (own.rs), which a global on does not reach, so that check could not fail (seen: green with the filter's rule for it taken out);
+/// osc.rs's units cover it.
 #[test]
 fn a_view_brings_no_apc() {
     let Some(d) = Desk::new("oapc") else { return };
     d.lab
         .h
         .tmux("host-a", &["set-option", "-g", "allow-passthrough", "on"]);
-    // It can fail: a pane here that prints one has it as its title.
+    d.here(&["set-option", "-g", "@t", ""]);
+    d.here(&[
+        "set-hook",
+        "-g",
+        "pane-title-changed",
+        "set -gaF @t '#{hook_new_title}|'",
+    ]);
+    // It can fail: a pane here that prints one has it as its title, and the record has it.
     d.here(&[
         "new-window",
         "-d",
@@ -281,25 +293,25 @@ fn a_view_brings_no_apc() {
         "main:7",
         "printf '\\033_LOCALAPC\\033\\\\'; exec cat",
     ]);
-    d.wait(
-        &["display-message", "-p", "-t", "main:7", "#{pane_title}"],
-        |t| t.trim() == "LOCALAPC",
-    );
+    d.wait(&["show-options", "-gqv", "@t"], |t| t.contains("LOCALAPC|"));
     d.here(&["kill-window", "-t", "main:7"]);
     d.open("host-a");
     d.sees(0, "THIS IS host-a");
     let writes = concat!(
         "printf '\\033Ptmux;\\033\\033_Gi=31,a=q;REMOTEAPC\\033\\033\\\\\\033\\\\'; ",
+        "printf '\\033Ptmux;\\033\\033\\001_REMOTEC0\\033\\033\\\\\\033\\\\'; ",
         "printf '\\033Ptmux;\\033\\033^REMOTEPM\\033\\033\\\\\\033\\\\'; ",
         "printf '\\033Ptmux;\\033\\033kREMOTEK\\033\\033\\\\\\033\\\\'; ",
+        "printf '\\033Ptmux;\\033\\033]2;PASSEDOK\\007\\033\\\\'; ",
         "printf 'AFTER IT'; exec cat"
     );
     d.lab
         .h
         .tmux("host-a", &["respawn-pane", "-k", "-t", "main:1", writes]);
     d.sees(0, "AFTER IT");
-    let titles = d.here(&["list-panes", "-a", "-F", "#{pane_title}|#{window_name}"]);
-    assert!(!titles.contains("REMOTE"), "{titles}");
+    d.wait(&["show-options", "-gqv", "@t"], |t| t.contains("PASSEDOK|"));
+    let seen = d.here(&["show-options", "-gqv", "@t"]);
+    assert!(!seen.contains("REMOTE"), "{seen}");
 }
 
 /// What an app on the other machine writes to the clipboard, plainly or by passthrough, stays there (views strip it, daneel-transport's osc). Both

@@ -16,6 +16,8 @@
 //! - a DCS is a passthrough when its data starts with `tmux;`, whatever parameters, intermediates or C0 bytes came before its final byte, and
 //!   an ESC inside it keeps only the byte after it (`ESC P t ESC m u x ;` is one): every DCS goes, sixel images in a view with them;
 //! - such a string goes to CAN, SUB or the next ESC (with `\\` its ST); a BEL is skipped inside it, unlike an OSC;
+//! - after an ESC, a C0 byte that is not CAN or SUB, and 0x7f-0xff, keep tmux in its escape state (it runs the C0 byte, ignores the rest):
+//!   they go, and what follows is still read as the ESC's;
 //! - C1 bytes are not controls to tmux (0x80-0xff are UTF-8 in ground and data in a string), and `ESC` + an intermediate never starts either.
 
 const ESC: u8 = 0x1b;
@@ -147,6 +149,10 @@ impl Strip {
                         }
                         // tmux begins again at an ESC: the first one is nothing
                         ESC => {}
+                        // tmux stays in its escape state over these (input.c of 3.8a: esc_enter runs a C0 byte in place and ignores
+                        // 0x7f-0xff), so what follows still begins a sequence: they go, and the ESC is still held (audit 2026-12-25:
+                        // ESC 0x01 ] 52 wrote this server's clipboard, measured)
+                        0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => {}
                         _ => {
                             out.extend_from_slice(&[ESC, b]);
                             self.open = false;
@@ -268,13 +274,15 @@ impl Strip {
         }
     }
 
-    /// At the end of the stream: an ESC or an OSC's start that was held goes out as it was.
+    /// At the end of the stream tmux is left in ground: the next stream into the same pane (a view started again, with no reset between)
+    /// must not finish what this one began (audit 2026-12-25). A held ESC goes; an OSC let through and not ended, or held, is ended by a
+    /// CAN, which does nothing in ground.
     pub fn finish(&mut self, out: &mut Vec<u8>) {
-        match self.state {
-            State::Esc => out.push(ESC),
-            State::Osc if !(self.digits && self.number == 52) => self.release(out),
-            State::Osc => self.dropping(out),
-            _ => {}
+        if self.state == State::Osc && !(self.digits && self.number == 52) {
+            self.release(out);
+        }
+        if self.open {
+            out.push(CAN);
         }
         self.open = false;
         self.held.clear();
@@ -325,7 +333,8 @@ mod tests {
                 continue;
             }
             i += 1;
-            while i < out.len() && out[i] == ESC {
+            // esc_enter keeps its state over another ESC, a C0 byte that is not CAN or SUB, and 0x7f-0xff (input.c of 3.8a)
+            while i < out.len() && (out[i] == ESC || stays_in_esc(out[i])) {
                 i += 1;
             }
             match out.get(i) {
@@ -352,6 +361,42 @@ mod tests {
             }
         }
         None
+    }
+
+    fn stays_in_esc(b: u8) -> bool {
+        matches!(b, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff)
+    }
+
+    /// After an ESC, tmux 3.8a stays in its escape state over a C0 byte that is not CAN or SUB (it runs it) and over 0x7f-0xff (ignored):
+    /// what follows still begins a sequence (measured: ESC 0x01 ] 52 and ESC 0x80 ] 52 gave the server a buffer, ESC 0x01 _ a title).
+    #[test]
+    fn a_control_or_high_byte_after_an_esc_hides_nothing() {
+        for s in [
+            &b"\x1b\x01]52;c;WA==\x07"[..],
+            b"\x1b\x80]52;c;WA==\x07",
+            b"\x1b\x0a\x7f\xff]52;c;WA==\x07",
+            b"\x1b\x01Ptmux;\x1b\x1b]52;c;WA==\x07\x1b\\",
+            b"\x1b\x01_title\x1b\\",
+            b"\x1b\x07k name\x1b\\",
+            b"\x1b_a\x1b\x01_b\x1b\\",
+        ] {
+            both(&[b"<", s, b">"].concat(), b"<>");
+        }
+        // what tmux would do with the rest stays: the next byte after them begins what it begins
+        both(b"\x1b\x01[31mred", b"\x1b[31mred");
+        // CAN and SUB end the escape as anywhere (they go out with it: tmux is in ground after them)
+        both(b"\x1b\x18]52", b"\x1b\x18]52");
+        both(b"\x1b\x1a]52", b"\x1b\x1a]52");
+    }
+
+    /// The stream ends where tmux may still be inside something: the next stream into the same pane (a view started again) must not
+    /// finish it. A held ESC goes; an OSC let through and not ended is ended by a CAN.
+    #[test]
+    fn the_end_of_a_stream_leaves_tmux_in_ground() {
+        both(b"x\x1b", b"x");
+        both(b"x\x1b]5", b"x\x1b]5\x18");
+        both(b"x\x1b]2;tit", b"x\x1b]2;tit\x18");
+        both(b"x\x1b]2;t\x07", b"x\x1b]2;t\x07");
     }
 
     #[test]
@@ -464,8 +509,6 @@ mod tests {
 
     #[test]
     fn what_was_held_at_the_end_goes_out() {
-        both(b"x\x1b", b"x\x1b");
-        both(b"x\x1b]5", b"x\x1b]5");
         both(b"x\x1b]52", b"x");
         both(b"x\x1bPtm", b"x");
         both(b"x\x1b_Gq", b"x");
@@ -506,6 +549,8 @@ mod tests {
             b"4294967348",
             b"!",
             b"\x1b_",
+            b"\x80",
+            b"\x0a",
             b"_",
             b"^",
             b"X",
@@ -523,6 +568,10 @@ mod tests {
         assert_eq!(forbidden(b"\x1b\x1bP"), Some("a DCS"));
         assert_eq!(forbidden(b"x\x1b\x1b_G"), Some("a string"));
         assert_eq!(forbidden(b"\x1b(B_k"), None);
+        assert_eq!(forbidden(b"\x1b\x01_x"), Some("a string"));
+        assert_eq!(forbidden(b"\x1b\x0a]52;c;x\x07"), Some("an OSC 52"));
+        assert_eq!(forbidden(b"\x1b\x80P"), Some("a DCS"));
+        assert_eq!(forbidden(b"\x1b\x18P"), None);
         assert_eq!(forbidden(b"\x1b]525;x\x07\x1b]53\x07"), None);
         for _ in 0..50_000 {
             let len = (next() % 12) as usize;
