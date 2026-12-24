@@ -569,8 +569,18 @@ let
   # #{P: goes by age, and after a split before the first pane kept the old one).
   firstOfTab = ofTab firstPane;
   firstPane = "#{s/ .*//:#{P/i:#{pane_id} }}";
-  # tmux's own menu, with that one item made safe the same way (bar-check.sh knows the difference)
-  stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { kill-pane -a -t "${firstPane}" ; respawn-pane -k -t "${firstPane}" } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
+  # tmux's own Rename pasted the tab's name into command text (`-F -I "#W"`): an item of display-menu is expanded as a format as the menu opens
+  # and parsed as a command when it is picked, so a name from outside (an agent's title, a folder's name) holding `"` and `;` ran commands
+  # (measured on 3.8a). ## is what is expanded only when the item runs, never parsed. The prompt's -I gets the name through an option:
+  # set -gF -t expands ##{window_name} for the clicked window though the option is global and the current window another (measured). The typed
+  # name goes through one too: rename-window expands its argument, `#(…)`
+  # run, and `%%` in a { } template turned `'` into `'\''`; %1 goes into the parsed command as it is, and the option's value is not
+  # expanded again. -b: a cancelled prompt drops the rest of the item's list, so without it @rename_from stayed (measured on 3.8a; -I is
+  # expanded as the prompt opens, before the unset). Measured there too: tmux itself keeps a `\` in a window's name as two, so accepting such a
+  # name unchanged doubles it again, as its own item does.
+  stockRename = ''Rename n { set -gF -t "#{window_id}" @rename_from "##{window_name}" ; command-prompt -b -p "(rename-window)" -I "##{@rename_from}" { set -g -- @rename_to "%1" ; rename-window -t "#{window_id}" -- "##{@rename_to}" ; set -gu @rename_to } ; set -gu @rename_from }'';
+  # tmux's own menu, with Respawn and Rename made safe (bar-check.sh knows the differences)
+  stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { kill-pane -a -t "${firstPane}" ; respawn-pane -k -t "${firstPane}" } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } ${stockRename} "" "New After" w { new-window -a } "New At End" W { new-window }'';
 
   # What the service and the bar leave in the server's hidden environment, and the options of this layout alone and of the away line on each session: nothing reads
   # them with Daneel off. DANEEL_NEXT_, _BACK_ and _ALIAS_IN_ are one a client, by its pid: those of the clients that are there (one that has

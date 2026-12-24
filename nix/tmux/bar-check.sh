@@ -471,12 +471,15 @@ for t in $TMUXES; do
   tm bind -n Escape if -F '#{E:@daneel_chosen}' 'display-message x'; tm source-file "$BAR_OFF"
   [ -z "$(escapeKey)" ] || { echo "$t: the undo left the selection's Escape: $(escapeKey)" >&2; exit 1; }
   [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
-  # tmux's own menu but its Respawn, which is ours made safe (bar.nix firstPane: respawn-window -k ends a 3.8a server on a tab of two panes)
-  noRespawn() { sed -E 's/Respawn R \{.*\} "#\{\?pane_marked/Respawn R {} "#{?pane_marked/'; }
+  # tmux's own menu but its Respawn and Rename, which are ours made safe (bar.nix firstPane: respawn-window -k ends a 3.8a server on a tab of
+  # two panes; stockRename: a tab's name ran as a command)
+  noOurs() { sed -E 's/Respawn R \{.*\} "#\{\?pane_marked/Respawn R {} "#{?pane_marked/; s/Rename n \{.*\} ("")?(\x27\x27)? "New After"/Rename n {} "New After"/'; }
   back=$(rootKey MouseDown3Status)
-  [ "$(noRespawn <<<"$back")" = "$(noRespawn <<<"$stock")" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
+  [ "$(noOurs <<<"$back")" = "$(noOurs <<<"$stock")" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
   grep -qF 'Respawn R { respawn-window -k }' <<<"$stock" || { echo "$t: tmux's own Respawn is not what the copy replaced: $stock" >&2; exit 1; }
   if ! grep -qF 'respawn-pane -k' <<<"$back" || grep -qF 'respawn-window' <<<"$back"; then echo "$t: the menu put back respawns a whole window: $back" >&2; exit 1; fi
+  grep -qF 'Rename n { command-prompt -F -I "#W"' <<<"$stock" || { echo "$t: tmux's own Rename is not what the copy replaced: $stock" >&2; exit 1; }
+  if ! grep -qF '##{@rename_to}' <<<"$back" || grep -qF '"#W"' <<<"$back"; then echo "$t: the menu put back pastes a tab's name into a command: $back" >&2; exit 1; fi
   # a line that tmux refuses fails the load, as it must. Measured on 3.7b: an unterminated "…" at the end of a file loads
   # with rc 0; an unknown command or a bind with too few arguments fails with rc 1.
   printf 'bind -n\n' >"$TMPDIR/bad.conf"

@@ -1002,3 +1002,94 @@ fn respawning_a_tab_keeps_the_first_pane_of_its_list() {
             t.trim() == new.trim()
         });
 }
+
+/// Where a right click on a tab opens tmux's own menu (`mouse.right_click_menu` off; also what the bar's undo puts back): a tab of its own that
+/// is not the current one, and its menu's Rename up to the prompt. The button is let go once the prompt is there (that menu has no -O).
+fn stock_rename(d: &desk::Desk) -> String {
+    d.here
+        .ok(&["set-environment", "-g", "DANEEL_RIGHT_MENU", "0"]);
+    let (_, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    let w = d
+        .here
+        .ok(&["display-message", "-p", "-t", &p, "#{window_id}"]);
+    let (now, _) = d.tab("exec cat");
+    d.here.ok(&["rename-window", "-t", &now, "current"]);
+    w.trim().to_owned()
+}
+
+fn open_rename(d: &desk::Desk, shown: &str) {
+    let (x, y) = d.at(shown);
+    let press = |up| format!("\x1b[<2;{};{y}{}", x + 1, if up { 'm' } else { 'M' });
+    std::thread::sleep(Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click
+    d.out.press_when("lab:0", READY, &["-l", &press(false)]);
+    d.out.press_when("lab:0", "New At End", &["n"]);
+    d.out
+        .press_when("lab:0", "(rename-window)", &["-l", &press(true)]);
+}
+
+/// The name in tmux once the prompt is gone and the item's whole list has run (it unsets its options last).
+fn renamed(d: &desk::Desk, w: &str) -> String {
+    d.out.wait(&SEE, |t| !t.contains("(rename-window)"));
+    d.here
+        .wait(&["show-options", "-g"], |t| !t.contains("@rename_"));
+    d.here
+        .ok(&["display-message", "-p", "-t", w, "#{window_name}"])
+}
+
+/// A window's name comes from outside (an agent's title, a cloned folder's name), and a typed one may hold anything: tmux's own Rename item
+/// pastes the first into command text and rename-window expands the second (`#(…)` runs). bar.nix's copy does neither.
+#[test]
+fn the_stock_menus_rename_takes_a_name_as_data() {
+    let Some(d) = desk("stockname") else { return };
+    let w = stock_rename(&d);
+    let planted = d.here.root().join("planted");
+    let p = planted.to_str().expect("UTF-8");
+    // the first is a command line of its own where an item pastes it: tmux's own `-I "#W"` became a prompt with the name's command as its
+    // template, which Enter ran
+    let hostile = [
+        format!("tgt\" -p \"(rename-window) tgt\" \"run-shell 'touch {p}'\" ; #"),
+        format!("tgt}} ; run-shell \"touch {p}\" ; {{"),
+        format!("tgt#(touch {p})"),
+        "tgt'q\"b {;} #{pid} $HOME %1 %%".to_owned(),
+    ];
+    // as a program sets one: rename-window expands its argument, so # is doubled for it to be stored. The prompt shows the tab's name, not the
+    // current one's, and accepting it changes nothing
+    for name in &hostile {
+        d.here
+            .ok(&["rename-window", "-t", &w, "--", &name.replace('#', "##")]);
+        let kept = d
+            .here
+            .ok(&["display-message", "-p", "-t", &w, "#{window_name}"]);
+        open_rename(&d, "tgt");
+        d.out.press_when("lab:0", "(rename-window) tgt", &["Enter"]);
+        assert_eq!(renamed(&d, &w), kept, "{name}");
+        assert!(!planted.exists(), "{name}");
+    }
+    // typed at the prompt: the name is what tmux itself keeps of these very characters (it doubles a backslash)
+    let typed = ["-tgt", "tgt\\b"];
+    for name in hostile.iter().map(String::as_str).chain(typed) {
+        d.here.ok(&["rename-window", "-t", &w, "tgt"]);
+        d.here.ok(&[
+            "rename-window",
+            "-t",
+            "lab:0",
+            "--",
+            &name.replace('#', "##"),
+        ]);
+        let want = d
+            .here
+            .ok(&["display-message", "-p", "-t", "lab:0", "#{window_name}"]);
+        d.here.ok(&["rename-window", "-t", "lab:0", "sh"]);
+        open_rename(&d, "tgt");
+        d.out.press_when("lab:0", "(rename-window)", &["C-u"]);
+        d.out
+            .press_when("lab:0", "(rename-window)", &["-l", "--", name]);
+        d.out.press_when("lab:0", "(rename-window)", &["Enter"]);
+        assert_eq!(renamed(&d, &w), want, "{name}");
+        assert!(!planted.exists(), "{name}");
+    }
+    // and it would be seen: the same words run by a shell
+    d.here.ok(&["run-shell", &format!("true $(touch '{p}')")]);
+    assert!(planted.exists());
+}
