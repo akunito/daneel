@@ -264,6 +264,44 @@ impl Desk {
     }
 }
 
+/// An APC that an app on the other machine prints by passthrough (a kitty graphics query) is not this machine's: tmux 3.8a makes an APC its
+/// pane's title (input.c), and a tmux that draws kitty pictures would draw it. Views drop it, as a PM, an SOS and a rename string
+/// (daneel-transport's osc).
+#[test]
+fn a_view_brings_no_apc() {
+    let Some(d) = Desk::new("oapc") else { return };
+    d.lab
+        .h
+        .tmux("host-a", &["set-option", "-g", "allow-passthrough", "on"]);
+    // It can fail: a pane here that prints one has it as its title.
+    d.here(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:7",
+        "printf '\\033_LOCALAPC\\033\\\\'; exec cat",
+    ]);
+    d.wait(
+        &["display-message", "-p", "-t", "main:7", "#{pane_title}"],
+        |t| t.trim() == "LOCALAPC",
+    );
+    d.here(&["kill-window", "-t", "main:7"]);
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    let writes = concat!(
+        "printf '\\033Ptmux;\\033\\033_Gi=31,a=q;REMOTEAPC\\033\\033\\\\\\033\\\\'; ",
+        "printf '\\033Ptmux;\\033\\033^REMOTEPM\\033\\033\\\\\\033\\\\'; ",
+        "printf '\\033Ptmux;\\033\\033kREMOTEK\\033\\033\\\\\\033\\\\'; ",
+        "printf 'AFTER IT'; exec cat"
+    );
+    d.lab
+        .h
+        .tmux("host-a", &["respawn-pane", "-k", "-t", "main:1", writes]);
+    d.sees(0, "AFTER IT");
+    let titles = d.here(&["list-panes", "-a", "-F", "#{pane_title}|#{window_name}"]);
+    assert!(!titles.contains("REMOTE"), "{titles}");
+}
+
 /// What an app on the other machine writes to the clipboard, plainly or by passthrough, stays there (views strip it, daneel-transport's osc). Both
 /// servers as a user may have them: set-clipboard on, allow-passthrough on.
 #[test]

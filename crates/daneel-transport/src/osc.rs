@@ -3,12 +3,19 @@
 //! plainly and by passthrough (that tmux unwraps it and writes it raw to its clients), whatever TERM the view's client has: its terminal is a
 //! tmux here, which answers the feature queries itself, so the client always has `clipboard`. So the bytes are filtered on their way here.
 //!
-//! What comes out holds, read by tmux from its ground state, no DCS and no OSC whose number is 52; the recognizers are at least as wide as
+//! An APC, a PM, an SOS and screen's rename string (`ESC _`, `ESC ^`, `ESC X`, `ESC k`) go too. Read in input.c of 3.8a (2026-12-25): an APC
+//! becomes the pane's title, and a kitty graphics query printed in a view became its tab's title here (measured); a tmux that draws kitty
+//! pictures would draw another machine's from one. A remote tmux unwraps a passthrough and writes its bytes raw to its client, so this
+//! filter, not the DCS rule, is what stops them. A view's own title comes as an OSC (the client's TERM is this machine's; no usual terminfo
+//! has an APC `tsl`), PM and SOS do nothing in 3.8a, and allow-rename is off here: nothing a view needs goes with them.
+//!
+//! What comes out holds, read by tmux from its ground state, no DCS, no such string and no OSC whose number is 52; the recognizers are at least as wide as
 //! tmux's parser (input.c of 3.7b and 3.8, read 2026-12-14), because a passthrough there lets an app put any bytes here:
 //! - an OSC is `ESC ]` up to BEL, CAN, SUB or the next ESC; tmux skips 0x00-0x06, 0x08-0x17, 0x19 and 0x1c-0x1f inside it and reads its number
 //!   as a u_int, digit by digit (`052`, and `4294967348` wrapped, are 52), ended by `;` or the OSC's end;
 //! - a DCS is a passthrough when its data starts with `tmux;`, whatever parameters, intermediates or C0 bytes came before its final byte, and
 //!   an ESC inside it keeps only the byte after it (`ESC P t ESC m u x ;` is one): every DCS goes, sixel images in a view with them;
+//! - such a string goes to CAN, SUB or the next ESC (with `\\` its ST); a BEL is skipped inside it, unlike an OSC;
 //! - C1 bytes are not controls to tmux (0x80-0xff are UTF-8 in ground and data in a string), and `ESC` + an intermediate never starts either.
 
 const ESC: u8 = 0x1b;
@@ -34,6 +41,8 @@ enum State {
     DropOsc,
     /// The ESC that ended a dropped OSC: with `\\` it was its ST and goes with it, else it begins what follows.
     EndOsc,
+    /// Inside an APC, PM, SOS or rename string, dropped.
+    DropString,
     /// Inside a DCS, dropped; `data`: past its final byte; `esc`: the last byte was an ESC.
     DropDcs {
         data: bool,
@@ -132,6 +141,10 @@ impl Strip {
                                 esc: false,
                             }
                         }
+                        b'_' | b'^' | b'X' | b'k' => {
+                            self.dropping(out);
+                            self.state = State::DropString;
+                        }
                         // tmux begins again at an ESC: the first one is nothing
                         ESC => {}
                         _ => {
@@ -185,6 +198,21 @@ impl Strip {
                         .iter()
                         .position(|&b| matches!(b, BEL | CAN | SUB | ESC))
                     {
+                        None => return,
+                        Some(n) => {
+                            i += n + 1;
+                            self.state = if rest[n] == ESC {
+                                State::EndOsc
+                            } else {
+                                State::Text
+                            };
+                        }
+                    }
+                }
+                State::DropString => {
+                    // to CAN, SUB or an ESC that begins what follows, as tmux's string states; BEL is inside it
+                    let rest = &input[i..];
+                    match rest.iter().position(|&b| matches!(b, CAN | SUB | ESC)) {
                         None => return,
                         Some(n) => {
                             i += n + 1;
@@ -302,6 +330,7 @@ mod tests {
             }
             match out.get(i) {
                 Some(b'P') => return Some("a DCS"),
+                Some(b'_' | b'^' | b'X' | b'k') => return Some("a string"),
                 Some(b']') => {
                     i += 1;
                     let mut kept = Vec::new();
@@ -368,6 +397,29 @@ mod tests {
         both(b"\x1bP1\x18x\x1b]52;c;WA==\x07y", b"xy");
     }
 
+    /// An APC, a PM, an SOS and screen's rename string go, each to its end as tmux 3.8a reads it (input.c: ESC, CAN or SUB; a BEL is
+    /// skipped inside): 3.8a makes an APC the pane's title (a kitty graphics query printed in a view became its tab's title, measured), and
+    /// a tmux that draws kitty pictures would draw another machine's here from it.
+    #[test]
+    fn every_string_goes_apc_pm_sos_rename() {
+        for s in [
+            &b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"[..],
+            b"\x1b_title\x07still\x1b\\",
+            b"\x1b^private\x1b\\",
+            b"\x1bXstart\x1b\\",
+            b"\x1bkname\x1b\\",
+            b"\x1b\x1b_G\x1b\\",
+        ] {
+            both(&[b"<", s, b">"].concat(), b"<>");
+        }
+        // CAN and SUB end one, and an ESC begins what follows, which is looked at again
+        both(b"\x1b_a\x18x\x1b^b\x1ay", b"xy");
+        both(b"\x1b_a\x1b]52;c;WA==\x07y", b"y");
+        both(b"\x1b_a\x1b[31mred", b"\x1b[31mred");
+        // an OSC let through and ended by one is ended here by a CAN
+        both(b"\x1b]2;t\x1b_Gq\x1b\\x", b"\x1b]2;t\x18x");
+    }
+
     #[test]
     fn other_sequences_stay() {
         for s in [
@@ -416,6 +468,7 @@ mod tests {
         both(b"x\x1b]5", b"x\x1b]5");
         both(b"x\x1b]52", b"x");
         both(b"x\x1bPtm", b"x");
+        both(b"x\x1b_Gq", b"x");
     }
 
     #[test]
@@ -452,6 +505,11 @@ mod tests {
             b"a",
             b"4294967348",
             b"!",
+            b"\x1b_",
+            b"_",
+            b"^",
+            b"X",
+            b"k",
         ];
         let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
         let mut next = move || {
@@ -463,6 +521,8 @@ mod tests {
         // and the oracle can fail
         assert_eq!(forbidden(b"x\x1b]0\x0152;c;x\x07"), Some("an OSC 52"));
         assert_eq!(forbidden(b"\x1b\x1bP"), Some("a DCS"));
+        assert_eq!(forbidden(b"x\x1b\x1b_G"), Some("a string"));
+        assert_eq!(forbidden(b"\x1b(B_k"), None);
         assert_eq!(forbidden(b"\x1b]525;x\x07\x1b]53\x07"), None);
         for _ in 0..50_000 {
             let len = (next() % 12) as usize;
