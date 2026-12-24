@@ -125,9 +125,11 @@ fn a_drag_promises_what_the_tab_gets() {
 #[test]
 fn a_held_press_shows_no_prefix_strip() {
     let Some(d) = desk("heldprefix") else { return };
-    let (x, y) = d.at_settled("sh");
+    d.here.ok(&["set-option", "-g", "automatic-rename", "off"]);
+    d.here.ok(&["rename-window", "-t", "lab:0", "zulu"]);
+    let (x, y) = d.at_settled("zulu");
     d.out
-        .press_when("lab:0", READY, &["-l", &format!("\x1b[<0;{x};{y}M")]);
+        .press_when("lab:0", READY, &["-l", &format!("\x1b[<0;{};{y}M", x + 1)]);
     d.here
         .wait(&["list-clients", "-F", "#{client_key_table}"], |t| {
             t.trim() == "daneel-drag"
@@ -135,7 +137,7 @@ fn a_held_press_shows_no_prefix_strip() {
     d.here.ok(&["rename-window", "-t", "lab:0", "held"]);
     let seen = d.out.wait(&SEE, |t| t.contains("held"));
     assert!(!seen.contains("PREFIX"), "a held press:\n{seen}");
-    d.let_go(x, y);
+    d.let_go(x + 1, y);
     d.out.press_when("lab:0", READY, &["C-b"]);
     d.out.wait(&SEE, |t| t.contains("PREFIX"));
 }
