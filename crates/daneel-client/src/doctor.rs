@@ -345,6 +345,26 @@ mod tests {
     }
 
     #[test]
+    fn no_enabled_host_still_says_the_terminals_line() {
+        let json = br#"{"hosts":{"host-a":{"enabled":false}}}"#;
+        let config = daneel_core::config::from_value(daneel_json::parse_bytes(json).expect("JSON"))
+            .expect("valid");
+        let r = doctor(&config, None).expect("a report, not a bare error");
+        assert!(
+            r.text
+                .starts_with("the configuration has no enabled hosts\nShift+click: "),
+            "{}",
+            r.text
+        );
+        assert_eq!(r.exit, Code::NoHosts.exit());
+        assert!(
+            r.json
+                .get("data")
+                .is_some_and(|d| d.get("shift_click").is_some())
+        );
+    }
+
+    #[test]
     fn only_the_line_named_tmux_counts() {
         let f = "jq 1\ntmux-next 9.2\ntmux 9.1\n";
         assert_eq!(tmux_line(f), Some("9.1"));
