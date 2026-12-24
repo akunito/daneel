@@ -564,6 +564,12 @@ for t in $TMUXES; do
   notch WheelDownStatus; eq 1 ti show -qv -t main @daneel_bar_top || { echo "$t: a notch down: top $was" >&2; exit 1; }
   redraw; await "one line down" 5 on_screen '▲1'
   if on_screen ' one '; then echo "$t: the first line is still shown:" >&2; screen >&2; exit 1; fi
+  # at 80 columns, with much on the hosts line, the marks of the hidden lines are not what is cut (bar.nix @daneel_gtight)
+  "$t" -S "$o" resize-window -t lab -x 80; await "80 columns" 5 eq 80 client width
+  ti set-environment -gh DANEEL_HOSTS "$(printf '%60s' '' | tr ' ' h)"; layout
+  redraw; await "both marks on a full line of 80 columns" 5 on_screen '▲1 ▼'
+  ti set-environment -gu DANEEL_HOSTS
+  "$t" -S "$o" resize-window -t lab -x 45; await "45 columns again" 5 eq 45 client width; layout
   notch WheelUpStatus; notch WheelUpStatus; eq 0 ti show -qv -t main @daneel_bar_top || { echo "$t: up past the top: $was" >&2; exit 1; }
   ti set-environment -gu DANEEL_ROWS_MAX
   # two clients of one session, 45 and 120 columns: the layout is for the one used last (client_activity counts seconds)
