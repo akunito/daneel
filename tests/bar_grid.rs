@@ -103,6 +103,8 @@ fn pills_stand_in_columns_and_a_click_selects() {
     d.wheel(x, y, false);
     current(&d, "alpha");
     for tab in ["charlie", "foxtrot", "alpha"] {
+        // a press within 300 ms of the last is tmux's second click, whatever tab it is on, and with no third one in time it opens the rename popup over that tab, which takes the next click (seen: "last: foxtrot")
+        std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: longer than tmux's double-click time, which has no option
         d.click(tab, 1);
         current(&d, tab);
     }
