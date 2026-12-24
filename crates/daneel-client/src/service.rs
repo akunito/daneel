@@ -411,6 +411,12 @@ impl InboxLoop {
         }
     }
 
+    /// What the orders thread reads an order against: the sessions, and whether they are a list tmux gave (not the empty one of a
+    /// gone host, nor the one kept while tmux fails after it). The one way it reaches Shared.
+    fn for_orders(&self) -> (Vec<daneel_proto::order::Session>, bool) {
+        (crate::inbox::order_sessions(&self.list), self.listed)
+    }
+
     fn gone(&mut self) {
         (self.from, self.ready, self.redo, self.listed) =
             (Some(InboxView::Gone), true, None, false);
@@ -599,9 +605,9 @@ fn keep_inbox(
             last_held = held;
             what = crate::inbox::report(name, 0, held, &state.list);
             if changed {
+                let (sessions, ready) = state.for_orders();
                 let mut sh = lock(shared);
-                sh.sessions = crate::inbox::order_sessions(&state.list);
-                sh.ready = state.listed;
+                (sh.sessions, sh.ready) = (sessions, ready);
             }
         }
         if !state.ready {
@@ -3214,25 +3220,25 @@ mod tests {
         let a = InboxView::Panes(1);
         let (t1, t2) = (Duration::from_secs(1), Duration::from_secs(2));
         let mut l = InboxLoop::default();
-        assert!(!l.listed);
+        assert!(!l.for_orders().1);
         assert_eq!(l.wants(100, a, Some(t1), 8), Want::Work);
         let _ = l.worked(a, t1, None);
-        assert!(!l.listed, "tmux slow at the start");
+        assert!(!l.for_orders().1, "tmux slow at the start");
         let _ = l.worked(a, t1, Some((Vec::new(), None)));
-        assert!(l.listed);
+        assert!(l.for_orders().1);
         l.gone();
         assert!(
-            !l.listed && l.ready,
+            !l.for_orders().1 && l.ready,
             "gone: a report (of no session), no orders"
         );
         assert_eq!(l.wants(200, a, Some(t2), 8), Want::Work);
         let _ = l.worked(a, t2, None);
         assert!(
-            !l.listed,
+            !l.for_orders().1,
             "back, tmux slow: the empty list is not this machine's"
         );
         let _ = l.worked(a, t2, Some((Vec::new(), None)));
-        assert!(l.listed);
+        assert!(l.for_orders().1);
     }
 
     #[test]
