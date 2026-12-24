@@ -4,7 +4,7 @@
  Bar              0     key             value    source      scope    nothing pending               |
  Mouse & drag     0     prefix keys · set in the Nix module           A apply  U revert all         |
  Keys             4     panel.preset    vim ▾    config.toml machine                                |
- Theme           20     panel · panel.keys.*  dim = not built yet     writes are atomic, comments   |
+ Theme           28     panel · panel.keys.*  dim = not built yet     writes are atomic, comments   |
  Motion           0     panel.keys.open Enter    default     machine  kept; a linked file is never  |
  Notifications    0     open  t                                       written (exit 3)              |
  Privacy & expo…  0     ⚠ takes it from down                                                        |

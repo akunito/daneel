@@ -4,7 +4,7 @@
  Bar              6     key              value   source      scope    nothing pending               |
  Mouse & drag     1     bar.rows_max     3       config.toml machine  A apply  U revert all         |
  Keys             1     bar.counts_fixed false█  local.toml  local                                  |
- Theme           20     the counts take their 15 columns always, so … writes are atomic, comments   |
+ Theme           28     the counts take their 15 columns always, so … writes are atomic, comments   |
  Motion           0     bar.key_strip    true    default     machine  kept; a linked file is never  |
  Notifications    0     bar.clock        true    default     machine  written (exit 3)              |
  Privacy & expo…  0     bar.ctx.show     true    default     shared                                 |

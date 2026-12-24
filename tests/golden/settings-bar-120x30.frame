@@ -3,8 +3,8 @@
  Hosts            0                                                                                                     |
  Bar ●2           6     key              value                   source          scope    → local.toml                  |
  Mouse & drag     1   ✗ bar.rows_max     bogus                   machine table ● machine  ● bar.counts_fixed  true →    |
- Keys             1     how many lines of tabs the bar may take; the last of them scroll…   false                       |
- Theme           20     ✗ not a number · Apply waits until it is                                                        |
+ Keys             1     how many lines of tabs the bar may take; the wheel scrolls the r…   false                       |
+ Theme           28     ✗ not a number · Apply waits until it is                                                        |
  Motion           0   ● bar.counts_fixed false                   local.toml ●    local    → config.toml [machine]       |
  Notifications    0     bar.key_strip    true                    default         machine  ✗ bar.rows_max  3 → bogus     |
  Privacy & expo…  0     bar.clock        true                    default         machine    not a number                |

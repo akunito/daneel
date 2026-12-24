@@ -4,7 +4,7 @@
  Bar ●2           6     key              value     source       |
  Mouse & drag     1   ✗ bar.rows_max     bogus     machine      |
  Keys             1     how many lines of tabs the bar may tak… |
- Theme           20     ✗ not a number · Apply waits until it … |
+ Theme           28     ✗ not a number · Apply waits until it … |
  Motion           0   ● bar.counts_fixed false     local.toml   |
  Notifications    0     bar.key_strip    true      default      |
  Privacy & expo…  0     bar.clock        true      default      |

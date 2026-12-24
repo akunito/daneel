@@ -1,25 +1,25 @@
  daneel settings › theme   host-a · files                                                             ✗1 under 4.5  esc |
- General          0   theme  24 fields · 20 tokens, no colour, glyphs, the contrast rule  pending · 0                   |
+ General          0   theme  32 fields · 28 tokens, no colour, glyphs, the contrast rule  pending · 0                   |
  Hosts            0                                                                                                     |
  Bar              0     key            value                         source      scope    nothing pending               |
  Mouse & drag     0     theme.name     dark  light                   config.toml machine  A apply  U revert all         |
  Keys             0     theme.no_color auto  on  off                 default     machine                                |
- Theme           24     theme.glyphs   unicode  ascii                default     machine  writes are atomic, comments   |
+ Theme           32     theme.glyphs   unicode  ascii                default     machine  writes are atomic, comments   |
  Motion           0     theme.contrast warn  refuse  off             default     machine  kept; a linked file is never  |
  Notifications    0                                                                       written (exit 3)              |
  Privacy & expo…  0     token       dark      light   used for            contrast                                      |
  Plugins          0     ground      #14181f   #f7f8fa terminal ground     ground                                        |
  Advanced         0     status      #1b2029   #e8ebf0 the bar             ground                                        |
-                        text        #c9d1dc   #262b35 text                8.3 · 10.5                                    |
- layers, last wins      dim         #949dad   #535c6b secondary text      4.7 · 4.9                                     |
- default                ↳ dim #6b7487  — local.toml yours 2.7 ✗                                                         |
+                        text        #c9d1dc   #262b35 text                8.2 · 10.3                                    |
+ layers, last wins      dim         #949dad   #535c6b secondary text      4.6 · 4.9                                     |
+ default                ↳ dim #6b7487  — local.toml yours 2.6 ✗                                                         |
  config.toml            active      #82aaff   #2b56c9 selected, this tab  5.5 · 4.7                                     |
  config.d/*             ui          #c49bff   #7339c4 daneel's own        5.8 · 4.9                                     |
  machine.host-a         host        #7fd4d9   #0b666c host names          6.8 · 4.9                                     |
  local.toml             asks        #ff9e64   #9e3f00 asks                6.3 · 4.9                                     |
-                        error       #f27a80   #b8243a error               4.8 · 4.6                                     |
-                        done        #8fd18b   #2d6e31 done                7.1 · 4.5                                     |
-                        working     #e6c07b   #7d5800 working             7.4 · 4.7                                     |
+                        error       #f27a80   #b8243a error               4.7 · 4.5                                     |
+                        done        #8fd18b   #2d6e31 done                7.0 · 4.5                                     |
+                        working     #e6c07b   #7d5800 working             7.3 · 4.6                                     |
                         pill        #262c37   #d9dee7 a pill              ground                                        |
                         counts      #2b2342   #e7dff8 the counts pill     ground                                        |
                         host_chip   #20262f   #d6e4e7 hosts-line chip     ground                                        |
