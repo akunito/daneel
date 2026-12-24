@@ -565,9 +565,10 @@ let
   # tmux's own menu (3.7b and 3.8a, list-keys), for when Daneel's is off and for the undo
   # tmux 3.8a's respawn-window -k on a tab of two or more panes that a client looks at ends the whole server, every session with it (measured
   # on private servers 2026-12-25: 5 of 5; one pane 0 of 5; tmux's issue 5757, repaired on the 3.8b branch). Respawn kills the other panes
-  # and respawns the first (0 of 5 for one and two panes), which keeps the pane respawn-window keeps: the first in the tab's list.
+  # and respawns the first (0 of 5 for one and two panes), which keeps the pane respawn-window keeps: the first in the tab's list (/i: a bare
+  # #{P: goes by age, and after a split before the first pane kept the old one).
   firstOfTab = ofTab firstPane;
-  firstPane = "#{s/ .*//:#{P:#{pane_id} }}";
+  firstPane = "#{s/ .*//:#{P/i:#{pane_id} }}";
   # tmux's own menu, with that one item made safe the same way (bar-check.sh knows the difference)
   stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { kill-pane -a -t "${firstPane}" ; respawn-pane -k -t "${firstPane}" } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
 

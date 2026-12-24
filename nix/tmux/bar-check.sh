@@ -385,7 +385,7 @@ for t in $TMUXES; do
   tm set -wu -t main:0 @daneel_gline
   for o in glines gshown bar_top ghidden_any; do tm set -u -t main "@daneel_$o"; done
   # Respawn (the tab menu) leaves one pane and fires no hook (measured): the item turns the row off
-  grep -qF 'respawn-pane -k -t "#{W:#{?#{==:#{window_id},#{DANEEL_TAB}},#{s/ .*//:#{P:#{pane_id} }},}}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off' "$TAB_MENU" || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
+  grep -qF 'respawn-pane -k -t "#{W:#{?#{==:#{window_id},#{DANEEL_TAB}},#{s/ .*//:#{P/i:#{pane_id} }},}}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off' "$TAB_MENU" || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
   # never respawn-window -k: on 3.8a it ends the server on a tab of two panes that a client looks at (bar.nix firstOfTab)
   ! grep -qF 'respawn-window' "$TAB_MENU" || { echo "$t: the tab menu respawns a whole window" >&2; exit 1; }
   tm split-window -d -t main:0 /bin/sh

@@ -975,3 +975,30 @@ fn a_bare_respawn_window_ends_this_tmux_server() {
         },
     );
 }
+
+/// The pane kept is the first in the tab's list, as respawn-window keeps it: after a split before the first, that is not the oldest one.
+#[test]
+fn respawning_a_tab_keeps_the_first_pane_of_its_list() {
+    let Some(d) = desk("respawnfirst") else {
+        return;
+    };
+    let (w, first, _) = two_panes(&d);
+    let new = d.here.ok(&[
+        "split-window",
+        "-b",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &first,
+        "exec sleep 999",
+    ]);
+    d.choose("Respawn", "R");
+    d.asks();
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.here
+        .wait(&["list-panes", "-t", &w, "-F", "#{pane_id}"], |t| {
+            t.trim() == new.trim()
+        });
+}
