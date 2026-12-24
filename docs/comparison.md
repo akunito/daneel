@@ -2,11 +2,15 @@
 
 <p><a href="../README.md">← README</a> · <a href="design.md">Design</a> · <a href="concepts.md">Concepts</a> · <a href="roadmap.md">Roadmap</a> · <a href="comparison.md">Compared with</a> · <a href="comparison.es.md">Español</a></p>
 
-Other tools were read before starting (their documentation and repositories, nothing installed). Each has a different scope:
+Other tools were compared by reading their documentation and repositories, nothing installed. Each has a different scope:
 
 - **[Herdr](https://github.com/herdrdev/herdr)** — a runtime for coding agents with its own terminal multiplexer, including several SSH machines in one window. It replaces tmux rather than attaching to it, so it does not join the tmux sessions you already have; its documentation does not describe moving agent sessions between machines.
-- **[Rex](https://www.superlogical.com/rex/docs/what-is-rex)** — a new terminal built around libghostty with its own server that owns your shells; clients (Mac, iOS, Windows alpha and a CLI) connect to servers over a Unix socket, SSH or Tailscale. It is its own multiplexer, not tmux.
+- **[Rex](https://www.superlogical.com/rex/docs/what-is-rex)** — a new terminal built around libghostty with its own server that owns your shells; clients (Mac, iOS, Windows in beta and a CLI) connect to servers over a Unix socket, SSH or Tailscale. It is its own multiplexer, not tmux.
 - **[Atuin Threads](https://docs.atuin.sh/latest/ai/threads/)** — Atuin records the sessions of many coding agents as "threads" in its encrypted, synced record store; a session keeps one id on every machine, and you can resume it on another machine or continue it in another agent. It moves transcripts, not live tmux sessions, and has no tmux bar or attach.
-- **[agent-deck](https://github.com/asheshgoplani/agent-deck)** — a terminal session manager for AI coding agents, one TUI for several agents.
+- **[agent-deck](https://github.com/asheshgoplani/agent-deck)** — a terminal session manager for AI coding agents, one TUI for several agents, each in its own tmux session, with SSH remotes, a web view, search and a cost dashboard.
 - **[muxflow](https://github.com/gal064/muxflow)** — a remote-first tmux IDE for coding agents, with multi-host support and notifications.
-- **[claude-squad](https://github.com/smtg-ai/claude-squad)** — manages several terminal agents (Claude Code, Codex, OpenCode, …) on one machine.
+- **[claude-squad](https://github.com/smtg-ai/claude-squad)** — manages several terminal agents (Claude Code, Codex, Gemini, Aider and other local ones), each in its own tmux session and git worktree; its README describes no other machines.
+- **[tmux-ide](https://github.com/wavyrai/tmux-ide)** — a tmux workspace for coding agents, in the tmux sessions you already use: it shows each agent's status, jumps to the one that needs attention and lists agents of remote machines over SSH beside the local ones.
+- **[ccmux](https://github.com/epilande/ccmux)** — finds the agents already running in your tmux panes, jumps to the one that needs you, lets you approve or answer from its preview or a desktop notification, starts agents in git worktrees and hands work between them. It tracks the machine it runs on; for a remote one you run it there and attach over SSH.
+- **[Agent of Empires](https://github.com/agent-of-empires/agent-of-empires)** — runs coding agents in plain tmux sessions and adds status detection, git worktrees, optional Docker sandboxing and a web UI that also works from a phone. Linux and macOS, Windows through WSL2.
+- **[Claude Code's agent view](https://code.claude.com/docs/en/agent-view)** (`claude agents`, research preview) — one screen for Claude Code's background sessions: what runs, what needs input, what is done. Its documentation describes sessions on your own machine; sessions open in other terminals appear only once you send them to the background.

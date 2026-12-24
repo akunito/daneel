@@ -352,7 +352,7 @@ The repository holds code only: no host names, addresses, keys or per-machine se
 
 ## Compared with
 
-Herdr, Rex, Atuin Threads, agent-deck, muxflow and claude-squad, each with its scope and how it differs: [docs/comparison.md](docs/comparison.md).
+Herdr, Rex, Atuin Threads, agent-deck, muxflow, claude-squad, tmux-ide, ccmux, Agent of Empires and Claude Code's agent view, each with its scope and how it differs: [docs/comparison.md](docs/comparison.md).
 
 ## Credits and licence
 

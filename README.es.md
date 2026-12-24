@@ -354,7 +354,7 @@ El repositorio solo guarda código: ningún nombre de equipo, dirección, clave 
 
 ## Comparado con
 
-Herdr, Rex, Atuin Threads, agent-deck, muxflow y claude-squad, cada uno con su alcance y en qué se diferencia: [docs/comparison.es.md](docs/comparison.es.md).
+Herdr, Rex, Atuin Threads, agent-deck, muxflow, claude-squad, tmux-ide, ccmux, Agent of Empires y la vista de agentes de Claude Code, cada uno con su alcance y en qué se diferencia: [docs/comparison.es.md](docs/comparison.es.md).
 
 ## Créditos y licencia
 
