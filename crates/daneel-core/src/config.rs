@@ -60,6 +60,10 @@ pub struct Config {
 /// reload and the service does not refuse the panel meanwhile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OnOpen {
+    /// What `daneel window` starts (window.terminal); none: nothing.
+    pub window_terminal: Option<String>,
+    /// The session it attaches to (window.session).
+    pub window_session: String,
     /// `panel.preview_lines`; 0: no preview.
     pub preview_lines: u8,
     /// `privacy.redact_export`; `--no-redact` overrides it once.
@@ -647,7 +651,33 @@ fn build(tree: &Value) -> Result<Config, Error> {
             })?,
         },
     };
+    let w = t.table("window")?;
+    w.only(&keys::under("window"))?;
+    // "none", as sync.command: no terminal is started, `daneel window` says how to open one by hand
+    let window_terminal = match w.str("terminal")? {
+        None => Some("kitty".to_owned()),
+        Some("none") => None,
+        // a name found on PATH, or an absolute path, as sync.command
+        Some(c) if bad_word(c) || c.ends_with(';') || (c.contains('/') && !c.starts_with('/')) => {
+            return Err(invalid(
+                "window.terminal",
+                "must be a program name or an absolute path",
+            ));
+        }
+        Some(c) => Some(c.to_owned()),
+    };
+    let window_session = w.str("session")?.unwrap_or("main");
+    if !valid_name(window_session) {
+        return Err(invalid(
+            "window.session",
+            "must be 1 to 32 of a-z, 0-9 and -, not starting with -",
+        ));
+    }
+    let window_session = window_session.to_owned();
+
     let open = OnOpen {
+        window_terminal,
+        window_session,
         preview_lines: t.table("panel")?.int("preview_lines", 0, 20)?.unwrap_or(6) as u8,
         redact_export: pv.bool("redact_export")?.unwrap_or(true),
         export_format: export_format.to_owned(),

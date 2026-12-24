@@ -34,13 +34,15 @@ mod pulse;
 mod service;
 mod start;
 mod status;
+pub mod terminal;
 pub mod texts;
 pub mod toast;
+pub mod window;
 
 pub use bar::{
     COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS, SEEN_HOOKS, VIEW_HEADER,
 };
-pub use clock::utc_offset;
+pub use clock::{utc_offset, utc_offset_cached};
 pub use daneel_proto::SessionId;
 pub use daneel_transport::{RunError, run};
 pub use doctor::{doctor, doctor_host, keys_check, supported_tmux, theme_check};

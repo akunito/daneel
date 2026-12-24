@@ -110,7 +110,9 @@ impl Section {
         match (parts.next().unwrap_or(""), parts.next().unwrap_or("")) {
             ("panel", "keys" | "preset") => Section::Keys,
             ("ui", "motion") | ("motion", _) => Section::Motion,
-            ("self" | "ui" | "log" | "next" | "snooze" | "stale" | "panel", _) => Section::General,
+            ("self" | "ui" | "log" | "next" | "snooze" | "stale" | "panel" | "window", _) => {
+                Section::General
+            }
             ("hosts" | "ssh" | "poll" | "reconnect", _) => Section::Hosts,
             ("bar" | "counts" | "away", _) => Section::Bar,
             ("mouse", _) => Section::Mouse,
@@ -481,6 +483,8 @@ pub struct Settings {
     pub shared: &'static str,
     /// A line for the footer: what was done, or what waits.
     pub said: Option<String>,
+    /// The last `daneel terminal check`, as doctor says it; read once when the popup opens, drawn under General's head.
+    pub shift_click: String,
     /// Keys applied that need the service to read again (R).
     pub reload: Vec<String>,
     /// This machine's name (self.name), for the header and the layers; empty when there is none.
@@ -556,6 +560,7 @@ impl Settings {
             locked,
             shared: "config.toml",
             said: None,
+            shift_click: String::new(),
             reload: Vec::new(),
             me: String::new(),
             cell: 0,
@@ -2435,6 +2440,7 @@ pub fn popup(
     let mut s = Settings::new(rows, locked(dir), section);
     s.shared = shared_file(dir);
     s.me = name(dir);
+    s.shift_click = shift_click();
     s.offers = offers;
     s.offers_unread = offers_unread;
     s.set_order(host_order(dir));
@@ -2685,6 +2691,16 @@ fn said_doctor(r: &daneel_client::Report) -> String {
         }
     }
     out
+}
+
+/// Doctor's line about the last terminal check, with the command that makes one where the line does not have it.
+fn shift_click() -> String {
+    let last = daneel_client::terminal::last();
+    let mut line = daneel_client::terminal::line(last.as_ref(), daneel_client::utc_offset_cached());
+    if !line.contains("daneel terminal check") {
+        line.push_str(" · daneel terminal check");
+    }
+    line
 }
 
 /// This machine's name (self.name), or empty.

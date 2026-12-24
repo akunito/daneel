@@ -659,7 +659,7 @@
           home-manager =
             let
               home =
-                settings:
+                settings: more:
                 (home-manager.lib.homeManagerConfiguration {
                   inherit pkgs;
                   modules = [
@@ -675,18 +675,20 @@
                         inherit settings;
                       };
                     }
+                    more
                   ];
                 }).config;
               good = home {
                 self.name = "host-a";
                 hosts.host-b = { };
                 tmux.push = true;
-              };
+              } { };
+              noLauncher = home { } { programs.daneel.window.launcher = false; };
               files = "${good.home.activationPackage}/home-files/.config";
               # Fails to build, as it must.
-              bad = pkgs.testers.testBuildFailure (home { pol.interval_ms = 1000; }).xdg.configFile."daneel/config.json".source;
+              bad = pkgs.testers.testBuildFailure (home { pol.interval_ms = 1000; } { }).xdg.configFile."daneel/config.json".source;
               accepted =
-                identity: (builtins.tryEval (home { ssh = { inherit identity; }; }).assertions).success;
+                identity: (builtins.tryEval (home { ssh = { inherit identity; }; } { }).assertions).success;
             in
             assert !accepted ./flake.nix && !accepted "${./flake.nix}" && accepted "/h/alice/key";
             mkCheck "home-manager" [ ] ''
@@ -702,6 +704,12 @@
                 awk -v want="UnsetEnvironment=$v" '/^\[/ { s = $0 } s == "[Service]" && $0 == want { f = 1 } END { exit !f }' $unit
               done
               [ -e ${files}/systemd/user/default.target.wants/daneel.service ]
+              grep -q "^Exec=${p.full}/bin/daneel window$" ${good.home.path}/share/applications/daneel.desktop
+              # no TerminalEmulator: terminal pickers would hand it other entries' argv, which it ignores
+              grep -qx 'Categories=System;Utility;\{0,1\}' ${good.home.path}/share/applications/daneel.desktop
+              grep -q '^Terminal=false$' ${good.home.path}/share/applications/daneel.desktop
+              ! grep -q TerminalEmulator ${good.home.path}/share/applications/daneel.desktop
+              [ ! -e ${noLauncher.home.path}/share/applications/daneel.desktop ]
               grep -q 'unknown key' ${bad}/testBuildFailure.log
               for format in ${lib.escapeShellArgs [ "'${good.programs.daneel.statusFormat}'" good.programs.daneel.bar.counts good.programs.daneel.bar.hosts "a pill that is ${toString good.programs.daneel.bar.countsWidth} columns wide" ]}; do
                 grep -qF -- "$format" ${./docs/configuration.md}

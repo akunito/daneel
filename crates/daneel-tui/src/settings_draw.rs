@@ -595,6 +595,10 @@ impl Settings {
                 if self.section == Section::Keys {
                     f.put(at, top, t::PANEL_KEYS_SUFFIX.get(), dim_style(), mw);
                 }
+                // the line between the head and the table's is empty; read only, no button
+                if self.section == Section::General {
+                    f.put(x, top + 1, &self.shift_click, dim_style(), mw);
+                }
             }
         }
         // a form with no host yet still has its table: the row being added and the steps under it

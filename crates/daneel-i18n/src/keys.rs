@@ -113,6 +113,10 @@ crate::texts! {
     SYNC_COMMAND = "the program that moves a session's files between machines, a lease-based sync program, spoken to by its lease and wrap-strict commands (one that never forks), never through a shell";
     /// settings: what an unset sync.command amounts to
     SYNC_COMMAND_UNSET = "none: continuing a session of another machine is off";
+    /// settings, window: the program `daneel window` starts
+    WINDOW_TERMINAL = "the terminal that daneel window starts: kitty, a program name or an absolute path; none: start nothing, say how to open one by hand";
+    /// settings, window: the session `daneel window` attaches to
+    WINDOW_SESSION = "the tmux session that daneel window attaches to, started if it is not there";
     /// settings, log: how much the service logs
     LOG_LEVEL = "how much the service logs", "cuánto registra el servicio", "jak dużo loguje usługa";
     /// settings, stale: a host silent this long is off (·); until then what it said holds (◐)

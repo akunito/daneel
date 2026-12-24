@@ -119,3 +119,8 @@ testkit = []
 
 [lints]
 workspace = true
+
+[[test]]
+name = "window"
+path = "../../tests/window.rs"
+required-features = ["client"]

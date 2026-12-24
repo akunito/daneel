@@ -79,6 +79,25 @@ fn client(config: &Config) -> Result<Client, &'static str> {
     named(config, name.trim())
 }
 
+/// The client that this is run for, its width, and what its terminal is (#{client_termname}, #{client_termtype}); `None` outside of tmux.
+pub(crate) fn terminal_of(config: &Config) -> Option<(String, u32, String, String)> {
+    let c = client(config).ok()?;
+    // list-clients formats each client for itself (as for its size in `named`)
+    let all = [
+        "list-clients",
+        "-F",
+        "#{client_termname}\t#{client_termtype}\t#{client_name}",
+    ];
+    let all = local_tmux(config, &all, DEADLINE)?;
+    let (name, kind) = all.lines().find_map(|l| {
+        let mut f = l.splitn(3, '\t');
+        let (name, kind, client) = (f.next()?, f.next()?, f.next()?);
+        (client == c.name).then_some((name, kind))
+    })?;
+    let (name, kind) = (daneel_proto::clean(name), daneel_proto::clean(kind));
+    Some((c.name, c.width, name, kind))
+}
+
 /// A client of this machine's tmux by its name.
 fn named(config: &Config, name: &str) -> Result<Client, &'static str> {
     let name = name.to_owned();

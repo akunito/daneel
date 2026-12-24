@@ -41,6 +41,9 @@ usage: daneel [--json] [--config FILE] COMMAND
                           --missed: open on the missed notifications
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START, PANE a number or tmux's %N;
                           --read-only: View only, what is typed in it reaches nothing there (i in it types into it)
+  window                  a terminal of Daneel's own (window.terminal, kitty) on window.session of tmux.socket's tmux (else the default server), where Shift+click reaches tmux;
+                          your own terminal settings stay; --json
+  terminal check          Shift+click in a popup of this tmux client: whether it reaches tmux in this terminal; --timeout SECONDS (30), --json
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
                           --format txt|ansi|md, --out FILE (- for stdout), --copy (tmux's buffer and the client's clipboard,
                           the newest 1 MiB), --no-redact; export @WINDOW: what that tab shows
@@ -141,6 +144,10 @@ struct Args {
     missed: bool,
     /// `open --read-only`: View only, board 45.
     read_only: bool,
+    /// `terminal check --timeout SECONDS`.
+    timeout: Option<u64>,
+    /// `terminal check --inner FILE`: the popup's own program, which answers into FILE (not in the help).
+    inner: Option<PathBuf>,
     /// `config set|unset --scope`: which file; local.toml when not given.
     scope: Option<config::keys::Scope>,
     words: Vec<String>,
@@ -259,6 +266,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         missed: false,
         read_only: false,
         scope: None,
+        timeout: None,
+        inner: None,
         words: Vec::new(),
     };
     let mut it = raw.into_iter();
@@ -335,6 +344,21 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             };
             if slot.replace(v).is_some() {
                 return Err(usage("--on or --name is given twice"));
+            }
+        } else if arg == "--timeout" {
+            let v = word(it.next().ok_or_else(|| usage("--timeout needs seconds"))?)?;
+            let s = v
+                .parse::<u64>()
+                .ok()
+                .filter(|s| (1..=600).contains(s))
+                .ok_or_else(|| usage("--timeout is 1 to 600 seconds"))?;
+            if a.timeout.replace(s).is_some() {
+                return Err(usage("--timeout is given twice"));
+            }
+        } else if arg == "--inner" {
+            let f = it.next().ok_or_else(|| usage("--inner needs a file"))?;
+            if a.inner.replace(f.into()).is_some() {
+                return Err(usage("--inner is given twice"));
             }
         } else if arg == "--section" {
             let f = it.next().ok_or_else(|| usage("--section needs a name"))?;
@@ -435,7 +459,10 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.keys && words.first() != Some(&"panel") {
         return Err(usage("--keys goes with panel"));
     }
-    if a.read_only && words.first() != Some(&"open") {
+    if (a.timeout.is_some() || a.inner.is_some()) && words.as_slice() != ["terminal", "check"] {
+        return Err(usage("--timeout and --inner go with terminal check"));
+    }
+    if a.read_only && !matches!(words.as_slice(), ["open", _, _, _]) {
         return Err(usage("--read-only goes with open"));
     }
     if a.missed && words.first() != Some(&"panel") {
@@ -1231,6 +1258,10 @@ fn run(a: &Args) -> Result<Output, Error> {
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
+        ["window"] => window(a),
+        #[cfg(feature = "client")]
+        ["terminal", "check"] => terminal_check(a),
+        #[cfg(feature = "client")]
         ["open", name, server, pane] => {
             let c = load(a)?;
             let pane = pane_number(pane)?;
@@ -1259,7 +1290,7 @@ fn run(a: &Args) -> Result<Output, Error> {
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "peek" | "rename"
             | "close-view" | "view-mode" | "next" | "back" | "palette" | "export" | "snooze"
             | "unsnooze" | "seen" | "toast" | "menu" | "connect" | "alias" | "hide" | "show"
-            | "fix" | "new" | "keys" | "theme",
+            | "fix" | "new" | "keys" | "theme" | "window" | "terminal",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(
@@ -1267,6 +1298,67 @@ fn run(a: &Args) -> Result<Output, Error> {
             format!("unknown command {w:?}; try `daneel help`"),
         )),
     }
+}
+
+#[cfg(feature = "client")]
+fn window(a: &Args) -> Result<Output, Error> {
+    use daneel_client::window::{Opened, open};
+    let c = load(a)?;
+    Ok(match open(&c)? {
+        Opened::Started(terminal) => Output::ok(
+            String::new(),
+            Value::object([
+                ("opened", Value::Bool(true)),
+                ("terminal", Value::from(terminal.as_str())),
+                ("session", Value::from(c.open.window_session.as_str())),
+            ]),
+        ),
+        Opened::ByHand(hint) => {
+            let data = Value::object([
+                ("opened", Value::Bool(false)),
+                ("hint", Value::from(hint.as_str())),
+            ]);
+            Output::ok(hint, data)
+        }
+    })
+}
+
+/// `daneel terminal check`, and with `--inner` the popup's program, which needs no configuration.
+#[cfg(feature = "client")]
+fn terminal_check(a: &Args) -> Result<Output, Error> {
+    use daneel_client::terminal::{Answer, check, inner};
+    use daneel_client::window::MOUSE_MAPS;
+    let timeout = a.timeout.unwrap_or(30);
+    if let Some(file) = &a.inner {
+        inner(file, timeout)?;
+        return Ok(Output::ok(String::new(), Value::Null));
+    }
+    let (answer, last) = check(&load(a)?, timeout)?;
+    let terminal = last.map(|l| l.terminal());
+    let said = terminal.as_deref().unwrap_or("this terminal");
+    let text = match answer {
+        Answer::Reached => format!("reached: Shift+click reaches tmux in {said}\n"),
+        Answer::NotReached => format!(
+            "not_reached: no Shift+click came from {said} in {timeout} s. Use Daneel's own window (daneel window), or add to kitty.conf:\n  {}\n",
+            MOUSE_MAPS.join("\n  ")
+        ),
+        Answer::Cancelled => "cancelled\n".to_owned(),
+        Answer::NoClient => "no_client: run it in a client of this machine's tmux\n".to_owned(),
+    };
+    let hint = if answer == Answer::NotReached {
+        Value::Array(MOUSE_MAPS.iter().map(|m| Value::from(*m)).collect())
+    } else {
+        Value::Null
+    };
+    let data = Value::object([
+        ("result", Value::from(answer.word())),
+        (
+            "terminal",
+            terminal.as_deref().map_or(Value::Null, Value::from),
+        ),
+        ("hint", hint),
+    ]);
+    Ok(Output::ok(text, data))
 }
 
 /// `daneel group …`: the tabs' groups on this machine's tmux, and each group's colour and fold on this desktop.

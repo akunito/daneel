@@ -49,6 +49,13 @@ in
       description = "`config.json`; see docs/configuration.md for the keys.";
     };
 
+    window.launcher = lib.mkOption {
+      type = lib.types.bool;
+      default = pkgs.stdenv.isLinux;
+      defaultText = lib.literalMD "`true` on Linux";
+      description = "A desktop entry that runs `daneel window`: a terminal of Daneel's own (`settings.window.terminal`, kitty) on this tmux, where Shift+click reaches tmux. Linux only.";
+    };
+
     service = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -143,6 +150,16 @@ in
     home.packages = [ cfg.package ] ++ lib.optional (cfg.agent.package != null) cfg.agent.package;
 
     xdg.configFile."daneel/config.json".source = file;
+
+    # no TerminalEmulator category: terminal pickers would hand it other entries' Terminal=true commands, which it ignores
+    xdg.desktopEntries = lib.mkIf (cfg.window.launcher && pkgs.stdenv.isLinux) {
+      daneel = {
+        name = "Daneel";
+        exec = "${lib.getExe cfg.package} window";
+        terminal = false;
+        categories = [ "System" "Utility" ];
+      };
+    };
 
     systemd.user.services.daneel = lib.mkIf cfg.service.enable {
       Unit = {
