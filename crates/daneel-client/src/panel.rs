@@ -288,7 +288,7 @@ pub fn waits(p: &PaneRow) -> bool {
 
 /// The panel's order, which `prefix a` and the palette follow too: the most urgent first, of those that wait the oldest first, then where it is.
 /// `host`: the host's place in the answer.
-pub fn order(host: usize, p: &PaneRow) -> (usize, bool, i64, i64, usize, &str, i64, i64) {
+pub fn order(host: usize, p: &PaneRow) -> (usize, bool, bool, i64, i64, usize, &str, i64, i64) {
     (
         // Snoozed: after what is done, before what works (board Panel: "oldest first · snoozed last").
         match rank(p.state) {
@@ -297,6 +297,8 @@ pub fn order(host: usize, p: &PaneRow) -> (usize, bool, i64, i64, usize, &str, i
             None => 2 * STATES,
         },
         !p.agent(),
+        // no since (a host with no server id, a service that says none): after those with one, never its host's clock against this one's
+        waits(p) && p.since == 0,
         match (p.since, p.activity) {
             _ if !waits(p) => 0,
             (0, 0) => i64::MAX,
@@ -759,6 +761,8 @@ mod tests {
         assert!(order(0, &row(100, 900)) < order(0, &row(200, 201)));
         // a service that says no since: the last output, as before
         assert!(order(0, &row(0, 150)) < order(0, &row(0, 900)));
+        // one without a since (its time is its own host's) after one with, whatever the clocks say
+        assert!(order(0, &row(100, 900)) < order(0, &row(0, 50)));
         // first seen together: the quieter first
         assert!(order(0, &row(100, 150)) < order(0, &row(100, 900)));
         // from the service's row to the panel's
