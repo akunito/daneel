@@ -131,6 +131,22 @@ impl<T: Send + 'static> Asked<T> {
         Ok(true)
     }
 
+    /// `start`, and where it cannot (no pipe end, no thread) the panel's line says why: the panel goes on.
+    fn start_or_say<W: Write + Send + 'static>(
+        &mut self,
+        panel: &mut Panel,
+        wake: std::io::Result<W>,
+        ask: impl FnOnce() -> T + Send + 'static,
+    ) {
+        let started = wake
+            .map_err(|e| Error::new(Code::Spawn, format!("no thread to look with: {e}")))
+            .and_then(|w| self.start(ask, w));
+        match started {
+            Ok(_) => {}
+            Err(e) => panel.say(e.said_bare().to_string()),
+        }
+    }
+
     /// The answer, once.
     fn take(&mut self) -> Option<T> {
         let got = lock(self.0.as_ref()?).take()?;
@@ -375,8 +391,8 @@ pub fn run(
                         }
                         Then::Continue { id, path, .. } => {
                             let config = mine.clone();
-                            let wake = asked_wake.try_clone().map_err(failed)?;
-                            asked.start(move || own::continue_ask(&config, &id, &path), wake)?;
+                            let ask = move || own::continue_ask(&config, &id, &path);
+                            asked.start_or_say(&mut panel, asked_wake.try_clone(), ask);
                         }
                         Then::PeekAt {
                             host,
@@ -1148,5 +1164,24 @@ mod tests {
         panel.key(daneel_term::Key::Down);
         asked.keep_saying(&mut panel);
         assert_eq!(panel.message, None);
+    }
+
+    /// No pipe end for the answer: said on the line, nothing in flight.
+    #[test]
+    fn an_ask_that_cannot_start_is_said_and_the_panel_goes_on() {
+        let mut asked: super::Asked<u8> = super::Asked(None);
+        let mut panel = super::Panel::new(
+            daneel_core::keymap::Keymap::preset("default").expect("there is one"),
+            super::Own {
+                name: None,
+                home: None,
+            },
+        );
+        let none: std::io::Result<std::io::PipeWriter> =
+            Err(std::io::Error::other("no more files"));
+        asked.start_or_say(&mut panel, none, || 1);
+        let said = panel.message.as_deref().unwrap_or_default();
+        assert!(said.contains("no more files"), "{said:?}");
+        assert!(asked.0.is_none());
     }
 }
