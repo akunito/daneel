@@ -1534,9 +1534,9 @@ fn validate_refuses_an_inbox_folder_too_long() {
             String::from_utf8(o.stderr).expect("utf-8"),
         )
     };
-    // "/" + 1009 + "/daneel/inbox" (13) = 1023 bytes, then one over
+    // "/" + 1010 + "/daneel/inbox" (13) = 1024 bytes, the most, then one over
     let (fits, over) = (
-        format!("/{}", "s".repeat(1009)),
+        format!("/{}", "s".repeat(1010)),
         format!("/{}", "s".repeat(1011)),
     );
     h.put("config.toml", "[hosts.host-a]\n[self]\nname = \"host-a\"\n");
@@ -1546,6 +1546,11 @@ fn validate_refuses_an_inbox_folder_too_long() {
         "[hosts.host-a]\n[self]\nname = \"host-a\"\n[inbox]\nurl = \"https://inbox.example.org\"\ntoken_file = \"/run/t\"\n",
     );
     assert_eq!(validate(&fits).0, 0);
+    let (rc, err) = validate("/srv/a\nb");
+    assert!(
+        rc == 1 && err.contains("not one line of plain UTF-8"),
+        "{err}"
+    );
     let (rc, err) = validate(&over);
     assert_eq!(rc, 1, "{err}");
     assert!(

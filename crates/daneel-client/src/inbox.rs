@@ -535,6 +535,16 @@ pub(crate) fn post(inbox: &Inbox, body: &str) -> Sent {
 /// materials line a paste ends with stays bounded (docs/inbox.md, section 2). Said by `config validate` and by the service.
 pub fn folder_problem() -> Option<String> {
     let f = crate::terminal::state_path("inbox")?;
+    // it is pasted as part of each material's path: one line of the text's rule
+    if !f
+        .to_str()
+        .is_some_and(|s| daneel_proto::order::text_rule(s, true))
+    {
+        return Some(format!(
+            "the inbox folder {} is not one line of plain UTF-8: the inbox needs another XDG_STATE_HOME",
+            f.display()
+        ));
+    }
     let n = f.as_os_str().len();
     (n > daneel_proto::order::MAX_FOLDER).then(|| {
         format!(

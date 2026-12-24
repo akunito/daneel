@@ -680,10 +680,10 @@ impl<'a> Json<'a> {
     }
 
     fn nested(&mut self, f: impl FnOnce(&mut Self) -> Option<Value>) -> Option<Value> {
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
+        if self.depth == MAX_DEPTH {
             return None;
         }
+        self.depth += 1;
         let v = f(self);
         self.depth -= 1;
         v
@@ -945,15 +945,10 @@ mod tests {
         let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
         assert!(Json::parse(&nest(MAX_DEPTH)).is_ok());
         assert_eq!(Json::parse(&nest(MAX_DEPTH + 1)), Err(false));
-        // many keys: none twice is fine, and quick; one twice is found, also when one is an escape of the other
+        // many keys: none twice is fine; one twice is found, also when one is an escape of the other
         let many: Vec<String> = (0..8000).map(|i| format!(r#""k{i}":1"#)).collect();
-        let started = std::time::Instant::now();
+        // no clock here: a time limit loose enough for a busy machine held for the quadratic check too (8281 keys, 236 ms)
         assert!(Json::parse(&format!("{{{}}}", many.join(","))).is_ok());
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
-            "{:?}",
-            started.elapsed()
-        );
         assert_eq!(
             Json::parse(&format!("{{{},\"k7\":2}}", many.join(","))),
             Err(false)
