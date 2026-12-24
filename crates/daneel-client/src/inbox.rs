@@ -296,7 +296,32 @@ pub(crate) fn window(name: &str) -> String {
 }
 
 /// The report's one line: `v`, `speaks`, `host`, `at`, `sessions`, and per session only what section 1 names.
-pub(crate) fn report(host: &str, at: i64, sessions: &[Session]) -> String {
+/// What the two inbox threads share: the report's sessions (the orders are read against them), why the orders thread claims nothing
+/// (the report's `inbox` field), and the ids the server withdrew (from the report's answer).
+#[derive(Debug, Default)]
+pub(crate) struct Shared {
+    pub sessions: Vec<daneel_proto::order::Session>,
+    pub held: Option<&'static str>,
+    pub withdrawn: Vec<String>,
+}
+
+/// The sessions as an order is read against them: each id is carried by one pane (assign gives the newer pane of a conversation its own).
+pub(crate) fn order_sessions(list: &[Session]) -> Vec<daneel_proto::order::Session> {
+    list.iter()
+        .map(|s| daneel_proto::order::Session {
+            rid: s.rid.clone(),
+            agent: if s.agent == "opencode" {
+                daneel_proto::order::Agent::Opencode
+            } else {
+                daneel_proto::order::Agent::Claude
+            },
+            panes: 1,
+        })
+        .collect()
+}
+
+/// `held`: why nothing new is claimed now, if anything (section 1's `inbox`).
+pub(crate) fn report(host: &str, at: i64, held: Option<&str>, sessions: &[Session]) -> String {
     let list = sessions
         .iter()
         .map(|s| {
@@ -315,14 +340,18 @@ pub(crate) fn report(host: &str, at: i64, sessions: &[Session]) -> String {
             Value::Object(o)
         })
         .collect();
-    Value::object([
-        ("v", Value::from(1i64)),
-        ("speaks", Value::Array(vec![Value::from(1i64)])),
-        ("host", Value::from(host)),
-        ("at", Value::from(at)),
-        ("sessions", Value::Array(list)),
-    ])
-    .to_string()
+    // the fields as section 1 orders them: `inbox` before the sessions, only while it holds
+    let mut o = vec![
+        ("v".to_owned(), Value::from(1i64)),
+        ("speaks".to_owned(), Value::Array(vec![Value::from(1i64)])),
+        ("host".to_owned(), Value::from(host)),
+        ("at".to_owned(), Value::from(at)),
+    ];
+    if let Some(h) = held {
+        o.push(("inbox".to_owned(), Value::from(h)));
+    }
+    o.push(("sessions".to_owned(), Value::Array(list)));
+    Value::Object(o).to_string()
 }
 
 /// The first minute boundary at or after `t`.
@@ -448,13 +477,19 @@ fn quoted(s: &str) -> String {
 }
 
 /// What curl reads on its stdin (`-K -`): the URL, the token's header and the body, so none of them is in its argv or in a file of ours.
-pub(crate) fn curl_config(url: &str, token: &str, body: &str) -> String {
-    format!(
-        "url = {}\nheader = {}\nheader = \"Content-Type: application/json\"\ndata-binary = {}\n",
-        quoted(&format!("{url}/v1/report")),
-        quoted(&format!("Authorization: Bearer {token}")),
-        quoted(body)
-    )
+/// `body`: none for a GET.
+pub(crate) fn curl_config(url: &str, path: &str, token: &str, body: Option<&str>) -> String {
+    let mut c = format!(
+        "url = {}\nheader = {}\n",
+        quoted(&format!("{url}{path}")),
+        quoted(&format!("Authorization: Bearer {token}"))
+    );
+    if let Some(body) = body {
+        c.push_str("header = \"Content-Type: application/json\"\ndata-binary = ");
+        c.push_str(&quoted(body));
+        c.push('\n');
+    }
+    c
 }
 
 /// curl's argv: `-q` first (no .curlrc of the user's adds `-k`, a proxy or a redirect), https only, no `-L`, no URL globbing (measured on
@@ -475,19 +510,45 @@ pub(crate) const CURL_ARGS: [&str; 13] = [
     "-",
 ];
 
-/// One report, POSTed. The token is read at each call. curl gets of the service's environment only what finds its certificates and its
-/// proxy, PATH and HOME: an SSLKEYLOGFILE would write the keys that guard the token.
-pub(crate) fn post(inbox: &Inbox, body: &str) -> Sent {
+/// One call to the inbox server: its path (with the leading `/`), its body (none: a GET), how long it may take and how many bytes it
+/// may answer.
+pub(crate) struct Call<'a> {
+    pub path: &'a str,
+    pub body: Option<&'a str>,
+    pub max_time: u64,
+    pub max_size: u64,
+}
+
+/// What a call came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// 2xx, and the body.
+    Ok(Vec<u8>),
+    /// 401 or 403.
+    Refused(u16),
+    NoToken,
+    /// Anything else, and what it was (curl's exit or the HTTP status).
+    Failed(String),
+}
+
+/// One call. The token is read at each call. curl gets of the service's environment only what finds its certificates and its proxy,
+/// PATH and HOME: an SSLKEYLOGFILE would write the keys that guard the token.
+pub(crate) fn call(inbox: &Inbox, c: &Call<'_>) -> Answer {
     let Some(token) = token(&inbox.token_file) else {
-        return Sent::NoToken;
+        return Answer::NoToken;
     };
-    let config = curl_config(&inbox.url, &token, body);
+    let config = curl_config(&inbox.url, c.path, &token, c.body);
     let input = match daneel_sys::memory_file(config.as_bytes()) {
         Ok(f) => f,
-        Err(e) => return Sent::Failed(format!("no file for curl's input: {e}")),
+        Err(e) => return Answer::Failed(format!("no file for curl's input: {e}")),
     };
-    let mut c = std::process::Command::new("curl");
-    c.args(CURL_ARGS).env_clear();
+    let (time, size) = (c.max_time.to_string(), c.max_size.to_string());
+    let mut args = CURL_ARGS;
+    // the report's limits are the constant's; other calls their own, in the same places
+    args[5] = &time;
+    args[7] = &size;
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(args).env_clear();
     // what finds its CA certificates (a nixpkgs curl outside NixOS reads NIX_SSL_CERT_FILE) and its proxy
     for k in [
         "PATH",
@@ -504,30 +565,69 @@ pub(crate) fn post(inbox: &Inbox, body: &str) -> Sent {
         "NO_PROXY",
     ] {
         if let Some(v) = std::env::var_os(k) {
-            c.env(k, v);
+            cmd.env(k, v);
         }
     }
+    let max = usize::try_from(c.max_size)
+        .unwrap_or(usize::MAX)
+        .saturating_add(16);
     let f = match daneel_transport::run_with(
-        &mut c,
+        &mut cmd,
         input.into(),
-        Duration::from_secs(25),
-        MAX_ANSWER + 16,
+        Duration::from_secs(c.max_time + 5),
+        max,
     ) {
         Ok(f) => f,
-        Err(e) => return Sent::Failed(format!("curl: {e:?}")),
+        Err(e) => return Answer::Failed(format!("curl: {e:?}")),
     };
-    let out = String::from_utf8_lossy(&f.stdout);
-    let (answer, code) = out.rsplit_once('\n').unwrap_or(("", &out));
-    match code.trim().parse::<u16>() {
-        Ok(200..=299) => Sent::Ok {
-            asked: daneel_json::parse(answer.trim())
+    // the body, then the status curl writes after it (`-w`), on a line of its own
+    let at = f.stdout.iter().rposition(|b| *b == b'\n').unwrap_or(0);
+    let code = std::str::from_utf8(f.stdout.get(at..).unwrap_or_default())
+        .unwrap_or("")
+        .trim()
+        .parse::<u16>();
+    match code {
+        Ok(200..=299) => Answer::Ok(f.stdout.get(..at).unwrap_or_default().to_vec()),
+        Ok(c @ (401 | 403)) => Answer::Refused(c),
+        Ok(c) if c > 0 => Answer::Failed(format!("HTTP {c}")),
+        _ => Answer::Failed(format!("curl exit {}", f.status.code().unwrap_or(-1))),
+    }
+}
+
+/// One report, POSTed; and the ids its answer says the server withdrew (`"withdrawn"`, those in the one spelling only).
+pub(crate) fn post(inbox: &Inbox, body: &str) -> (Sent, Vec<String>) {
+    let c = Call {
+        path: "/v1/report",
+        body: Some(body),
+        max_time: 20,
+        max_size: MAX_ANSWER as u64,
+    };
+    match call(inbox, &c) {
+        Answer::Ok(answer) => {
+            let v = std::str::from_utf8(&answer)
                 .ok()
+                .and_then(|a| daneel_json::parse(a.trim()).ok());
+            let asked = v
+                .as_ref()
                 .and_then(|v| v.get("report").and_then(Value::as_bool))
-                == Some(true),
-        },
-        Ok(c @ (401 | 403)) => Sent::Refused(c),
-        Ok(c) if c > 0 => Sent::Failed(format!("HTTP {c}")),
-        _ => Sent::Failed(format!("curl exit {}", f.status.code().unwrap_or(-1))),
+                == Some(true);
+            let withdrawn = v
+                .as_ref()
+                .and_then(|v| v.get("withdrawn").and_then(Value::as_array))
+                .map(|l| {
+                    l.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|id| is_spelled(id))
+                        .take(daneel_proto::order::MAX_OFFERS)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            (Sent::Ok { asked }, withdrawn)
+        }
+        Answer::Refused(c) => (Sent::Refused(c), Vec::new()),
+        Answer::NoToken => (Sent::NoToken, Vec::new()),
+        Answer::Failed(why) => (Sent::Failed(why), Vec::new()),
     }
 }
 
@@ -942,7 +1042,7 @@ mod tests {
             );
             assert_eq!(left_out, None);
             assert_eq!(set, [(7, list[0].rid.clone())], "the pane is given its id");
-            let body = report("host-a", 180, &list);
+            let body = report("host-a", 180, None, &list);
             let v = daneel_json::parse(&body).expect("json");
             assert_eq!(keys(&v), ["v", "speaks", "host", "at", "sessions"]);
             assert_eq!(v.get("v").and_then(Value::as_i64), Some(1));
@@ -1233,7 +1333,12 @@ mod tests {
     #[test]
     fn curl_gets_the_token_and_the_body_on_its_stdin_only() {
         let body = r#"{"v":1,"host":"a\"b\\c"}"#;
-        let c = curl_config("https://inbox.example.org", "t0k.en-_~+/=", body);
+        let c = curl_config(
+            "https://inbox.example.org",
+            "/v1/report",
+            "t0k.en-_~+/=",
+            Some(body),
+        );
         assert_eq!(
             c,
             "url = \"https://inbox.example.org/v1/report\"\nheader = \"Authorization: Bearer t0k.en-_~+/=\"\nheader = \"Content-Type: application/json\"\ndata-binary = \"{\\\"v\\\":1,\\\"host\\\":\\\"a\\\\\\\"b\\\\\\\\c\\\"}\"\n"

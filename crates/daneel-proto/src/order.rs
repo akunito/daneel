@@ -69,6 +69,41 @@ pub enum Reason {
 }
 
 impl Reason {
+    pub const ALL: [Reason; 24] = {
+        use Reason::*;
+        [
+            Version,
+            UnknownField,
+            BadLine,
+            BadJson,
+            BadId,
+            NotThisHost,
+            BadAct,
+            BadAgent,
+            UnknownSession,
+            SharedSession,
+            UnknownProject,
+            ProjectsOff,
+            BadText,
+            TextTooLong,
+            BadOrigin,
+            BadNotify,
+            BadMaterial,
+            MaterialMismatch,
+            MaterialType,
+            MaterialFetch,
+            BadTime,
+            Expired,
+            NonceConflict,
+            NotSigned,
+        ]
+    };
+
+    /// The reason of a word on the wire.
+    pub fn from_word(w: &str) -> Option<Reason> {
+        Reason::ALL.into_iter().find(|r| r.word() == w)
+    }
+
     /// Its word on the wire.
     pub fn word(self) -> &'static str {
         use Reason::*;
@@ -587,6 +622,88 @@ pub fn check_material(m: &Material, bytes: &[u8], sha256: &str) -> Result<(), Re
     }
 }
 
+/// An order offered by the long poll: its id and the length of its line, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub id: String,
+    pub length: u64,
+}
+
+/// At most this many orders in one answer of the long poll.
+pub const MAX_OFFERS: usize = 32;
+
+/// The long poll's answer (section 3): `{"v":1,"orders":[{"id","length"}]}`, read as strictly as an order (another version, an unknown
+/// field, more than 32, an id not in the one spelling: none of it is read). Leading and trailing whitespace of an HTTP body is fine.
+pub fn read_offers(body: &[u8]) -> Option<Vec<Offer>> {
+    let Ok(Value::Object(f)) = Json::parse(std::str::from_utf8(body).ok()?.trim()) else {
+        return None;
+    };
+    if find(&f, "v") != Some(&Value::Int(1)) || f.len() != 2 {
+        return None;
+    }
+    let Some(Value::Array(list)) = find(&f, "orders") else {
+        return None;
+    };
+    if list.len() > MAX_OFFERS {
+        return None;
+    }
+    list.iter()
+        .map(|o| {
+            let Value::Object(o) = o else { return None };
+            if o.len() != 2 {
+                return None;
+            }
+            let id = string(o, "id")
+                .ok()
+                .and_then(word)
+                .filter(|s| is_spelled(s))?;
+            Some(Offer {
+                id: id.to_owned(),
+                length: int(o, "length").ok()?,
+            })
+        })
+        .collect()
+}
+
+/// The claim's answer (section 3): `{"v":1,"order":"<the line>","sig":"<signature>"|null}`: the line's bytes, and the signature if any.
+/// The line is a JSON string: its LF comes as `\n` (a lone surrogate in it is no line: refused).
+pub fn read_claim(body: &[u8]) -> Option<(Vec<u8>, Option<String>)> {
+    let Ok(Value::Object(f)) = Json::parse(std::str::from_utf8(body).ok()?.trim()) else {
+        return None;
+    };
+    if find(&f, "v") != Some(&Value::Int(1)) || f.len() != 3 {
+        return None;
+    }
+    let line = string(&f, "order").ok().and_then(word)?;
+    let sig = match find(&f, "sig") {
+        Some(Value::Null) => None,
+        Some(Value::Str(s)) => Some(word(s)?.to_owned()),
+        _ => return None,
+    };
+    Some((line.as_bytes().to_vec(), sig))
+}
+
+fn fields_of(line: &[u8]) -> Option<Vec<(String, Value)>> {
+    let text = std::str::from_utf8(line.strip_suffix(b"\n")?).ok()?;
+    match Json::parse(text) {
+        Ok(Value::Object(f)) => Some(f),
+        _ => None,
+    }
+}
+
+/// A stored line's expiry, for a line already read once (its folder's order): none when it is not a line of this version.
+pub fn expires_at(line: &[u8]) -> Option<u64> {
+    int(&fields_of(line)?, "expires_at").ok()
+}
+
+/// A stored line's nonce, as `expires_at`.
+pub fn nonce_of(line: &[u8]) -> Option<String> {
+    string(&fields_of(line)?, "nonce")
+        .ok()
+        .and_then(word)
+        .map(str::to_owned)
+}
+
 /// A string as the line had it; `lone`: an escaped surrogate without its pair was in it (written as U+FFFD in `text`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Str {
@@ -975,6 +1092,62 @@ mod tests {
     }
 
     #[test]
+    fn the_envelopes_are_read_strictly() {
+        let id = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert_eq!(
+            read_offers(
+                format!(
+                    r#" {{"v":1,"orders":[{{"id":"{id}","length":300}}]}}
+"#
+                )
+                .as_bytes()
+            ),
+            Some(vec![Offer {
+                id: id.to_owned(),
+                length: 300
+            }])
+        );
+        assert_eq!(read_offers(br#"{"v":1,"orders":[]}"#), Some(Vec::new()));
+        let many = format!(
+            r#"{{"v":1,"orders":[{}]}}"#,
+            vec![format!(r#"{{"id":"{id}","length":1}}"#); MAX_OFFERS + 1].join(",")
+        );
+        for bad in [
+            r#"{"v":2,"orders":[]}"#.to_owned(),
+            r#"{"v":1,"orders":[],"more":1}"#.to_owned(),
+            r#"{"v":1,"orders":[{"id":"AAAA","length":1}]}"#.to_owned(),
+            format!(r#"{{"v":1,"orders":[{{"id":"{id}","length":1,"x":1}}]}}"#),
+            format!(r#"{{"v":1,"orders":[{{"id":"{id}","length":-1}}]}}"#),
+            r#"{"v":1}"#.to_owned(),
+            many,
+        ] {
+            assert_eq!(read_offers(bad.as_bytes()), None, "{bad}");
+        }
+        assert_eq!(
+            read_claim(br#"{"v":1,"order":"{\"v\":1}\n","sig":null}"#),
+            Some((b"{\"v\":1}\n".to_vec(), None))
+        );
+        assert_eq!(
+            read_claim(br#"{"v":1,"order":"x\n","sig":"s"}"#),
+            Some((b"x\n".to_vec(), Some("s".to_owned())))
+        );
+        for bad in [
+            &br#"{"v":1,"order":"x\n"}"#[..],
+            br#"{"v":1,"order":"x\ud800\n","sig":null}"#,
+            br#"{"v":1,"order":1,"sig":null}"#,
+            br#"{"v":1,"order":"x","sig":null,"y":0}"#,
+        ] {
+            assert_eq!(read_claim(bad), None);
+        }
+        assert_eq!(expires_at(b"{\"v\":1,\"expires_at\":5}\n"), Some(5));
+        assert_eq!(
+            expires_at(b"{\"v\":1,\"expires_at\":5}"),
+            None,
+            "a line ends with its LF"
+        );
+    }
+
+    #[test]
     fn the_text_rule() {
         for ok in ["a\nb\tc", "thanks \u{2764}\u{fe0f}", "zażółć", "日本"] {
             assert!(text_rule(ok, false), "{ok:?}");
@@ -1053,6 +1226,9 @@ mod tests {
             NonceConflict,
             NotSigned,
         ];
+        assert_eq!(all, Reason::ALL);
+        assert!(all.iter().all(|r| Reason::from_word(r.word()) == Some(*r)));
+        assert_eq!(Reason::from_word("busy"), None);
         let words: Vec<&str> = all.iter().map(|r| r.word()).collect();
         assert!(
             words

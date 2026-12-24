@@ -214,6 +214,128 @@ fn held(r: &Reply, snoozed: &[Snooze], now: i64) -> Vec<(u32, i64)> {
     out
 }
 
+/// The inbox's orders (docs/inbox.md, section 2; inbox_orders.rs): the long poll, each order claimed, read against this machine's state
+/// (the report's sessions), its materials fetched and checked, stored, its notices sent until a 2xx; withdrawn and expired ones ended.
+/// Nothing is pasted here. A folder that cannot be opened: no orders at all, said once.
+fn keep_orders(
+    config: &Config,
+    inbox: &daneel_core::config::Inbox,
+    shared: &Mutex<crate::inbox::Shared>,
+    log: &Log,
+) {
+    let warn = |what: &str, why: String| {
+        lock(log).event(Level::Warn, what, &[("error", Value::Str(why))]);
+    };
+    let (Some(name), None) = (&config.self_name, crate::inbox::folder_problem()) else {
+        // keep_inbox says why
+        return;
+    };
+    let Some(dir) = crate::terminal::state_path("inbox") else {
+        return;
+    };
+    let now = || u64::try_from(unix_now()).unwrap_or(0);
+    let mut store = match crate::inbox_store::Store::open(dir, now()) {
+        Ok(s) => s,
+        Err(e) => {
+            warn("inbox.no_folder", e.to_string());
+            return;
+        }
+    };
+    let mut server = crate::inbox_orders::Curl(inbox);
+    let (mut failures, mut said): (u32, Option<String>) = (0, None);
+    loop {
+        let started = Instant::now();
+        let withdrawn = std::mem::take(&mut lock(shared).withdrawn);
+        if let Err(e) = crate::inbox_orders::withdraw(&mut store, &withdrawn, now())
+            .and_then(|()| crate::inbox_orders::expire(&mut store, now()))
+        {
+            warn("inbox.store", e.to_string());
+        }
+        // this machine as an order is read against it, taken once a poll
+        let stored: Vec<(String, String)> = store
+            .stored()
+            .into_iter()
+            .filter_map(|(id, _)| {
+                Some((
+                    id.clone(),
+                    daneel_proto::order::nonce_of(&store.line(&id)?)?,
+                ))
+            })
+            .collect();
+        let here = daneel_proto::order::Here {
+            now: now(),
+            host: name.clone(),
+            sessions: lock(shared).sessions.clone(),
+            // project words are not built: a start is projects_off
+            projects: None,
+            require_signature: false,
+            stored,
+        };
+        let polled =
+            crate::inbox_orders::poll(&mut server, &mut store, &|| here.clone(), &sha256, now());
+        lock(shared).held = store.held().map(crate::inbox_store::Held::word);
+        use crate::inbox_orders::Polled;
+        let (wait, why) = match polled {
+            Ok(Polled::Done { .. }) => {
+                failures = 0;
+                said = None;
+                // a server that answers at once with nothing is not polled faster than this
+                (
+                    Duration::from_secs(2).saturating_sub(started.elapsed()),
+                    None,
+                )
+            }
+            Ok(Polled::Held(_)) => (Duration::from_secs(60), None),
+            Ok(Polled::Unread) => (
+                backoff(&mut failures),
+                Some("the server's list of orders is not one this version reads".to_owned()),
+            ),
+            Ok(Polled::Refused(c)) => (
+                Duration::from_secs(3600),
+                Some(format!(
+                    "the server answered {c}: a token to fix (daneel doctor)"
+                )),
+            ),
+            Ok(Polled::NoToken) => (
+                Duration::from_secs(3600),
+                Some("inbox.token_file holds no token (one printable line)".to_owned()),
+            ),
+            Ok(Polled::Failed(why)) => (backoff(&mut failures), Some(why)),
+            Err(e) => (
+                backoff(&mut failures),
+                Some(format!("the inbox folder: {e}")),
+            ),
+        };
+        // each kind of trouble said once in a run
+        if let Some(why) = why
+            && said.as_deref() != Some(why.as_str())
+        {
+            warn("inbox.orders", why.clone());
+            said = Some(why);
+        }
+        std::thread::sleep(wait);
+    }
+}
+
+/// The poll's backoff: from 5 s, doubling, up to ten minutes.
+fn backoff(failures: &mut u32) -> Duration {
+    let wait = crate::inbox::backoff(*failures);
+    *failures = failures.saturating_add(1);
+    Duration::from_secs(u64::try_from(wait).unwrap_or(600))
+}
+
+/// The SHA-256 of bytes in hex, by `sha256sum` (an outside program: no cryptography here), the bytes on its stdin.
+fn sha256(bytes: &[u8]) -> Option<String> {
+    let input = daneel_sys::memory_file(bytes).ok()?;
+    let mut c = std::process::Command::new("sha256sum");
+    c.arg("-");
+    let f = daneel_transport::run_with(&mut c, input.into(), Duration::from_secs(10), 256).ok()?;
+    let out = std::str::from_utf8(&f.stdout).ok()?;
+    let hex = out.get(..64)?;
+    (f.status.success() && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .then(|| hex.to_owned())
+}
+
 /// What keep_inbox does with a view of the local host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Want {
@@ -350,6 +472,7 @@ fn keep_inbox(
     inbox: &daneel_core::config::Inbox,
     hosts: &[&Host],
     states: &[Mutex<State>],
+    shared: &Mutex<crate::inbox::Shared>,
     log: &Log,
 ) {
     let warn = |what: &str, why: String| {
@@ -381,6 +504,7 @@ fn keep_inbox(
     let mut schedule = crate::inbox::Schedule::default();
     let mut state = InboxLoop::default();
     let mut what = String::new();
+    let mut last_held: Option<&'static str> = None;
     let limit = age_limit(config);
     let hold = i64::try_from(limit.answer.as_secs()).unwrap_or(i64::MAX);
     loop {
@@ -403,10 +527,11 @@ fn keep_inbox(
                 .flatten();
             (view, want, reply)
         };
+        let mut changed = false;
         match (want, reply) {
             (Want::Gone, _) => {
                 state.gone();
-                what = crate::inbox::report(name, 0, &state.list);
+                changed = true;
             }
             (Want::Work, Some((reply, at))) => {
                 // no tmux call while no pane has a conversation
@@ -441,9 +566,18 @@ fn keep_inbox(
                 if let Some((what, why)) = state.worked(view, at, worked) {
                     warn(what, why);
                 }
-                what = crate::inbox::report(name, 0, &state.list);
+                changed = true;
             }
             _ => {}
+        }
+        // what the report says, again only when its list or the orders thread's hold changed
+        let held = lock(shared).held;
+        if changed || held != last_held {
+            last_held = held;
+            what = crate::inbox::report(name, 0, held, &state.list);
+            if changed {
+                lock(shared).sessions = crate::inbox::order_sessions(&state.list);
+            }
         }
         if !state.ready {
             continue;
@@ -453,7 +587,13 @@ fn keep_inbox(
         let Some(at) = schedule.tick(now, &what) else {
             continue;
         };
-        let sent = crate::inbox::post(inbox, &crate::inbox::report(name, at, &state.list));
+        let (sent, withdrawn) = crate::inbox::post(
+            inbox,
+            &crate::inbox::report(name, at, last_held, &state.list),
+        );
+        if !withdrawn.is_empty() {
+            lock(shared).withdrawn.extend(withdrawn);
+        }
         let why = match &sent {
             crate::inbox::Sent::Refused(code) => {
                 format!("the server answered {code}: a token to fix (daneel doctor)")
@@ -603,6 +743,7 @@ pub fn serve(
         crate::desktop::Leaving::default(),
         crate::desktop::Leaving::default(),
     );
+    let shared = Mutex::new(crate::inbox::Shared::default());
     std::thread::scope(|s| {
         if (config.notify.desktop || config.tmux_push)
             && let Ok(mut signals) = daneel_sys::catch_unless_ignored(&[
@@ -662,9 +803,13 @@ pub fn serve(
             });
         }
         if let Some(inbox) = &config.inbox {
-            // curl to the owner's server: apart from everything else (docs/inbox.md); with inbox.url unset none of it exists
+            // curl to the owner's server: apart from everything else (docs/inbox.md); with inbox.url unset none of it exists. The report
+            // keeps its minute; the long poll for orders waits up to 40 s: a thread each.
             start(s, &log, "inbox", || {
-                keep_inbox(config, inbox, &hosts, &states, &log)
+                keep_inbox(config, inbox, &hosts, &states, &shared, &log)
+            });
+            start(s, &log, "orders", || {
+                keep_orders(config, inbox, &shared, &log)
             });
         }
         for (at, (host, state)) in hosts.iter().zip(&states).enumerate() {
