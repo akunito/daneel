@@ -233,7 +233,7 @@ struct InboxLoop {
     ready: bool,
     /// Worked out again at an answer other than this one: a pane was left out (its id not written), or tmux did not answer.
     redo: Option<Duration>,
-    /// Since when (unix s) the host is seen gone: its sessions end only once that has held for a poll's limit (a poll thread held up
+    /// Since when (seconds of the boot clock) the host is seen gone: its sessions end only once that has held for a poll's limit (a poll thread held up
     /// past its margin would end them all, and bring them back a minute later).
     gone_since: Option<i64>,
     unwritten: bool,
@@ -275,6 +275,11 @@ impl InboxLoop {
     /// After the list was worked out from the answer of `at`: none when tmux did not answer, which keeps the list as it was (a slow or
     /// failed list-panes is no end of every session) and tries again at the next answer. Returns what to log, each once a run: that tmux
     /// did not answer, or why a pane was left out.
+    /// tmux answered list-panes: a failure after this is said again. Not when no pane had a conversation, which asks tmux nothing.
+    fn tmux_answered(&mut self) {
+        self.no_tmux = false;
+    }
+
     fn worked(
         &mut self,
         view: InboxView,
@@ -293,7 +298,7 @@ impl InboxLoop {
                 )
             });
         };
-        (self.list, self.ready, self.no_tmux) = (list, true, false);
+        (self.list, self.ready) = (list, true);
         self.redo = left_out.is_some().then_some(at);
         let said = left_out.filter(|_| !self.unwritten);
         self.unwritten = self.redo.is_some();
@@ -406,7 +411,11 @@ fn keep_inbox(
                     .iter()
                     .any(|p| crate::inbox::agent_of(p).is_some());
                 let carried = if any {
-                    crate::inbox::carried(config)
+                    let c = crate::inbox::carried(config);
+                    if c.is_some() {
+                        state.tmux_answered();
+                    }
+                    c
                 } else {
                     Some(Vec::new())
                 };
@@ -435,6 +444,8 @@ fn keep_inbox(
         if !state.ready {
             continue;
         }
+        // again: the work above may have taken the poll's deadline, a set_rid each, and the report must not say an older minute than its own
+        let now = unix_now();
         let Some(at) = schedule.tick(now, &what) else {
             continue;
         };
@@ -3053,6 +3064,7 @@ mod tests {
             "the same answer"
         );
         assert_eq!(l.wants(102, a, Some(t2), 8), Want::Work, "the next one");
+        l.tmux_answered();
         assert_eq!(l.worked(a, t2, Some((vec![s("r1")], None))), None);
         assert!(l.ready && l.list.len() == 1);
         assert_eq!(
@@ -3076,9 +3088,16 @@ mod tests {
         assert_eq!(l.wants(106, b, Some(t3 + t1), 8), Want::Work);
         assert_eq!(l.worked(b, t3 + t1, None), None, "said once a run");
         assert_eq!(l.wants(107, b, Some(t3 + t2), 8), Want::Work);
+        // a list without asking tmux (no pane with a conversation) is no answer of tmux: a failure after it is not said again
+        assert_eq!(l.worked(b, t3 + t2, Some((Vec::new(), None))), None);
+        assert_eq!(
+            l.worked(b, t3 + t2, None),
+            None,
+            "tmux never answered between"
+        );
         // gone: only once it has held 8 s; back before that, nothing at all
         assert_eq!(
-            l.worked(b, t3 + t1, Some((vec![s("r1"), s("r2")], None))),
+            l.worked(b, t3 + t2, Some((vec![s("r1"), s("r2")], None))),
             None
         );
         assert_eq!(l.wants(200, InboxView::Gone, Some(t3), 8), Want::Nothing);
