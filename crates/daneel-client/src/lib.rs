@@ -32,6 +32,7 @@ pub mod missed;
 pub mod new;
 pub mod own;
 pub mod panel;
+pub mod picture;
 mod pulse;
 mod service;
 mod start;

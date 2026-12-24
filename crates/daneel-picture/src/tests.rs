@@ -605,3 +605,39 @@ fn a_bar_for_the_measure() {
     ];
     std::fs::write(v[4], draw(&shapes, cols, lines, cw, ch, &look()).png()).unwrap();
 }
+
+#[test]
+fn a_group_cut_at_the_bottom_leaves_the_hosts_line_its_own_colour() {
+    let (cw, ch) = (9, 20);
+    let l = look();
+    // two tab lines and the hosts line under them; the group goes on below the shown lines
+    let shapes = [Shape::Group {
+        slot: 3,
+        top: 0,
+        bottom: 1,
+        col: 0,
+        width: 10,
+        open_top: false,
+        open_bottom: true,
+    }];
+    let p = draw(&shapes, 10, 3, cw, ch, &l);
+    assert_eq!(p.at(45, 30), Some(l.tints[3]), "the group's lines");
+    assert_eq!(
+        p.at(45, 39),
+        Some(l.tints[3]),
+        "to the last pixel of its last line: open there"
+    );
+    for y in 40..60 {
+        assert_eq!(p.at(45, y), Some(l.status), "the hosts line at {y}");
+        assert_eq!(
+            p.at(2, y),
+            Some(l.status),
+            "its left contour stops at the group's last line ({y})"
+        );
+    }
+    assert_eq!(
+        p.at(2, 39),
+        Some(l.slots[3]),
+        "the side contour runs to that line's end"
+    );
+}

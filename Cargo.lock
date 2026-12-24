@@ -30,6 +30,7 @@ dependencies = [
  "daneel-infra",
  "daneel-json",
  "daneel-lab",
+ "daneel-picture",
  "daneel-proto",
  "daneel-sys",
  "daneel-term",

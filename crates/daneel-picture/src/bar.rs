@@ -105,15 +105,17 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
             if !look.tinted && !look.border {
                 continue;
             }
-            // an open side runs past the picture's edge, so its rounded corners and contour there are cut off
+            // an open side runs past its edge, so its rounded corners and contour there are cut off: at the top the picture's edge;
+            // at the bottom the line under the group's last, the hosts line, gets its own colour back over it
             let past = 2 * (look.radius as i32 + 2);
+            let under = (u32::from(bottom + 1) * ch) as i32;
             let y0 = if open_top {
                 -past
             } else {
                 (u32::from(top) * ch + half) as i32
             };
             let y1 = if open_bottom {
-                (u32::from(lines) * ch) as i32 + past
+                under + past
             } else {
                 (u32::from(bottom + 1) * ch).saturating_sub(half) as i32
             };
@@ -131,6 +133,17 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
                 fill: if look.tinted { tint } else { look.status },
                 edge: look.border.then_some((c, 1)),
             });
+            if open_bottom && under < p.height() as i32 {
+                p.rect(&Rect {
+                    x: x0 - 1,
+                    y: under,
+                    w: (x1 - x0 + 2) as u32,
+                    h: p.height() - under as u32,
+                    radius: 0,
+                    fill: look.status,
+                    edge: None,
+                });
+            }
         }
     }
     for s in shapes {

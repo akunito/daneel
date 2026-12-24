@@ -589,6 +589,13 @@ pub(crate) fn show(
         &[
             "set-environment",
             "-gh",
+            "DANEEL_GROUP_BORDER",
+            flag(config.bar.group_border),
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
             "DANEEL_MOTION",
             config.bar.motion.word(),
             ";",

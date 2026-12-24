@@ -104,8 +104,18 @@ let
   styleIs = w: "#{==:${pushed "PILL_STYLE" "bar.pill.style"},${w}}";
   # without `pushed`'s default, as every caps of every pill asks: the default is neutral, which is neither bare, border nor fill
   chosen = w: "#{==:#{DANEEL_PILL_STYLE},${w}}";
-  lcap = "#{?${chosen "bare"}, ,${left}}";
-  rcap = "#{?${chosen "bare"}, ,${right}}";
+  # Where our tmux draws the picture under the bar (crates/daneel-client/src/picture.rs, `#{client_picture}` of patch 0004: 1, else 0 or empty
+  # on a stock tmux): the cells leave their background to it and their ends blank; one conditional where a paper is chosen.
+  pic = "#{client_picture}";
+  # Each paper is wrapped where it is named (the tab options, @daneel_rpaper), not in `tab`, which repeats it: a format with a % in it
+  # goes through strftime into 8192 bytes, and one longer is drawn empty ("format is too long", format.c, measured on 3.8a: the pulsed
+  # tab at 8632 bytes). A pulse's tint stays a cell's: the picture has none.
+  picPaper = paper: "#{?${pic},default,${paper}}";
+  # the ends by option: each tab has two, and the pulsed tab was at 8133 bytes of the 8192 before the picture
+  # the tab being renamed keeps its purple ends over the picture
+  capOf = glyph: "#{?${chosen "bare"}, ,#{?#{&&:${pic},#{!:${renaming}}}, ,${glyph}}}";
+  lcap = "#{E:@daneel_lcap}";
+  rcap = "#{E:@daneel_rcap}";
   # `bg=default`: the line's, which a group may tint
   # A redraw of the server at 160 columns (CPU of 100 `refresh-client -S`, 3.8a, fastest of 5 rounds, 2026-12-24): 30 tabs 6700 µs, with
   # states on three in four 6800; the bar before the grid 5000 and 5400; tmux's own 1900. 60 tabs: 8900 (before the grid 9900, tmux 3900);
@@ -129,7 +139,7 @@ let
   look = paper: { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = text; mark = c: c; doneBold = true; };
   bordered = paper: look paper // { caps = "#{?${renaming},${ui},#{?${chosen "border"},#{E:@daneel_gcolour},${paper}}}"; };
   groupPaper = "#{E:@daneel_gcolour}";
-  filledLook = look groupPaper // { ink = ground; mark = _: ground; };
+  filledLook = look (picPaper groupPaper) // { ink = ground; mark = _: ground; };
   groupedAs = filled: plain: of: onTint: "#{?#{@daneel_gslot},#{?${chosen "fill"},${filled},#{?${tinted},${onTint},${of}}},${plain}}";
   grouped = groupedAs "#{E:@daneel_tab_filled}";
   # the drag's own resting tab, all four in one: it is drawn only while a tab is held
@@ -140,7 +150,7 @@ let
   resting = { paper = dragPaper; caps = dragCaps; ink = "#{?#{@daneel_gslot},#{?${styleIs "fill"},${ground},${text}},${text}}"; mark = c: "#{?${dragFill},${ground},${c}}"; doneBold = true; };
   # for a moment after it was dropped: in the colour that it was dragged in
   # in an option, as the state: it is written five times in the current tab
-  paperText = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${active}}";
+  paperText = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${picPaper active}}";
   current = let paper = "#{E:@daneel_paper}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; shown = nameCurrent; };
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
@@ -212,7 +222,7 @@ let
   # the colours of the tab's group, and the ground of its line (bar.group.background)
   bySlot = colours: "#{s/${lib.concatStringsSep ";s/" (lib.imap1 (i: c: "^${toString i}$/${c}/") colours)}:@daneel_gslot}";
   groupColour = "#{?#{@daneel_gslot},${bySlot groups},${dim}}";
-  groupGround = "#{?#{@daneel_gslot},#{?#{!=:${pushed "GROUP_BG" "bar.group.background"},0},${bySlot tints},${status}},${status}}";
+  groupGround = picPaper "#{?#{@daneel_gslot},#{?#{!=:${pushed "GROUP_BG" "bar.group.background"},0},${bySlot tints},${status}},${status}}";
   onGround = "#[bg=#{E:@daneel_gbg}]";
   # the whole line is the group's where a line is one group's: not in the form off
   wholeLine = "#{?#{==:#{DANEEL_BAR_GROUPS},off},,#[fill=#{E:@daneel_gbg}]}";
@@ -234,8 +244,8 @@ let
   header = "${onGround}${wholeLine} ${groupRange}#[fg=#{E:@daneel_gcolour}]#[bold]▾ #{q/h:@daneel_group}#[nobold]#[fg=${dim}] #{@daneel_gct}#[fg=default]${counts}#[norange]";
   entryName = "#{?#{@daneel_gm},#{=/#{@daneel_gm}/…:#{q/h:@daneel_group}},#{q/h:@daneel_group}}";
   entry = "#[bg=default]#{?#{==:#{@daneel_ghc},#{e|+|:#{@daneel_gside},1}}, ${sideBlank}, }"
-    + "${groupRange}#[fg=${pill}]${lcap}#[bg=${pill}]#[fg=#{E:@daneel_gcolour}]▸ ${entryName}#[fg=${text}] #{@daneel_gct}"
-    + lib.replaceStrings [ "#[bg=default]" "#[fg=default]" ] [ "#[bg=${pill}]" "#[fg=${text}]" ] counts
+    + "${groupRange}#[fg=${pill}]${lcap}#[bg=${picPaper pill}]#[fg=#{E:@daneel_gcolour}]▸ ${entryName}#[fg=${text}] #{@daneel_gct}"
+    + lib.replaceStrings [ "#[bg=default]" "#[fg=default]" ] [ "#[bg=${picPaper pill}]" "#[fg=${text}]" ] counts
     + "#{?#{@daneel_gpad},#{p/#{@daneel_gpad}/:},}#[fg=${pill}]#[bg=default]${rcap}#[norange]";
   head = "#{?#{==:#{@daneel_ghc},0},${header},${entry}}";
   # @daneel_gh<k>: the line shown k-th has a header or folded entries; without one no window is asked for its group's head
@@ -310,7 +320,9 @@ let
   # next-window on the Status keys, nothing on the StatusDefault ones, which a cell with no range fires). No program runs for a notch.
   scrolled = to: lib.concatStringsSep " ; " ([ ''set -F @daneel_bar_top "${to}"'' ''set -F @daneel_l0 "#{@daneel_bar_top}"'' ]
     ++ map (k: ''set -F @daneel_l${toString k} "#{e|+|:#{@daneel_bar_top},${toString k}}"'') [ 1 2 3 ]
-    ++ map (k: ''set -F @daneel_gh${toString k} "#{m:* #{@daneel_l${toString k}} *,#{@daneel_gheads}}"'') [ 0 1 2 3 ]);
+    ++ map (k: ''set -F @daneel_gh${toString k} "#{m:* #{@daneel_l${toString k}} *,#{@daneel_gheads}}"'') [ 0 1 2 3 ]
+    # the picture moves with the lines: drawn by the layout, so a program runs for a notch only where there is a picture
+    ++ [ ''if -F "#{client_picture}" { run-shell -b "#{@daneel_rows}" }'' ]);
   scrollUp = scrolled "#{?#{e|>|:#{@daneel_bar_top},0},#{e|-|:#{@daneel_bar_top},1},0}";
   scrollDown = scrolled "#{?#{e|<|:#{@daneel_bar_top},#{e|-|:#{@daneel_glines},#{@daneel_gshown}}},#{e|+|:#{@daneel_bar_top},1},#{@daneel_bar_top}}";
   wheel = lib.concatMap (to: [
@@ -518,7 +530,7 @@ let
   optionsOf = scope: map (lib.removePrefix "${scope} ") (lib.filter (lib.hasPrefix "${scope} ") layoutOptions);
   gridWindow = optionsOf "window";
   gridSession = optionsOf "session";
-  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
+  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; }"''
       ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") ([ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ] ++ gridSession)}}"''
@@ -567,7 +579,9 @@ in
   # The prompt says which: `rename N ›` and the name to change (coordinator: the 1 in 26 is acceptable so).
   doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "${ofTab "#{window_name}"}"'')} } }'';
   lines = [
-    ''set -g status-style "bg=${status},fg=${text}"''
+    ''set -g status-style "bg=${picPaper status},fg=${text}"''
+    # what the picture is drawn in, the cells' own colours (picture.rs COLOURS): status, pill, ground, the current tab, the group colours, their tints
+    ''set -g @daneel_pic "${lib.concatStringsSep " " ([ status pill ground active ] ++ groups ++ tints)}"''
     # fill: without it a message covers only its own letters and the line's pills go on beside it (measured on tmux 3.8a, without our patches
     # and with them: the same)
     ''set -g message-style "bg=${panel},fg=${text},fill=${panel}"''
@@ -582,8 +596,10 @@ in
     ''set -g @daneel_tab_state "${stateText}"''
     ''set -g @daneel_tab_hidden "${hiddenTab}"''
     ''set -g @daneel_paper "${paperText}"''
-    ''set -g @daneel_rpaper "${restingPaperOf pill}"''
-    ''set -g @daneel_rpaper_tinted "${restingPaperOf ground}"''
+    ''set -g @daneel_lcap "${capOf left}"''
+    ''set -g @daneel_rcap "${capOf right}"''
+    ''set -g @daneel_rpaper "${restingPaperOf (picPaper pill)}"''
+    ''set -g @daneel_rpaper_tinted "${restingPaperOf (picPaper ground)}"''
     ''set -g @daneel_tab_pulsed "${pulsed}"''
     ''set -g @daneel_tab_filled "${tab filledLook}"''
     ''set -g @daneel_gname "${named}"''
@@ -598,9 +614,9 @@ in
     ''set -g @daneel_gmarks "${marks}"''
     # `daneel group`, for the click that folds; by an option, as @daneel_rows
     ''set -g @daneel_group_cmd "${program} group"''
-    ''set -g @daneel_tab "${tab (look pill)}"''
-    ''set -g @daneel_tab_grouped "${tab (bordered pill)}"''
-    ''set -g @daneel_tab_tinted "${tab (bordered ground)}"''
+    ''set -g @daneel_tab "${tab (look (picPaper pill))}"''
+    ''set -g @daneel_tab_grouped "${tab (bordered (picPaper pill))}"''
+    ''set -g @daneel_tab_tinted "${tab (bordered (picPaper ground))}"''
     # the panel's and the palette's popups, for the menus `daneel menu` builds (` @ARGS@`: where the panel's arguments go)
     "set -g @daneel_panel_cmd { ${panelWith " @ARGS@"} }"
     "set -g @daneel_palette_cmd { ${paletteCommand} }"
@@ -636,7 +652,9 @@ in
   # a tab switch brings its line into view and moves the ctx chip's room and a folded group's pill: the layout each time
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'run-shell -b "#{@daneel_rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "tab_filled" "tab_grouped" "tab_tinted" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" ];
+  undrag = drag.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "tab_filled" "tab_grouped" "tab_tinted" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" ]
+    # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
+    ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ];
   inherit (drag) shadowCommand flashCommand borderless;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
