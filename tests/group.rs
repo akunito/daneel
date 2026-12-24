@@ -890,3 +890,38 @@ fn the_menus_verbs_work_from_the_command_line() {
     d.done(&["group", "clear", &b, &e]);
     assert_eq!(d.tabs(), "a* e b d c");
 }
+
+/// The tab menu's Rename on 24 columns and more is `daneel rename @N` in a popup: a name that begins with a minus and reads as a command line
+/// is that name there, not rename-window's flags.
+#[test]
+fn the_rename_editor_takes_a_name_that_is_a_command_line() {
+    if !tmux_present() {
+        return;
+    }
+    let d = Desk::new("grprename");
+    let b = d.id("b");
+    let server = d.s.ok(&["display-message", "-p", "#{pid}"]);
+    let line = format!(
+        "{} rename {b}; echo rc $?; exec sleep 1000",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    let editor = d.s.ok(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-n",
+        "editor",
+        &line,
+    ]);
+    let name = "-t x; kill-server #{pid}";
+    d.s.press_when(&editor, "rename", &["C-u"]);
+    d.s.press_when(&editor, "rename", &["-l", "--", name]);
+    d.s.press_when(&editor, name, &["Enter"]);
+    d.s.wait(&["capture-pane", "-p", "-t", &editor], |t| {
+        t.contains("rc ")
+    });
+    assert_eq!(d.tabs(), format!("a* {name} c d e editor"));
+    assert_eq!(d.s.ok(&["display-message", "-p", "#{pid}"]), server);
+}

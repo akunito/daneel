@@ -300,3 +300,35 @@ fn snooze_is_greyed_where_nothing_asks() {
     d.out.press_when("lab:0", "Snooze", &["Escape"]);
     let _ = w;
 }
+
+/// The same name in tmux's own prompt (the tab menu under 24 columns): it is the tab's name, the server and the other tabs as they were.
+#[test]
+fn a_narrow_rename_takes_a_name_that_is_a_command_line() {
+    let Some(d) = desk("barminus") else { return };
+    let (w, _) = d.tab("exec cat");
+    let tabs = || {
+        d.here
+            .ok(&["list-windows", "-a", "-F", "#{window_id} #{window_name}"])
+    };
+    let server = || d.here.ok(&["display-message", "-p", "#{pid}"]);
+    let name = "-t x; kill-server #{pid}";
+    let want: Vec<String> = tabs()
+        .lines()
+        .map(|l| {
+            if l.starts_with(&format!("{w} ")) {
+                format!("{w} {name}")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    let was = server();
+    d.size(22, 20);
+    d.choose("Rename", "r");
+    d.out.press_when("lab:0", "rename", &["C-u"]);
+    d.out.press_when("lab:0", "rename", &["-l", "--", name]);
+    d.out.press_when("lab:0", "rename", &["Enter"]);
+    d.out.wait(&SEE, |t| !t.contains("rename"));
+    assert_eq!(tabs(), want.join("\n"));
+    assert_eq!(server(), was);
+}
