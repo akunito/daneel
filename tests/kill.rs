@@ -885,6 +885,46 @@ fn respawning_a_tab_of_two_panes_keeps_the_server_and_its_first_pane() {
     assert!(alive(&d), "the server ended");
 }
 
+/// Respawn's question names a tab; when that tab ends while the question is open, y must not reach the window the client is on:
+/// an empty target is tmux's current pane, and `kill-pane -a` there would close its other panes (audit of the safe Respawn).
+#[test]
+fn a_respawn_whose_tab_ended_meanwhile_leaves_the_current_window_alone() {
+    let Some(d) = desk("respawngone") else { return };
+    let (other, keep) = d.tab("exec cat");
+    d.runs(&keep, "cat");
+    let beside = d.here.ok(&[
+        "split-window",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &other,
+        "exec cat",
+    ]);
+    let beside = beside.trim().to_owned();
+    d.runs(&beside, "cat");
+    let panes = || {
+        d.here
+            .ok(&["list-panes", "-t", &other, "-F", "#{pane_id} #{pane_pid}"])
+    };
+    let was = panes();
+    // the question asks for a tab the client is not on, by its pill: the client's own tab ending closes the menu (measured on 3.8a: no
+    // question left to answer), another one does not
+    let (w, _, _) = two_panes(&d);
+    d.here.ok(&["rename-window", "-t", &w, "gonetab"]);
+    d.here.ok(&["select-window", "-t", &other]);
+    let (x, y) = d.at("gonetab");
+    d.right_click(x + 1, y, "Respawn");
+    d.out.press_when("lab:0", "Respawn", &["R"]);
+    d.asks();
+    d.here.ok(&["kill-window", "-t", &w]);
+    d.gone(&w);
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.closed();
+    assert!(alive(&d), "the server ended");
+    assert_eq!(panes(), was, "the current window's panes changed");
+}
+
 /// The negative, a fact of the supported tmux: the bare command ends the server, on a server of tmux's own settings with a client looking at
 /// the tab (the same with Daneel's configuration loaded did not end in one builder's runs: a fact of the plain server is what is pinned).
 /// The tmux with our patch 0006 (upstream's repair, nix/tmux-patches/README.md) keeps its server and the tab's one new pane. Respawn stays as
