@@ -142,7 +142,8 @@ impl<T: Send + 'static> Asked<T> {
             .map_err(|e| Error::new(Code::Spawn, format!("no thread to look with: {e}")))
             .and_then(|w| self.start(ask, w));
         match started {
-            Ok(_) => {}
+            Ok(true) => {}
+            Ok(false) => panel.say(daneel_i18n::panel::ONE_CONTINUE.get()),
             Err(e) => panel.say(e.said_bare().to_string()),
         }
     }
@@ -1183,5 +1184,29 @@ mod tests {
         let said = panel.message.as_deref().unwrap_or_default();
         assert!(said.contains("no more files"), "{said:?}");
         assert!(asked.0.is_none());
+    }
+
+    /// A second Continue here while one is asked is told so, not dropped without a word.
+    #[test]
+    fn a_second_continue_is_told_to_wait() {
+        let (_woken, wake) = std::io::pipe().expect("a pipe");
+        let (answer, hub) = std::sync::mpsc::channel::<()>();
+        let mut asked: super::Asked<bool> = super::Asked(None);
+        let mut panel = super::Panel::new(
+            daneel_core::keymap::Keymap::preset("default").expect("there is one"),
+            super::Own {
+                name: None,
+                home: None,
+            },
+        );
+        let first = move || hub.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        asked.start_or_say(&mut panel, wake.try_clone(), first);
+        assert_eq!(panel.message, None);
+        asked.start_or_say(&mut panel, Ok(wake), || false);
+        assert_eq!(
+            panel.message.as_deref(),
+            Some("one Continue here at a time")
+        );
+        let _ = answer.send(());
     }
 }

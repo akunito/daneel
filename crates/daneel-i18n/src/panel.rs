@@ -26,6 +26,8 @@ crate::texts! {
     UNDONE_NAMED = "undone: {0} again", "deshecho: {0}", "cofnięto: {0}";
     /// said while Continue here asks the sync program for the lease, before any tab opens
     ASKING_THE_LEASE = "asking the hub…";
+    /// said to a second Continue here while the first one's lease is asked
+    ONE_CONTINUE = "one Continue here at a time";
     /// {0}: the host as shown
     MARKING_SEEN_ON = "marking seen on {0}…", "marcando en {0}…", "oznaczanie w {0}…";
     /// {0}: the host as shown
