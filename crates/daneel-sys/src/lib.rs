@@ -48,6 +48,13 @@ const CLOCK_SINCE_BOOT: c_int = 7;
 #[cfg(target_os = "macos")]
 const CLOCK_SINCE_BOOT: c_int = 6;
 
+/// The program that prints the SHA-256 of its stdin in hex (no cryptography in Daneel): coreutils' on Linux; macOS has no sha256sum
+/// in its base system, its Perl `shasum` does SHA-256 with `-a 256`. Both print `<hex>  -`.
+#[cfg(target_os = "linux")]
+pub const SHA256_COMMAND: (&str, &[&str]) = ("sha256sum", &["-"]);
+#[cfg(target_os = "macos")]
+pub const SHA256_COMMAND: (&str, &[&str]) = ("shasum", &["-a", "256", "-"]);
+
 /// `sun_path` of `struct sockaddr_un`, with its NUL.
 #[cfg(target_os = "linux")]
 pub const SUN_PATH: usize = 108;

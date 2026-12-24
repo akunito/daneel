@@ -245,13 +245,15 @@ fn keep_orders(
     let (mut failures, mut said): (u32, Option<String>) = (0, None);
     loop {
         let started = Instant::now();
-        let withdrawn = std::mem::take(&mut lock(shared).withdrawn);
-        if let Err(e) = crate::inbox_orders::withdraw(&mut store, &withdrawn, now())
-            .and_then(|()| crate::inbox_orders::expire(&mut store, now()))
-        {
+        let mut withdrawn = std::mem::take(&mut lock(shared).withdrawn);
+        let ended = crate::inbox_orders::withdraw(&mut store, &mut withdrawn, now())
+            .and_then(|()| crate::inbox_orders::expire(&mut store, now()));
+        if let Err(e) = ended {
+            // what was not done waits for the next pass
+            lock(shared).withdrawn.splice(0..0, withdrawn);
             warn("inbox.store", e.to_string());
         }
-        // this machine as an order is read against it, taken once a poll
+        // ids here, for the reader's nonce rule
         let stored: Vec<(String, String)> = store
             .stored()
             .into_iter()
@@ -262,17 +264,23 @@ fn keep_orders(
                 ))
             })
             .collect();
-        let here = daneel_proto::order::Here {
-            now: now(),
-            host: name.clone(),
-            sessions: lock(shared).sessions.clone(),
-            // project words are not built: a start is projects_off
-            projects: None,
-            require_signature: false,
-            stored,
+        // this machine as an order is read against it, at the moment of reading: the report thread's sessions then
+        let here = || {
+            let sh = lock(shared);
+            sh.ready.then(|| daneel_proto::order::Here {
+                now: now(),
+                host: name.clone(),
+                sessions: sh.sessions.clone(),
+                // project words are not built: a start is projects_off
+                projects: None,
+                require_signature: false,
+                stored: stored.clone(),
+            })
         };
+        // claims stop after this: withdrawals, expiry and notices are not held up for long (eight slow materials outlast a claim)
+        let until = started + Duration::from_secs(90);
         let polled =
-            crate::inbox_orders::poll(&mut server, &mut store, &|| here.clone(), &sha256, now());
+            crate::inbox_orders::poll(&mut server, &mut store, &here, &sha256, now(), until);
         lock(shared).held = store.held().map(crate::inbox_store::Held::word);
         use crate::inbox_orders::Polled;
         let (wait, why) = match polled {
@@ -286,6 +294,7 @@ fn keep_orders(
                 )
             }
             Ok(Polled::Held(_)) => (Duration::from_secs(60), None),
+            Ok(Polled::NotReady) => (Duration::from_secs(2), None),
             Ok(Polled::Unread) => (
                 backoff(&mut failures),
                 Some("the server's list of orders is not one this version reads".to_owned()),
@@ -324,11 +333,12 @@ fn backoff(failures: &mut u32) -> Duration {
     Duration::from_secs(u64::try_from(wait).unwrap_or(600))
 }
 
-/// The SHA-256 of bytes in hex, by `sha256sum` (an outside program: no cryptography here), the bytes on its stdin.
+/// The SHA-256 of bytes in hex, by an outside program (no cryptography here: daneel_sys::SHA256_COMMAND), the bytes on its stdin.
 fn sha256(bytes: &[u8]) -> Option<String> {
     let input = daneel_sys::memory_file(bytes).ok()?;
-    let mut c = std::process::Command::new("sha256sum");
-    c.arg("-");
+    let (program, args) = daneel_sys::SHA256_COMMAND;
+    let mut c = std::process::Command::new(program);
+    c.args(args);
     let f = daneel_transport::run_with(&mut c, input.into(), Duration::from_secs(10), 256).ok()?;
     let out = std::str::from_utf8(&f.stdout).ok()?;
     let hex = out.get(..64)?;
@@ -576,7 +586,9 @@ fn keep_inbox(
             last_held = held;
             what = crate::inbox::report(name, 0, held, &state.list);
             if changed {
-                lock(shared).sessions = crate::inbox::order_sessions(&state.list);
+                let mut sh = lock(shared);
+                sh.sessions = crate::inbox::order_sessions(&state.list);
+                sh.ready = state.ready && state.from != Some(InboxView::Gone);
             }
         }
         if !state.ready {

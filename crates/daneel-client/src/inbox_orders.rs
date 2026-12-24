@@ -83,6 +83,9 @@ pub(crate) enum Polled {
     },
     /// Nothing was claimed: the report says why.
     Held(Held),
+    /// Nothing was claimed: this machine's sessions are not known yet (no list since the start, or the host is gone): an order read now
+    /// would be refused for a session that is there.
+    NotReady,
     /// The poll's answer could not be read (another version, an unknown field): nothing of it was used.
     Unread,
     Refused(u16),
@@ -90,31 +93,54 @@ pub(crate) enum Polled {
     Failed(String),
 }
 
-/// The notices waiting, sent oldest first until one fails (the rest wait for the next poll, in order).
+/// Every notice waiting is tried, oldest first; those not taken (no 2xx) wait for the next pass, in their order. One the server never
+/// takes holds up none behind it.
 pub(crate) fn send_notices(server: &mut dyn Server, store: &mut Store) -> std::io::Result<()> {
-    while let Some(n) = store.notices().first().cloned() {
+    for n in store.notices().to_vec() {
         // a 2xx, whatever its body
-        if !matches!(server.notice(&n), Answer::Ok(_)) {
-            break;
+        if matches!(server.notice(&n), Answer::Ok(_)) {
+            store.sent(&n.id, n.state)?;
         }
-        store.sent(&n.id, n.state)?;
     }
     Ok(())
 }
 
+/// An order ends: its notice stored first (a crash between leaves an end noticed, never one unsaid), then the end.
+fn finish(
+    store: &mut Store,
+    id: &str,
+    end: End,
+    reason: Option<&'static str>,
+    expires: u64,
+    now: u64,
+) -> std::io::Result<()> {
+    store.notice(Notice {
+        id: id.to_owned(),
+        state: end.word(),
+        reason,
+    })?;
+    store.end(id, end, reason, expires, now)
+}
+
 /// One poll: what waits is sent, then the offers are claimed one by one, each read, its materials fetched and checked, stored and its
-/// `delivered` noticed, or refused and noticed. `here`: this machine's state at the moment of reading; `sha256`: the hex of bytes (an
-/// outside program). An id stored here or already ended is answered again without a claim.
+/// `delivered` noticed, or refused and noticed. `here`: this machine's state at the moment an order is read, none while its sessions are
+/// not known; `sha256`: the hex of bytes (an outside program); `until`: no new claim after it (the poll's own deadline). An id ended here
+/// or stored here is answered again without a claim.
 pub(crate) fn poll(
     server: &mut dyn Server,
     store: &mut Store,
-    here: &dyn Fn() -> Here,
+    here: &dyn Fn() -> Option<Here>,
     sha256: &dyn Fn(&[u8]) -> Option<String>,
     now: u64,
+    until: std::time::Instant,
 ) -> std::io::Result<Polled> {
+    store.prune(now)?;
     send_notices(server, store)?;
     if let Some(h) = store.held() {
         return Ok(Polled::Held(h));
+    }
+    if here().is_none() {
+        return Ok(Polled::NotReady);
     }
     let body = match server.offers() {
         Answer::Ok(b) => b,
@@ -127,10 +153,23 @@ pub(crate) fn poll(
     };
     let (mut stored, mut refused) = (0, 0);
     for offer in offers {
+        if std::time::Instant::now() > until {
+            break;
+        }
         if let Some(h) = store.held() {
             return Ok(Polled::Held(h));
         }
         let id = offer.id;
+        // ended first: a folder a crash left behind its end is not an order that waits
+        if let Some(end) = store.ended(&id) {
+            let reason = store.reason(&id);
+            store.notice(Notice {
+                id,
+                state: end.word(),
+                reason,
+            })?;
+            continue;
+        }
         if let Some(state) = store
             .stored()
             .into_iter()
@@ -145,55 +184,51 @@ pub(crate) fn poll(
             })?;
             continue;
         }
-        if let Some(end) = store.ended(&id) {
-            store.notice(Notice {
-                id,
-                state: end.word(),
-                reason: None,
-            })?;
-            continue;
-        }
-        let refuse =
-            |store: &mut Store, id: String, reason: Reason, expires: u64| -> std::io::Result<()> {
-                store.end(&id, End::Refused, expires, now)?;
-                store.notice(Notice {
-                    id,
-                    state: End::Refused.word(),
-                    reason: Some(reason.word()),
-                })
-            };
         if offer.length > MAX_LINE as u64 + 1 {
             // refused unclaimed: its expiry is not known, so it is kept the longest a refusal is
-            refuse(store, id, Reason::BadLine, u64::MAX)?;
+            finish(
+                store,
+                &id,
+                End::Refused,
+                Some(Reason::BadLine.word()),
+                u64::MAX,
+                now,
+            )?;
             refused += 1;
             continue;
         }
         let body = match server.claim(&id) {
             Answer::Ok(b) => b,
-            // taken meanwhile, or the server failing: the next poll offers it again
+            // taken meanwhile, or the server failing (a cut-off answer too): the next poll offers it again
             _ => continue,
         };
+        let refuse = |store: &mut Store, r: Reason, expires: u64| {
+            finish(store, &id, End::Refused, Some(r.word()), expires, now)
+        };
         let Some((line, sig)) = order::read_claim(&body) else {
-            refuse(store, id, Reason::BadJson, u64::MAX)?;
+            refuse(store, Reason::BadJson, u64::MAX)?;
             refused += 1;
             continue;
         };
         let expires = order::expires_at(&line).unwrap_or(u64::MAX);
         if line.len() as u64 != offer.length {
-            refuse(store, id, Reason::BadLine, expires)?;
+            refuse(store, Reason::BadLine, expires)?;
             refused += 1;
             continue;
         }
-        let o = match order::read(&line, &here(), sig.is_some()) {
+        let Some(machine) = here() else {
+            return Ok(Polled::NotReady);
+        };
+        let o = match order::read(&line, &machine, sig.is_some()) {
             Ok(o) if o.id == id => o,
             // an order whose line names another id than the one claimed
             Ok(_) => {
-                refuse(store, id, Reason::BadId, expires)?;
+                refuse(store, Reason::BadId, expires)?;
                 refused += 1;
                 continue;
             }
             Err(r) => {
-                refuse(store, id, r, expires)?;
+                refuse(store, r, expires)?;
                 refused += 1;
                 continue;
             }
@@ -201,7 +236,7 @@ pub(crate) fn poll(
         let mut files = Vec::with_capacity(o.materials.len());
         let mut why = None;
         for (n, m) in o.materials.iter().enumerate() {
-            // a material that cannot be fetched is tried once more
+            // a material that cannot be fetched (a cut-off answer is a failure) is tried once more
             let got = match server.material(&id, &m.sha256, m.length) {
                 Answer::Ok(b) => Some(b),
                 _ => match server.material(&id, &m.sha256, m.length) {
@@ -213,9 +248,11 @@ pub(crate) fn poll(
                 why = Some(Reason::MaterialFetch);
                 break;
             };
+            // a hasher that fails is this machine's trouble: the order is not refused, the server offers it again
             let Some(hex) = sha256(&bytes) else {
-                why = Some(Reason::MaterialFetch);
-                break;
+                return Ok(Polled::Failed(
+                    "the SHA-256 program did not answer".to_owned(),
+                ));
             };
             if let Err(r) = order::check_material(m, &bytes, &hex) {
                 why = Some(r);
@@ -224,7 +261,7 @@ pub(crate) fn poll(
             files.push((format!("{}.{}", n + 1, m.kind.word()), bytes));
         }
         if let Some(r) = why {
-            refuse(store, id, r, o.expires_at)?;
+            refuse(store, r, o.expires_at)?;
             refused += 1;
             continue;
         }
@@ -240,32 +277,49 @@ pub(crate) fn poll(
     Ok(Polled::Done { stored, refused })
 }
 
-/// The orders the server took back (the report's answer, `"withdrawn"`): one waiting for a key ends withdrawn; one pasted or cut off is
-/// answered so; one ended here is answered with its end; one not known here, withdrawn.
-pub(crate) fn withdraw(store: &mut Store, ids: &[String], now: u64) -> std::io::Result<()> {
-    for id in ids.iter().filter(|id| order::is_spelled(id)) {
-        let state = store
-            .stored()
-            .into_iter()
-            .find(|(i, _)| i == id)
-            .map(|(_, s)| s);
-        let word = match state {
-            Some(State::Delivered) => {
-                let expires = store
-                    .line(id)
-                    .and_then(|l| order::expires_at(&l))
-                    .unwrap_or(now);
-                store.end(id, End::Withdrawn, expires, now)?;
-                End::Withdrawn.word()
+/// The orders the server took back (the report's answer, `"withdrawn"`), taken off `ids` one by one (what an error leaves stays for the
+/// next pass): one waiting for a key ends withdrawn; one pasted or cut off is answered so; one ended here is answered with its end; one
+/// not known here, withdrawn, while there is room for such a notice.
+pub(crate) fn withdraw(store: &mut Store, ids: &mut Vec<String>, now: u64) -> std::io::Result<()> {
+    while let Some(id) = ids.first().cloned() {
+        if order::is_spelled(&id) {
+            let state = store
+                .stored()
+                .into_iter()
+                .find(|(i, _)| *i == id)
+                .map(|(_, s)| s);
+            match (state, store.ended(&id)) {
+                (_, Some(end)) => {
+                    let reason = store.reason(&id);
+                    store.notice(Notice {
+                        id: id.clone(),
+                        state: end.word(),
+                        reason,
+                    })?;
+                }
+                (Some(State::Delivered), None) => {
+                    let expires = store
+                        .line(&id)
+                        .and_then(|l| order::expires_at(&l))
+                        .unwrap_or(now);
+                    finish(store, &id, End::Withdrawn, None, expires, now)?;
+                }
+                (Some(s), None) => store.notice(Notice {
+                    id: id.clone(),
+                    state: s.word(),
+                    reason: None,
+                })?,
+                (None, None) if store.notice_room() => {
+                    store.notice(Notice {
+                        id: id.clone(),
+                        state: End::Withdrawn.word(),
+                        reason: None,
+                    })?;
+                }
+                (None, None) => {}
             }
-            Some(s) => s.word(),
-            None => store.ended(id).map_or(End::Withdrawn.word(), End::word),
-        };
-        store.notice(Notice {
-            id: id.clone(),
-            state: word,
-            reason: None,
-        })?;
+        }
+        ids.remove(0);
     }
     Ok(())
 }
@@ -277,12 +331,7 @@ pub(crate) fn expire(store: &mut Store, now: u64) -> std::io::Result<()> {
             continue;
         };
         if state == State::Delivered && expires <= now {
-            store.end(&id, End::Expired, expires, now)?;
-            store.notice(Notice {
-                id,
-                state: End::Expired.word(),
-                reason: None,
-            })?;
+            finish(store, &id, End::Expired, None, expires, now)?;
         }
     }
     Ok(())
@@ -307,8 +356,13 @@ mod tests {
     }
 
     /// The machine the vectors describe (good/start.expect).
-    fn here() -> Here {
-        Here {
+    /// No deadline a test reaches.
+    fn far() -> std::time::Instant {
+        std::time::Instant::now() + std::time::Duration::from_secs(3600)
+    }
+
+    fn here() -> Option<Here> {
+        Some(Here {
             now: NOW,
             host: "host-a".to_owned(),
             sessions: vec![
@@ -326,7 +380,7 @@ mod tests {
             projects: Some(vec!["p1".to_owned(), "p2".to_owned()]),
             require_signature: false,
             stored: Vec::new(),
-        }
+        })
     }
 
     fn sha256(b: &[u8]) -> Option<String> {
@@ -367,6 +421,8 @@ mod tests {
         claims: HashMap<String, Answer>,
         materials: Vec<Answer>,
         notice_fails: usize,
+        /// notices of this id are never taken (a 4xx)
+        never_takes: Option<String>,
         claimed: Vec<String>,
         noticed: Vec<String>,
         fetched: usize,
@@ -411,6 +467,9 @@ mod tests {
             }
         }
         fn notice(&mut self, n: &Notice) -> Answer {
+            if self.never_takes.as_deref() == Some(n.id.as_str()) {
+                return Answer::Refused(400);
+            }
             if self.notice_fails > 0 {
                 self.notice_fails -= 1;
                 return Answer::Failed("HTTP 503".to_owned());
@@ -440,7 +499,7 @@ mod tests {
         let mut f = Fake::default();
         f.offer(&[&line]);
         assert_eq!(
-            poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll"),
+            poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll"),
             Polled::Done {
                 stored: 1,
                 refused: 0
@@ -455,7 +514,7 @@ mod tests {
         // offered again: answered delivered again, never claimed again (the fake panics on a second claim)
         f.offer(&[&line]);
         assert_eq!(
-            poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll"),
+            poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll"),
             Polled::Done {
                 stored: 0,
                 refused: 0
@@ -477,7 +536,7 @@ mod tests {
             Answer::Ok(bytes.clone()),
         ];
         assert_eq!(
-            poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll"),
+            poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll"),
             Polled::Done {
                 stored: 1,
                 refused: 0
@@ -493,7 +552,7 @@ mod tests {
         let mut f = Fake::default();
         f.offer(&[&line]);
         assert_eq!(
-            poll(&mut f, &mut s2, &here, &sha256, NOW).expect("poll"),
+            poll(&mut f, &mut s2, &here, &sha256, NOW, far()).expect("poll"),
             Polled::Done {
                 stored: 0,
                 refused: 1
@@ -502,14 +561,18 @@ mod tests {
         assert_eq!(f.noticed, [format!("{id} refused material_fetch")]);
         assert_eq!(s2.ended(&id), Some(End::Refused));
         f.offer(&[&line]);
-        poll(&mut f, &mut s2, &here, &sha256, NOW).expect("poll");
-        assert_eq!(f.noticed.last(), Some(&format!("{id} refused")));
+        poll(&mut f, &mut s2, &here, &sha256, NOW, far()).expect("poll");
+        // answered again with its first reason (section 3: a refusal with its original reason)
+        assert_eq!(
+            f.noticed.last(),
+            Some(&format!("{id} refused material_fetch"))
+        );
         // a material whose bytes are not the declared: material_mismatch
         let (_r3, mut s3, _) = store("orders-material3");
         let mut f = Fake::default();
         f.offer(&[&line]);
         f.materials = vec![Answer::Ok(b"other bytes!".to_vec())];
-        poll(&mut f, &mut s3, &here, &sha256, NOW).expect("poll");
+        poll(&mut f, &mut s3, &here, &sha256, NOW, far()).expect("poll");
         assert_eq!(f.noticed, [format!("{id} refused material_mismatch")]);
     }
 
@@ -520,7 +583,7 @@ mod tests {
         let mut f = Fake::default();
         f.offer(&[&bidi]);
         assert_eq!(
-            poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll"),
+            poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll"),
             Polled::Done {
                 stored: 0,
                 refused: 1
@@ -539,7 +602,7 @@ mod tests {
         ));
         f.claims
             .insert(id_of(&leave), Answer::Ok(claim_body(&leave)));
-        poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll");
+        poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll");
         assert_eq!(f.noticed, [format!("{} refused bad_line", id_of(&leave))]);
         // offered over 64 KiB: refused unclaimed
         let mut f = Fake::default();
@@ -547,7 +610,7 @@ mod tests {
         f.offers.push(Answer::Ok(
             format!(r#"{{"v":1,"orders":[{{"id":"{big}","length":70000}}]}}"#).into_bytes(),
         ));
-        poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll");
+        poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll");
         assert!(f.claimed.is_empty());
         assert_eq!(f.noticed, [format!("{big} refused bad_line")]);
     }
@@ -561,14 +624,14 @@ mod tests {
             ..Fake::default()
         };
         f.offer(&[&line]);
-        poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll");
+        poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll");
         assert!(f.noticed.is_empty());
         assert_eq!(
             Store::open(dir.clone(), NOW).expect("open").notices().len(),
             1,
             "on disk"
         );
-        poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll");
+        poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll");
         assert_eq!(f.noticed, [format!("{} delivered", id_of(&line))]);
         assert!(Store::open(dir, NOW).expect("open").notices().is_empty());
     }
@@ -581,7 +644,7 @@ mod tests {
         let mut f = Fake::default();
         f.offer(&[&vector("good/leave.json")]);
         assert_eq!(
-            poll(&mut f, &mut s2, &here, &sha256, NOW).expect("poll"),
+            poll(&mut f, &mut s2, &here, &sha256, NOW, far()).expect("poll"),
             Polled::Held(Held::DoneListMissing)
         );
         assert!(f.claimed.is_empty());
@@ -589,12 +652,12 @@ mod tests {
         f.offers
             .push(Answer::Ok(br#"{"v":2,"orders":[]}"#.to_vec()));
         assert_eq!(
-            poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll"),
+            poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll"),
             Polled::Unread
         );
         f.offers.push(Answer::Refused(401));
         assert_eq!(
-            poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll"),
+            poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll"),
             Polled::Refused(401)
         );
     }
@@ -606,14 +669,11 @@ mod tests {
         let id = id_of(&line);
         let mut f = Fake::default();
         f.offer(&[&line]);
-        poll(&mut f, &mut s, &here, &sha256, NOW).expect("poll");
+        poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll");
         let unknown = "d".repeat(25) + "a";
-        withdraw(
-            &mut s,
-            &[id.clone(), unknown.clone(), "NOT-AN-ID".to_owned()],
-            NOW,
-        )
-        .expect("withdraw");
+        let mut ids = vec![id.clone(), unknown.clone(), "NOT-AN-ID".to_owned()];
+        withdraw(&mut s, &mut ids, NOW).expect("withdraw");
+        assert!(ids.is_empty(), "every id taken");
         assert!(s.stored().is_empty());
         assert_eq!(s.ended(&id), Some(End::Withdrawn));
         send_notices(&mut f, &mut s).expect("send");
@@ -625,10 +685,110 @@ mod tests {
         let (_r2, mut s2, _) = store("orders-expire");
         let mut f = Fake::default();
         f.offer(&[&line]);
-        poll(&mut f, &mut s2, &here, &sha256, NOW).expect("poll");
+        poll(&mut f, &mut s2, &here, &sha256, NOW, far()).expect("poll");
         expire(&mut s2, 1_800_003_599).expect("expire");
         assert_eq!(s2.stored().len(), 1);
         expire(&mut s2, 1_800_003_600).expect("expire");
         assert_eq!(s2.ended(&id), Some(End::Expired));
+    }
+
+    /// Nothing is claimed before this machine's sessions are known, nor while they are not (the host gone): a leave read then would be
+    /// refused unknown_session for a session that is there.
+    #[test]
+    fn nothing_is_claimed_before_the_sessions_are_known() {
+        let (_r, mut s, _) = store("orders-ready");
+        let mut f = Fake::default();
+        f.offer(&[&vector("good/leave.json")]);
+        let none = || None;
+        assert_eq!(
+            poll(&mut f, &mut s, &none, &sha256, NOW, far()).expect("poll"),
+            Polled::NotReady
+        );
+        assert!(f.claimed.is_empty());
+        assert_eq!(f.offers.len(), 1, "not even asked");
+    }
+
+    /// A notice the server never takes holds up none behind it; a refused id offered again is answered with its first reason.
+    #[test]
+    fn a_notice_never_taken_holds_up_none_and_a_refusal_keeps_its_reason() {
+        let (_r, mut s, dir) = store("orders-stuck");
+        let bidi = vector("refused/text-bidi.json");
+        let leave = vector("good/leave.json");
+        let mut f = Fake {
+            never_takes: Some(id_of(&bidi)),
+            ..Fake::default()
+        };
+        f.offer(&[&bidi]);
+        poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll");
+        f.offer(&[&leave]);
+        poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll");
+        assert_eq!(f.noticed, [format!("{} delivered", id_of(&leave))]);
+        assert_eq!(s.notices().len(), 1, "the one never taken waits");
+        // offered again: answered from the done list, with the reason, no claim
+        let mut f = Fake::default();
+        f.offers.push(Answer::Ok(
+            format!(
+                r#"{{"v":1,"orders":[{{"id":"{}","length":{}}}]}}"#,
+                id_of(&bidi),
+                bidi.len()
+            )
+            .into_bytes(),
+        ));
+        poll(&mut f, &mut s, &here, &sha256, NOW, far()).expect("poll");
+        assert!(f.claimed.is_empty());
+        // the one that waited, and the answer to the offer (the same notice: a server takes it again as it took it once)
+        assert!(!f.noticed.is_empty());
+        assert!(
+            f.noticed
+                .iter()
+                .all(|n| *n == format!("{} refused bad_text", id_of(&bidi))),
+            "{:?}",
+            f.noticed
+        );
+        assert_eq!(
+            Store::open(dir, NOW).expect("open").reason(&id_of(&bidi)),
+            Some("bad_text"),
+            "the reason on disk"
+        );
+    }
+
+    /// A hasher that fails is this machine's trouble: the order is not refused, the next poll offers it again.
+    #[test]
+    fn a_hasher_that_fails_refuses_nothing() {
+        let (_r, mut s, _) = store("orders-hasher");
+        let line = vector("good/material-txt.json");
+        let mut f = Fake::default();
+        f.offer(&[&line]);
+        f.materials = vec![Answer::Ok(vector("good/material-txt.1.txt"))];
+        let fails = |_: &[u8]| None;
+        assert!(matches!(
+            poll(&mut f, &mut s, &here, &fails, NOW, far()).expect("poll"),
+            Polled::Failed(_)
+        ));
+        assert!(f.noticed.is_empty());
+        assert_eq!(s.ended(&id_of(&line)), None);
+    }
+
+    /// Withdrawals of ids never known here are noticed only while there is room: a server that takes no notice cannot make the list
+    /// grow without end.
+    #[test]
+    fn unknown_withdrawals_stop_at_the_cap() {
+        let (_r, mut s, _) = store("orders-withdraw-cap");
+        // 600 spelled ids (26 base32 letters), none known here
+        let mut many: Vec<String> = (0..600u32)
+            .map(|n| {
+                let mut v = n;
+                (0..26)
+                    .map(|_| {
+                        let c = char::from(b'a' + (v % 26) as u8);
+                        v /= 26;
+                        c
+                    })
+                    .collect()
+            })
+            .collect();
+        withdraw(&mut s, &mut many, NOW).expect("withdraw");
+        assert!(many.is_empty());
+        assert_eq!(s.notices().len(), crate::inbox_store::MAX_NOTICES);
     }
 }

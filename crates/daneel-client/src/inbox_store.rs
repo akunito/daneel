@@ -95,9 +95,17 @@ impl Held {
     }
 }
 
+/// A temporary name of this process's own: its pid and a count (two threads may write at once). Every such name starts with `.`, and
+/// `open` removes what a crash left of them.
+fn temp_name(name: &str) -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(".{name}.{}.{n}", std::process::id())
+}
+
 /// One file, whole or not at all: beside it by a temporary name, synced, renamed over it, the folder synced.
 fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    let temp = dir.join(format!(".{name}.{}", std::process::id()));
+    let temp = dir.join(temp_name(name));
     let _ = std::fs::remove_file(&temp);
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -140,6 +148,8 @@ pub(crate) struct Done {
     pub id: String,
     pub end: End,
     pub until: u64,
+    /// A refusal's reason: answered with it again when the id is offered again (section 2).
+    pub reason: Option<&'static str>,
 }
 
 /// One notice waiting for a 2xx: an order's id, its state word, and with a refusal its reason.
@@ -159,32 +169,84 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// The folder, made on a first use with an empty done list; afterwards a missing or unreadable done list claims nothing.
+    /// The folder, made on a first use with an empty done list; afterwards a missing or unreadable done list claims nothing. A first use
+    /// is known by a mark beside the folder (`inbox.used`): a folder wiped, or another XDG_STATE_HOME's, is no first use, and claims
+    /// nothing until a person looks (the done list is what keeps an ended id from being pasted again). What a crash left: removed (a
+    /// temporary name; the folder of an id that ended).
     pub(crate) fn open(dir: PathBuf, now: u64) -> io::Result<Store> {
-        let first = !dir.exists();
+        let mark = dir.with_extension("used");
+        let first = !dir.exists() && !mark.exists();
         folder(&dir)?;
         if first {
             write_whole(&dir, "done", b"")?;
+            if let Some(up) = dir.parent() {
+                write_whole(up, "inbox.used", b"")?;
+            }
         }
         let done = std::fs::read_to_string(dir.join("done")).ok().map(|t| {
             t.lines()
                 .filter_map(|l| {
                     let mut f = l.split(' ');
                     let (id, end, until) = (f.next()?, f.next()?, f.next()?);
+                    let reason = match f.next() {
+                        Some(r) => Some(daneel_proto::order::Reason::from_word(r)?.word()),
+                        None => None,
+                    };
                     Some(Done {
                         id: daneel_proto::order::is_spelled(id).then(|| id.to_owned())?,
                         end: End::from_word(end)?,
                         until: until.parse().ok()?,
+                        reason,
                     })
                 })
-                // what is past its time is forgotten at the next write
-                .filter(|d| d.until > now)
                 .collect()
         });
         let notices = std::fs::read_to_string(dir.join("notices"))
             .map(|t| t.lines().filter_map(notice_of).collect())
             .unwrap_or_default();
-        Ok(Store { dir, done, notices })
+        let mut store = Store { dir, done, notices };
+        store.prune(now)?;
+        if let Ok(entries) = std::fs::read_dir(&store.dir) {
+            for e in entries.flatten() {
+                let name = e.file_name().into_string().unwrap_or_default();
+                if name.starts_with('.') || store.ended(&name).is_some() {
+                    let p = e.path();
+                    let _ = if p.is_dir() {
+                        std::fs::remove_dir_all(&p)
+                    } else {
+                        std::fs::remove_file(&p)
+                    };
+                }
+            }
+        }
+        Ok(store)
+    }
+
+    /// The done list without what is past its time (written only when something went).
+    pub(crate) fn prune(&mut self, now: u64) -> io::Result<()> {
+        let Some(done) = &mut self.done else {
+            return Ok(());
+        };
+        let before = done.len();
+        done.retain(|d| d.until > now);
+        if done.len() != before {
+            self.save_done()?;
+        }
+        Ok(())
+    }
+
+    fn save_done(&self) -> io::Result<()> {
+        let Some(done) = &self.done else {
+            return Ok(());
+        };
+        let text: String = done
+            .iter()
+            .map(|d| {
+                let reason = d.reason.map(|r| format!(" {r}")).unwrap_or_default();
+                format!("{} {} {}{reason}\n", d.id, d.end.word(), d.until)
+            })
+            .collect();
+        write_whole(&self.dir, "done", text.as_bytes())
     }
 
     /// Why nothing new may be claimed now, if anything.
@@ -210,6 +272,15 @@ impl Store {
             .iter()
             .find(|d| d.id == id)
             .map(|d| d.end)
+    }
+
+    /// A refused id's reason.
+    pub(crate) fn reason(&self, id: &str) -> Option<&'static str> {
+        self.done
+            .as_ref()?
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.reason)
     }
 
     /// The orders stored here, their id and state (a folder that is not one: left out).
@@ -240,7 +311,7 @@ impl Store {
         line: &[u8],
         materials: &[(String, Vec<u8>)],
     ) -> io::Result<()> {
-        let temp = self.dir.join(format!(".{id}.{}", std::process::id()));
+        let temp = self.dir.join(temp_name(id));
         let _ = std::fs::remove_dir_all(&temp);
         std::fs::DirBuilder::new().mode(0o700).create(&temp)?;
         let written = (|| {
@@ -270,14 +341,24 @@ impl Store {
         write_whole(&self.dir.join(id), "state", state.word().as_bytes())
     }
 
-    /// An order ended: in the done list (synced) first, then its folder gone. `expires_at`: the order's; a refusal is kept at most 8 days.
-    pub(crate) fn end(&mut self, id: &str, end: End, expires_at: u64, now: u64) -> io::Result<()> {
+    /// An order ended: in the done list (synced) first, then its folder gone. `expires_at`: the order's. A refusal is kept a day past its
+    /// expiry but never more than 8 days, and at least a day (a broken server that offers it again is answered from the list, not
+    /// claimed every 2 s). The caller stores the notice before: a crash between leaves an end noticed, not an end unsaid.
+    pub(crate) fn end(
+        &mut self,
+        id: &str,
+        end: End,
+        reason: Option<&'static str>,
+        expires_at: u64,
+        now: u64,
+    ) -> io::Result<()> {
         let Some(done) = &mut self.done else {
             return Err(io::Error::other("the done list could not be read"));
         };
         let until = match end {
             End::Refused => expires_at
                 .saturating_add(DAY)
+                .max(now.saturating_add(DAY))
                 .min(now.saturating_add(8 * DAY)),
             _ => expires_at.saturating_add(DAY),
         };
@@ -286,18 +367,21 @@ impl Store {
             id: id.to_owned(),
             end,
             until,
+            reason,
         });
-        let text: String = done
-            .iter()
-            .map(|d| format!("{} {} {}\n", d.id, d.end.word(), d.until))
-            .collect();
-        write_whole(&self.dir, "done", text.as_bytes())?;
+        self.save_done()?;
         let gone = self.dir.join(id);
         if gone.exists() {
             std::fs::remove_dir_all(&gone)?;
             std::fs::File::open(&self.dir)?.sync_all()?;
         }
         Ok(())
+    }
+
+    /// Room for another notice that nothing else bounds: a withdrawal of an id never known here (32 an answer), which a server that takes
+    /// none could make grow without end. Every other notice comes of a claim, and claims stop at the cap.
+    pub(crate) fn notice_room(&self) -> bool {
+        self.notices.len() < MAX_NOTICES
     }
 
     /// A notice to send, kept (synced) until a 2xx; one of the same id and state replaces none (it is the same notice).
@@ -372,6 +456,8 @@ mod tests {
 
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
     const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbba";
+    // an id's last letter has its two low bits clear (is_spelled): a, e, i, …
+    const C: &str = "ccccccccccccccccccccccccca";
 
     fn store(test: &str) -> (daneel_lab::LabRoot, PathBuf) {
         let root = daneel_lab::LabRoot::new(test);
@@ -419,16 +505,76 @@ mod tests {
         let (_r, dir) = store("inbox-store-end");
         let mut s = Store::open(dir.clone(), 1000).expect("open");
         s.put(A, b"x\n", &[]).expect("put");
-        s.end(A, End::Pasted, 5000, 1000).expect("end");
+        s.end(A, End::Pasted, None, 5000, 1000).expect("end");
         assert!(!dir.join(A).exists());
         assert_eq!(s.ended(A), Some(End::Pasted));
         // a refusal: a day after expiry, but never past 8 days from now
-        s.end(B, End::Refused, 10 * DAY, 1000).expect("end");
+        s.end(B, End::Refused, Some("bad_text"), 10 * DAY, 1000)
+            .expect("end");
         let read = |now| Store::open(dir.clone(), now).expect("open");
         assert_eq!(read(5000 + DAY - 1).ended(A), Some(End::Pasted));
         assert_eq!(read(5000 + DAY).ended(A), None, "forgotten past its time");
         assert_eq!(read(1000 + 8 * DAY - 1).ended(B), Some(End::Refused));
+        assert_eq!(read(1000 + 8 * DAY - 1).reason(B), Some("bad_text"));
         assert_eq!(read(1000 + 8 * DAY).ended(B), None);
+        // a refusal of an order already past its expiry: still a day, so a server that offers it again is answered from the list
+        let mut s = read(1000 + 8 * DAY);
+        let now = 1000 + 8 * DAY;
+        s.end(C, End::Refused, Some("expired"), 10, now)
+            .expect("end");
+        assert_eq!(read(now + DAY - 1).ended(C), Some(End::Refused));
+    }
+
+    /// What a crash left is gone at the next open: a temporary name, the folder of an id that had ended (its end written, its folder
+    /// not yet removed: it is no order that waits). The inbox folder wiped after a first use is no first use: it claims nothing.
+    #[test]
+    fn a_crash_leaves_nothing_that_counts() {
+        let (_r, dir) = store("inbox-store-crash");
+        let mut s = Store::open(dir.clone(), 1000).expect("open");
+        s.put(A, b"x\n", &[]).expect("put");
+        s.end(A, End::Withdrawn, None, 5000, 1000).expect("end");
+        // as if the crash came between the end and the folder's removal
+        std::fs::create_dir(dir.join(A)).expect("mkdir");
+        std::fs::write(dir.join(A).join("state"), "delivered").expect("write");
+        std::fs::create_dir(dir.join(".halfway.1.2")).expect("mkdir");
+        std::fs::write(dir.join(".done.1.3"), "").expect("write");
+        let s = Store::open(dir.clone(), 1000).expect("open");
+        assert!(s.stored().is_empty());
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .expect("dir")
+            .map(|e| e.expect("e").file_name())
+            .collect();
+        assert!(names.iter().all(|n| n == "done"), "{names:?}");
+        std::fs::remove_dir_all(&dir).expect("wipe");
+        assert_eq!(
+            Store::open(dir, 1000).expect("open").held(),
+            Some(Held::DoneListMissing)
+        );
+    }
+
+    /// The done list's old entries go at each poll, so a full list is held only while it is full.
+    #[test]
+    fn a_full_done_list_frees_itself() {
+        let (_r, dir) = store("inbox-store-done-full");
+        drop(Store::open(dir.clone(), 1000).expect("open"));
+        let ids: Vec<String> = (0..MAX_DONE as u32)
+            .map(|n| {
+                let mut v = n;
+                (0..26)
+                    .map(|_| {
+                        let c = char::from(b'a' + (v % 26) as u8);
+                        v /= 26;
+                        c
+                    })
+                    .collect()
+            })
+            .collect();
+        let lines: String = ids.iter().map(|id| format!("{id} pasted 2000\n")).collect();
+        std::fs::write(dir.join("done"), lines).expect("write");
+        let mut s = Store::open(dir, 1000).expect("open");
+        assert_eq!(s.held(), Some(Held::DoneFull));
+        s.prune(2000).expect("prune");
+        assert_eq!(s.held(), None);
     }
 
     #[test]
@@ -443,7 +589,7 @@ mod tests {
             "missing after a first use"
         );
         assert!(
-            s.end(A, End::Expired, 10, 1).is_err(),
+            s.end(A, End::Expired, None, 10, 1).is_err(),
             "and no end is written over it"
         );
         std::fs::write(dir.join("done"), [0xff, 0xfe]).expect("write");

@@ -126,3 +126,28 @@ fn sun_path_is_this_systems() {
     assert!(fits.is_ok(), "{fits:?}");
     assert!(over.is_err());
 }
+
+/// SHA256_COMMAND prints the SHA-256 of its stdin: the hex of "abc" (FIPS 180-2's example), first on its line.
+#[test]
+fn sha256_command_is_this_systems() {
+    use std::io::Write as _;
+    let (program, args) = daneel_sys::SHA256_COMMAND;
+    let mut c = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("the SHA-256 program");
+    c.stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"abc")
+        .expect("write");
+    let out = c.wait_with_output().expect("wait");
+    assert!(out.status.success());
+    let hex = String::from_utf8(out.stdout).expect("UTF-8");
+    assert_eq!(
+        hex.split_whitespace().next(),
+        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    );
+}

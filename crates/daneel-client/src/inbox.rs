@@ -295,11 +295,12 @@ pub(crate) fn window(name: &str) -> String {
         .collect()
 }
 
-/// The report's one line: `v`, `speaks`, `host`, `at`, `sessions`, and per session only what section 1 names.
 /// What the two inbox threads share: the report's sessions (the orders are read against them), why the orders thread claims nothing
 /// (the report's `inbox` field), and the ids the server withdrew (from the report's answer).
 #[derive(Debug, Default)]
 pub(crate) struct Shared {
+    /// The report thread has a list of this machine's sessions, and the host is not gone: orders may be read against it.
+    pub ready: bool,
     pub sessions: Vec<daneel_proto::order::Session>,
     pub held: Option<&'static str>,
     pub withdrawn: Vec<String>,
@@ -320,7 +321,8 @@ pub(crate) fn order_sessions(list: &[Session]) -> Vec<daneel_proto::order::Sessi
         .collect()
 }
 
-/// `held`: why nothing new is claimed now, if anything (section 1's `inbox`).
+/// The report's one line: `v`, `speaks`, `host`, `at`, `inbox` while claims are held, `sessions`, and per session only what section 1
+/// names. `held`: why nothing new is claimed now, if anything.
 pub(crate) fn report(host: &str, at: i64, held: Option<&str>, sessions: &[Session]) -> String {
     let list = sessions
         .iter()
@@ -580,17 +582,27 @@ pub(crate) fn call(inbox: &Inbox, c: &Call<'_>) -> Answer {
         Ok(f) => f,
         Err(e) => return Answer::Failed(format!("curl: {e:?}")),
     };
-    // the body, then the status curl writes after it (`-w`), on a line of its own
-    let at = f.stdout.iter().rposition(|b| *b == b'\n').unwrap_or(0);
-    let code = std::str::from_utf8(f.stdout.get(at..).unwrap_or_default())
+    answer(&f.stdout, f.status)
+}
+
+/// curl's stdout (the body, then the status `-w` writes after it, on a line of its own) and its exit: the answer.
+fn answer(stdout: &[u8], status: std::process::ExitStatus) -> Answer {
+    let at = stdout.iter().rposition(|b| *b == b'\n').unwrap_or(0);
+    let code = std::str::from_utf8(stdout.get(at..).unwrap_or_default())
         .unwrap_or("")
         .trim()
         .parse::<u16>();
+    let exit = status.code().unwrap_or(-1);
     match code {
-        Ok(200..=299) => Answer::Ok(f.stdout.get(..at).unwrap_or_default().to_vec()),
+        // a 2xx is whole only when curl says so: a cut-off answer (measured on curl 8.23.0: Content-Length 100, 10 bytes sent) prints its
+        // part and the 2xx, and exits 18; one cut by --max-time, 28
+        Ok(200..=299) if status.success() => {
+            Answer::Ok(stdout.get(..at).unwrap_or_default().to_vec())
+        }
+        Ok(c @ 200..=299) => Answer::Failed(format!("HTTP {c} cut off, curl exit {exit}")),
         Ok(c @ (401 | 403)) => Answer::Refused(c),
         Ok(c) if c > 0 => Answer::Failed(format!("HTTP {c}")),
-        _ => Answer::Failed(format!("curl exit {}", f.status.code().unwrap_or(-1))),
+        _ => Answer::Failed(format!("curl exit {exit}")),
     }
 }
 
@@ -1344,6 +1356,11 @@ mod tests {
             "url = \"https://inbox.example.org/v1/report\"\nheader = \"Authorization: Bearer t0k.en-_~+/=\"\nheader = \"Content-Type: application/json\"\ndata-binary = \"{\\\"v\\\":1,\\\"host\\\":\\\"a\\\\\\\"b\\\\\\\\c\\\"}\"\n"
         );
         assert_eq!(&CURL_ARGS[..4], ["-q", "--proto", "=https", "--globoff"]);
+        // call() puts each call's limits at these places
+        assert_eq!(
+            (CURL_ARGS[4], CURL_ARGS[6]),
+            ("--max-time", "--max-filesize")
+        );
         assert!(
             !CURL_ARGS
                 .iter()
@@ -1364,5 +1381,23 @@ mod tests {
             assert_eq!(token(&f).is_some(), ok, "{text:?}");
         }
         assert_eq!(token(&d.path().join("none")), None);
+    }
+
+    /// A 2xx is an answer only when curl ended well: a body cut off (exit 18) or cut by the time limit (28) is a failure, whatever the
+    /// status line says.
+    #[test]
+    fn a_cut_off_answer_is_no_answer() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let exit = |n: i32| std::process::ExitStatus::from_raw(n << 8);
+        assert!(matches!(answer(b"{\"v\":1}\n200", exit(0)), Answer::Ok(b) if b == b"{\"v\":1}"));
+        for n in [18, 28] {
+            assert!(
+                matches!(answer(b"{\"v\":\n200", exit(n)), Answer::Failed(_)),
+                "{n}"
+            );
+        }
+        assert!(matches!(answer(b"\n401", exit(0)), Answer::Refused(401)));
+        assert!(matches!(answer(b"\n503", exit(0)), Answer::Failed(_)));
+        assert!(matches!(answer(b"", exit(6)), Answer::Failed(_)));
     }
 }
