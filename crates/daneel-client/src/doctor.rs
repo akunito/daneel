@@ -25,7 +25,15 @@ fn tmux_line(file: &str) -> Option<&str> {
 /// Checks that every enabled host can be reached, has a compatible agent, and has tmux running. It changes nothing on a host; a running
 /// service is told to try at once each host that answered (ANSWER d5a-park (b): one parked for a person may be mended).
 pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
-    let mut r = doctor_of(config, config, runtime)?;
+    let mut r = match doctor_of(config, config, runtime) {
+        Ok(r) => r,
+        // no host to check is still a failure, and the terminal's line, which needs no host, is still said (24 Dec: it never was)
+        Err(e) if e.code == Code::NoHosts => {
+            let text = format!("{}\n", e.message);
+            Report::new(text, Value::Object(Vec::new()), Some((&e, e.code.exit())))
+        }
+        Err(e) => return Err(e),
+    };
     // The terminal's matter, not Daneel's: a line, never a failure. Not in one host's report (`--host`), which is that host's.
     let last = crate::terminal::last();
     let line = crate::terminal::line(last.as_ref(), crate::utc_offset_cached());
