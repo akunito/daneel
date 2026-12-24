@@ -3693,6 +3693,80 @@ fn a_toast_is_for_its_client() {
     });
 }
 
+/// A host that goes again soon after an outage is said lost within a poll or two, not after the outage's carried wait (release check T1;
+/// service.rs Backoff, whose unit tests pin the waits alone). The waits grow 0.5, 1, 2, 4, 8 s: at the fifth failed poll the host is put back,
+/// found 8 s later, and taken away again well before reconnect.stable_s (60 s). The first miss is then tried again in 0.5 s; with the carried
+/// wait it would be 16 s.
+#[test]
+fn a_host_gone_again_soon_is_said_lost_at_once() {
+    let Some(l) = Lab::bar("bar19", POLL, true) else {
+        return;
+    };
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-g", "status-right-length", "200"],
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-g",
+            "status-right",
+            &format!("[{BAR_HOSTS}]"),
+        ],
+    );
+    let _s = l.service();
+    let wait = |what: &str, secs: u64, pred: &dyn Fn(&str) -> bool| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(secs),
+            Duration::from_millis(10),
+            || {
+                let f = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
+                let line = f.lines().last().unwrap_or("");
+                if pred(line) {
+                    Ok(())
+                } else {
+                    Err(format!("{line:?}"))
+                }
+            },
+        )
+    };
+    wait("the hosts line", 10, &|t| t.contains("hosts"));
+    l.wait("host-b answers", |v| ok(v, "host-b"));
+    let agent = l.h.path("host-b").join("bin/daneel-agent");
+    let good = std::fs::read_to_string(&agent).expect("read");
+    // each failed poll leaves a line: the agent counts its own runs
+    let polls = l.h.path("failed");
+    let gone = format!("#!/bin/sh\necho >> '{}'\nexit 255\n", polls.display());
+    l.h.install_agent("host-b", &gone);
+    let t0 = Instant::now();
+    wait("lost", 10, &|t| t.contains("host-b lost · retrying"));
+    daneel_lab::until(
+        "five failed polls",
+        Duration::from_secs(20),
+        Duration::from_millis(50),
+        || match std::fs::read_to_string(&polls).map_or(0, |t| t.lines().count()) {
+            n if n >= 5 => Ok(()),
+            n => Err(n.to_string()),
+        },
+    );
+    eprintln!("five failed polls after {:?}", t0.elapsed());
+    l.h.install_agent("host-b", &good);
+    wait("back", 20, &|t| t.contains("host-b back online"));
+    // both toasts over: what is seen from here on is the second outage's
+    wait("the toasts gone", 10, &|t| {
+        !t.contains("host-b lost") && !t.contains("back online")
+    });
+    l.h.install_agent("host-b", &gone);
+    let t1 = Instant::now();
+    // a poll, the quick retry, and room for a busy machine; far under the 16 s of the carried wait
+    wait("lost again, soon", 8, &|t| {
+        t.contains("host-b lost · retrying")
+    });
+    eprintln!("said lost again after {:?}", t1.elapsed());
+}
+
 /// A server that starts again knows nothing: it may say so, but not that nothing waits.
 #[test]
 fn a_new_tmux_server_gets_the_line() {
