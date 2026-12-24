@@ -168,7 +168,7 @@ Un clic en una píldora la elige. Al arrastrar una píldora se ve dónde quedar�
 | En el panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filtrar / por estado / menú de la fila / todas las teclas; <kbd>v</kbd> solo ver: el panel de otra máquina en una pestaña cuyas teclas no llegan allí, <kbd>i</kbd> en ella escribe en él; <kbd>Espacio</kbd> ojear: el panel en una ventana emergente, en vivo y de solo lectura, <kbd>Esc</kbd> la cierra, <kbd>Intro</kbd> lo abre, <kbd>v</kbd> solo ver (lo que aún no está construido sale tenue: <kbd>m</kbd> mover, <kbd>c</kbd> continuar, <kbd>f</kbd> bifurcar, <kbd>w</kbd> despertar) |
 | En el móvil: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | siguiente que te necesita / panel / atrás (previsto) |
 
-tmux de serie no puede asociar teclas al movimiento del ratón, así que no hay «pasar el ratón por encima»: las vistas previas previstas se abren con <kbd>Alt</kbd>+clic o con <kbd>o</kbd> en copy-mode. La interfaz está en inglés.
+Daneel no asocia nada al movimiento del ratón, así que no hay «pasar el ratón por encima»: un tmux de serie no puede asociarlo, y nuestro [parche 0002](nix/tmux-patches/README.md) sí, pero Daneel todavía no lo usa. Las vistas previas previstas se abren con <kbd>Alt</kbd>+clic o con <kbd>o</kbd> en copy-mode. La interfaz está en inglés.
 
 ## Flujos de trabajo
 

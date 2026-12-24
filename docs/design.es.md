@@ -29,7 +29,7 @@ Hoy hay cinco parches: hasta 13 líneas de estado, movimientos del ratón sobre 
 
 ## Desarrollo guiado por la verificación
 
-El diseño pasó por varias auditorías independientes hechas por IA (cada hallazgo se comprobó en el plan y en el código antes de aplicarlo) antes de que existiera una sola línea de código del producto, y las pruebas se diseñan a la vez. Cada comprobación corre en la capa más barata que puede ver el fallo, y cada fallo encontrado más arriba deja una prueba de regresión en la capa más baja que lo reproduce:
+Cada cambio llega con sus pruebas, y una fase solo sale cuando están en verde y se ha trabajado una auditoría independiente hecha por IA (cada hallazgo comprobado en el código). Cada comprobación corre en la capa más barata que puede ver el fallo, y cada fallo encontrado más arriba deja una prueba de regresión en la capa más baja que lo reproduce:
 
 | Capa | Qué corre |
 |---|---|

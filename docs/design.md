@@ -29,7 +29,7 @@ There are five patches today: up to 13 status lines, mouse moves over the status
 
 ## Verification-first development
 
-The design was reviewed by several independent AI audits (each finding checked in the plan and the code before it was applied) before a line of product code exists, and the tests are designed alongside it. Each check runs in the cheapest layer that can see the defect, and every defect found higher up leaves a regression test in the lowest layer that reproduces it:
+Every change comes with its tests, and a phase ships only once they are green and an independent AI audit of it has been worked through (every finding checked in the code). Each check runs in the cheapest layer that can see the defect, and every defect found higher up leaves a regression test in the lowest layer that reproduces it:
 
 | Layer | What runs |
 |---|---|
