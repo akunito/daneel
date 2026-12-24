@@ -164,23 +164,30 @@ impl Desk {
     #[track_caller]
     fn open_from_panel(&self, window: usize, what: &str, why: &dyn Fn(String) -> String) {
         let w = format!("lab:{window}");
+        let capture = || self.out.ok(&["capture-pane", "-p", "-t", &w]);
         self.press(window, &["Enter"]);
-        let mut again = true;
-        daneel_lab::until(
-            &format!("{w} to show {what:?}"),
-            std::time::Duration::from_secs(5),
-            std::time::Duration::from_millis(5),
-            || {
-                let t = self.out.ok(&["capture-pane", "-p", "-t", &w]);
-                if t.contains(what) {
-                    return Ok(());
-                }
-                if again && t.contains("press again for this one") {
-                    again = false;
-                    self.press(window, &["Enter"]);
-                }
-                Err(why(t))
-            },
+        let (mut again, started) = (true, std::time::Instant::now());
+        while started.elapsed() < std::time::Duration::from_secs(5) {
+            let t = capture();
+            if t.contains(what) {
+                return;
+            }
+            if again && t.contains("press again for this one") {
+                again = false;
+                self.press(window, &["Enter"]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5)); // sleep: until's poll by hand: until panics at its end, before the diagnosis
+        }
+        // what the failure says: was the ⏎ held (the message seen), and does the panel still answer a key (a lost key, or an open that hangs)
+        let last = capture();
+        self.out.press_when(&w, "? keys", &["?"]);
+        std::thread::sleep(std::time::Duration::from_millis(500)); // sleep: a live panel draws its keys after ? within it; a dead one never
+        let after = capture();
+        panic!(
+            "never: {w} to show {what:?}; held and pressed again: {}; the panel answers ?: {}; last: {}; after ?: {after:?}",
+            !again,
+            after != last,
+            why(last)
         );
     }
 
