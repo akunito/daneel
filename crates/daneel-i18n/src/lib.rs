@@ -28,6 +28,7 @@ pub mod palette;
 pub mod panel;
 pub mod panelview;
 pub mod rowmenu;
+pub mod send;
 pub mod settings;
 pub mod setup;
 pub mod tmux;
@@ -35,6 +36,7 @@ pub mod tmux;
 /// Every surface, for the tests.
 pub static SURFACES: &[&Surface] = &[
     &rowmenu::ROWMENU,
+    &send::SEND,
     &help::HELP,
     &palette::PALETTE,
     &common::COMMON,

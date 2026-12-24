@@ -546,6 +546,23 @@ fn read(config: &Config) -> Result<(String, BTreeMap<String, String>), Error> {
     }
 }
 
+/// The windows of the group, each once, in the order of `group ls`; a group with none is refused.
+pub(crate) fn members(config: &Config, name: &str) -> Result<Vec<String>, Error> {
+    checked(name)?;
+    let (listed, groups) = read(config)?;
+    let mut ids: Vec<String> = Vec::new();
+    for r in rows(&listed, &groups) {
+        if r.window.group == name && !ids.iter().any(|i| i == r.window.id) {
+            ids.push(r.window.id.to_owned());
+        }
+    }
+    if ids.is_empty() {
+        let none = daneel_i18n::send::NO_GROUP.fill(&[&name]).to_string();
+        return Err(usage(&none));
+    }
+    Ok(ids)
+}
+
 struct Row<'a> {
     window: Window<'a>,
     index: i64,

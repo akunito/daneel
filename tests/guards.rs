@@ -911,8 +911,8 @@ fn presses(file: &str, helpers: &[&str], text: &str) -> usize {
     } else {
         text
     };
-    text.lines()
-        .filter(|l| !l.trim_start().starts_with("//"))
+    let code = || text.lines().filter(|l| !l.trim_start().starts_with("//"));
+    let n: usize = code()
         .map(|l| {
             let here = |c: &&&str| file.starts_with("tests/") || !c.starts_with('"');
             let own: usize = CALLS
@@ -922,7 +922,22 @@ fn presses(file: &str, helpers: &[&str], text: &str) -> usize {
                 .sum();
             own + helpers.iter().map(|h| calls_of(h, l)).sum::<usize>()
         })
-        .sum()
+        .sum();
+    if !file.starts_with("tests/") {
+        return n;
+    }
+    n - daneels_verbs(&code().collect::<Vec<_>>().join("\n"))
+}
+
+/// The short name's matches that are daneel's own verb: the word after `group` or `select`, on its line or the next.
+fn daneels_verbs(code: &str) -> usize {
+    let ours = |&(at, _): &(usize, &str)| {
+        let before = code[..at].trim_end();
+        ["\"group\",", "\"select\","]
+            .iter()
+            .any(|w| before.ends_with(w))
+    };
+    code.match_indices(CALLS[1]).filter(ours).count()
 }
 
 /// What is wrong with a file's number of them, if anything.
@@ -977,6 +992,22 @@ fn a_new_key_press_names_its_screen() {
         "a file of BLIND_PRESSES is gone"
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// tmux's short name is told from daneel's verb, which is the second word of `group` and `select`.
+#[test]
+fn daneels_verb_is_no_key_press() {
+    let n = |text: &str| presses("tests/support/new.rs", &[], text);
+    let word = CALLS[1];
+    assert_eq!(n(&format!(r#"s.ok(&[{word}, "-t", p, "x"]);"#)), 1);
+    assert_eq!(n(&format!(r#"d.run(&["group", {word}, "web"]);"#)), 0);
+    assert_eq!(n(&format!(r#"d.run(&["select", {word}, c, s]);"#)), 0);
+    // as rustfmt lays a long one out
+    let long = format!("d.run(&[\n    \"group\",\n    {word},\n    name,\n]);");
+    assert_eq!(n(&long), 0);
+    // one of each on a line: the key press still counts
+    let both = format!(r#"d.run(&["group", {word}]); s.ok(&[{word}, k]);"#);
+    assert_eq!(n(&both), 1);
 }
 
 /// It can fail: a file with none, each spelling, one more and one less, a helper's call.

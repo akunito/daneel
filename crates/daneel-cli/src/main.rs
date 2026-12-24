@@ -31,6 +31,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   group rename NAME NEW   the group's tabs under another name, its colour and fold with them
   group swap WINDOW WINDOW  two tabs of one group (or of none) take each other's place
   group ls                the groups of this tmux and their tabs (--json too)
+  group send NAME --dry-run  who would get the text on stdin, and why not the others: a plan only, sending is not built (--json too);
+                          select send CLIENT SESSION --dry-run: the same for the tabs that client has chosen
   group colour NAME SLOT  the group's colour on this desktop: 1 to 8, or 0 automatic
   group fold NAME         fold the group on this desktop; group unfold NAME
   select ls CLIENT SESSION  the tabs that client has chosen on the bar in that session (--json too); select clear CLIENT ends the selection
@@ -491,7 +493,10 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.dry_run
         && !matches!(
             words.as_slice(),
-            ["config", "set" | "unset" | "import", ..] | ["snooze" | "unsnooze", ..] | ["new", ..]
+            ["config", "set" | "unset" | "import", ..]
+                | ["snooze" | "unsnooze", ..]
+                | ["new", ..]
+                | ["group" | "select", "send", ..]
         )
     {
         return Err(usage(
@@ -733,6 +738,12 @@ fn run(a: &Args) -> Result<Output, Error> {
                 Code::Unknown,
                 format!("the panel cannot be started: {e}"),
             ))
+        }
+        #[cfg(feature = "client")]
+        ["group", "send", name] => send_plan(a, daneel_client::send_plan::To::Group(name)),
+        #[cfg(feature = "client")]
+        ["select", "send", client, session] => {
+            send_plan(a, daneel_client::send_plan::To::Chosen { client, session })
         }
         #[cfg(feature = "client")]
         ["group", rest @ ..] => group(a, rest),
@@ -1678,7 +1689,6 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
 /// login. Pasted, it is in the agent's prompt and not sent; refused, nothing was pasted (`not_pasted`, and why).
 #[cfg(feature = "client")]
 fn paste(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Error> {
-    use std::io::Read;
     let c = load(a)?;
     let h = host(&c, name)?;
     let pane: u32 = pane
@@ -1686,16 +1696,10 @@ fn paste(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Error
         .unwrap_or(pane)
         .parse()
         .map_err(|_| usage("PANE is a pane's number"))?;
-    // bytes first: a text cut at the limit in the middle of a character is too long, not "not UTF-8"
-    let mut bytes = Vec::new();
-    std::io::stdin()
-        .take(daneel_proto::PASTE_MAX as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| usage(format!("stdin cannot be read: {e}")))?;
-    if bytes.len() > daneel_proto::PASTE_MAX {
-        return Err(usage("the text is longer than 16 KiB: it goes as a file"));
-    }
-    let text = String::from_utf8(bytes).map_err(|_| usage("the text on stdin is not UTF-8"))?;
+    let text = stdin_text(
+        "the text is longer than 16 KiB: it goes as a file",
+        "the text on stdin is not UTF-8",
+    )?;
     let got = daneel_client::own::paste_to(&c, h, server, pane, &text)?;
     if got == daneel_proto::Pasted::Pasted {
         let v = Value::Object(vec![("result".to_owned(), Value::Str(got.word().into()))]);
@@ -1705,6 +1709,35 @@ fn paste(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Error
         Code::NotPasted,
         format!("{} ({})", got.says(), got.word()),
     ))
+}
+
+/// A text from stdin (never argv, which `ps` shows), at most PASTE_MAX bytes.
+#[cfg(feature = "client")]
+fn stdin_text(long: &str, not_utf8: &str) -> Result<String, Error> {
+    use std::io::Read;
+    // bytes first: a text cut at the limit in the middle of a character is too long, not "not UTF-8"
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .take(daneel_proto::PASTE_MAX as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| usage(format!("stdin cannot be read: {e}")))?;
+    if bytes.len() > daneel_proto::PASTE_MAX {
+        return Err(usage(long));
+    }
+    String::from_utf8(bytes).map_err(|_| usage(not_utf8))
+}
+
+/// `daneel group send` and `select send`: the plan only. Nothing is sent, so without --dry-run it is refused before the text is read.
+#[cfg(feature = "client")]
+fn send_plan(a: &Args, to: daneel_client::send_plan::To) -> Result<Output, Error> {
+    use daneel_client::send_plan::words;
+    if !a.dry_run {
+        return Err(usage(words::SEND_NOT_BUILT.en));
+    }
+    let c = load(a)?;
+    let text = stdin_text(words::TOO_LONG.en, words::NOT_UTF8.en)?;
+    let plan = daneel_client::send_plan::dry_run(&c, to, &text, runtime().as_deref())?;
+    Ok(Output::ok(plan.text, plan.data))
 }
 
 #[cfg(feature = "client")]

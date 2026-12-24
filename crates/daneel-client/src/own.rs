@@ -16,7 +16,7 @@ use std::time::Duration;
 const DEADLINE: Duration = Duration::from_secs(3);
 const NO_ANSWER: &str = "tmux does not answer";
 /// Of the window of a tab that shows another machine's pane: which one.
-const TARGET: &str = "@daneel_target";
+pub(crate) const TARGET: &str = "@daneel_target";
 /// Is this pane the view of its tab? The options of a view tab are its window's, so a pane that somebody splits off in it has them too; this is told
 /// by the command that `join` starts, which tmux keeps. nix/tmux/bar.nix has the same words (tests/menus.rs holds them equal).
 pub const VIEW_PANE: &str = "#{m:* view #{@daneel_host} *,#{pane_start_command}}";
@@ -1624,7 +1624,10 @@ const THERE: Duration = Duration::from_secs(20);
 
 /// A view's `HOST/SERVER/PANE`, as it may go to ssh: another enabled host of the configuration, `PID-START` and a pane number, checked here
 /// before the login shell there reads them (audit: the option is any tmux user's to set; as tab_pane, and rename's name_ok).
-fn view_target<'a>(config: &'a Config, target: &'a str) -> Result<(&'a Host, &'a str, u32), Error> {
+pub(crate) fn view_target<'a>(
+    config: &'a Config,
+    target: &'a str,
+) -> Result<(&'a Host, &'a str, u32), Error> {
     let no = |why: &'static str| Error::new(Code::Usage, why);
     let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
     let mut parts = target.splitn(3, '/');

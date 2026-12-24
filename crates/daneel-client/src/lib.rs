@@ -40,6 +40,7 @@ pub mod panel;
 pub mod picture;
 mod pulse;
 pub mod select;
+pub mod send_plan;
 mod service;
 mod start;
 mod status;

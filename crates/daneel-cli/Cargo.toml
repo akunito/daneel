@@ -137,6 +137,11 @@ path = "../../tests/newpopup.rs"
 required-features = ["client"]
 
 [[test]]
+name = "group_send"
+path = "../../tests/group_send.rs"
+required-features = ["client"]
+
+[[test]]
 name = "group"
 path = "../../tests/group.rs"
 required-features = ["client"]
