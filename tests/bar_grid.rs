@@ -650,16 +650,36 @@ fn a_popup_over_the_bar_keeps_the_picture_or_the_cells_have_their_backgrounds() 
             .to_owned()
     };
     let lines: usize = fmt("#{status}").parse().expect("status lines");
-    // the panel (prefix g): -s bg=… of the bar's panel colour, a border of the same: it paints every cell
-    d.out.press_when("lab:0", READY, &["C-b", "g"]);
+    // the panel's popup as its binding opens it (prefix g: -b, -S and -s as the bar's configuration has them), over the whole bar, around a
+    // program that stays: the panel's own needs a service, and with none it ends and its -E -E popup closes (12 of 20 slow rounds)
+    let binding = d.here.ok(&["list-keys", "-T", "prefix", "g"]);
+    let flag = |f: &str| {
+        let at = binding
+            .find(&format!(" {f} "))
+            .unwrap_or_else(|| panic!("no {f} in the panel's binding: {binding}"));
+        binding[at + f.len() + 2..]
+            .split(' ')
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let (border, lines_, style) = (flag("-S"), flag("-b"), flag("-s"));
+    d.here.ok(&[
+        "run-shell",
+        "-b",
+        &format!(
+            "tmux -S '{}' display-popup -c '{client}' -b {lines_} -S '{border}' -s '{style}' -x 0 -y 30 -w 50 -h 6 -E 'sleep 30'",
+            d.here.sock()
+        ),
+    ]);
     daneel_lab::until(
-        "the panel is open and the picture stays",
+        "the panel's popup is over the bar and the picture stays",
         std::time::Duration::from_secs(5),
         std::time::Duration::from_millis(50),
         || {
-            // the panel's rounded border on the screen (tmux has no format for an open popup)
+            // the popup's top left corner on the screen (tmux has no format for an open popup)
             let (open, pic, cov) = (
-                if d.out.ok(&SEE).contains('╭') {
+                if d.out.ok(&SEE).lines().any(|l| l.starts_with('╭')) {
                     "1".to_owned()
                 } else {
                     String::new()
