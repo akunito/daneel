@@ -34,6 +34,8 @@ crate::texts! {
     NEED_YOU_HEADING = "NEED YOU", "TE NECESITAN", "CZEKAJĄ";
     /// the heading of the inbox's orders; {0}: how many wait
     INBOX_HEADING = "INBOX · {0} waiting for a key";
+    /// the title when no pane needs you and orders wait; {0}: how many
+    INBOX_TITLE = "{0} in the inbox";
     /// under the orders, or in the card: how many more are not listed; {0}: how many
     INBOX_MORE = "and {0} more";
     /// an order's row; {0}: the act, {1}: where, {2}: the first line of its text, {3}: its age

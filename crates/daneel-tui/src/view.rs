@@ -503,6 +503,11 @@ impl Panel {
                 let n = unread as u64;
                 pv::NOT_READ_HOSTS.fill(n, &[&n]).to_string()
             }
+            // an order waits: nothing that says nothing does
+            0 if !self.inbox.is_empty() => {
+                let n = self.inbox.len();
+                pv::INBOX_TITLE.fill(&[&n]).to_string()
+            }
             0 => daneel_client::panel::unread_in(&self.hosts, daneel_i18n::now()).map_or_else(
                 || pv::NOTHING_NEEDS_YOU_TITLE.get().to_owned(),
                 |w| w.into_owned(),
@@ -1001,7 +1006,7 @@ impl Panel {
             return [Some((pv::NO_HOST_ANSWERS_BANNER.get(), warn_style())), own];
         }
         [
-            self.calm
+            (self.calm && self.inbox.is_empty())
                 .then_some((pv::NOTHING_NEEDS_NO_AGENT.get(), text_style())),
             // the boards have the offer on the bar, which is for states (release check of f893cde)
             (self.alone && !self.narrowed())
@@ -1183,6 +1188,21 @@ impl Panel {
         }
     }
 
+    /// This machine's pane of that conversation (an OpenCode one's is not in the snapshot). Two panes of one conversation have an id
+    /// each and nothing here says which: neither is named.
+    fn pane_of(&self, conversation: &str) -> Option<(&HostPanes, &PaneRow)> {
+        let own = self.own.name.as_deref()?;
+        let h = self.hosts.iter().find(|h| h.name == own)?;
+        let mut of = h
+            .panes
+            .iter()
+            .filter(|p| p.claude_session.as_ref().map(|s| s.as_str()) == Some(conversation));
+        match (of.next(), of.next()) {
+            (Some(p), None) => Some((h, p)),
+            _ => None,
+        }
+    }
+
     /// An inbox order's row: one row, whatever its text is.
     fn order_row(&self, f: &mut Frame, y: usize, at: usize, selected: bool) {
         let o = &self.inbox[at];
@@ -1191,10 +1211,12 @@ impl Panel {
             f.put(0, y, theme::glyph("◆"), own_style(), 1);
         }
         f.put(2, y, theme::glyph("✉"), own_style(), 1);
-        // the snapshot carries no pane's random id (@daneel_rid stays with the service), so a leave's pane cannot be named
         let place = match &o.project {
             Some(p) if o.act == "start" => Cow::Owned(pv::INBOX_NEW_IN.fill(&[p]).to_string()),
-            _ => Cow::Borrowed(pv::INBOX_SESSION.get()),
+            _ => match o.conversation.as_deref().and_then(|c| self.pane_of(c)) {
+                Some((h, p)) => Cow::Owned(place(h, p, Say::Apart)),
+                None => Cow::Borrowed(pv::INBOX_SESSION.get()),
+            },
         };
         let first = one_line(o.text.lines().next().unwrap_or(""));
         let age = self.since(i64::try_from(o.created_at).unwrap_or(i64::MAX));
@@ -4477,6 +4499,7 @@ pub(crate) mod inbox_tests {
             id: format!("order-{n}"),
             act: "leave",
             session: Some("r".to_owned()),
+            conversation: None,
             project: None,
             text: text.to_owned(),
             notify: "normal",
@@ -4598,6 +4621,48 @@ pub(crate) mod inbox_tests {
         assert!(t.contains("350 bytes · more not shown"), "{t}");
         assert!(t.contains("1. the log · txt · 1 byte · not opened"), "{t}");
         assert!(t.contains("INBOX") && t.contains("NEED YOU"), "{t}");
+    }
+
+    #[test]
+    fn a_leave_names_the_pane_of_its_conversation() {
+        const CONV: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let mut known = order(1, "say");
+        known.conversation = Some(CONV.to_owned());
+        let mut unknown = order(2, "say");
+        unknown.conversation = Some("ffffffff-9b3d-4e5f-a6b7-c8d9e0f1a2b3".to_owned());
+        let mut p = panel(vec![known, unknown]);
+        let answer = PANES.replace(
+            r#""activity":5"#,
+            &format!(r#""activity":5,"claude_session":"{CONV}""#),
+        );
+        p.news(
+            from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+            1120,
+        );
+        let t = text(&mut p, 100, 30);
+        assert!(t.contains("✉ leave 1 w1 · say · 2m"), "{t}");
+        assert!(t.contains("✉ leave a session · say · 2m"), "{t}");
+    }
+
+    #[test]
+    fn the_title_counts_the_orders_in_place_of_nothing() {
+        let idle = PANES.replace("\"blocked\"", "\"idle\"");
+        let none = PANES.replace(
+            r#""command":"claude","state":"blocked","#,
+            r#""command":"sh","#,
+        );
+        for answer in [idle, none] {
+            let news =
+                || from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer");
+            let mut p = panel(Vec::new());
+            p.news(news(), 1120);
+            let t = text(&mut p, 100, 30);
+            assert!(t.contains("nothing needs you"), "{t}");
+            p.inbox(vec![order(1, "say")]);
+            let t = text(&mut p, 100, 30).to_lowercase();
+            assert!(t.contains("1 in the inbox"), "{t}");
+            assert!(!t.contains("nothing needs you"), "{t}");
+        }
     }
 
     #[test]

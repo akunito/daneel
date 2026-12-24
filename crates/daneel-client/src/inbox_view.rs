@@ -5,7 +5,7 @@ use daneel_core::config::Config;
 use daneel_json::Value;
 use daneel_proto::order::MAX_LINE;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// At most as many as the service keeps delivered (inbox_store::MAX_DELIVERED).
 const MOST: usize = crate::inbox_store::MAX_DELIVERED;
@@ -24,6 +24,8 @@ pub struct Waiting {
     pub id: String,
     pub act: &'static str,
     pub session: Option<String>,
+    /// The conversation the rid file has for `session`: what the panel and the bar find the pane by (the snapshot carries no rid).
+    pub conversation: Option<String>,
     pub project: Option<String>,
     pub text: String,
     pub notify: &'static str,
@@ -35,13 +37,22 @@ pub struct Waiting {
 
 /// The waiting orders, oldest first. Nothing is read with no `inbox.url`.
 pub fn inbox_waiting(config: &Config) -> Vec<Waiting> {
-    if config.inbox.is_none() {
-        return Vec::new();
-    }
-    crate::terminal::state_path("inbox").map_or_else(Vec::new, |d| read(&d))
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let dir = crate::terminal::state_path("inbox");
+    waiting(config, dir, crate::inbox::rids_path(), now)
 }
 
-fn read(dir: &Path) -> Vec<Waiting> {
+fn waiting(config: &Config, dir: Option<PathBuf>, rids: Option<PathBuf>, now: u64) -> Vec<Waiting> {
+    match dir {
+        Some(d) if config.inbox.is_some() => read(&d, rids, now),
+        _ => Vec::new(),
+    }
+}
+
+/// An expired order is left out: the service ends those, and a stopped one must not leave them shown.
+pub(crate) fn read(dir: &Path, rids: Option<PathBuf>, now: u64) -> Vec<Waiting> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -57,11 +68,24 @@ fn read(dir: &Path) -> Vec<Waiting> {
                 return None;
             }
             // the folder's name is the order's id: two rows never share one
-            order(&small(&folder.join("order"))?).filter(|w| w.id == name)
+            order(&small(&folder.join("order"))?).filter(|w| w.id == name && w.expires_at > now)
         })
         .collect();
     all.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
     all.truncate(MOST);
+    // the rid file only when a row needs it
+    if all.iter().any(|w| w.session.is_some())
+        && let Some(rids) = rids.and_then(|p| crate::inbox::Rids::load(p).ok())
+    {
+        for w in &mut all {
+            let Some(session) = &w.session else { continue };
+            w.conversation = rids
+                .lines
+                .iter()
+                .find(|l| l.rid == *session)
+                .map(|l| l.conv.clone());
+        }
+    }
     all
 }
 
@@ -117,6 +141,7 @@ fn order(line: &str) -> Option<Waiting> {
         id: text(&v, "id")?,
         act,
         session,
+        conversation: None,
         project,
         text: text(&v, "text")?,
         notify: one_of(v.get("notify"), &["low", "normal", "high"], "normal")?,
@@ -199,11 +224,58 @@ mod tests {
         put(&dir, &id(6), &line(&id(7), 1), "delivered");
         std::fs::write(dir.join("done"), "").expect("done");
         let before = all(&dir);
-        let ids: Vec<String> = read(&dir).into_iter().map(|w| w.id).collect();
+        let ids: Vec<String> = read(&dir, None, 0).into_iter().map(|w| w.id).collect();
         assert_eq!(ids, [good]);
         assert_eq!(all(&dir), before);
         let none = root.path().join("none");
-        assert!(read(&none).is_empty() && !none.exists());
+        assert!(read(&none, None, 0).is_empty() && !none.exists());
+    }
+
+    #[test]
+    fn an_expired_order_is_left_out() {
+        let root = daneel_lab::LabRoot::new("inbox-view-old");
+        let dir = root.path().join("inbox");
+        // line(): expires 60 s after it was made
+        put(&dir, &id(1), &line(&id(1), 100), "delivered");
+        put(&dir, &id(2), &line(&id(2), 200), "delivered");
+        let got: Vec<String> = read(&dir, None, 160).into_iter().map(|w| w.id).collect();
+        assert_eq!(got, [id(2)]);
+    }
+
+    #[test]
+    fn the_conversation_is_the_rid_files() {
+        let root = daneel_lab::LabRoot::new("inbox-view-rids");
+        let dir = root.path().join("inbox");
+        let rid = "fss2thryub2dxpakd6dfprveuu";
+        for (n, session) in [rid, "t7b5khuvwe3jrvetml2u2z77fu"].iter().enumerate() {
+            let line = vector("leave.json")
+                .replace("hjw2mpu6vk3zraro6vkz3fho3q", &id(n))
+                .replace(rid, session);
+            put(&dir, &id(n), &line, "delivered");
+        }
+        let rids = root.path().join("rids");
+        std::fs::write(&rids, format!("conv-1\t5\t{rid}\n")).expect("rids");
+        let got: Vec<Option<String>> = read(&dir, Some(rids), 0)
+            .into_iter()
+            .map(|w| w.conversation)
+            .collect();
+        assert_eq!(got, [Some("conv-1".to_owned()), None]);
+    }
+
+    #[test]
+    fn with_no_inbox_url_nothing_is_read() {
+        let root = daneel_lab::LabRoot::new("inbox-view-off");
+        let dir = root.path().join("inbox");
+        put(&dir, &id(1), &line(&id(1), 100), "delivered");
+        let config = |more: &str| {
+            let tree = format!(r#"{{"hosts":{{"host-a":{{}}}},"self":{{"name":"host-a"}}{more}}}"#);
+            daneel_core::config::from_value(daneel_json::parse(&tree).expect("JSON"))
+                .expect("a configuration")
+        };
+        let on =
+            config(r#","inbox":{"url":"https://inbox.example.org/","token_file":"/srv/token"}"#);
+        assert_eq!(waiting(&on, Some(dir.clone()), None, 0).len(), 1);
+        assert!(waiting(&config(""), Some(dir), None, 0).is_empty());
     }
 
     #[test]
@@ -213,7 +285,7 @@ mod tests {
         for n in 0..40 {
             put(&dir, &id(n), &line(&id(n), 1000 - n as u64), "delivered");
         }
-        let got: Vec<u64> = read(&dir).iter().map(|w| w.created_at).collect();
+        let got: Vec<u64> = read(&dir, None, 0).iter().map(|w| w.created_at).collect();
         assert_eq!(got, (961..=992).collect::<Vec<u64>>());
     }
 }
