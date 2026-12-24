@@ -571,7 +571,6 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
 pub(crate) mod tests {
     use super::*;
 
-    /// Board 27 (D4a): each chip is a range of its own, h1, h2… in the hosts' order (`daneel menu host @N`), its blank in it.
     /// The inbox's mark: on this machine's chip alone, at every width; none with no order.
     #[test]
     fn waiting_orders_are_marked_on_this_machines_chip() {
@@ -609,6 +608,7 @@ pub(crate) mod tests {
         }
     }
 
+    /// Board 27 (D4a): each chip is a range of its own, h1, h2… in the hosts' order (`daneel menu host @N`), its blank in it.
     #[test]
     fn each_chip_is_a_click_of_its_own() {
         let ok = |host| HostStatus {

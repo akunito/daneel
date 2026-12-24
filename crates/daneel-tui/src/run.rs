@@ -1,6 +1,6 @@
 use crate::model::{Own, Panel, Peek, Then, Undo};
 use daneel_client::panel::Answer;
-use daneel_client::{Waiting, inbox_waiting, own, panel_now};
+use daneel_client::{InboxReader, Waiting, own, panel_now};
 use daneel_core::config::Config;
 use daneel_core::{Code, Error};
 use daneel_i18n::errors;
@@ -316,6 +316,7 @@ pub fn run(
     let (mut config, runtime, slot) = (config.clone(), runtime.to_owned(), news.clone());
     let mut mine = config.clone();
     aside(move || {
+        let mut inbox = InboxReader::default();
         loop {
             let mut answer = panel_now(&config, &runtime);
             // Which of the two has the old one?
@@ -331,7 +332,7 @@ pub fn run(
                 answer = panel_now(&config, &runtime);
             }
             // empty, with nothing read, under a configuration with no inbox
-            let waiting = inbox_waiting(&config);
+            let waiting = inbox.waiting(&config);
             let had = {
                 let mut news = lock(&slot);
                 news.inbox = Some(waiting);

@@ -329,6 +329,7 @@ fn keep_orders(
     let warn = |what: &str, why: String| {
         lock(log).event(Level::Warn, what, &[("error", Value::Str(why))]);
     };
+    let _unmark = crate::inbox::Unmark(shared, || changed.notify());
     let (Some(name), None) = (&config.self_name, crate::inbox::folder_problem()) else {
         // keep_inbox says why
         return;
@@ -339,8 +340,9 @@ fn keep_orders(
     let now = || u64::try_from(unix_now()).unwrap_or(0);
     // what the bar counts, read from the folder after whatever may have changed it
     let folder = dir.clone();
-    let count = || {
-        let waiting = crate::inbox_view::read(&folder, crate::inbox::rids_path(), now());
+    let mut reader = crate::InboxReader::default();
+    let mut count = || {
+        let waiting = reader.read(&folder, crate::inbox::rids_path(), now());
         let orders = crate::inbox::marked(waiting);
         let mut sh = lock(shared);
         if sh.orders != orders {
@@ -1020,9 +1022,12 @@ fn keep_bar(
         };
         see_views(config, hosts, toasting, fetched, &mut looked);
         let orders = lock(shared).orders.clone();
+        let (orders, expires_in) =
+            crate::inbox::live(orders, u64::try_from(unix_now()).unwrap_or(0));
+        let heard = lock(&toasting.queue).1.iter().any(|c| c.shows && !c.held);
         // not before this machine's panes are known (or there is no such host): the toast names one
         if (!hosts.iter().any(|h| h.local) || local_windows(hosts, states, config).is_some())
-            && let Some(o) = order_toasts.due(toasting.ms(), &orders)
+            && let Some(o) = order_toasts.due(toasting.ms(), heard, &orders)
         {
             let pane = o
                 .conversation
@@ -1129,6 +1134,9 @@ fn keep_bar(
         }
         if recheck {
             wait = wait.min(Duration::from_millis(300));
+        }
+        if let Some(d) = expires_in {
+            wait = wait.min(d);
         }
         for u in bold_until.iter().flatten() {
             if *u > at {
@@ -4443,6 +4451,7 @@ mod tests {
             act: "leave",
             project: None,
             conversation: None,
+            expires_at: 1,
         };
         assert_eq!(
             order_toast(&o, Some("1 w")).text,
@@ -4458,5 +4467,42 @@ mod tests {
             order_toast(&o, None).text,
             "an order waits: start new in p1"
         );
+    }
+
+    /// However the orders thread returns, the bar counts nothing after it.
+    #[test]
+    fn the_orders_thread_leaves_no_count_behind() {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(
+                r#"{"hosts":{"host-a":{}},"inbox":{"url":"https://inbox.example.org/","token_file":"/srv/token"},"self":{"name":"host-a"}}"#,
+            )
+            .expect("JSON"),
+        )
+        .expect("config");
+        // no name of its own: the thread returns before it opens anything
+        let config = Config {
+            self_name: None,
+            ..config
+        };
+        let shared = Mutex::new(crate::inbox::Shared::default());
+        lock(&shared).orders.push(crate::inbox::Marked {
+            id: "i".to_owned(),
+            high: false,
+            act: "leave",
+            project: None,
+            conversation: None,
+            expires_at: u64::MAX,
+        });
+        let changed = Changed::default();
+        let log: Log = Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client"));
+        keep_orders(
+            &config,
+            config.inbox.as_ref().expect("an inbox"),
+            &shared,
+            &changed,
+            &log,
+        );
+        assert!(lock(&shared).orders.is_empty());
+        assert!(*lock(&changed.0), "the bar is woken");
     }
 }

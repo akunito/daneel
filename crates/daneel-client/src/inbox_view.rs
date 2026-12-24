@@ -6,6 +6,7 @@ use daneel_json::Value;
 use daneel_proto::order::MAX_LINE;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// At most as many as the service keeps delivered (inbox_store::MAX_DELIVERED).
 const MOST: usize = crate::inbox_store::MAX_DELIVERED;
@@ -27,7 +28,7 @@ pub struct Waiting {
     /// The conversation the rid file has for `session`: what the panel and the bar find the pane by (the snapshot carries no rid).
     pub conversation: Option<String>,
     pub project: Option<String>,
-    pub text: String,
+    pub text: Arc<str>,
     pub notify: &'static str,
     pub origin: &'static str,
     pub materials: Vec<Material>,
@@ -35,58 +36,82 @@ pub struct Waiting {
     pub expires_at: u64,
 }
 
-/// The waiting orders, oldest first. Nothing is read with no `inbox.url`.
-pub fn inbox_waiting(config: &Config) -> Vec<Waiting> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let dir = crate::terminal::state_path("inbox");
-    waiting(config, dir, crate::inbox::rids_path(), now)
+/// Reads the waiting orders and keeps the parsed ones: a stored order's line never changes (only its state does), so each call reads the
+/// folder's list and each `state`, and a line once. Measured (release, 32 orders of 16 KiB of text, 1000 rid lines, median of 101 calls):
+/// 1.50 ms a call without this, 0.43 to 0.75 ms (three runs, a loaded machine) with it. The panel asks twice a second.
+#[derive(Default)]
+pub struct InboxReader {
+    parsed: Vec<Waiting>,
 }
 
-fn waiting(config: &Config, dir: Option<PathBuf>, rids: Option<PathBuf>, now: u64) -> Vec<Waiting> {
-    match dir {
-        Some(d) if config.inbox.is_some() => read(&d, rids, now),
-        _ => Vec::new(),
+impl InboxReader {
+    /// The waiting orders, oldest first. Nothing is read with no `inbox.url`.
+    pub fn waiting(&mut self, config: &Config) -> Vec<Waiting> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let dir = crate::terminal::state_path("inbox");
+        self.configured(config, dir, crate::inbox::rids_path(), now)
     }
-}
 
-/// An expired order is left out: the service ends those, and a stopped one must not leave them shown.
-pub(crate) fn read(dir: &Path, rids: Option<PathBuf>, now: u64) -> Vec<Waiting> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut all: Vec<Waiting> = entries
-        .filter_map(|e| {
-            let name = e.ok()?.file_name().into_string().ok()?;
-            if name.starts_with('.') {
-                return None;
-            }
-            let folder = dir.join(&name);
-            let state = small(&folder.join("state"))?;
-            if state.trim_end() != "delivered" {
-                return None;
-            }
-            // the folder's name is the order's id: two rows never share one
-            order(&small(&folder.join("order"))?).filter(|w| w.id == name && w.expires_at > now)
-        })
-        .collect();
-    all.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
-    all.truncate(MOST);
-    // the rid file only when a row needs it
-    if all.iter().any(|w| w.session.is_some())
-        && let Some(rids) = rids.and_then(|p| crate::inbox::Rids::load(p).ok())
-    {
-        for w in &mut all {
-            let Some(session) = &w.session else { continue };
-            w.conversation = rids
-                .lines
-                .iter()
-                .find(|l| l.rid == *session)
-                .map(|l| l.conv.clone());
+    fn configured(
+        &mut self,
+        config: &Config,
+        dir: Option<PathBuf>,
+        rids: Option<PathBuf>,
+        now: u64,
+    ) -> Vec<Waiting> {
+        match dir {
+            Some(d) if config.inbox.is_some() => self.read(&d, rids, now),
+            _ => Vec::new(),
         }
     }
-    all
+
+    /// An expired order is left out: the service ends those, and a stopped one must not leave them shown.
+    pub(crate) fn read(&mut self, dir: &Path, rids: Option<PathBuf>, now: u64) -> Vec<Waiting> {
+        let mut kept = Vec::with_capacity(self.parsed.len());
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(name) = e.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let folder = dir.join(&name);
+            if small(&folder.join("state")).is_none_or(|s| s.trim_end() != "delivered") {
+                continue;
+            }
+            if let Some(i) = self.parsed.iter().position(|w| w.id == name) {
+                kept.push(self.parsed.swap_remove(i));
+            } else if let Some(w) = small(&folder.join("order")).and_then(|l| order(&l))
+                // the folder's name is the order's id: two rows never share one
+                && w.id == name
+            {
+                kept.push(w);
+            }
+        }
+        self.parsed = kept;
+        let mut all: Vec<Waiting> = self
+            .parsed
+            .iter()
+            .filter(|w| w.expires_at > now)
+            .cloned()
+            .collect();
+        all.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        all.truncate(MOST);
+        // the rid file only when a row needs it
+        if all.iter().any(|w| w.session.is_some())
+            && let Some(text) = rids.and_then(|p| std::fs::read_to_string(p).ok())
+        {
+            let pairs = crate::inbox::rid_pairs(&text);
+            for w in &mut all {
+                let Some(session) = &w.session else { continue };
+                w.conversation =
+                    crate::inbox::only_conversation_of(&pairs, session).map(str::to_owned);
+            }
+        }
+        all
+    }
 }
 
 /// A plain file of an order line's size at most (a pipe in its place would hold the open until somebody wrote).
@@ -143,7 +168,7 @@ fn order(line: &str) -> Option<Waiting> {
         session,
         conversation: None,
         project,
-        text: text(&v, "text")?,
+        text: text(&v, "text")?.into(),
         notify: one_of(v.get("notify"), &["low", "normal", "high"], "normal")?,
         origin: one_of(v.get("origin"), &["own", "others", "unknown"], "unknown")?,
         materials,
@@ -205,7 +230,7 @@ mod tests {
         let w = order(&vector("leave.json")).expect("parses");
         assert_eq!(w.act, "leave");
         assert_eq!(w.session.as_deref(), Some("fss2thryub2dxpakd6dfprveuu"));
-        assert_eq!(w.text, "look at the failing test");
+        assert_eq!(&*w.text, "look at the failing test");
         assert_eq!((w.notify, w.origin), ("normal", "own"));
         assert_eq!((w.created_at, w.expires_at), (1_799_999_940, 1_800_003_600));
     }
@@ -224,11 +249,15 @@ mod tests {
         put(&dir, &id(6), &line(&id(7), 1), "delivered");
         std::fs::write(dir.join("done"), "").expect("done");
         let before = all(&dir);
-        let ids: Vec<String> = read(&dir, None, 0).into_iter().map(|w| w.id).collect();
+        let ids: Vec<String> = InboxReader::default()
+            .read(&dir, None, 0)
+            .into_iter()
+            .map(|w| w.id)
+            .collect();
         assert_eq!(ids, [good]);
         assert_eq!(all(&dir), before);
         let none = root.path().join("none");
-        assert!(read(&none, None, 0).is_empty() && !none.exists());
+        assert!(InboxReader::default().read(&none, None, 0).is_empty() && !none.exists());
     }
 
     #[test]
@@ -238,7 +267,11 @@ mod tests {
         // line(): expires 60 s after it was made
         put(&dir, &id(1), &line(&id(1), 100), "delivered");
         put(&dir, &id(2), &line(&id(2), 200), "delivered");
-        let got: Vec<String> = read(&dir, None, 160).into_iter().map(|w| w.id).collect();
+        let got: Vec<String> = InboxReader::default()
+            .read(&dir, None, 160)
+            .into_iter()
+            .map(|w| w.id)
+            .collect();
         assert_eq!(got, [id(2)]);
     }
 
@@ -255,11 +288,33 @@ mod tests {
         }
         let rids = root.path().join("rids");
         std::fs::write(&rids, format!("conv-1\t5\t{rid}\n")).expect("rids");
-        let got: Vec<Option<String>> = read(&dir, Some(rids), 0)
+        let got: Vec<Option<String>> = InboxReader::default()
+            .read(&dir, Some(rids.clone()), 0)
             .into_iter()
             .map(|w| w.conversation)
             .collect();
         assert_eq!(got, [Some("conv-1".to_owned()), None]);
+        // a second id of that conversation (another pane of it): which pane an order means is not known
+        let other = "5zfrweoutklz7vttbo54qtaeja";
+        std::fs::write(&rids, format!("conv-1\t5\t{rid}\nconv-1\t6\t{other}\n")).expect("rids");
+        let got = InboxReader::default().read(&dir, Some(rids), 0);
+        assert!(got.iter().all(|w| w.conversation.is_none()), "{got:?}");
+    }
+
+    /// A line is parsed once; a state that changes is seen at once, and so is a folder that goes.
+    #[test]
+    fn a_parsed_line_is_kept_and_its_state_still_read() {
+        let root = daneel_lab::LabRoot::new("inbox-view-kept");
+        let dir = root.path().join("inbox");
+        put(&dir, &id(1), &line(&id(1), 100), "delivered");
+        put(&dir, &id(2), &line(&id(2), 200), "delivered");
+        let mut reader = InboxReader::default();
+        let first = reader.read(&dir, None, 0);
+        std::fs::write(dir.join(id(1)).join("order"), "gone bad\n").expect("order");
+        assert_eq!(reader.read(&dir, None, 0), first, "not read again");
+        std::fs::write(dir.join(id(1)).join("state"), "pasted").expect("state");
+        std::fs::remove_dir_all(dir.join(id(2))).expect("remove");
+        assert!(reader.read(&dir, None, 0).is_empty());
     }
 
     #[test]
@@ -274,8 +329,17 @@ mod tests {
         };
         let on =
             config(r#","inbox":{"url":"https://inbox.example.org/","token_file":"/srv/token"}"#);
-        assert_eq!(waiting(&on, Some(dir.clone()), None, 0).len(), 1);
-        assert!(waiting(&config(""), Some(dir), None, 0).is_empty());
+        assert_eq!(
+            InboxReader::default()
+                .configured(&on, Some(dir.clone()), None, 0)
+                .len(),
+            1
+        );
+        assert!(
+            InboxReader::default()
+                .configured(&config(""), Some(dir), None, 0)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -285,7 +349,11 @@ mod tests {
         for n in 0..40 {
             put(&dir, &id(n), &line(&id(n), 1000 - n as u64), "delivered");
         }
-        let got: Vec<u64> = read(&dir, None, 0).iter().map(|w| w.created_at).collect();
+        let got: Vec<u64> = InboxReader::default()
+            .read(&dir, None, 0)
+            .iter()
+            .map(|w| w.created_at)
+            .collect();
         assert_eq!(got, (961..=992).collect::<Vec<u64>>());
     }
 }

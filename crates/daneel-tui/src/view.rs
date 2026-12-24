@@ -503,13 +503,12 @@ impl Panel {
                 let n = unread as u64;
                 pv::NOT_READ_HOSTS.fill(n, &[&n]).to_string()
             }
-            // an order waits: nothing that says nothing does
-            0 if !self.inbox.is_empty() => {
-                let n = self.inbox.len();
-                pv::INBOX_TITLE.fill(&[&n]).to_string()
-            }
+            // what is not read first; then an order waits, and nothing that says nothing does
             0 => daneel_client::panel::unread_in(&self.hosts, daneel_i18n::now()).map_or_else(
-                || pv::NOTHING_NEEDS_YOU_TITLE.get().to_owned(),
+                || match self.inbox.len() {
+                    0 => pv::NOTHING_NEEDS_YOU_TITLE.get().to_owned(),
+                    n => pv::INBOX_TITLE.fill(&[&n]).to_string(),
+                },
                 |w| w.into_owned(),
             ),
             n => pv::NEED_YOU_COUNT.fill(n as u64, &[&n]).to_string(),
@@ -1218,7 +1217,8 @@ impl Panel {
                 None => Cow::Borrowed(pv::INBOX_SESSION.get()),
             },
         };
-        let first = one_line(o.text.lines().next().unwrap_or(""));
+        let first = o.text.lines().find(|l| !l.trim().is_empty());
+        let first = one_line(first.unwrap_or(""));
         let age = self.since(i64::try_from(o.created_at).unwrap_or(i64::MAX));
         let row = pv::INBOX_ROW
             .fill(&[&o.act, &place, &first, &age])
@@ -4501,7 +4501,7 @@ pub(crate) mod inbox_tests {
             session: Some("r".to_owned()),
             conversation: None,
             project: None,
-            text: text.to_owned(),
+            text: text.into(),
             notify: "normal",
             origin: "others",
             materials: Vec::new(),
@@ -4570,6 +4570,56 @@ pub(crate) mod inbox_tests {
         // a short first line leaves room for the second, which still is not there
         let t = text(&mut panel(vec![order(1, "short\nSECOND")]), 100, 30);
         assert!(t.contains("· short · 2m") && !t.contains("SECOND"), "{t}");
+    }
+
+    #[test]
+    fn a_row_shows_the_first_line_that_has_words() {
+        let t = text(&mut panel(vec![order(1, "\n  \nthen this")]), 100, 30);
+        assert!(t.contains("· then this · 2m"), "{t}");
+    }
+
+    #[test]
+    fn a_host_not_read_is_said_before_the_inbox() {
+        let two = PANES.replace("\"blocked\"", "\"idle\"").replace(
+            "]}]}",
+            r#"]},{"host":"host-b","ok":false,"current":false}]}"#,
+        );
+        let mut p = panel(vec![order(1, "say")]);
+        p.news(
+            from_wire(&daneel_json::parse(&two).expect("JSON")).expect("an answer"),
+            1120,
+        );
+        let t = text(&mut p, 100, 30);
+        let title = t.lines().next().expect("a title");
+        assert!(
+            title.contains("nothing yet · 1 host not read") && !title.contains("in the inbox"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn two_panes_of_a_conversation_are_named_by_neither() {
+        const CONV: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let mut o = order(1, "say");
+        o.conversation = Some(CONV.to_owned());
+        let mut p = panel(vec![o]);
+        let pane = format!(r#""activity":5,"claude_session":"{CONV}"}}"#);
+        let one = PANES.replace(r#""activity":5}"#, &pane);
+        let second = one.split_once(r#""panes":["#).expect("panes").1;
+        let second = second.strip_suffix("]}]}").expect("the end");
+        let two = one.replace(
+            "]}]}",
+            &format!(
+                ",{}]}}]}}",
+                second.replace(r#""pane_id":1"#, r#""pane_id":2"#)
+            ),
+        );
+        p.news(
+            from_wire(&daneel_json::parse(&two).expect("JSON")).expect("an answer"),
+            1120,
+        );
+        let t = text(&mut p, 100, 30);
+        assert!(t.contains("✉ leave a session · say"), "{t}");
     }
 
     #[test]

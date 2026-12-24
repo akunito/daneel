@@ -85,14 +85,10 @@ impl Rids {
         let lines: Vec<Line> = text
             .lines()
             .filter_map(|l| {
-                let mut f = l.split('\t');
-                let (conv, seen, rid) = (f.next()?, f.next()?, f.next()?);
-                if f.next().is_some() || !good_conv(conv) || !is_spelled(rid) {
-                    return None;
-                }
+                let (conv, seen, rid) = rid_line(l)?;
                 Some(Line {
                     conv: conv.to_owned(),
-                    seen: seen.parse().ok()?,
+                    seen,
                     rid: rid.to_owned(),
                 })
             })
@@ -166,6 +162,31 @@ impl Rids {
         }
         Ok(())
     }
+}
+
+/// A line of the rid file: conversation, seen, id.
+fn rid_line(l: &str) -> Option<(&str, i64, &str)> {
+    let mut f = l.split('\t');
+    let (conv, seen, rid) = (f.next()?, f.next()?, f.next()?);
+    if f.next().is_some() || !good_conv(conv) || !is_spelled(rid) {
+        return None;
+    }
+    Some((conv, seen.parse().ok()?, rid))
+}
+
+/// (conversation, id) of each line of the rid file: parsed once for all the orders of a read (measured: parsed per order it was most of
+/// the panel's read).
+pub(crate) fn rid_pairs(text: &str) -> Vec<(&str, &str)> {
+    text.lines()
+        .filter_map(rid_line)
+        .map(|l| (l.0, l.2))
+        .collect()
+}
+
+/// The conversation of `rid`, only while it has no other id: ids are per pane, so with two of them it is not known which pane one means.
+pub(crate) fn only_conversation_of<'a>(pairs: &[(&'a str, &str)], rid: &str) -> Option<&'a str> {
+    let conv = pairs.iter().find(|p| p.1 == rid)?.0;
+    (pairs.iter().filter(|p| p.0 == conv).count() == 1).then_some(conv)
 }
 
 /// A conversation id as the agents' hooks write it: a word of up to 128 of these, never a tab or a newline.
@@ -318,6 +339,32 @@ pub(crate) struct Marked {
     pub act: &'static str,
     pub project: Option<String>,
     pub conversation: Option<String>,
+    pub expires_at: u64,
+}
+
+/// Those not expired at `now` (unix s), and how long until the first of them is: the orders thread may not read the folder again for an
+/// hour, so the bar drops them itself.
+pub(crate) fn live(mut orders: Vec<Marked>, now: u64) -> (Vec<Marked>, Option<Duration>) {
+    orders.retain(|o| o.expires_at > now);
+    let next = orders.iter().map(|o| o.expires_at - now).min();
+    (orders, next.map(Duration::from_secs))
+}
+
+/// The orders thread's: the bar counts nothing once that thread is gone, however it ends.
+pub(crate) struct Unmark<'a, F: Fn()>(pub &'a std::sync::Mutex<Shared>, pub F);
+
+impl<F: Fn()> Drop for Unmark<'_, F> {
+    fn drop(&mut self) {
+        let mut sh = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !sh.orders.is_empty() {
+            sh.orders.clear();
+            drop(sh);
+            (self.1)();
+        }
+    }
 }
 
 /// Those the bar counts: notify `low` says nothing (docs/inbox.md, section 2).
@@ -331,6 +378,7 @@ pub(crate) fn marked(waiting: Vec<crate::Waiting>) -> Vec<Marked> {
             act: w.act,
             project: w.project,
             conversation: w.conversation,
+            expires_at: w.expires_at,
         })
         .collect()
 }
@@ -344,8 +392,17 @@ pub(crate) struct OrderToasts {
 }
 
 impl OrderToasts {
-    /// `now`: milliseconds on any steady clock.
-    pub(crate) fn due<'a>(&mut self, now: u64, orders: &'a [Marked]) -> Option<&'a Marked> {
+    /// `now`: milliseconds on any steady clock. `heard`: some client shows toasts and is not held; without one nothing is told, so that the
+    /// toast comes when there is somebody (a toast for every client reaches only those known now, or within 5 s).
+    pub(crate) fn due<'a>(
+        &mut self,
+        now: u64,
+        heard: bool,
+        orders: &'a [Marked],
+    ) -> Option<&'a Marked> {
+        if !heard {
+            return None;
+        }
         self.told.retain(|t| orders.iter().any(|o| o.id == *t));
         let mut first = None;
         for o in orders.iter().filter(|o| o.high) {
@@ -1471,7 +1528,7 @@ mod tests {
             session: None,
             conversation: None,
             project: None,
-            text: String::new(),
+            text: "".into(),
             notify,
             origin: "own",
             materials: Vec::new(),
@@ -1486,7 +1543,8 @@ mod tests {
         let ids: Vec<(&str, bool)> = m.iter().map(|o| (o.id.as_str(), o.high)).collect();
         assert_eq!(ids, [("n", false), ("a", true)]);
         let mut t = OrderToasts::default();
-        let due = |t: &mut OrderToasts, now, m: &[Marked]| t.due(now, m).map(|o| o.id.clone());
+        let due =
+            |t: &mut OrderToasts, now, m: &[Marked]| t.due(now, true, m).map(|o| o.id.clone());
         assert_eq!(due(&mut t, 1000, &m), Some("a".to_owned()));
         assert_eq!(due(&mut t, 90_000, &m), None, "told already");
         let two = marked(vec![waiting("a", "high"), waiting("b", "high")]);
@@ -1496,5 +1554,35 @@ mod tests {
         assert_eq!(due(&mut t, 500_000, &three), None, "not later either");
         let four = marked(vec![waiting("d", "high")]);
         assert_eq!(due(&mut t, 500_000, &four), Some("d".to_owned()));
+    }
+
+    /// With no client to show it an order is not told, and no minute starts: the client that comes gets it.
+    #[test]
+    fn a_toast_waits_for_a_client() {
+        let m = [mark("a", 100)];
+        let mut t = OrderToasts::default();
+        assert_eq!(t.due(1000, false, &m), None);
+        assert_eq!(t.due(2000, true, &m).map(|o| o.id.as_str()), Some("a"));
+    }
+
+    #[test]
+    fn an_expired_order_is_not_counted_with_no_new_read() {
+        let orders = vec![mark("a", 100), mark("b", 160)];
+        let (now, next) = live(orders.clone(), 99);
+        assert_eq!((now.len(), next), (2, Some(Duration::from_secs(1))));
+        let (now, next) = live(orders.clone(), 100);
+        assert_eq!((now.len(), next), (1, Some(Duration::from_secs(60))));
+        assert_eq!(live(orders, 160), (Vec::new(), None));
+    }
+
+    fn mark(id: &str, expires_at: u64) -> Marked {
+        Marked {
+            id: id.to_owned(),
+            high: true,
+            act: "leave",
+            project: None,
+            conversation: None,
+            expires_at,
+        }
     }
 }
