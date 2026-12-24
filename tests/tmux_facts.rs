@@ -640,7 +640,7 @@ fn flat_png(w: u32, h: u32) -> Vec<u8> {
         let sum = crc(&out[start..]);
         out.extend_from_slice(&sum.to_be_bytes());
     }
-    // one bit a pixel, one colour (a palette of one): a row is its filter byte and w/8 bytes, so a status area fits in 64 KiB unpacked
+    // one bit a pixel, one colour (a palette of one): a row is its filter byte and w/8 bytes, so a status area fits in tmux's limit unpacked
     let row_len = 1 + usize::try_from(w.div_ceil(8)).expect("small");
     let raw = vec![0u8; row_len * usize::try_from(h).expect("small")];
     let (mut z, mut a, mut b) = (vec![0x78, 0x01], 1u32, 0u32);
@@ -667,6 +667,150 @@ fn flat_png(w: u32, h: u32) -> Vec<u8> {
     chunk(&mut out, b"IDAT", &z);
     chunk(&mut out, b"IEND", &[]);
     out
+}
+
+/// #{client_picture} (our patch 0004): 1 only while tmux would draw the client's stored picture. Every change of it comes with a redraw of the
+/// status that tmux makes anyway (a picture given, refused or removed, a new feature, a resize, the status lines): each is checked here by
+/// what the client's status line was drawn with, and an idle client is not drawn again. The first status line shows the format, so every
+/// status draw of the inner client leaves `PIC=` in its raw output.
+#[test]
+fn client_picture_follows_what_tmux_would_draw() {
+    if !tmux_present() {
+        return;
+    }
+    const P: &str = "0004-client-picture-format";
+    let (out, inner) = (Server::start("cpo"), Server::start("cpi"));
+    match has_patch("DANEEL_TMUX_PATCHES", P) {
+        Some(true) => {}
+        // a stock tmux knows no such format: it expands to nothing
+        Some(false) => {
+            assert_eq!(
+                inner.ok(&["display-message", "-p", "#{client_picture}"]),
+                ""
+            );
+            return;
+        }
+        None => return,
+    }
+    for (k, v) in [
+        ("status", "2"),
+        ("status-interval", "0"),
+        ("status-format[0]", "PIC=#{client_picture}"),
+        ("status-format[1]", "line two"),
+    ] {
+        inner.ok(&["set-option", "-g", k, v]);
+    }
+    inner.ok(&["respawn-pane", "-k", "-t", "lab:0", "exec cat -v"]);
+    let raw = out.root().join("raw");
+    std::fs::write(&raw, "").expect("write");
+    out.ok(&[
+        "pipe-pane",
+        "-O",
+        "-t",
+        "lab:0",
+        &format!("cat >> {}", raw.display()),
+    ]);
+    attach_in(&out, &inner);
+    let got = || String::from_utf8_lossy(&std::fs::read(&raw).expect("read")).into_owned();
+    let n = |what: &str| got().matches(what).count();
+    let client = inner.ok(&["list-clients", "-F", "#{client_name}"]);
+    let fmt = |f: &str| inner.ok(&["display-message", "-p", "-c", &client, f]);
+    // the format as the client's status line was last drawn with it
+    let drawn = || {
+        let g = got();
+        match (g.rfind("PIC=0"), g.rfind("PIC=1")) {
+            (Some(a), Some(b)) => {
+                if a > b {
+                    '0'
+                } else {
+                    '1'
+                }
+            }
+            (Some(_), None) => '0',
+            (None, Some(_)) => '1',
+            (None, None) => '-',
+        }
+    };
+    let shows = |want: char, what: &str| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let (f, d) = (fmt("#{client_picture}"), drawn());
+                if f == want.to_string() && d == want {
+                    Ok(())
+                } else {
+                    Err(format!("format {f}, drawn {d}"))
+                }
+            },
+        );
+    };
+    // idle: the line that shows the format is not drawn again
+    let idle = |what: &str| {
+        let before = n("PIC=");
+        std::thread::sleep(Duration::from_secs(2)); // sleep: counting draws over an idle time is the test; nothing is to come
+        assert_eq!(n("PIC="), before, "{what}: drawn again while idle");
+    };
+    shows('0', "no feature yet");
+    let (cw, ch): (u32, u32) = (
+        fmt("#{client_cell_width}").parse().expect("n"),
+        fmt("#{client_cell_height}").parse().expect("n"),
+    );
+    assert!(cw > 0 && ch > 0, "the lab terminal has a cell size");
+    let file = |name: &str, bytes: &[u8]| {
+        let p = out.root().join(name);
+        std::fs::write(&p, bytes).expect("write");
+        p.display().to_string()
+    };
+    let bar = file("bar.png", &flat_png(100 * cw, 2 * ch));
+    // a picture of the right size, but the terminal has not answered: not drawn
+    inner.ok(&["refresh-client", "-t", &client, "-P", &bar]);
+    std::thread::sleep(Duration::from_millis(300)); // sleep: what must not change has no event to wait for
+    shows('0', "a picture, no feature");
+    // the answer turns it on (the new feature redraws the client)
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<Vec<_>>();
+    let ok = hex("\x1b_Gi=1140850687;OK\x1b\\");
+    let keys: Vec<&str> = std::iter::once("-H")
+        .chain(ok.iter().map(String::as_str))
+        .collect();
+    out.press_when("lab:0", "line two", &keys);
+    shows('1', "the feature came");
+    idle("drawn");
+    // the wrong size: not drawn; the right one again: drawn
+    let wrong = file("wrong.png", &flat_png(100 * cw - 1, 2 * ch));
+    inner.ok(&["refresh-client", "-t", &client, "-P", &wrong]);
+    shows('0', "a picture of another size");
+    idle("not drawn");
+    inner.ok(&["refresh-client", "-t", &client, "-P", &bar]);
+    shows('1', "the right size again");
+    // other status lines: the area changed
+    inner.ok(&["set-option", "-g", "status", "3"]);
+    shows('0', "three status lines");
+    inner.ok(&["set-option", "-g", "status", "2"]);
+    shows('1', "two again");
+    // a resize: the client is narrower than the picture
+    out.ok(&["resize-window", "-t", "lab:0", "-x", "90"]);
+    shows('0', "a narrower client");
+    out.ok(&["resize-window", "-t", "lab:0", "-x", "100"]);
+    shows('1', "as wide as the picture");
+    // a message on the default background covers the picture for a while: the format stays
+    inner.ok(&["set-option", "-g", "message-style", "bg=default"]);
+    inner.ok(&["display-message", "-c", &client, "-d", "800", "a message"]);
+    assert_eq!(fmt("#{client_picture}"), "1", "covered by a message");
+    // refused: the picture before it is dropped
+    let text = file("text.png", b"not a picture at all, but long enough");
+    let o = inner.tmux(&["refresh-client", "-t", &client, "-P", &text]);
+    assert!(!o.status.success(), "{o:?}");
+    shows('0', "a refused file");
+    inner.ok(&["refresh-client", "-t", &client, "-P", &bar]);
+    shows('1', "given again");
+    // another client (the command client of list-sessions, which has no picture) reads 0 while this one reads 1
+    assert_eq!(inner.ok(&["list-sessions", "-F", "#{client_picture}"]), "0");
+    assert_eq!(fmt("#{client_picture}"), "1");
+    // removed
+    inner.ok(&["refresh-client", "-t", &client, "-P", ""]);
+    shows('0', "no picture");
 }
 
 /// Our patch 0003: a picture under the status line by the kitty graphics protocol. The outer lab server is the terminal: `pipe-pane -O` records
@@ -835,8 +979,11 @@ fn a_picture_under_the_status_line() {
     inner.ok(&["refresh-client", "-t", &client, "-P", &wrong]);
     wait_n("a=d,d=I,i=", 1);
     assert_eq!(n("a=t,f=100"), 1);
-    // refused: a relative path, a device, a directory, a file over 64 KiB, a FIFO, a text; the server answers after each
-    let big = file("big", &vec![0; 65537]);
+    // refused: a relative path, a device, a directory, a file over 128 KiB (a PNG's own start, so only its size refuses it), a FIFO, a text;
+    // the server answers after each
+    let mut big = flat_png(100 * cw, 2 * ch);
+    big.resize(128 * 1024 + 1, 0);
+    let big = file("big", &big);
     let text = file(
         "text.png",
         b"this is not a picture, only some text of thirty bytes or so",
@@ -848,6 +995,16 @@ fn a_picture_under_the_status_line() {
             .status()
             .expect("mkfifo")
             .success()
+    );
+    // the limit from both sides: exactly 128 KiB is taken (another size, so it is stored and nothing is sent), one byte more is refused for its size
+    let mut edge = flat_png(100 * cw - 1, 2 * ch);
+    edge.resize(128 * 1024, 0);
+    let edge = file("edge", &edge);
+    inner.ok(&["refresh-client", "-t", &client, "-P", &edge]);
+    let o = inner.tmux(&["refresh-client", "-t", &client, "-P", &big]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("of 24 to 131072 bytes"),
+        "{o:?}"
     );
     let root = out.root().display().to_string();
     for bad in [

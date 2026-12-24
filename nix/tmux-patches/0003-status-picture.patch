@@ -1,7 +1,7 @@
 Show a picture under the status line with the kitty graphics protocol.
 
 refresh-client -P gives a client a PNG (an absolute path, a regular file of at
-most 64 KiB, read when the command runs). It is sent only to a terminal with
+most 128 KiB, read when the command runs). It is sent only to a terminal with
 the kitty-graphics feature, which the answer to the protocol's query turns on,
 and only while its size in pixels is that of the status line, and placed under
 the status line's text and under every cell with a background colour of its
@@ -19,9 +19,9 @@ input; those to programs in panes reach them as before.
  tmux.1               |  37 ++++++
  tmux.h               |  25 ++++
  tty-features.c       |  11 ++
- tty-keys.c           | 129 ++++++++++++++++++-
- tty.c                | 301 ++++++++++++++++++++++++++++++++++++++++++-
- 10 files changed, 535 insertions(+), 6 deletions(-)
+ tty-keys.c           | 129 +++++++++++++++++-
+ tty.c                | 307 ++++++++++++++++++++++++++++++++++++++++++-
+ 10 files changed, 541 insertions(+), 6 deletions(-)
 
 diff --git a/cmd-refresh-client.c b/cmd-refresh-client.c
 index 11b43bf..f02362e 100644
@@ -146,7 +146,7 @@ index 2f3c8f1..043eca9 100644
  	/*
  	 * Set #{message} in the format tree. If styles should be ignored in
 diff --git a/tmux.1 b/tmux.1
-index 07ec32c..ca0f46e 100644
+index 07ec32c..d26c65a 100644
 --- a/tmux.1
 +++ b/tmux.1
 @@ -1448,6 +1448,7 @@ specified multiple times.
@@ -163,7 +163,7 @@ index 07ec32c..ca0f46e 100644
  .Pp
 +.Fl P
 +gives the client a picture to show under its status line: an absolute path to
-+a PNG file of at most 64 KiB.
++a PNG file of at most 128 KiB.
 +It is shown only on a terminal that answered the kitty graphics protocol's
 +query (the
 +.Ql kitty\-graphics
@@ -515,7 +515,7 @@ index 5f58084..e64d239 100644
  	return (0);
  }
 diff --git a/tty.c b/tty.c
-index cfff512..959b31b 100644
+index cfff512..ed3f2b3 100644
 --- a/tty.c
 +++ b/tty.c
 @@ -17,6 +17,7 @@
@@ -586,7 +586,7 @@ index cfff512..959b31b 100644
  	tty_raw(tty, tty_term_string_ii(tty->term, TTYC_CSR, 0, ws.ws_row - 1));
  	if (tty_acs_needed(tty))
  		tty_raw(tty, tty_term_string(tty->term, TTYC_RMACS));
-@@ -1530,6 +1547,288 @@ tty_check_overlay(struct tty *tty, u_int px, u_int py)
+@@ -1530,6 +1547,294 @@ tty_check_overlay(struct tty *tty, u_int px, u_int py)
  	return (!server_client_ranges_is_empty(r));
  }
  
@@ -598,7 +598,13 @@ index cfff512..959b31b 100644
 + * at z=-1 kitty 0.51.1 draws it over a coloured cell's background, measured),
 + * so a message, a prompt or a status range with a colour covers it.
 + */
-+#define TTY_PICTURE_MAX (64 * 1024)
++/*
++ * The largest picture taken: a bar of 13 lines of 40 pixels at 7200 pixels
++ * wide (400 columns of 18), 30 pills and 8 groups, an indexed PNG with a
++ * fixed-code deflate, was estimated at about 31 KiB; four times that leaves
++ * room for richer edges.
++ */
++#define TTY_PICTURE_MAX (128 * 1024)
 +#define TTY_PICTURE_CHUNK 3072 /* 4096 bytes of base64 */
 +
 +static u_int

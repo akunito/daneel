@@ -53,6 +53,7 @@
           ./nix/tmux-patches/0001-status-lines-13.patch
           ./nix/tmux-patches/0002-mouse-move-status.patch
           ./nix/tmux-patches/0003-status-picture.patch
+          ./nix/tmux-patches/0004-client-picture-format.patch
         ];
       };
       # The patches' names, for the tests (DANEEL_TMUX_PATCHES: those of the tmux on PATH; DANEEL_TMUX_ALT_PATCHES: of DANEEL_TMUX_ALT)

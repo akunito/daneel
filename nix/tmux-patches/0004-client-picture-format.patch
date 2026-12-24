@@ -1,0 +1,125 @@
+Add a client_picture format: 1 while the picture would be drawn.
+
+Status formats are expanded per client, but whether a client shows its picture
+(the kitty-graphics feature, a picture stored, its size exactly the status
+area) was not something a format could test, so a format that left the bar's
+cells plain for the picture drew no colour at all where no picture came.
+client_picture is that test, leaving aside what covers the picture for a while
+(a popup, a message, a prompt); 0 outside a client. Whatever changes it already
+redraws the client's status line (a picture given, refused or removed, a new
+terminal feature, a resize, the status lines), so formats that test it follow.
+---
+ format.c | 12 ++++++++++++
+ tmux.1   |  7 +++++++
+ tmux.h   |  1 +
+ tty.c    | 30 ++++++++++++++++++++++++++++++
+ 4 files changed, 50 insertions(+)
+
+diff --git a/format.c b/format.c
+index 26a64f9..400ac1c 100644
+--- a/format.c
++++ b/format.c
+@@ -1703,6 +1703,15 @@ format_cb_client_termfeatures(struct format_tree *ft)
+ 	return (NULL);
+ }
+ 
++/* Callback for client_picture. */
++static void *
++format_cb_client_picture(struct format_tree *ft)
++{
++	if (ft->c != NULL && tty_picture_fits(ft->c))
++		return (xstrdup("1"));
++	return (xstrdup("0"));
++}
++
+ /* Callback for client_termname. */
+ static void *
+ format_cb_client_termname(struct format_tree *ft)
+@@ -3657,6 +3666,9 @@ static const struct format_table_entry format_table[] = {
+ 	{ "client_name", FORMAT_TABLE_STRING,
+ 	  format_cb_client_name
+ 	},
++	{ "client_picture", FORMAT_TABLE_STRING,
++	  format_cb_client_picture
++	},
+ 	{ "client_pid", FORMAT_TABLE_STRING,
+ 	  format_cb_client_pid
+ 	},
+diff --git a/tmux.1 b/tmux.1
+index d26c65a..ed05c60 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -1483,6 +1483,12 @@ is not looked at.
+ An empty
+ .Ar picture
+ removes it.
++The
++.Ql client_picture
++format is 1 while the picture would be drawn (the feature, the picture and its
++size), even while a popup, a message or a prompt covers it, so a status format
++can draw the bar plainly when it is not; each change of it redraws that
++client's status line.
+ .Fl P
+ is used alone: the other flags given with it are ignored.
+ The query is not sent when
+@@ -7369,6 +7375,7 @@ The following variables are available, where appropriate:
+ .It Li "client_key_table" Ta "" Ta "Current key table"
+ .It Li "client_last_session" Ta "" Ta "Name of the client's last session"
+ .It Li "client_name" Ta "" Ta "Name of client"
++.It Li "client_picture" Ta "" Ta "1 if the picture of refresh-client -P would be drawn"
+ .It Li "client_pid" Ta "" Ta "PID of client process"
+ .It Li "client_prefix" Ta "" Ta "1 if prefix key has been pressed"
+ .It Li "client_readonly" Ta "" Ta "1 if client is read-only"
+diff --git a/tmux.h b/tmux.h
+index c9441cf..051bd4e 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -3012,6 +3012,7 @@ int	 tty_picture_load(struct client *, const char *, char **);
+ void	 tty_picture_drop(struct client *);
+ int	 tty_picture_pending(struct client *);
+ void	 tty_picture_update(struct client *, int);
++int	 tty_picture_fits(struct client *);
+ struct visible_ranges *tty_check_overlay_range(struct tty *, u_int, u_int,
+ 	    u_int);
+ void	tty_sync_start(struct tty *);
+diff --git a/tty.c b/tty.c
+index ed3f2b3..4ce608d 100644
+--- a/tty.c
++++ b/tty.c
+@@ -1730,6 +1730,36 @@ tty_picture_wanted(struct client *c, u_int *py, u_int *plines)
+ 	return (1);
+ }
+ 
++/*
++ * Would the stored picture be drawn for this client, leaving aside what may
++ * cover it for a while (a popup, a message or a prompt)? This is
++ * #{client_picture}. Whatever changes it redraws the status already: a picture
++ * given, refused or removed (cmd-refresh-client.c), a new terminal feature
++ * (tty_update_features), a resize, the status lines, and the pixel size reply
++ * (tty-keys.c); the window size reply before it comes only while the pixel
++ * size is unknown, when this is 0.
++ */
++int
++tty_picture_fits(struct client *c)
++{
++	struct tty	*tty = &c->tty;
++	u_int		 lines;
++
++	if (c->picture == NULL || tty->term == NULL ||
++	    (~tty->term->flags & TERM_KITTYGRAPHICS))
++		return (0);
++	if (c->flags & CLIENT_CONTROL)
++		return (0);
++	if (c->session == NULL || (~tty->flags & TTY_STARTED))
++		return (0);
++	lines = status_line_size(c);
++	if (lines == 0 || status_at_line(c) < 0 || tty->xpixel == 0 ||
++	    tty->ypixel == 0)
++		return (0);
++	return (c->picture_width == tty->sx * tty->xpixel &&
++	    c->picture_height == lines * tty->ypixel);
++}
++
+ /* Does the picture need anything sent? */
+ int
+ tty_picture_pending(struct client *c)
