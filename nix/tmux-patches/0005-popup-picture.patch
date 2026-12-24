@@ -1,0 +1,215 @@
+A popup that paints its cells keeps the picture under it; any other hides it.
+
+Before, any popup over a status line took the picture off while client_picture
+stayed 1, so a status format that leaves its cells plain for the picture left
+the cells still seen with no background at all. Now a popup whose every cell
+has a background of its own keeps the picture: its inside takes the popup's
+background where a cell has the default one (measured on 3.8a: a program's
+\e[49m cells too), and a border cell has only its border style's, the inside's
+does not reach it (measured: -S fg=white leaves the border cells without one).
+Any other popup over the status lines hides the picture, and client_picture is
+0 meanwhile; setting and clearing a popup already redraw the whole client. A
+menu is drawn in its window's scene in 3.8a and never reaches the status
+lines (measured: a menu at -y S is placed above them).
+
+client_picture_covered is 1 while a popup hides the picture and 0 otherwise,
+empty outside a client: a program can tell a tmux with this rule by it.
+---
+ format.c | 14 ++++++++++++++
+ popup.c  | 25 +++++++++++++++++++++++++
+ tmux.1   | 14 +++++++++++---
+ tmux.h   |  2 ++
+ tty.c    | 46 ++++++++++++++++++++++++++++++++++++----------
+ 5 files changed, 88 insertions(+), 13 deletions(-)
+
+diff --git a/format.c b/format.c
+index 400ac1c..3a9e648 100644
+--- a/format.c
++++ b/format.c
+@@ -1712,6 +1712,17 @@ format_cb_client_picture(struct format_tree *ft)
+ 	return (xstrdup("0"));
+ }
+ 
++/* Callback for client_picture_covered. */
++static void *
++format_cb_client_picture_covered(struct format_tree *ft)
++{
++	if (ft->c == NULL)
++		return (NULL);
++	if (tty_picture_covered(ft->c))
++		return (xstrdup("1"));
++	return (xstrdup("0"));
++}
++
+ /* Callback for client_termname. */
+ static void *
+ format_cb_client_termname(struct format_tree *ft)
+@@ -3669,6 +3680,9 @@ static const struct format_table_entry format_table[] = {
+ 	{ "client_picture", FORMAT_TABLE_STRING,
+ 	  format_cb_client_picture
+ 	},
++	{ "client_picture_covered", FORMAT_TABLE_STRING,
++	  format_cb_client_picture_covered
++	},
+ 	{ "client_pid", FORMAT_TABLE_STRING,
+ 	  format_cb_client_pid
+ 	},
+diff --git a/popup.c b/popup.c
+index 4d6cda0..dcbcdd8 100644
+--- a/popup.c
++++ b/popup.c
+@@ -509,6 +509,31 @@ popup_job_complete_cb(struct job *job)
+ 		server_client_clear_overlay(pd->c);
+ }
+ 
++/*
++ * Does the client's popup paint every cell it covers? Its inside takes the
++ * popup's background where a cell has the default one (the popup style, or
++ * the pane palette's); a border cell has only its own style's, the inside's
++ * does not reach it.
++ */
++int
++popup_paints(struct client *c)
++{
++	struct popup_data	*pd = c->overlay_data;
++	int			 bg;
++
++	if (c->overlay_draw != popup_draw_cb || pd == NULL)
++		return (0);
++	bg = pd->defaults.bg;
++	if (bg == 8)
++		bg = pd->palette.bg;
++	if (COLOUR_DEFAULT(bg))
++		return (0);
++	if (pd->border_lines != BOX_LINES_NONE &&
++	    COLOUR_DEFAULT(pd->border_cell.bg))
++		return (0);
++	return (1);
++}
++
+ int
+ popup_present(struct client *c)
+ {
+diff --git a/tmux.1 b/tmux.1
+index ed05c60..e8aa533 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -1486,9 +1486,16 @@ removes it.
+ The
+ .Ql client_picture
+ format is 1 while the picture would be drawn (the feature, the picture and its
+-size), even while a popup, a message or a prompt covers it, so a status format
+-can draw the bar plainly when it is not; each change of it redraws that
+-client's status line.
++size), even while a message or a prompt covers it, so a status format can draw
++the bar plainly when it is not; each change of it redraws that client's status
++line.
++A popup over the status lines whose every cell has a background of its own
++(its style's, and its border style's if it has a border) leaves the picture
++under it; any other popup there hides it and
++.Ql client_picture
++is 0 meanwhile, and
++.Ql client_picture_covered
++is 1.
+ .Fl P
+ is used alone: the other flags given with it are ignored.
+ The query is not sent when
+@@ -7376,6 +7383,7 @@ The following variables are available, where appropriate:
+ .It Li "client_last_session" Ta "" Ta "Name of the client's last session"
+ .It Li "client_name" Ta "" Ta "Name of client"
+ .It Li "client_picture" Ta "" Ta "1 if the picture of refresh-client -P would be drawn"
++.It Li "client_picture_covered" Ta "" Ta "1 if a popup without a background of its own hides the picture"
+ .It Li "client_pid" Ta "" Ta "PID of client process"
+ .It Li "client_prefix" Ta "" Ta "1 if prefix key has been pressed"
+ .It Li "client_readonly" Ta "" Ta "1 if client is read-only"
+diff --git a/tmux.h b/tmux.h
+index 051bd4e..0287ce8 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -3013,6 +3013,7 @@ void	 tty_picture_drop(struct client *);
+ int	 tty_picture_pending(struct client *);
+ void	 tty_picture_update(struct client *, int);
+ int	 tty_picture_fits(struct client *);
++int	 tty_picture_covered(struct client *);
+ struct visible_ranges *tty_check_overlay_range(struct tty *, u_int, u_int,
+ 	    u_int);
+ void	tty_sync_start(struct tty *);
+@@ -4255,6 +4256,7 @@ int		 popup_display(int, enum box_lines, struct cmdq_item *, u_int,
+                     struct session *, const char *, const char *,
+                     popup_close_cb, void *);
+ int		 popup_present(struct client *);
++int		 popup_paints(struct client *);
+ int		 popup_modify(struct client *, const char *, const char *,
+ 		    const char *, enum box_lines, int);
+ 
+diff --git a/tty.c b/tty.c
+index 4ce608d..2cfbfa6 100644
+--- a/tty.c
++++ b/tty.c
+@@ -1693,8 +1693,7 @@ static int
+ tty_picture_wanted(struct client *c, u_int *py, u_int *plines)
+ {
+ 	struct tty		*tty = &c->tty;
+-	struct visible_ranges	*r;
+-	u_int			 lines, i;
++	u_int			 lines;
+ 	int			 at;
+ 
+ 	if (c->picture == NULL || (~tty->term->flags & TERM_KITTYGRAPHICS))
+@@ -1717,12 +1716,8 @@ tty_picture_wanted(struct client *c, u_int *py, u_int *plines)
+ 	if (c->picture_width != tty->sx * tty->xpixel ||
+ 	    c->picture_height != lines * tty->ypixel)
+ 		return (0);
+-	for (i = 0; i < lines; i++) {
+-		r = tty_check_overlay_range(tty, 0, at + i, tty->sx);
+-		if (r->used != 1 || r->ranges[0].px != 0 ||
+-		    r->ranges[0].nx != tty->sx)
+-			return (0);
+-	}
++	if (tty_picture_covered(c))
++		return (0);
+ 	if (py != NULL)
+ 		*py = at;
+ 	if (plines != NULL)
+@@ -1756,8 +1751,39 @@ tty_picture_fits(struct client *c)
+ 	if (lines == 0 || status_at_line(c) < 0 || tty->xpixel == 0 ||
+ 	    tty->ypixel == 0)
+ 		return (0);
+-	return (c->picture_width == tty->sx * tty->xpixel &&
+-	    c->picture_height == lines * tty->ypixel);
++	if (c->picture_width != tty->sx * tty->xpixel ||
++	    c->picture_height != lines * tty->ypixel)
++		return (0);
++	return (!tty_picture_covered(c));
++}
++
++/*
++ * Does an overlay cover part of the status lines without painting every cell
++ * it covers? Then the picture would show through it and is hidden meanwhile.
++ * A popup that paints its cells (popup_paints) keeps it under them: the cells
++ * with a background of their own cover it, as the status line's own do.
++ */
++int
++tty_picture_covered(struct client *c)
++{
++	struct tty		*tty = &c->tty;
++	struct visible_ranges	*r;
++	u_int			 lines, i;
++	int			 at;
++
++	if (c->overlay_draw == NULL || popup_paints(c))
++		return (0);
++	lines = status_line_size(c);
++	at = status_at_line(c);
++	if (lines == 0 || at < 0)
++		return (0);
++	for (i = 0; i < lines; i++) {
++		r = tty_check_overlay_range(tty, 0, at + i, tty->sx);
++		if (r->used != 1 || r->ranges[0].px != 0 ||
++		    r->ranges[0].nx != tty->sx)
++			return (1);
++	}
++	return (0);
+ }
+ 
+ /* Does the picture need anything sent? */
