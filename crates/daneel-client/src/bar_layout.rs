@@ -565,6 +565,11 @@ pub fn plan(out: &str, nonce: &str, looks: &Looks) -> Vec<Vec<String>> {
             has_head(3),
         ];
         for s in &all {
+            // a session of the group with no bar (a view's, status off) keeps none: its status set here gave it one, and its client then
+            // counted as one with a bar and laid the others out at its width (measured on 3.8a: the view's session at status 4)
+            if s.status == "off" {
+                continue;
+            }
             changes(&mut commands, "", s.id, &SESSION_OPTIONS, &s.now, &values);
             // the line of what happened while away, between the tabs and the machines, where there is a line for it
             let status = shown + 1 + u16::from(shown < TAB_LINES && s.away);
@@ -755,6 +760,41 @@ mod tests {
     ) -> &'a str {
         w.get(&(target.to_owned(), option.to_owned()))
             .map_or("", String::as_str)
+    }
+
+    #[test]
+    fn a_session_of_the_group_with_no_bar_is_given_none() {
+        // $0 with the bar and its client; $1 of the same group, a view's: status off
+        let out = read(
+            120,
+            ("side", ""),
+            &[(0, 0, true, "", ""), (1, 1, false, "", "")],
+            &[],
+        );
+        let s0 = out
+            .lines()
+            .find(|l| l.starts_with("S\t"))
+            .unwrap()
+            .to_owned();
+        let session = |id: &str, status: &str| {
+            let mut f: Vec<&str> = s0.split('\t').collect();
+            (f[1], f[2], f[3]) = (id, "g", status);
+            f.join("\t")
+        };
+        let out = out.replace(
+            &s0,
+            &format!("{}\n{}", session("$0", ""), session("$1", "off")),
+        );
+        let commands = plan(&out, NONCE, &Looks::default());
+        let to = |id: &str| commands.iter().any(|c| c.get(3).is_some_and(|t| t == id));
+        assert!(to("$0") && !to("$1"), "{commands:?}");
+        // and with its status not off it is laid out as the other one
+        let both = out.replace("S\t$1\tg\toff", "S\t$1\tg\t");
+        assert!(
+            plan(&both, NONCE, &Looks::default())
+                .iter()
+                .any(|c| c.get(3).is_some_and(|t| t == "$1"))
+        );
     }
 
     #[test]
