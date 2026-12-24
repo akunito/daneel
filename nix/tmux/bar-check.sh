@@ -151,6 +151,7 @@ for t in $TMUXES; do
   # DANEEL_PRESSED before anything else, whichever branch it then runs: a stale one lets a release with no press of its own reach a program
   # (pane.nix). Ours are what the configuration changed in tmux's tables, however it bound them; tmux's own (MouseDown1Border…) are left. A
   # double click is no press (tmux fires it after the release). list-keys prints `bind-key -T TABLE KEY COMMAND \; …` (measured on 3.8a).
+  # Spaces are squeezed on both sides: list-keys pads its columns to the longest key bound, which is longer than any of tmux's own here.
   # Its negative: one press bound again to take it in a branch only is told, by the same path.
   takesFirst() { case $1 in "set-environment -gu DANEEL_PRESSED \\; "*) return 0 ;; *) return 1 ;; esac; }
   pressGuard() { # TABLE KEYS-GLOB FLOOR
@@ -159,7 +160,7 @@ for t in $TMUXES; do
       # shellcheck disable=SC2254 # the glob is the argument's
       case $k in $2) ;; *) continue ;; esac
       n=$((n + 1)); takesFirst "$b" || { echo "$t: $k ($1) does not take DANEEL_PRESSED first: ${b:0:120}" >&2; return 1; }
-    done < <(tm list-keys -T "$1" | grep -vxF -f <(printf '%s\n' "$stockRoot") | sed -nE "s/^bind-key +(-r +)?-T $1 +(([CMS]-)?(MouseDown|SecondClick|TripleClick)[0-9][A-Za-z0-9]*) +/\\2 /p")
+    done < <(tm list-keys -T "$1" | tr -s ' ' | grep -vxF -f <(printf '%s\n' "$stockRoot" | tr -s ' ') | sed -nE "s/^bind-key +(-r +)?-T $1 +(([CMS]-)?(MouseDown|SecondClick|TripleClick)[0-9][A-Za-z0-9]*) +/\\2 /p")
     [ "$n" -ge "$3" ] || { echo "$t: only $n presses of $1 were read, $3 at least" >&2; return 1; }
   }
   pressGuard root '*' 15 || exit 1
