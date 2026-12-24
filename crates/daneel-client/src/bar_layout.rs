@@ -155,7 +155,7 @@ pub fn read_args(nonce: &str) -> Vec<String> {
         s("list-clients"),
         s("-F"),
         s(
-            "C\t#{client_activity}\t#{client_width}\t#{session_id}\t#{status}\t#{client_pid}.#{client_created}\t#{client_name}\t#{client_cell_width}\t#{client_cell_height}\t#{client_picture}\t#{m:*kitty-graphics*,#{client_termfeatures}}",
+            "C\t#{client_activity}\t#{client_width}\t#{session_id}\t#{status}\t#{client_pid}.#{client_created}\t#{client_name}\t#{client_cell_width}\t#{client_cell_height}\t#{client_picture}\t#{client_picture_covered}\t#{m:*kitty-graphics*,#{client_termfeatures}}",
         ),
         s(";"),
         s("list-sessions"),
@@ -183,7 +183,9 @@ struct Client<'a> {
     name: &'a str,
     /// Its terminal's cell in pixels, 0: not known.
     cell: (u32, u32),
-    /// `#{client_picture}` is a format of this tmux (our patch 0004): empty on a stock one, which has no `refresh-client -P` either.
+    /// `#{client_picture_covered}` is a format of this tmux (our patch 0005): a popup over the bar that does not paint its cells hides the
+    /// picture there and says so in client_picture. Without it (0004 alone, or a stock tmux, which has no `refresh-client -P` either) no
+    /// picture is sent: under 0004 any popup took it off while client_picture stayed 1, and the cells still seen had no background.
     pictures: bool,
     /// Its terminal has the kitty graphics feature.
     kitty: bool,
@@ -300,6 +302,7 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                     cw,
                     ch,
                     picture,
+                    covered,
                     kitty,
                 ] = fields(&mut f);
                 if status != "off" {
@@ -310,8 +313,7 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                         key,
                         name,
                         cell: (cw.parse().unwrap_or(0), ch.parse().unwrap_or(0)),
-                        // a stock tmux has neither the format nor -P
-                        pictures: !picture.is_empty(),
+                        pictures: !picture.is_empty() && !covered.is_empty(),
                         kitty: kitty == "1",
                     });
                 }
@@ -786,20 +788,22 @@ pub fn plan_with(
                 if !(p.there)(&path) {
                     frames.writes.push((path.clone(), frame.png()));
                 }
+                let mut value = String::new();
+                for (x, k) in record.iter().filter(|(x, _)| x != c.key) {
+                    let _ = write!(value, " {x}={k}");
+                }
+                let _ = write!(value, " {}={hex}", c.key);
+                let file = path.to_string_lossy();
+                // the picture and its record in one command, and only while the bar is on: a layout that read before the undo sent -P after
+                // it (audit: 9 of 40 forced); a list split by size never parts them
                 commands.push(vec![
-                    "refresh-client".to_owned(),
-                    "-t".to_owned(),
-                    c.name.to_owned(),
-                    "-P".to_owned(),
-                    path.to_string_lossy().into_owned(),
+                    "if-shell".to_owned(),
+                    "-F".to_owned(),
+                    "#{@daneel_rows}".to_owned(),
+                    crate::line::picture(c.name, &file, SENT, &value),
                 ]);
                 record.retain(|(x, _)| x != c.key);
                 record.push((c.key.to_owned(), hex));
-                let mut value = String::new();
-                for (x, k) in record.iter() {
-                    let _ = write!(value, " {x}={k}");
-                }
-                commands.push(words(&["set-option", "-gq", SENT, &value]));
             }
         }
     }
@@ -820,6 +824,11 @@ pub fn plan_with(
         commands.push(words(&all.join(&";")));
     }
     (commands, frames)
+}
+
+/// A picture's command (and its record), as plan_with makes it.
+fn is_picture(c: &[String]) -> bool {
+    c[0] == "if-shell" && c.get(3).is_some_and(|l| l.starts_with("refresh-client "))
 }
 
 fn words(w: &[&str]) -> Vec<String> {
@@ -966,7 +975,7 @@ pub fn run(runtime: Option<&Path>, wheel: bool) {
         }
         if !failed.is_empty() {
             // none of the frames and none of the records (each record names every frame before it): the next run sends them again
-            commands.retain(|c| c[0] != "refresh-client" && c.get(2).is_none_or(|o| o != SENT));
+            commands.retain(|c| !is_picture(c));
         }
     }
     for list in lists(&commands) {
@@ -1078,7 +1087,7 @@ mod tests {
                 Some("O") => format!("{l}\t{}\tneutral\t1\t1\t{sent}\n", colours.join(" ")),
                 Some("C") => format!(
                     "{l}\t/dev/pts/9\t9\t20\t{}\t{}\n",
-                    if patched { "0" } else { "" },
+                    if patched { "0\t0" } else { "\t" },
                     if kitty { "1" } else { "0" }
                 ),
                 _ => format!("{l}\n"),
@@ -1087,10 +1096,7 @@ mod tests {
     }
 
     fn sent(commands: &[Vec<String>]) -> Vec<&Vec<String>> {
-        commands
-            .iter()
-            .filter(|c| c[0] == "refresh-client")
-            .collect()
+        commands.iter().filter(|c| is_picture(c)).collect()
     }
 
     #[test]
@@ -1114,14 +1120,18 @@ mod tests {
         assert_eq!(refresh.len(), 1, "{commands:?}");
         let (key, k) = &frames.keep[0];
         let file = crate::picture::path(dir, key, *k);
+        let record = format!(" 7.8={k:016x}");
+        // under the bar's own option, so that a layout that read before the undo sends nothing after it; its record in the same command
         assert_eq!(
             *refresh[0],
             [
-                "refresh-client",
-                "-t",
-                "/dev/pts/9",
-                "-P",
-                &file.to_string_lossy()
+                "if-shell",
+                "-F",
+                "#{@daneel_rows}",
+                &format!(
+                    "refresh-client -t \"/dev/pts/9\" -P \"{}\" ; set-option -gq \"{SENT}\" \"{record}\"",
+                    file.to_string_lossy()
+                )
             ]
         );
         assert_eq!(key, "7.8");
@@ -1129,14 +1139,9 @@ mod tests {
         let at = |f: &dyn Fn(&Vec<String>) -> bool| commands.iter().position(f);
         let (status, picture) = (
             at(&|c| c.get(4).is_some_and(|o| o == "status")),
-            at(&|c| c[0] == "refresh-client"),
+            at(&|c| is_picture(c)),
         );
         assert!(status.is_some() && picture > status, "{commands:?}");
-        let record = format!(" 7.8={k:016x}");
-        assert_eq!(
-            commands[picture.unwrap() + 1],
-            ["set-option", "-gq", SENT, &record]
-        );
         // the frame is the status area: 120 × 9 px, three lines of 20
         let [(path, png)] = &frames.writes[..] else {
             panic!("{:?}", frames.writes.len())
@@ -1186,7 +1191,7 @@ mod tests {
         );
         assert!(
             c.iter()
-                .any(|c| c.get(2).is_some_and(|o| o == SENT) && c[3] == record),
+                .any(|c| is_picture(c) && c[3].ends_with(&format!("\"{SENT}\" \"{record}\""))),
             "{c:?}"
         );
         // another current tab is another frame
@@ -1221,7 +1226,19 @@ mod tests {
         // pictures asked: none either
         let stock = pictured(&base, false, true, "");
         let plain = pictured(&base, true, false, "");
+        // a tmux with 0004 and not 0005: client_picture is a format there, client_picture_covered not (any popup over the bar would leave
+        // its cells without a background)
+        let only4 = pictured(&base, true, true, "").replace("\t0\t0\t1\n", "\t0\t\t1\n");
+        assert_ne!(only4, pictured(&base, true, true, ""));
         for (o, p) in [
+            (
+                only4.as_str(),
+                Some(&Pictures {
+                    dir,
+                    there: &none,
+                    now: 100,
+                }),
+            ),
             (
                 stock.as_str(),
                 Some(&Pictures {

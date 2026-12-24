@@ -55,6 +55,18 @@ fn word(s: &str) -> String {
     out
 }
 
+/// The bar's picture for one client and its record (bar_layout.rs), as the command list that the layout's `if-shell -F "#{@daneel_rows}"`
+/// runs: each value one word.
+pub(crate) fn picture(client: &str, file: &str, option: &str, value: &str) -> String {
+    format!(
+        "refresh-client -t {} -P {} ; set-option -gq {} {}",
+        word(client),
+        word(file),
+        word(option),
+        word(value)
+    )
+}
+
 /// A command line for the shell that tmux starts (default-shell: sh, bash, zsh or fish), each word quoted for all of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ShellLine(String);
