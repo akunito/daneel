@@ -12,6 +12,7 @@ daneel-engine = { path = "../daneel-engine" }
 daneel-i18n = { path = "../daneel-i18n" }
 daneel-infra = { path = "../daneel-infra" }
 daneel-json = { path = "../daneel-json" }
+daneel-picture = { path = "../daneel-picture" }
 daneel-proto = { path = "../daneel-proto" }
 daneel-sys = { path = "../daneel-sys" }
 daneel-term = { path = "../daneel-term" }

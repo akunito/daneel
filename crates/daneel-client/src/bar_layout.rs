@@ -27,7 +27,7 @@ use crate::group::{Looks, name_ok};
 use daneel_core::state::{AgentState, Block};
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The tab lines tmux 3.8a has room for: its status is 5 lines at most, and one is the hosts line.
@@ -88,6 +88,10 @@ const SESSION_OPTIONS: [&str; 18] = [
 const S_TOP: usize = 2;
 const S_CUR: usize = 7;
 
+/// Each client's frame that tmux took, ` CLIENT=KEY` (picture.rs): set in the list of its `refresh-client -P`, after it, so a list that stopped
+/// before records nothing and the frame goes again; a server of its own starts with none. A file that is there only saves drawing it again.
+const SENT: &str = "@daneel_pics";
+
 /// What the layout was last for, in `@daneel_rows_at`: the service asks for one when its settings say another.
 const SETTINGS: &str = "#{DANEEL_ROWS_MAX}/#{DANEEL_CELL_MIN}/#{DANEEL_BAR_GROUPS}";
 pub(crate) const STALE: &str = "#{&&:#{@daneel_rows},#{!=:#{@daneel_rows_at},#{DANEEL_ROWS_MAX}/#{DANEEL_CELL_MIN}/#{DANEEL_BAR_GROUPS}}}";
@@ -116,14 +120,14 @@ pub fn read_args(nonce: &str) -> Vec<String> {
         s("display-message"),
         s("-p"),
         format!(
-            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}",
+            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}",
             crate::group::KEPT
         ),
         s(";"),
         s("list-clients"),
         s("-F"),
         s(
-            "C\t#{client_activity}\t#{client_width}\t#{session_id}\t#{status}\t#{client_pid}.#{client_created}",
+            "C\t#{client_activity}\t#{client_width}\t#{session_id}\t#{status}\t#{client_pid}.#{client_created}\t#{client_name}\t#{client_cell_width}\t#{client_cell_height}\t#{client_picture}\t#{m:*kitty-graphics*,#{client_termfeatures}}",
         ),
         s(";"),
         s("list-sessions"),
@@ -148,6 +152,13 @@ struct Client<'a> {
     width: u16,
     session: &'a str,
     key: &'a str,
+    name: &'a str,
+    /// Its terminal's cell in pixels, 0: not known.
+    cell: (u32, u32),
+    /// `#{client_picture}` is a format of this tmux (our patch 0004): empty on a stock one, which has no `refresh-client -P` either.
+    pictures: bool,
+    /// Its terminal has the kitty graphics feature.
+    kitty: bool,
 }
 
 struct Session<'a> {
@@ -184,6 +195,10 @@ struct Read<'a> {
     settings: &'a str,
     /// The group colours given by themselves (`group::KEPT`).
     kept: &'a str,
+    /// What the picture is drawn in (picture.rs); None: no picture.
+    paint: Option<crate::picture::Paint>,
+    /// `SENT`: what tmux was given.
+    sent: &'a str,
     clients: Vec<Client<'a>>,
     sessions: Vec<Session<'a>>,
     windows: Vec<Window<'a>>,
@@ -216,6 +231,9 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
             Some("O") => {
                 let [min, rows, form, hidden, ours, at, settings, kept] = fields(&mut f);
                 (read.at, read.settings, read.kept) = (at, settings, kept);
+                let [colours, style, tinted, border, sent] = fields(&mut f);
+                read.paint = crate::picture::Paint::of(colours, style, tinted, border);
+                read.sent = sent;
                 if let Ok(n) = min.parse::<u16>() {
                     read.cell_min = n.clamp(1, 1000);
                 }
@@ -231,13 +249,29 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                 read.ours = ours == "1";
             }
             Some("C") => {
-                let [activity, width, session, status, key] = fields(&mut f);
+                let [
+                    activity,
+                    width,
+                    session,
+                    status,
+                    key,
+                    name,
+                    cw,
+                    ch,
+                    picture,
+                    kitty,
+                ] = fields(&mut f);
                 if status != "off" {
                     read.clients.push(Client {
                         activity: activity.parse().unwrap_or(0),
                         width: width.parse().unwrap_or(0),
                         session,
                         key,
+                        name,
+                        cell: (cw.parse().unwrap_or(0), ch.parse().unwrap_or(0)),
+                        // a stock tmux has neither the format nor -P
+                        pictures: !picture.is_empty(),
+                        kitty: kitty == "1",
                     });
                 }
             }
@@ -343,10 +377,44 @@ fn heads(l: &Layout, read: &Read, mine: &[usize], want: &mut [[String; WINDOW_OP
 
 /// The command lists that bring the server to the layout: nothing where it is there already.
 pub fn plan(out: &str, nonce: &str, looks: &Looks) -> Vec<Vec<String>> {
+    plan_with(out, nonce, looks, None).0
+}
+
+/// Where this server's pictures go, and whether a file is there already (a frame drawn before is known by its name alone).
+pub struct Pictures<'a> {
+    pub dir: &'a Path,
+    pub there: &'a dyn Fn(&Path) -> bool,
+    /// Now, in seconds since the epoch, as `#{client_created}`.
+    pub now: u64,
+}
+
+/// A client this young gets its picture without the kitty graphics feature: the feature comes with the terminal's answer to tmux's query,
+/// after the attach's layout (measured in kitty 0.51.1: the client read `picture 0` until the next layout), and no hook fires then. tmux
+/// keeps the picture and draws it once the feature is there. An older client without it never shows one, and none is drawn for it.
+const YOUNG_S: u64 = 10;
+
+/// The frames to write before the commands run, and every client's frame now, for `picture::sweep`.
+#[derive(Default)]
+pub struct Frames {
+    pub writes: Vec<(PathBuf, Vec<u8>)>,
+    pub keep: Vec<(String, u64)>,
+}
+
+/// `plan`, and with `pictures` each client's picture where this tmux has them (picture.rs): its `refresh-client -P` comes after the options
+/// of its session, in the same lists.
+pub fn plan_with(
+    out: &str,
+    nonce: &str,
+    looks: &Looks,
+    pictures: Option<&Pictures>,
+) -> (Vec<Vec<String>>, Frames) {
     let read = parse(out, nonce);
     let mut commands = Vec::new();
+    let mut frames = Frames::default();
+    let mut shapes = Vec::new();
+    let mut record: Option<Vec<(String, String)>> = None;
     if !read.ours {
-        return commands;
+        return (commands, frames);
     }
     if read.at != read.settings {
         commands.push(words(&[
@@ -583,9 +651,88 @@ pub fn plan(out: &str, nonce: &str, looks: &Looks) -> Vec<Vec<String>> {
                     &number(status),
                 ]));
             }
+            let (Some(p), Some(paint)) = (pictures, &read.paint) else {
+                continue;
+            };
+            if record.is_none() {
+                // what tmux has, of the clients there now
+                record = Some(
+                    read.sent
+                        .split(' ')
+                        .filter_map(|t| t.split_once('='))
+                        .filter(|(c, _)| read.clients.iter().any(|x| x.key == *c))
+                        .map(|(c, k)| (c.to_owned(), k.to_owned()))
+                        .collect(),
+                );
+            }
+            let record = record.as_mut().unwrap_or_else(|| unreachable!());
+            for c in read.clients.iter().filter(|c| {
+                let young = c
+                    .key
+                    .split_once('.')
+                    .and_then(|(_, t)| t.parse::<u64>().ok())
+                    .is_some_and(|t| p.now < t + YOUNG_S);
+                c.session == s.id
+                    && c.pictures
+                    && (c.kitty || young)
+                    && c.cell.0 > 0
+                    && c.cell.1 > 0
+            }) {
+                let current = read
+                    .windows
+                    .iter()
+                    .find(|w| w.session == c.session && w.active)
+                    .and_then(|w| w.id.trim_start_matches('@').parse().ok());
+                // views this client alone hides (those every client hides are not in the layout): bar.nix hiddenTab, as `hidden` above
+                let hides = |id: u32| {
+                    read.windows.iter().any(|w| {
+                        w.session == c.session
+                            && !w.host.is_empty()
+                            && !w.active
+                            && w.id.trim_start_matches('@').parse() == Ok(id)
+                            && read
+                                .hidden
+                                .split('␞')
+                                .any(|r| r.split_once(' ') == Some((c.key, w.host)))
+                    })
+                };
+                crate::picture::shapes(&layout, read.form, c.width, current, &hides, &mut shapes);
+                let frame = crate::picture::Frame {
+                    shapes: &shapes,
+                    cols: c.width,
+                    lines: status,
+                    cw: c.cell.0,
+                    ch: c.cell.1,
+                    paint,
+                };
+                let key = frame.key();
+                frames.keep.push((c.key.to_owned(), key));
+                let hex = format!("{key:016x}");
+                if record.iter().any(|(x, k)| x == c.key && *k == hex) {
+                    continue;
+                }
+                let path = crate::picture::path(p.dir, c.key, key);
+                if !(p.there)(&path) {
+                    frames.writes.push((path.clone(), frame.png()));
+                }
+                commands.push(vec![
+                    "refresh-client".to_owned(),
+                    "-t".to_owned(),
+                    c.name.to_owned(),
+                    "-P".to_owned(),
+                    path.to_string_lossy().into_owned(),
+                ]);
+                record.retain(|(x, _)| x != c.key);
+                record.push((c.key.to_owned(), hex));
+                let mut value = String::new();
+                for (x, k) in record.iter() {
+                    let _ = write!(value, " {x}={k}");
+                }
+                commands.push(words(&["set-option", "-gq", SENT, &value]));
+            }
         }
     }
-    commands
+    (commands, frames)
 }
 
 fn words(w: &[&str]) -> Vec<String> {
@@ -653,8 +800,9 @@ fn lock_name(socket: &Path) -> String {
     format!("layout-{hash:016x}.lock")
 }
 
-/// The verb. Nothing is printed and nothing fails: run-shell draws either over the active pane.
-pub fn run() {
+/// The verb. Nothing is printed and nothing fails: run-shell draws either over the active pane. `runtime`: where this user's private
+/// files go; without one, no picture.
+pub fn run(runtime: Option<&Path>) {
     let Some(socket) = std::env::var_os("TMUX")
         .as_deref()
         .and_then(daneel_transport::tmux_inside)
@@ -672,7 +820,47 @@ pub fn run() {
         return;
     };
     let looks = crate::group::looks();
-    for list in lists(&plan(&out, &nonce, &looks)) {
+    // one folder a server: a sweep of one server's frames leaves another's alone; made only when a frame is to be written (a stock tmux
+    // never has one)
+    let dir = runtime.map(|r| {
+        r.join("daneel")
+            .join("pictures")
+            .join(lock_name(&socket).trim_end_matches(".lock"))
+    });
+    let there = |p: &Path| p.exists();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let pictures = dir.as_deref().map(|dir| Pictures {
+        dir,
+        there: &there,
+        now,
+    });
+    let (mut commands, frames) = plan_with(&out, &nonce, &looks, pictures.as_ref());
+    if let (Some(r), Some(dir)) = (runtime, &dir) {
+        // a frame that cannot be written is not sent: tmux would refuse the file and stop the list there
+        let made = frames.writes.is_empty()
+            || daneel_transport::private_dir(r, "pictures").is_ok_and(
+                |_| match std::fs::create_dir(dir) {
+                    Ok(()) => true,
+                    Err(e) => e.kind() == std::io::ErrorKind::AlreadyExists,
+                },
+            );
+        let mut failed = Vec::new();
+        for (path, png) in &frames.writes {
+            if !made || crate::picture::write(path, png).is_err() {
+                failed.push(path.to_string_lossy().into_owned());
+            }
+        }
+        if dir.exists() {
+            crate::picture::sweep(dir, &frames.keep);
+        }
+        if !failed.is_empty() {
+            // none of the frames and none of the records (each record names every frame before it): the next run sends them again
+            commands.retain(|c| c[0] != "refresh-client" && c.get(2).is_none_or(|o| o != SENT));
+        }
+    }
+    for list in lists(&commands) {
         // with -q a window that closed meanwhile is passed over and the list goes on (measured on 3.8a); its own hook lays out again
         let _ = daneel_transport::local_tmux_at(&socket, &list, deadline);
     }
@@ -760,6 +948,225 @@ mod tests {
     ) -> &'a str {
         w.get(&(target.to_owned(), option.to_owned()))
             .map_or("", String::as_str)
+    }
+
+    /// `read` with the picture's colours and what tmux took (`sent`), and its one client with a cell of 9 × 20, on a tmux with pictures
+    /// (`patched`) or a stock one, in a terminal with the kitty graphics feature or not.
+    fn pictured(out: &str, patched: bool, kitty: bool, sent: &str) -> String {
+        let colours: Vec<String> = (0..crate::picture::COLOURS)
+            .map(|i| format!("#{i:02x}{i:02x}{i:02x}"))
+            .collect();
+        out.lines()
+            .map(|l| match l.split('\t').next() {
+                Some("O") => format!("{l}\t{}\tneutral\t1\t1\t{sent}\n", colours.join(" ")),
+                Some("C") => format!(
+                    "{l}\t/dev/pts/9\t9\t20\t{}\t{}\n",
+                    if patched { "0" } else { "" },
+                    if kitty { "1" } else { "0" }
+                ),
+                _ => format!("{l}\n"),
+            })
+            .collect()
+    }
+
+    fn sent(commands: &[Vec<String>]) -> Vec<&Vec<String>> {
+        commands
+            .iter()
+            .filter(|c| c[0] == "refresh-client")
+            .collect()
+    }
+
+    #[test]
+    fn each_client_gets_its_picture_in_the_layouts_list_until_tmux_took_it_and_a_stock_tmux_none() {
+        let windows = [
+            (0, 0, true, "", ""),
+            (1, 1, false, "ask", "api"),
+            (2, 2, false, "done", "api"),
+        ];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let out = pictured(&base, true, true, "");
+        let dir = Path::new("/pics");
+        let none = |_: &Path| false;
+        let p = Pictures {
+            dir,
+            there: &none,
+            now: 100,
+        };
+        let (commands, frames) = plan_with(&out, NONCE, &Looks::default(), Some(&p));
+        let refresh = sent(&commands);
+        assert_eq!(refresh.len(), 1, "{commands:?}");
+        let (key, k) = &frames.keep[0];
+        let file = crate::picture::path(dir, key, *k);
+        assert_eq!(
+            *refresh[0],
+            [
+                "refresh-client",
+                "-t",
+                "/dev/pts/9",
+                "-P",
+                &file.to_string_lossy()
+            ]
+        );
+        assert_eq!(key, "7.8");
+        // after the session's options, in the same plan, and its record right after it
+        let at = |f: &dyn Fn(&Vec<String>) -> bool| commands.iter().position(f);
+        let (status, picture) = (
+            at(&|c| c.get(4).is_some_and(|o| o == "status")),
+            at(&|c| c[0] == "refresh-client"),
+        );
+        assert!(status.is_some() && picture > status, "{commands:?}");
+        let record = format!(" 7.8={k:016x}");
+        assert_eq!(
+            commands[picture.unwrap() + 1],
+            ["set-option", "-gq", SENT, &record]
+        );
+        // the frame is the status area: 120 × 9 px, three lines of 20
+        let [(path, png)] = &frames.writes[..] else {
+            panic!("{:?}", frames.writes.len())
+        };
+        assert_eq!(path, &file);
+        assert_eq!(&png[1..4], b"PNG");
+        assert_eq!(
+            (
+                u32::from_be_bytes(png[16..20].try_into().unwrap()),
+                u32::from_be_bytes(png[20..24].try_into().unwrap())
+            ),
+            (1080, 60)
+        );
+        // its file is there but tmux has no record of it (a list that stopped before, a server started again): sent again, not drawn
+        let all = |_: &Path| true;
+        let p = Pictures {
+            dir,
+            there: &all,
+            now: 100,
+        };
+        let (again, frames) = plan_with(&out, NONCE, &Looks::default(), Some(&p));
+        assert_eq!(sent(&again).len(), 1, "{again:?}");
+        assert!(frames.writes.is_empty());
+        // recorded: nothing is drawn or sent, and it is kept
+        let took = pictured(&base, true, true, &record);
+        let (none_now, frames) = plan_with(
+            &took,
+            NONCE,
+            &Looks::default(),
+            Some(&Pictures {
+                dir,
+                there: &none,
+                now: 100,
+            }),
+        );
+        assert!(
+            sent(&none_now).is_empty() && frames.writes.is_empty(),
+            "{none_now:?}"
+        );
+        assert_eq!(frames.keep.len(), 1);
+        // the record of a client gone goes with the next record
+        let (c, _) = plan_with(
+            &pictured(&base, true, true, " 1.1=00 7.8=01"),
+            NONCE,
+            &Looks::default(),
+            Some(&p),
+        );
+        assert!(
+            c.iter()
+                .any(|c| c.get(2).is_some_and(|o| o == SENT) && c[3] == record),
+            "{c:?}"
+        );
+        // another current tab is another frame
+        let switched = pictured(
+            &read(
+                120,
+                ("side", ""),
+                &[
+                    (0, 0, false, "", ""),
+                    (1, 1, true, "ask", "api"),
+                    (2, 2, false, "done", "api"),
+                ],
+                &[],
+            ),
+            true,
+            true,
+            &record,
+        );
+        let (c, other) = plan_with(
+            &switched,
+            NONCE,
+            &Looks::default(),
+            Some(&Pictures {
+                dir,
+                there: &none,
+                now: 100,
+            }),
+        );
+        assert_ne!(other.keep[0].1, *k);
+        assert_eq!(sent(&c).len(), 1);
+        // a stock tmux: no -P, which it would refuse with the whole list; a terminal without the feature, no colours handed over, or no
+        // pictures asked: none either
+        let stock = pictured(&base, false, true, "");
+        let plain = pictured(&base, true, false, "");
+        for (o, p) in [
+            (
+                stock.as_str(),
+                Some(&Pictures {
+                    dir,
+                    there: &none,
+                    now: 100,
+                }),
+            ),
+            (
+                plain.as_str(),
+                Some(&Pictures {
+                    dir,
+                    there: &none,
+                    now: 100,
+                }),
+            ),
+            (out.as_str(), None),
+        ] {
+            let (c, f) = plan_with(o, NONCE, &Looks::default(), p);
+            assert!(sent(&c).is_empty() && f.writes.is_empty(), "{c:?}");
+        }
+        // but a client of a few seconds whose terminal has not answered yet: its picture waits in tmux for the feature (client 7.8 was
+        // made at 8)
+        let (c, _) = plan_with(
+            &plain,
+            NONCE,
+            &Looks::default(),
+            Some(&Pictures {
+                dir,
+                there: &none,
+                now: 12,
+            }),
+        );
+        assert_eq!(sent(&c).len(), 1, "{c:?}");
+        let (c, _) = plan_with(
+            &plain,
+            NONCE,
+            &Looks::default(),
+            Some(&Pictures {
+                dir,
+                there: &none,
+                now: 18,
+            }),
+        );
+        assert!(sent(&c).is_empty(), "{c:?}");
+        let bare = base.replace("\t7.8\n", "\t7.8\t/dev/pts/9\t9\t20\t0\t1\n");
+        let (c, _) = plan_with(
+            &bare,
+            NONCE,
+            &Looks::default(),
+            Some(&Pictures {
+                dir,
+                there: &none,
+                now: 100,
+            }),
+        );
+        assert!(sent(&c).is_empty(), "{c:?}");
+        // the plan without pictures is the plan of before
+        assert_eq!(
+            plan(&out, NONCE, &Looks::default()),
+            plan_with(&out, NONCE, &Looks::default(), None).0
+        );
     }
 
     #[test]

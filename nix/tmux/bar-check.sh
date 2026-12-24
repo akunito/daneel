@@ -1121,6 +1121,17 @@ for t in $TMUXES; do
   ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: a dead service's pulse tints a tab" >&2; exit 1; }
   tq set-environment -gh DANEEL_UNTIL 99999999999
   tab "$w1" | grep -qF '#4d3421' || { echo "$t: the pulsed tab is not on the asks tint: $(tab "$w1")" >&2; exit 1; }
+  # A format with a % in it goes through strftime into 8192 bytes, and one longer is drawn empty ("format is too long", format.c, measured
+  # on 3.8a: the pulsed tab at 8632 bytes drew nothing). Every option and format of the bar under that, and the guard can fail.
+  longs() {
+    { tq show -g | sed -n 's/^\(@daneel_[a-z0-9_]*\|status-format\[[0-9]*\]\) .*/\1/p' | while read -r o; do echo "$(tq show -gv "$o" | wc -c) $o"; done
+      tq show -gw | sed -n 's/^\(@daneel_[a-z0-9_]*\|window-status[a-z-]*format\) .*/\1/p' | while read -r o; do echo "$(tq show -gwv "$o" | wc -c) $o"; done
+    } | awk '$1 >= 8192'
+  }
+  [ -z "$(longs)" ] || { echo "$t: drawn empty, 8192 bytes or more: $(longs)" >&2; exit 1; }
+  tq set -g @daneel_too_long "$(head -c 8200 /dev/zero | tr '\0' x)"
+  longs | grep -q ' @daneel_too_long$' || { echo "$t: the guard of 8192 bytes misses one of 8200" >&2; exit 1; }
+  tq set -gu @daneel_too_long
   ! tab "$w2" | grep -qF '#4d3421' || { echo "$t: another tab is on the asks tint" >&2; exit 1; }
   tq set-environment -gh DANEEL_PULSE ""
   ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: an empty DANEEL_PULSE tints a tab" >&2; exit 1; }
