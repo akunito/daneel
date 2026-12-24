@@ -528,20 +528,16 @@ pub fn fix_later(config: &Config, at: usize) -> Result<(), &'static str> {
 #[derive(Debug)]
 pub struct Continued {
     id: SessionId,
+    /// The sync command the lease was asked of: the tab runs that one.
+    sync: String,
     real: std::path::PathBuf,
 }
 
-/// Continue here, first half: the folder checked as the agent's new checks one (folder.rs), then the lease asked (its refusal is the panel's to
-/// say, and no tab opens). Takes up to continue_here's deadline and changes nothing: the panel runs it on a thread.
-pub fn continue_ask(
+/// The other machine's folder as it is here now: there, in the home or a new root, and itself (not what a link leads to).
+fn continue_folder(
     config: &Config,
-    id: &SessionId,
     path: &str,
-) -> Result<Continued, std::borrow::Cow<'static, str>> {
-    let sync = config
-        .sync_command
-        .as_deref()
-        .ok_or("continuing is off: set sync.command")?;
+) -> Result<std::path::PathBuf, std::borrow::Cow<'static, str>> {
     // the other machine's absolute folder, never a `~` of it read with this login's home (tmux reports no `~` path: such a word is forged)
     if !path.starts_with('/') {
         return Err("that folder is not an absolute path".into());
@@ -565,8 +561,27 @@ pub fn continue_ask(
     if real.to_str() != Some(path) {
         return Err("that folder is a link here, not the same path".into());
     }
+    Ok(real)
+}
+
+/// Continue here, first half: the folder checked as the agent's new checks one (folder.rs), then the lease asked (its refusal is the panel's to
+/// say, and no tab opens). Takes up to continue_here's deadline and changes nothing: the panel runs it on a thread.
+pub fn continue_ask(
+    config: &Config,
+    id: &SessionId,
+    path: &str,
+) -> Result<Continued, std::borrow::Cow<'static, str>> {
+    let sync = config
+        .sync_command
+        .as_deref()
+        .ok_or("continuing is off: set sync.command")?;
+    let real = continue_folder(config, path)?;
     crate::continue_here::ask(sync, id)?;
-    Ok(Continued { id: *id, real })
+    Ok(Continued {
+        id: *id,
+        sync: sync.to_owned(),
+        real,
+    })
 }
 
 /// Continue here, second half: one tmux call opens the tab whose program is the strict wrap, in the same folder here.
@@ -574,16 +589,18 @@ pub fn continue_open(
     config: &Config,
     asked: &Continued,
 ) -> Result<(), std::borrow::Cow<'static, str>> {
-    let sync = config
-        .sync_command
-        .as_deref()
-        .ok_or("continuing is off: set sync.command")?;
+    // again: the lease took up to 10 s, and the folder may be another by now, or the roots
+    let path = asked
+        .real
+        .to_str()
+        .ok_or("that folder's name is not UTF-8 here")?;
+    continue_folder(config, path)?;
     let c = client(config)?;
     let argv = crate::folder::tab_argv(
         &c.session,
         &asked.real,
         "continue",
-        sync,
+        &asked.sync,
         &asked.id,
         &crate::continue_here::tab_end(),
     )
@@ -2060,6 +2077,34 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// The lease takes up to 10 s: a folder that is a link by then opens nothing.
+    #[test]
+    fn a_folder_swapped_for_a_link_during_the_lease_opens_nothing() {
+        let lab = daneel_lab::LabRoot::new("swap");
+        std::fs::create_dir_all(lab.path()).expect("mkdir");
+        let root = std::fs::canonicalize(lab.path()).expect("real");
+        let (a, b, sync) = (root.join("a"), root.join("b"), root.join("sync"));
+        std::fs::create_dir_all(&a).expect("mkdir");
+        std::fs::create_dir_all(&b).expect("mkdir");
+        daneel_lab::write_program(&sync, "#!/bin/sh\necho 'released - - 1200 yes'\n");
+        // a socket nothing listens on: whatever reaches tmux here reaches no server, never the live one
+        let json = format!(
+            r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{"new_roots":["{}"]}}}},"sync":{{"command":"{}"}},"tmux":{{"socket":"{}"}}}}"#,
+            root.display(),
+            sync.display(),
+            root.join("none").display()
+        );
+        let config = daneel_core::config::from_value(daneel_json::parse(&json).expect("JSON"))
+            .expect("valid");
+        let id = super::SessionId::parse("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3").expect("an id");
+        let asked = super::continue_ask(&config, &id, a.to_str().expect("UTF-8")).expect("free");
+        std::fs::remove_dir(&a).expect("rmdir");
+        std::os::unix::fs::symlink(&b, &a).expect("link");
+        assert_eq!(
+            super::continue_open(&config, &asked).expect_err("refused"),
+            "that folder is a link here, not the same path"
+        );
+    }
     /// `prefix a` goes first to the ask that has waited longest, not the one quiet longest.
     #[test]
     fn prefix_a_takes_the_longest_wait_first() {
