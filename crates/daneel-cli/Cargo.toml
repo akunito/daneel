@@ -97,6 +97,11 @@ path = "../../tests/sleep.rs"
 required-features = ["client"]
 
 [[test]]
+name = "inbox"
+path = "../../tests/inbox.rs"
+required-features = ["client"]
+
+[[test]]
 name = "service"
 path = "../../tests/service.rs"
 required-features = ["client"]

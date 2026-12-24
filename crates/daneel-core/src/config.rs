@@ -32,6 +32,8 @@ pub struct Config {
     pub sync_command: Option<String>,
     /// Asked, after an ssh poll fails, whether that host's peer is offline (tailscale.program); none: never asked
     pub tailscale_program: Option<String>,
+    /// The inbox server this machine reports to (docs/inbox.md); none: nothing of the inbox exists
+    pub inbox: Option<Inbox>,
     pub log_level: Level,
     /// The local tmux server's socket; where tmux would look when unset.
     pub tmux_socket: Option<String>,
@@ -500,6 +502,43 @@ fn build(tree: &Value) -> Result<Config, Error> {
         ));
     }
 
+    let ib = t.table("inbox")?;
+    ib.only(&keys::under("inbox"))?;
+    let inbox_url = ib.str("url")?.filter(|u| *u != "none");
+    let token_file = ib.str("token_file")?;
+    let report_window = ib.bool("report_window")?.unwrap_or(false);
+    if let Some(u) = inbox_url
+        && !valid_url(u)
+    {
+        return Err(invalid(
+            "inbox.url",
+            "must be an https URL without spaces, quotes or backslashes",
+        ));
+    }
+    if token_file.is_some_and(|f| !f.starts_with('/') || bad_word(f)) {
+        return Err(invalid("inbox.token_file", "must be an absolute path"));
+    }
+    let inbox = match (inbox_url, token_file) {
+        (None, _) => None,
+        (Some(_), None) => {
+            return Err(invalid(
+                "inbox.token_file",
+                "is needed with inbox.url: the file with this machine's token",
+            ));
+        }
+        (Some(_), Some(_)) if self_name.is_none() => {
+            return Err(invalid(
+                "inbox.url",
+                "needs self.name: the report says which machine it is",
+            ));
+        }
+        (Some(u), Some(f)) => Some(Inbox {
+            url: u.trim_end_matches('/').to_owned(),
+            token_file: f.into(),
+            report_window,
+        }),
+    };
+
     let l = t.table("log")?;
     l.only(&keys::under("log"))?;
     let log_level = match l.str("level")? {
@@ -831,6 +870,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         ssh_identity,
         sync_command,
         tailscale_program,
+        inbox,
         log_level,
         tmux_socket,
         tmux_push,
@@ -1035,6 +1075,25 @@ pub fn ssh_name_ok(ssh: &str) -> bool {
         || ssh.contains(char::is_whitespace)
         || ssh.contains("@-")
         || ssh.contains('\u{fffd}'))
+}
+
+/// inbox.url: https only; nothing curl's config or a shell could read as its own syntax.
+pub fn valid_url(u: &str) -> bool {
+    u.len() <= 512
+        && u.strip_prefix("https://")
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        && !u.contains(|c: char| {
+            c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '\'')
+        })
+}
+
+/// What the inbox needs (docs/inbox.md, the report): set only with inbox.url, inbox.token_file and self.name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Inbox {
+    /// Without a trailing slash: the calls add `/v1/…`.
+    pub url: String,
+    pub token_file: std::path::PathBuf,
+    pub report_window: bool,
 }
 
 fn bad_word(s: &str) -> bool {

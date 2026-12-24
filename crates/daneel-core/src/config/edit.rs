@@ -263,6 +263,7 @@ pub fn typed(key: &str, text: &str) -> Value {
             | Kind::Label
             | Kind::Program
             | Kind::Path
+            | Kind::Url
             | Kind::Hours
             | Kind::Colour
             | Kind::Size(..),

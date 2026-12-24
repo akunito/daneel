@@ -121,6 +121,14 @@ crate::texts! {
     TAILSCALE_PROGRAM = "the tailscale command, asked after a host fails to answer whether that machine is offline: it is then said to be asleep or off";
     /// settings: what an unset tailscale.program amounts to
     TAILSCALE_PROGRAM_UNSET = "none: a host that does not answer is only retried";
+    /// settings: the inbox server this machine reports its sessions to (docs/inbox.md)
+    INBOX_URL = "the inbox server's base URL (https): this machine's service reports its agent sessions' states there, with the token of inbox.token_file";
+    /// settings: what an unset inbox.url amounts to
+    INBOX_URL_UNSET = "none: no inbox, nothing is sent";
+    /// settings: the file with this machine's inbox token
+    INBOX_TOKEN_FILE = "the file holding this machine's inbox token (0600, read at each call, never on a command line)";
+    /// settings: whether the report names each session's window
+    INBOX_REPORT_WINDOW = "whether the inbox report names each session's window (what its name says goes to the server)";
     /// settings, log: how much the service logs
     LOG_LEVEL = "how much the service logs", "cuánto registra el servicio", "jak dużo loguje usługa";
     /// settings, stale: a host silent this long is off (·); until then what it said holds (◐)

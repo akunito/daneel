@@ -13,7 +13,7 @@ pub use local::{
     tmux_at as local_tmux_at, tmux_bytes as local_tmux_bytes, tmux_input as local_tmux_input,
     tmux_opened as local_tmux_opened, tmux_opened_child as local_tmux_opened_child,
 };
-pub use run::{Finished, RunError, run};
+pub use run::{Finished, RunError, run, run_with};
 pub use ssh::{
     Ended, How, Offered, Retitled, Role, close_view, history as remote_history, key_file,
     offered_in, offered_key, paste as remote_paste, private_dir, rename as remote_rename,

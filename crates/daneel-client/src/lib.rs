@@ -25,6 +25,7 @@ pub mod folder;
 mod folder_rules;
 pub mod grid;
 pub mod group;
+mod inbox;
 pub mod lang;
 mod line;
 mod list;

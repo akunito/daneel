@@ -32,6 +32,8 @@ pub enum Kind {
     Colour,
     /// `HH:MM-HH:MM`, two different times, or empty.
     Hours,
+    /// An https URL: no whitespace, quote, backslash or control character, at most 512 bytes.
+    Url,
 }
 
 /// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
@@ -119,7 +121,8 @@ const fn key(
 
 use Apply::{Open, Reload, Restart};
 use Kind::{
-    Bool, Colour, Enum, Hours, Int, Keys, Label, Milli, Name, Path, Paths, Program, Size, Words,
+    Bool, Colour, Enum, Hours, Int, Keys, Label, Milli, Name, Path, Paths, Program, Size, Url,
+    Words,
 };
 use Scope::{Local, Machine, Shared};
 
@@ -574,6 +577,33 @@ pub const ALL: &[Key] = &[
         Machine,
         Reload,
         &daneel_i18n::keys::TAILSCALE_PROGRAM,
+    ),
+    key(
+        "inbox.url",
+        Url,
+        None,
+        Some(&daneel_i18n::keys::INBOX_URL_UNSET),
+        Machine,
+        Reload,
+        &daneel_i18n::keys::INBOX_URL,
+    ),
+    key(
+        "inbox.token_file",
+        Path,
+        None,
+        None,
+        Machine,
+        Reload,
+        &daneel_i18n::keys::INBOX_TOKEN_FILE,
+    ),
+    key(
+        "inbox.report_window",
+        Bool,
+        Some("false"),
+        None,
+        Machine,
+        Reload,
+        &daneel_i18n::keys::INBOX_REPORT_WINDOW,
     ),
     key(
         "log.level",
@@ -1441,7 +1471,7 @@ mod tests {
                         && d.ends_with('"')
                         && d[2..8].bytes().all(|b| b.is_ascii_hexdigit())
                 }
-                Kind::Path | Kind::Program | Kind::Name | Kind::Label | Kind::Keys => {
+                Kind::Path | Kind::Program | Kind::Name | Kind::Label | Kind::Keys | Kind::Url => {
                     d.starts_with('"') && d.ends_with('"') && d.len() > 2
                 }
             };
@@ -1463,6 +1493,7 @@ mod tests {
                 "sync",
                 "window",
                 "tailscale",
+                "inbox",
                 "log",
                 "stale",
                 "counts",
