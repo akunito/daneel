@@ -1286,3 +1286,86 @@ fn the_runner_list_sees_a_new_measurement_and_a_gone_one() {
     assert_eq!(missing, ["test:new_one", "measure:c"]);
     assert_eq!(stale, ["test:new_one nightly", "measure:c test no_such"]);
 }
+
+/// A flake evaluated by a plain path copies the whole working tree into the store, `target/` and ignored worktrees too: 21 GB a copy, 25 of them
+/// on 2026-12-24 filled the disk to 0 bytes. git+file:// or `.#…` copy what git holds only. What is wrong with a file's text, if anything.
+fn flake_by_path(file: &str, text: &str) -> Option<String> {
+    let bad: Vec<usize> = text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| {
+            let l = l.replace(' ', "");
+            l.contains("getFlake(toString")
+                || l.contains("getFlake\"path:")
+                || l.contains("getFlake./")
+                || l.contains("getFlake(./")
+                || l.contains("\"path:/")
+                || l.contains("\"path:.")
+                || l.contains("\"path:$")
+        })
+        .map(|(i, _)| i + 1)
+        .collect();
+    (!bad.is_empty())
+        .then(|| format!("{file}: lines {bad:?} name a flake by a path: use git+file://… or .#…"))
+}
+
+/// Every file under `dir`, recursively; nothing when it is missing (the gate's copy of the source has no nix/).
+fn files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            files_under(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+/// The files read walking the folders, not `git ls-files`: the gate's sandbox has no .git (and its copy holds only what git tracks).
+#[test]
+fn no_script_evaluates_a_flake_by_its_path() {
+    let mut files = vec![std::path::PathBuf::from(format!("{REPO}/flake.nix"))];
+    for d in ["scripts", "lab", ".githooks", "nix", "agent"] {
+        files_under(&std::path::Path::new(REPO).join(d), &mut files);
+    }
+    assert!(files.len() > 10, "the walk found almost nothing: {files:?}");
+    let mut wrong = Vec::new();
+    for f in &files {
+        let name = f.to_string_lossy();
+        if name.ends_with(".patch") || name.ends_with(".txt") || name.ends_with(".json") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(f) else {
+            continue;
+        };
+        wrong.extend(flake_by_path(&name, &text));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_flake_path_guard_sees_each_spelling() {
+    for bad in [
+        "let f = builtins.getFlake (toString ./.); in f",
+        "builtins.getFlake \"path:/srv/x/daneel\"",
+        "builtins.getFlake ./.",
+        "nix build \"path:$PWD#x\"",
+        "nix build \"path:.#x\"",
+    ] {
+        assert!(flake_by_path("x.sh", bad).is_some(), "not seen: {bad}");
+    }
+    for good in [
+        "builtins.getFlake \"git+file://$wt\"",
+        "nix build .#checks.x86_64-linux.versions",
+        "an absolute path: /x",
+        "PATH=$out/bin:$PATH",
+    ] {
+        assert!(
+            flake_by_path("x.sh", good).is_none(),
+            "taken for one: {good}"
+        );
+    }
+}
