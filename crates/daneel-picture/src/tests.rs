@@ -1,0 +1,373 @@
+use super::*;
+
+/// An inflater of fixed-code blocks, enough to read back what `deflate` writes.
+fn inflate(data: &[u8]) -> Vec<u8> {
+    struct R<'a> {
+        d: &'a [u8],
+        bit: usize,
+    }
+    impl R<'_> {
+        fn bit(&mut self) -> u32 {
+            let b = (self.d[self.bit / 8] >> (self.bit % 8)) & 1;
+            self.bit += 1;
+            u32::from(b)
+        }
+        fn bits(&mut self, n: u32) -> u32 {
+            (0..n).fold(0, |v, i| v | (self.bit() << i))
+        }
+        fn code(&mut self, n: u32) -> u32 {
+            (0..n).fold(0, |v, _| (v << 1) | self.bit())
+        }
+    }
+    let mut r = R { d: data, bit: 0 };
+    assert_eq!(r.bits(3), 0b011, "one final fixed block");
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let mut c = r.code(7);
+        let sym = if c <= 0x17 {
+            256 + c
+        } else {
+            c = (c << 1) | r.bit();
+            if (0x30..=0xbf).contains(&c) {
+                c - 0x30
+            } else if (0xc0..=0xc7).contains(&c) {
+                280 + c - 0xc0
+            } else {
+                c = (c << 1) | r.bit();
+                144 + c - 0x190
+            }
+        };
+        match sym {
+            0..=255 => out.push(sym as u8),
+            256 => return out,
+            _ => {
+                let i = (sym - 257) as usize;
+                let len = usize::from(super::deflate::tests_tables::LENGTH_BASE[i])
+                    + r.bits(u32::from(super::deflate::tests_tables::LENGTH_EXTRA[i])) as usize;
+                let d = r.code(5) as usize;
+                let dist = usize::from(super::deflate::tests_tables::DIST_BASE[d])
+                    + r.bits(u32::from(super::deflate::tests_tables::DIST_EXTRA[d])) as usize;
+                for _ in 0..len {
+                    out.push(out[out.len() - dist]);
+                }
+            }
+        }
+    }
+}
+
+fn unzlib(z: &[u8]) -> Vec<u8> {
+    assert_eq!(&z[..2], &[0x78, 0x01]);
+    assert_eq!(u16::from_be_bytes([z[0], z[1]]) % 31, 0);
+    let data = inflate(&z[2..z.len() - 4]);
+    assert_eq!(adler32(&data).to_be_bytes(), z[z.len() - 4..], "Adler-32");
+    data
+}
+
+/// The chunks of a PNG, each CRC checked.
+fn chunks(png: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let mut out = Vec::new();
+    let mut i = 8;
+    while i < png.len() {
+        let n = u32::from_be_bytes(png[i..i + 4].try_into().unwrap()) as usize;
+        let kind: [u8; 4] = png[i + 4..i + 8].try_into().unwrap();
+        let data = png[i + 8..i + 8 + n].to_vec();
+        let crc = u32::from_be_bytes(png[i + 8 + n..i + 12 + n].try_into().unwrap());
+        assert_eq!(
+            crc32(&png[i + 4..i + 8 + n]),
+            crc,
+            "{}'s CRC",
+            String::from_utf8_lossy(&kind)
+        );
+        out.push((kind, data));
+        i += 12 + n;
+    }
+    out
+}
+
+/// Reads a PNG of ours back into colours, row by row.
+fn decode(png: &[u8]) -> (u32, u32, Vec<Rgba>) {
+    let c = chunks(png);
+    let kinds: Vec<&[u8; 4]> = c.iter().map(|(k, _)| k).collect();
+    assert_eq!(kinds.first().map(|k| **k), Some(*b"IHDR"));
+    assert_eq!(kinds.last().map(|k| **k), Some(*b"IEND"));
+    let ihdr = &c[0].1;
+    let w = u32::from_be_bytes(ihdr[0..4].try_into().unwrap());
+    let h = u32::from_be_bytes(ihdr[4..8].try_into().unwrap());
+    assert_eq!(&ihdr[8..], &[8, 3, 0, 0, 0]);
+    let get = |k: &[u8; 4]| c.iter().find(|(x, _)| x == k).map(|(_, d)| d.clone());
+    let plte = get(b"PLTE").unwrap();
+    let trns = get(b"tRNS").unwrap_or_default();
+    let raw = unzlib(&get(b"IDAT").unwrap());
+    let stride = w as usize + 1;
+    assert_eq!(raw.len(), stride * h as usize);
+    let mut px: Vec<u8> = Vec::with_capacity(raw.len());
+    for y in 0..h as usize {
+        let row = &raw[y * stride..(y + 1) * stride];
+        assert_eq!(row[0], 2, "the Up filter");
+        for x in 0..w as usize {
+            let above = if y == 0 {
+                0
+            } else {
+                px[(y - 1) * w as usize + x]
+            };
+            px.push(row[1 + x].wrapping_add(above));
+        }
+    }
+    let colours = px
+        .iter()
+        .map(|&i| {
+            let i = usize::from(i);
+            Rgba(
+                plte[3 * i],
+                plte[3 * i + 1],
+                plte[3 * i + 2],
+                trns.get(i).copied().unwrap_or(255),
+            )
+        })
+        .collect();
+    (w, h, colours)
+}
+
+#[test]
+fn checksums_of_known_strings() {
+    assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    assert_eq!(crc32(b""), 0);
+    assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+    assert_eq!(adler32(b""), 1);
+    // past zlib's NMAX, where the sums must be reduced
+    let big = vec![0xffu8; 100_000];
+    let (mut a, mut b) = (1u64, 0u64);
+    for &x in &big {
+        a = (a + u64::from(x)) % 65521;
+        b = (b + a) % 65521;
+    }
+    assert_eq!(adler32(&big), ((b << 16) | a) as u32);
+}
+
+#[test]
+fn deflate_reads_back() {
+    // a small generator, so the bytes are the same at every run
+    let mut s = 0x1234_5678u32;
+    let mut next = || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        s
+    };
+    let random: Vec<u8> = (0..5000).map(|_| next() as u8).collect();
+    let runs: Vec<u8> = (0..20_000).map(|i| ((i / 300) % 3) as u8).collect();
+    let mut rows = Vec::new();
+    for _ in 0..40 {
+        rows.extend((0..700u32).map(|x| (x / 50) as u8));
+    }
+    for (data, row) in [
+        (&random[..], 0),
+        (&runs[..], 0),
+        (&rows[..], 700),
+        (&[][..], 0),
+        (&[7u8][..], 0),
+        (&[1u8, 1][..], 0),
+    ] {
+        assert_eq!(inflate(&deflate(data, row)), data, "{} bytes", data.len());
+    }
+    // the matches pay: a long run and rows that repeat are a tiny part of their size
+    assert!(
+        deflate(&runs, 0).len() < runs.len() / 50,
+        "{}",
+        deflate(&runs, 0).len()
+    );
+    assert!(
+        deflate(&rows, 700).len() < rows.len() / 50,
+        "{}",
+        deflate(&rows, 700).len()
+    );
+    // a distance past deflate's window is never used
+    let wide = vec![9u8; 40_000];
+    assert_eq!(inflate(&deflate(&wide, 33_000)), wide);
+}
+
+#[test]
+fn a_picture_reads_back_as_drawn() {
+    let bg = Rgba::CLEAR;
+    let mut p = Picture::new(64, 20, bg);
+    let pill = Rgba(30, 120, 200, 255);
+    let edge = Rgba(250, 250, 250, 255);
+    p.rect(&Rect {
+        x: 4,
+        y: 2,
+        w: 40,
+        h: 16,
+        radius: 5,
+        fill: pill,
+        edge: Some((edge, 1)),
+    });
+    let png = p.png();
+    let (w, h, colours) = decode(&png);
+    assert_eq!((w, h), (64, 20));
+    for y in 0..h {
+        for x in 0..w {
+            assert_eq!(
+                Some(colours[(y * w + x) as usize]),
+                p.at(x, y),
+                "({x}, {y})"
+            );
+        }
+    }
+    // inside the fill, on the contour, outside: as drawn; a corner pixel is a blend, not one of them
+    assert_eq!(p.at(20, 10), Some(pill));
+    assert_eq!(p.at(20, 2), Some(edge));
+    assert_eq!(p.at(50, 10), Some(bg));
+    assert_eq!(p.at(4, 2), Some(bg), "the corner is cut");
+    let rim = p.at(5, 3).unwrap();
+    assert!(rim != pill && rim != bg, "{rim:?}");
+    // the background lets the terminal show (tRNS)
+    assert!(chunks(&png).iter().any(|(k, d)| k == b"tRNS" && d[0] == 0));
+}
+
+#[test]
+fn a_rect_past_the_edge_is_cut_and_an_empty_one_draws_nothing() {
+    let mut p = Picture::new(10, 10, Rgba::CLEAR);
+    let c = Rgba(1, 2, 3, 255);
+    p.rect(&Rect {
+        x: 8,
+        y: 8,
+        w: 20,
+        h: 20,
+        radius: 0,
+        fill: c,
+        edge: None,
+    });
+    p.rect(&Rect {
+        x: 0,
+        y: 0,
+        w: 0,
+        h: 5,
+        radius: 0,
+        fill: Rgba(9, 9, 9, 255),
+        edge: None,
+    });
+    p.rect(&Rect {
+        x: 50,
+        y: 0,
+        w: 5,
+        h: 5,
+        radius: 0,
+        fill: Rgba(9, 9, 9, 255),
+        edge: None,
+    });
+    assert_eq!(p.at(9, 9), Some(c));
+    assert_eq!(p.at(7, 7), Some(Rgba::CLEAR));
+    // an empty rect, or one wholly outside, adds no colour to the palette
+    assert_eq!(p.palette_len(), 2);
+    assert_eq!(
+        decode(&p.png())
+            .2
+            .iter()
+            .filter(|&&x| x == Rgba(9, 9, 9, 255))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn a_palette_past_256_colours_takes_the_nearest() {
+    let mut p = Picture::new(300, 1, Rgba::CLEAR);
+    for x in 0..300u32 {
+        p.rect(&Rect {
+            x,
+            y: 0,
+            w: 1,
+            h: 1,
+            radius: 0,
+            fill: Rgba(x as u8, (x / 2) as u8, 0, 255),
+            edge: None,
+        });
+    }
+    assert_eq!(p.palette_len(), 256);
+    // 299 = (43, 149, 0) came after the palette was full: drawn as the nearest of what is there (clear, and (x, x / 2) for x below 255)
+    let got = p.at(299, 0).unwrap();
+    let dist = |c: Rgba| {
+        let s = |a: u8, b: u8| (i32::from(a) - i32::from(b)).pow(2);
+        s(c.0, 43) + s(c.1, 149) + s(c.2, 0) + s(c.3, 255)
+    };
+    let best = (0..255u32)
+        .map(|x| Rgba(x as u8, (x / 2) as u8, 0, 255))
+        .chain([Rgba::CLEAR])
+        .min_by_key(|&c| dist(c))
+        .unwrap();
+    assert_eq!(got, best);
+    let (_, _, colours) = decode(&p.png());
+    assert_eq!(colours[299], got);
+}
+
+/// The worst bar asked for: 13 lines of 40 px at 400 columns of 18 px, 30 pills with contours and tints, 8 group outlines.
+#[test]
+fn the_worst_bar_is_well_under_the_limit() {
+    let (cw, ch, lines) = (18u32, 40u32, 13u32);
+    let mut p = Picture::new(400 * cw, lines * ch, Rgba::CLEAR);
+    let mut s = 7u32;
+    let mut next = |m: u32| {
+        s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (s >> 16) % m
+    };
+    let mut n = 0;
+    for l in 0..lines {
+        let mut x = cw;
+        for _ in 0..3 {
+            if n == 30 {
+                break;
+            }
+            let w = (6 + next(9)) * cw;
+            let fill = Rgba(40 + (n * 7) as u8, 90, 160 + (n * 3) as u8, 255);
+            p.rect(&Rect {
+                x,
+                y: l * ch + 3,
+                w,
+                h: ch - 6,
+                radius: 8,
+                fill,
+                edge: Some((Rgba(230, 230, 240, 255), 2)),
+            });
+            // a tint at its foot
+            p.rect(&Rect {
+                x: x + 8,
+                y: (l + 1) * ch - 9,
+                w: w - 16,
+                h: 4,
+                radius: 0,
+                fill: Rgba(255, 180, 0, 200),
+                edge: None,
+            });
+            x += w + cw;
+            n += 1;
+        }
+    }
+    for g in 0..8u32 {
+        let l = g % lines;
+        p.rect(&Rect {
+            x: next(3000),
+            y: l * ch,
+            w: (20 + next(40)) * cw,
+            h: ch,
+            radius: 10,
+            fill: Rgba::CLEAR,
+            edge: Some((Rgba(120, 200, 120, 255), 1)),
+        });
+    }
+    let png = p.png();
+    let (w, h, colours) = decode(&png);
+    assert_eq!((w, h), (7200, 520));
+    assert_eq!(colours.len(), 7200 * 520);
+    // measured: the size this bar takes, against tmux's 128 KiB (0003); the estimate said about 31 KiB
+    assert!(png.len() < 64 * 1024, "{} bytes", png.len());
+    eprintln!(
+        "worst bar: {} bytes, {} colours",
+        png.len(),
+        p.palette_len()
+    );
+    // for a decoder that is not ours (the measure, by hand): DANEEL_PICTURE_OUT=FILE
+    if let Some(f) = std::env::var_os("DANEEL_PICTURE_OUT") {
+        std::fs::write(f, &png).unwrap();
+    }
+}
