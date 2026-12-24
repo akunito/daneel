@@ -802,15 +802,33 @@ fn a_picture_under_the_status_line() {
     // on the default background it would show through the text: hidden for a message and for a prompt, placed again after each
     inner.ok(&["set-option", "-g", "message-style", "bg=default"]);
     inner.ok(&["set-option", "-g", "message-command-style", "bg=default"]);
-    let placed = n(place);
+    // placed again after the last hide: only the end of what hid it does that (a count taken before could be met by a late placement of the step before, the message still up)
+    let placed_after_hide = || {
+        got()
+            .rsplit_once("a=d,d=i,i=")
+            .map_or(0, |(_, after)| after.matches(place).count())
+    };
+    let shown_again = |what: &str| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                if placed_after_hide() > 0 {
+                    Ok(())
+                } else {
+                    Err(got().len().to_string())
+                }
+            },
+        );
+    };
     inner.ok(&["display-message", "-c", &client, "-d", "500", "a message"]);
     wait_n("a=d,d=i,i=", 1);
-    at_least(place, placed + 1);
-    let placed = n(place);
+    shown_again("placed again after the message");
     inner.ok(&["command-prompt", "-b", "-t", &client, "-p", "ask"]);
     wait_n("a=d,d=i,i=", 2);
     out.press_when("lab:0", "ask", &["Escape"]);
-    at_least(place, placed + 1);
+    shown_again("placed again after the prompt");
     assert_eq!(n("a=t,f=100"), 1, "the same picture is sent once");
     // a picture of another size than the status area is kept, never sent or placed; the one it replaces, which was placed, is deleted
     let wrong = file("wrong.png", &flat_png(100 * cw - 1, 2 * ch));
