@@ -5,6 +5,7 @@ use daneel_json::Value;
 use daneel_transport::{Agents, Role};
 use std::fmt::Write;
 use std::path::Path;
+use std::time::Duration;
 
 /// The one tmux version Daneel supports: the `tmux` line of `nix/versions.txt` (`tmux-next` is the candidate, or while there is none the version just left).
 pub fn supported_tmux() -> Option<&'static str> {
@@ -194,12 +195,16 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
             );
         }
     }
-    // tmux has five status lines at most, and one is the hosts line
-    let (rows, room) = (config.bar.rows_max, crate::bar_layout::TAB_LINES);
-    if u16::from(rows) > room {
+    // the running server, not the installed tmux: the room its layout found out (`bar_layout::ROOM`), one a restart away from 13
+    let (rows, room) = (config.bar.rows_max, crate::bar_layout::STOCK_ROOM - 1);
+    let ask = ["show-options", "-gqv", crate::bar_layout::ROOM];
+    if u16::from(rows) > room
+        && daneel_transport::local_tmux(config, &ask, Duration::from_secs(2))
+            .is_some_and(|r| r.trim() == "5")
+    {
         let _ = writeln!(
             text,
-            "warn  bar: bar.rows_max is {rows}, and tmux has room for {room} lines of tabs: the wheel on the bar scrolls the rest"
+            "warn  bar: bar.rows_max is {rows}, and the running tmux server has room for {room} lines of tabs (a stock tmux, or one not restarted since the patched one): the wheel on the bar scrolls the rest"
         );
     }
     let data = Value::object([

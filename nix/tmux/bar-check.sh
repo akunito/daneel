@@ -2,6 +2,8 @@
 # The bar's configuration loaded and used on real tmux servers (checks.tmux-bar, and candidate.tmux-bar-next on the next tmux). What it is given:
 #   TMUXES              the tmux binaries it all runs on
 #   SUPPORTED_TMUX, SUPPORTED_VERSION   the one that Daneel supports
+#   STOCK_TMUX          the same release without our patches
+#   STATUS_LINES        the format a menu counts the status lines by (bar.nix)
 #   BAR_ON, BAR_OFF, BAR_ON_LIGHT       the lines of the bar, those that take it out, and the light theme's
 #   BAR_ON_LIGHT_LOW    a light bar that cannot be read: the contrast check's negative
 #   BAR_NO_SAVE         the drag's lines without a command to save with
@@ -1205,15 +1207,19 @@ for t in $TMUXES; do
   { cat "$BAR_OFF"; for n in 0 1 2 3 4; do echo "set -gu 'status-format[$n]'"; done; } >"$TMPDIR/off-then-formats.conf"
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/uo.conf"
   "$t" -S "$uo" -f "$TMPDIR/uo.conf" new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ui attach -t main"
-  left() { { tu show -t main; tu show -g; tu show -w -t main:0; } | grep -E '^@(daneel_(glines|gline|ggeom|l0|rows_at)|hint|room) ' || true; }
+  left() { { tu show -t main; tu show -g; tu show -w -t main:0; } | grep -E '^@(daneel_(glines|gline|ggeom|l0|l11|rows_at|status_room)|hint|room) ' || true; }
   # the client may not be there yet
   ran() { [ -n "$(left)" ] || { tu refresh-client -S -t "$(tu list-clients -F '#{client_name}')" 2>/dev/null || true; false; }; }
   for i in 1 2 3 4 5; do
     tu source-file "$BAR_ON"; await "the layout's run for a client" 10 ran
+    # the room, as a layout that tried it leaves it
+    tu set -g @daneel_status_room 13
     sleep 1.2 # sleep: tmux runs a #() again only a second after its last run
     tu source-file "$TMPDIR/off-then-formats.conf"
     sleep 0.8 # sleep: the layout that was on its way ends
     [ -z "$(left)" ] || { echo "$t: after the undo ($i) the layout wrote again: $(left)" >&2; exit 1; }
+    over=$(tu show -g status-format | grep -E '^status-format\[([5-9]|1[0-9])\]' | cut -d' ' -f1 | tr '\n' ' ' || true)
+    [ -z "$over" ] || { echo "$t: after the undo ($i) our status lines are left: $over" >&2; exit 1; }
     eq "/ bottom/ " borders || { echo "$t: after the undo ($i) the windows' own pane-border-status and what was kept of it: $was" >&2; exit 1; }
     tu source-file "$BAR_OFF"; eq "/ bottom/ " borders || { echo "$t: after the undo ($i) once more: $was" >&2; exit 1; }
     # and one started after it (a hook that was on its way) writes nothing at all
@@ -1365,6 +1371,69 @@ for t in $TMUXES; do
   await "its Swap right, from [$before]" 3 eq "one three four five two " order
   eq one tr2 display -p -t main '#W' || { echo "$t: its Swap right changed the current tab: $was" >&2; exit 1; }
   ro2 kill-server; tr2 kill-server; rm -f "$ri" "$ro"
+  # bar.rows_max 12 with thirty tabs and the twenty-fifth current: twelve lines of tabs where the server takes thirteen status lines (our
+  # patch 0001), four on a stock tmux, which the layout learns from its own `status 13` (the room, @daneel_status_room). The current tab is on
+  # the bar on both.
+  if [ "$t" = "$SUPPORTED_TMUX" ]; then
+    for w in "$SUPPORTED_TMUX 13 12 13" "$STOCK_TMUX 5 4 5"; do
+      read -r u room shown status <<<"$w"
+      ri=$TMPDIR/ri ro=$TMPDIR/ro; tr_() { "$u" -S "$ri" "$@"; }
+      attached="exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $u -u -S $ri attach -t"
+      tr_ -f /dev/null new-session -d -s main -n t01 -x 45 -y 30 /bin/sh
+      tr_ set -g default-shell /bin/sh
+      tr_ set-environment -gh DANEEL_ROWS_MAX 12
+      tr_ set-environment -gh DANEEL_FRAME 1
+      tr_ source-file "$BAR_ON"
+      # nor the hooks': client-attached lays it out before the run below could be the first
+      for h in window-linked window-unlinked client-attached client-resized client-session-changed; do tr_ set-hook -gu "${h}[14]"; done
+      for n in $(seq -w 2 30); do tr_ new-window -d -t main -n "t$n" /bin/sh; done
+      tr_ select-window -t main:t25
+      "$u" -S "$ro" -f "$TMPDIR/o.conf" new-session -d -s lab -x 45 -y 30 "$attached main"
+      await "a client of $u" 5 not eq "" tr_ list-clients -F x
+      # One layout run, this one (no hook, and DANEEL_FRAME, set before the client: line 0's #() starts none). On a stock tmux it is right at
+      # once; on ours it asks for another, in the same command list
+      [ -z "$(tr_ show -qv -t main @daneel_gshown)" ] || { echo "$t: the layout ran before its first run on $u" >&2; exit 1; }
+      tr_ run-shell "#{@daneel_rows}"
+      tallIs() { echo "$(tr_ show -qv -t main @daneel_gshown) $(tr_ display -p -t main '#{status}') $(tr_ show -gqv @daneel_status_room)"; }
+      [ "$u" != "$STOCK_TMUX" ] || eq "$shown $status $room" tallIs || { echo "$t: the first run on $u: lines of tabs, status, room $was, not $shown $status $room" >&2; exit 1; }
+      await "$shown lines of tabs, status $status, room $room ($u)" 10 eq "$shown $status $room" tallIs
+      current() { "$u" -S "$ro" capture-pane -p -t lab | grep -qF t25; }
+      await "the current tab on the bar ($u)" 5 current
+      # and it stays: a later run does not follow again
+      tr_ run-shell "#{@daneel_rows}"; tr_ run-shell "#{@daneel_rows}"
+      eq "$shown $status $room" tallIs || { echo "$t: after two more runs on $u: $was" >&2; exit 1; }
+      await "the current tab still on the bar ($u)" 5 current
+      if [ "$u" = "$STOCK_TMUX" ]; then
+        # a room of 13 set by hand (or wrong): the status this tmux refuses ends its list, after every other write, a second session's too
+        tr_ new-session -d -s two -x 45 -y 30 /bin/sh
+        "$u" -S "$ro" new-window -d -t lab "$attached two"
+        two() { [ "$(tr_ list-clients -F x | wc -l)" = 2 ]; }
+        await "a client of the second session" 5 two
+        # laid out at the top (the hook off, so the runs are these); then a tab far down is made current with a room of 13 said
+        tr_ set-hook -gu 'session-window-changed[11]'
+        tr_ select-window -t main:t01
+        tr_ run-shell "#{@daneel_rows}"
+        tr_ set -g @daneel_status_room 13
+        tr_ select-window -t main:t25
+        tr_ set -qu -t main @daneel_gshown
+        tr_ run-shell "#{@daneel_rows}"
+        eq 1 tr_ show -qv -t two @daneel_gshown || { echo "$t: with a room of 13 on $u the second session's lines were not written: $was" >&2; exit 1; }
+        # and the refusal says the room again: the next run holds to it
+        eq 5 tr_ show -gqv @daneel_status_room || { echo "$t: a room of 13 stays on $u after a status it refused: $was" >&2; exit 1; }
+        tr_ run-shell "#{@daneel_rows}"
+        eq "4 5 5" tallIs || { echo "$t: after the room is found again on $u: lines of tabs, status, room $was" >&2; exit 1; }
+        await "the current tab on the bar after a status $u refused" 5 current
+      else
+        # the lines a menu takes off its room
+        for n in off on 2 5 6 9 10 13; do
+          case $n in off) want=0 ;; on) want=1 ;; *) want=$n ;; esac
+          tr_ set -t main status "$n"
+          eq "$want" tr_ display -p -t main "$STATUS_LINES" || { echo "$t: a status of $n counts as $was lines for a menu" >&2; exit 1; }
+        done
+      fi
+      "$u" -S "$ro" kill-server; tr_ kill-server; rm -f "$ri" "$ro"
+    done
+  fi
   # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
   # attached; the fastest of three batches of 100. Measured on a laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after;
   # board 22's 1.4 and the 5 asked for are not reachable with formats (plan d3-motion, "Frame cost (b)"). /proc's ticks are of
@@ -1381,7 +1450,10 @@ for t in $TMUXES; do
       v=$(tp show -gv window-status-current-format); tp setw -ga window-status-current-format "$v"; tp setw -ga window-status-current-format "$v"
     fi
     for _ in $(seq 29); do tp new-window -d -t main /bin/sh; done
-    "$t" -S "$o" -f "$TMPDIR/o.conf" new-session -d -s lab -x 160 -y 14 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
+    # $4 = tall: twelve lines of tabs in a client with room for them, in cells wide enough that sixty tabs take more
+    local height=14
+    [ "${4:-}" != tall ] || { height=30; tp set-environment -gh DANEEL_ROWS_MAX 12; tp set-environment -gh DANEEL_CELL_MIN 30; }
+    "$t" -S "$o" -f "$TMPDIR/o.conf" new-session -d -s lab -x 160 -y "$height" "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
     await "a client" 5 not eq "" tp list-clients -F x
     c=$(tp list-clients -F '#{client_name}'); [ -n "$c" ] || { echo "$t: no client attached for the frame cost" >&2; "$t" -S "$o" kill-server; tp kill-server; return 1; }
     # utime + stime: fields 14 and 15 of /proc/PID/stat, counted after the comm, which is "(tmux: server)" with a blank in it (audit
@@ -1399,9 +1471,16 @@ for t in $TMUXES; do
       tp set-environment -gh DANEEL_PILL_STYLE fill
     fi
     [ "$1" = stock ] || { tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1; }
+    if [ "${4:-}" = tall ]; then
+      # the run above can be the one that tries the room, and then the twelve lines come from the run it asks for, in the background: waited
+      # for, or that run writes over the wheel's place set below
+      # shellcheck disable=SC2329 # await calls it
+      tallNow() { echo "$(tp show -v -t main @daneel_gshown) $(tp display -p -t main '#{status}')"; }
+      await "twelve lines of tabs in a status of 13" 10 eq "12 13" tallNow
+    fi
     if [ "$1" = worst ]; then
       # the wheel's place in the middle, so that both marks are worked out (the side form has no header: no line has a head)
-      tp set -t main @daneel_bar_top 1; for k in 0 1 2 3; do tp set -t main @daneel_l$k $((1 + k)); done
+      tp set -t main @daneel_bar_top 1; for k in $(seq 0 11); do tp set -t main @daneel_l"$k" $((1 + k)); done
       { [ "$(tp show -v -t main @daneel_ghidden_any)" = 1 ] && tp list-windows -t main -F '#{@daneel_gslot}' | grep -q .; } || { echo "$t: the worst case has no group or nothing hidden" >&2; return 1; }
     fi
     pid=$(tp display -p '#{pid}') best=999999
@@ -1435,13 +1514,20 @@ for t in $TMUXES; do
   [ $(( slow * 10 )) -gt $(( us * 18 )) ] && [ $(( slow * 1000 )) -gt $(( own * 6458 )) ] || { echo "$t: the frame-cost check measures nothing: $slow µs with each tab several times ($us once, tmux's own $own)" >&2; exit 1; }
   echo "$t: a redraw $us µs, tmux's own $own (the slowed one $slow)"
   # the grid's worst case at 60 tabs, within the bound below of tmux's own with 60
-  worst=999999 own60=999999
+  worst=999999 own60=999999 tall=999999
   for _ in 1 2 3; do
     v=$(perf worst 1 60) || exit 1; [ "$v" -lt "$worst" ] && worst=$v
+    if [ "$t" = "$SUPPORTED_TMUX" ]; then v=$(perf worst 1 60 tall) || exit 1; [ "$v" -lt "$tall" ] && tall=$v; fi
     v=$(perf stock 1 60) || exit 1; [ "$v" -lt "$own60" ] && own60=$v
   done
-  echo "$t: the grid's worst at 60 tabs: a redraw $worst µs, tmux's own $own60"
+  [ "$tall" != 999999 ] || tall="not measured"
+  echo "$t: the grid's worst at 60 tabs: a redraw $worst µs, tmux's own $own60; with twelve lines of tabs $tall (no bound)"
   # measured as the bound above: 9300 µs over 1900, 2000, 1900; the best 4.65 times, so 5.813
+  # Twelve lines of tabs (bar.rows_max 12, the same 60 tabs, lines still hidden; on the supported tmux only, which has patch 0001) have no
+  # bound: measured alone on a laptop (2026-12-24, load 0.4-1.7, this check twice): 20900 and 21000 µs over 1900 and 2000, against 9500 and
+  # 9300 at four lines in the same runs. Mostly the 40 pills more that are drawn (about 220 µs each, estimated); the walks are about a sixth:
+  # a bare #{W:} of the 60 windows is about 100 µs a line, about 240 µs with the line test each pill's format starts with (measured alone,
+  # formats only).
   [ $(( worst * 1000 )) -le $(( own60 * 5813 )) ] || { echo "$t: the worst form at 60 tabs costs $worst µs, over 5.813 times tmux's own ($own60)" >&2; exit 1; }
   echo "$t: ok"
 done

@@ -345,6 +345,8 @@
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
             benchmarked (mkCheck name tmuxes ''
               TMUXES="${lib.concatMapStringsSep " " lib.getExe tmuxes}" SUPPORTED_TMUX=${lib.getExe tools.tmux} SUPPORTED_VERSION=${tools.tmux.version} \
+                STOCK_TMUX=${lib.getExe (tmuxAt pkgs tmuxSupported.version tmuxSupported.hash [ ])} \
+                STATUS_LINES=${lib.escapeShellArg bar.statusLines} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
                 PANE_STOCK=${paneStock} AWAY_SCRIPT=${awayScript} \

@@ -10,13 +10,13 @@
 //! `@daneel_gct` (tabs), `@daneel_gca`/`e`/`d`/`w` (asking, failed, done, working), and of a folded entry `@daneel_gm` (cut the name at this,
 //! unset: whole) and `@daneel_gpad` (blanks after it).
 //!
-//! Per session: `@daneel_glines`, `@daneel_gshown`, `@daneel_bar_top`, `@daneel_l0`..`l3` (the layout line each status line shows),
+//! Per session: `@daneel_glines`, `@daneel_gshown`, `@daneel_bar_top`, `@daneel_l0`..`l11` (the layout line each status line shows),
 //! `@daneel_gcur` (the current window it was laid out for), `@daneel_gcell`, `@daneel_gcols`, `@daneel_gside`, `@daneel_gheads` (the layout
-//! lines with a header or folded entries, ` 0 3 `), `@daneel_gh0`..`gh3` (the line shown there is one of them), `@daneel_ghidden_any`,
+//! lines with a header or folded entries, ` 0 3 `), `@daneel_gh0`..`gh11` (the line shown there is one of them), `@daneel_ghidden_any`,
 //! and `status`. `gcols` is for the picture. No state of a hidden line: the bar's marks take their colour from the tabs as they are drawn, as
 //! the wheel runs no layout.
 //!
-//! For the server: `@daneel_gauto`, the group colours given by themselves (`group::KEPT`).
+//! For the server: `@daneel_gauto`, the group colours given by themselves (`group::KEPT`), and `@daneel_status_room` (`ROOM`).
 //!
 //! The geometry handover, for a picture drawn under the text: `@daneel_ggeom` = `1` then, for each pill, ` @ID:LINE:COL:WIDTH:SLOT`:
 //! layout line (its status line is that less `@daneel_bar_top`, which the wheel changes without a layout), column on screen, cell width,
@@ -30,8 +30,19 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The tab lines tmux 3.8a has room for: its status is 5 lines at most, and one is the hosts line.
-pub const TAB_LINES: u16 = 4;
+/// The status lines a tmux server takes: 5, or 13 with our patch 0001; one is the hosts line.
+pub(crate) const STOCK_ROOM: u16 = 5;
+const PATCHED_ROOM: u16 = 13;
+/// The server's room, 5 or 13, once a write has found it out; unset until `bar.rows_max` wants more than a stock tmux has. A server's option,
+/// so a restart (an upgrade) asks again. Nothing a format can read tells the two tmux apart, so a write asks, at the end of the layout's list:
+/// `status S ; room 5 ; status 13 ; status S ; room 13 ; run-shell -b <the layout>`, S being the planned status. While the room is unknown the
+/// layout is all for a stock server, so one is right at once: it ends the list at `status 13` ("unknown value", also with -q; measured on 3.8a).
+/// Ours goes on: `status 13 ; status S` in one list resizes no pane (measured on 3.8a: no SIGWINCH, the heights of stacked panes unchanged),
+/// and the layout asked for plans with the room known. The first `status S` has no -q: where the session is gone it ends the list before
+/// anything says a room of 5, which would stay on our tmux.
+pub(crate) const ROOM: &str = "@daneel_status_room";
+/// `bar.rows_max` where nothing says one.
+const ROWS: u16 = 4;
 
 const WINDOW_OPTIONS: [&str; 16] = [
     "@daneel_gline",
@@ -65,7 +76,7 @@ const W_CA: usize = 10;
 const W_M: usize = 14;
 const W_PAD: usize = 15;
 
-const SESSION_OPTIONS: [&str; 18] = [
+const SESSION_OPTIONS: [&str; 34] = [
     "@daneel_glines",
     "@daneel_gshown",
     "@daneel_bar_top",
@@ -73,6 +84,14 @@ const SESSION_OPTIONS: [&str; 18] = [
     "@daneel_l1",
     "@daneel_l2",
     "@daneel_l3",
+    "@daneel_l4",
+    "@daneel_l5",
+    "@daneel_l6",
+    "@daneel_l7",
+    "@daneel_l8",
+    "@daneel_l9",
+    "@daneel_l10",
+    "@daneel_l11",
     "@daneel_gcur",
     "@daneel_gcell",
     "@daneel_gcols",
@@ -84,9 +103,18 @@ const SESSION_OPTIONS: [&str; 18] = [
     "@daneel_gh1",
     "@daneel_gh2",
     "@daneel_gh3",
+    "@daneel_gh4",
+    "@daneel_gh5",
+    "@daneel_gh6",
+    "@daneel_gh7",
+    "@daneel_gh8",
+    "@daneel_gh9",
+    "@daneel_gh10",
+    "@daneel_gh11",
 ];
 const S_TOP: usize = 2;
-const S_CUR: usize = 7;
+const S_SHOWN: usize = 1;
+const S_CUR: usize = 15;
 
 /// Each client's frame that tmux took, ` CLIENT=KEY` (picture.rs): set in the list of its `refresh-client -P`, after it, so a list that stopped
 /// before records nothing and the frame goes again; a server of its own starts with none. A file that is there only saves drawing it again.
@@ -120,7 +148,7 @@ pub fn read_args(nonce: &str) -> Vec<String> {
         s("display-message"),
         s("-p"),
         format!(
-            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}",
+            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{{ROOM}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}",
             crate::group::KEPT
         ),
         s(";"),
@@ -199,6 +227,10 @@ struct Read<'a> {
     paint: Option<crate::picture::Paint>,
     /// `SENT`: what tmux was given.
     sent: &'a str,
+    /// `ROOM`, where known.
+    room: Option<u16>,
+    /// The room is to be asked: unknown, and `bar.rows_max` over what a stock server draws.
+    tries: bool,
     clients: Vec<Client<'a>>,
     sessions: Vec<Session<'a>>,
     windows: Vec<Window<'a>>,
@@ -218,10 +250,15 @@ fn fields<'a, const N: usize>(f: &mut std::str::Split<'a, char>) -> [&'a str; N]
     std::array::from_fn(|_| f.next().unwrap_or(""))
 }
 
+/// The lines of tabs a server with this room can show; an unknown one is planned as a stock server's.
+fn tab_lines(room: Option<u16>) -> u16 {
+    room.unwrap_or(STOCK_ROOM) - 1
+}
+
 fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
     let mut read = Read {
         cell_min: grid::CELL_MIN,
-        rows_max: TAB_LINES,
+        rows_max: ROWS,
         ..Read::default()
     };
     let mut blocks = out.split(nonce);
@@ -229,7 +266,11 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
         let mut f = line.split('\t');
         match f.next() {
             Some("O") => {
-                let [min, rows, form, hidden, ours, at, settings, kept] = fields(&mut f);
+                let [min, rows, form, hidden, ours, at, settings, kept, room] = fields(&mut f);
+                read.room = room
+                    .parse()
+                    .ok()
+                    .filter(|r| [STOCK_ROOM, PATCHED_ROOM].contains(r));
                 (read.at, read.settings, read.kept) = (at, settings, kept);
                 let [colours, style, tinted, border, sent] = fields(&mut f);
                 read.paint = crate::picture::Paint::of(colours, style, tinted, border);
@@ -238,7 +279,7 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                     read.cell_min = n.clamp(1, 1000);
                 }
                 if let Ok(n) = rows.parse::<u16>() {
-                    read.rows_max = n.clamp(1, TAB_LINES);
+                    read.rows_max = n.clamp(1, grid::ROWS_MAX);
                 }
                 read.form = match form {
                     "header" => Form::Header,
@@ -304,6 +345,8 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
             _ => {}
         }
     }
+    read.tries = read.room.is_none() && read.rows_max > tab_lines(None);
+    read.rows_max = read.rows_max.min(tab_lines(read.room));
     for block in blocks {
         let (id, value) = block.split_once('\n').unwrap_or((block, ""));
         let value = value.strip_suffix('\n').unwrap_or(value);
@@ -441,6 +484,10 @@ pub fn plan_with(
     if kept != read.kept {
         commands.push(words(&["set-option", "-gq", crate::group::KEPT, &kept]));
     }
+    // The status writes a stock tmux would refuse, after every other write: a refused one ends its list (a room of 13 set by hand, or wrong)
+    let mut over: Vec<Vec<String>> = Vec::new();
+    // the session that asks for the server's room (`ROOM`), one for all, and its status
+    let mut probe: Option<(&str, u16)> = None;
     let mut layout = Layout::default();
     // one layout for a session, and for all of a group, which have their windows in common: for the client that was used last
     let key = |s: &Session| -> String {
@@ -612,14 +659,9 @@ pub fn plan_with(
                     .is_some_and(headed),
             )
         };
-        let values: [String; SESSION_OPTIONS.len()] = [
-            number(lines),
-            number(shown),
-            number(layout.top),
-            line(0),
-            line(1),
-            line(2),
-            line(3),
+        let mut values = vec![number(lines), number(shown), number(layout.top)];
+        values.extend((0..grid::ROWS_MAX).map(line));
+        values.extend([
             id.to_owned(),
             number(layout.cell),
             number(layout.cols),
@@ -627,29 +669,58 @@ pub fn plan_with(
             flag(lines > shown),
             geometry,
             heads,
-            has_head(0),
-            has_head(1),
-            has_head(2),
-            has_head(3),
-        ];
+        ]);
+        values.extend((0..grid::ROWS_MAX).map(has_head));
+        debug_assert_eq!(values.len(), SESSION_OPTIONS.len());
         for s in &all {
             // a session of the group with no bar (a view's, status off) keeps none: its status set here gave it one, and its client then
             // counted as one with a bar and laid the others out at its width (measured on 3.8a: the view's session at status 4)
             if s.status == "off" {
                 continue;
             }
-            changes(&mut commands, "", s.id, &SESSION_OPTIONS, &s.now, &values);
-            // the line of what happened while away, between the tabs and the machines, where there is a line for it
-            let status = shown + 1 + u16::from(shown < TAB_LINES && s.away);
-            if s.status != status.to_string() {
-                commands.push(words(&[
-                    "set-option",
-                    "-q",
-                    "-t",
-                    s.id,
-                    "status",
-                    &number(status),
-                ]));
+            // The line of what happened while away, between the tabs and the machines: under four lines of tabs whatever bar.rows_max says, and
+            // above that only while the tabs take fewer than it, so it does not make a tall bar taller and resize the panes each time
+            let roomy = shown < read.rows_max.max(STOCK_ROOM - 1);
+            let status = shown + 1 + u16::from(roomy && s.away);
+            if read.tries && probe.is_none() {
+                probe = Some((s.id, status));
+            }
+            let differs = s.status != status.to_string();
+            // where a status over 5 is written, the lines shown are said after it, not here
+            let apart = if differs && status > STOCK_ROOM {
+                S_SHOWN
+            } else {
+                SESSION_OPTIONS.len()
+            };
+            for r in [
+                0..apart,
+                SESSION_OPTIONS.len().min(apart + 1)..SESSION_OPTIONS.len(),
+            ] {
+                let (names, now) = (&SESSION_OPTIONS[r.clone()], &s.now[r.clone()]);
+                changes(&mut commands, "", s.id, names, now, &values[r]);
+            }
+            if differs {
+                let n = number(status);
+                // Over 5 the room goes with it: refused (a room of 13 on a stock server, set by hand or wrong), the room is left at 5 and the next
+                // run clamps. It leads with the unset of @daneel_gcur, so that run follows the current tab again (this one may have laid out for
+                // twelve lines); and the unset, without -q, ends the list where the session is gone, before a room of 5 that would stay on our
+                // tmux
+                if status > STOCK_ROOM {
+                    let (lines, stock) = (number(shown), number(STOCK_ROOM));
+                    let patched = number(PATCHED_ROOM);
+                    let (shown_at, cur_at) = (SESSION_OPTIONS[S_SHOWN], SESSION_OPTIONS[S_CUR]);
+                    let all: [&[&str]; 6] = [
+                        &["set-option", "-u", "-t", s.id, cur_at],
+                        &["set-option", "-gq", ROOM, &stock],
+                        &["set-option", "-t", s.id, "status", &n],
+                        &["set-option", "-gq", ROOM, &patched],
+                        &["set-option", "-t", s.id, shown_at, &lines],
+                        &["set-option", "-t", s.id, cur_at, &values[S_CUR]],
+                    ];
+                    over.push(words(&all.join(&";")));
+                } else {
+                    commands.push(words(&["set-option", "-q", "-t", s.id, "status", &n]));
+                }
             }
             let (Some(p), Some(paint)) = (pictures, &read.paint) else {
                 continue;
@@ -731,6 +802,22 @@ pub fn plan_with(
                 commands.push(words(&["set-option", "-gq", SENT, &value]));
             }
         }
+    }
+    commands.append(&mut over);
+    // one command to `lists`, which never splits it: see `ROOM`
+    if let Some((id, status)) = probe {
+        let n = number(status);
+        let (stock, patched) = (number(STOCK_ROOM), number(PATCHED_ROOM));
+        let back = ["set-option", "-t", id, "status", &n];
+        let all: [&[&str]; 6] = [
+            &back,
+            &["set-option", "-gq", ROOM, &stock],
+            &["set-option", "-t", id, "status", &patched],
+            &back,
+            &["set-option", "-gq", ROOM, &patched],
+            &["run-shell", "-b", "#{@daneel_rows}"],
+        ];
+        commands.push(words(&all.join(&";")));
     }
     (commands, frames)
 }
@@ -911,9 +998,11 @@ mod tests {
         };
         let (form, hidden) = settings;
         let mut out = format!(
-            "O\t\t\t{form}\t{hidden}\t1\t{}\t//{form}\t{}\n",
+            "O\t\t{}\t{form}\t{hidden}\t1\t{}\t//{form}\t{}\t{}\n",
+            of("", "rows"),
             of("", "at"),
-            of("", "kept")
+            of("", "kept"),
+            of("", "room")
         );
         let _ = writeln!(out, "C\t5\t{width}\t$0\ton\t7.8");
         out.push_str("S\t$0\t\t");
@@ -948,8 +1037,14 @@ mod tests {
     fn written(commands: &[Vec<String>]) -> std::collections::BTreeMap<(String, String), String> {
         commands
             .iter()
+            .flat_map(|c| c.split(|w| w == ";"))
+            .filter(|c| c[0] != "run-shell")
             .map(|c| {
                 assert_eq!(c[0], "set-option", "{c:?}");
+                // a write that must stop the list where its session is gone has no -q
+                if c[1] == "-t" {
+                    return ((c[2].clone(), c[3].clone()), c[4].clone());
+                }
                 if c[1] == "-gq" {
                     return ((String::new(), c[2].clone()), c[3].clone());
                 }
@@ -1265,6 +1360,173 @@ mod tests {
         assert_eq!(value(&w, "", "@daneel_rows_at"), "//side");
     }
 
+    /// A client of sixty tabs in one column, with `rows_max`, the server's room and what is said already.
+    fn tall(rows: &str, room: &str, more: &[(&str, &str, &str)]) -> Vec<Vec<String>> {
+        let windows: Vec<(u32, u32, bool, &str, &str)> =
+            (0..60).map(|i| (i, i, i == 0, "", "")).collect();
+        let mut now = vec![("", "rows", rows), ("", "room", room)];
+        now.extend_from_slice(more);
+        plan(
+            &read(30, ("off", ""), &windows, &now),
+            NONCE,
+            &Looks::default(),
+        )
+    }
+
+    /// Whether this server takes more than five status lines is not asked: the write that needs them says it. A stock tmux ends the command
+    /// list at `status 13` ("unknown value"), so the room stays 5; ours goes on and writes 13.
+    const TRY: &str = "set-option -t $0 status 5 ; set-option -gq @daneel_status_room 5 ; set-option -t $0 status 13 ; set-option -t $0 status 5 ; set-option -gq @daneel_status_room 13 ; run-shell -b #{@daneel_rows}";
+
+    #[test]
+    fn the_room_is_tried_by_the_write_that_needs_it() {
+        let commands = tall("12", "", &[]);
+        let last = commands.last().expect("commands");
+        // A stock tmux stops at `status 13` with everything written for its room; ours goes on, back to the five lines, and lays out again.
+        // The first write fails where the session is gone, before anything says a room of 5.
+        assert_eq!(last.join(" "), TRY);
+        let w = written(&commands[..commands.len() - 1]);
+        assert_eq!(value(&w, "$0", "@daneel_gshown"), "4");
+        assert_eq!(value(&w, "$0", "status"), "5");
+        // not where four lines are enough for bar.rows_max
+        for rows in ["4", "", "2"] {
+            let c = tall(rows, "", &[]);
+            assert!(!c.iter().flatten().any(|w| w == ROOM), "rows_max {rows}");
+        }
+    }
+
+    /// Where the room is unknown all of the layout is for a stock server, the line brought into view too.
+    #[test]
+    fn the_current_tab_is_in_view_on_the_run_that_tries() {
+        let windows: Vec<(u32, u32, bool, &str, &str)> =
+            (0..30).map(|i| (i, i, i == 24, "", "")).collect();
+        let out = read(30, ("off", ""), &windows, &[("", "rows", "12")]);
+        let w = written(&plan(&out, NONCE, &Looks::default()));
+        let top: u16 = value(&w, "$0", "@daneel_bar_top").parse().expect("top");
+        assert!(top <= 24 && 24 < top + 4, "top {top}");
+        assert_eq!(value(&w, "$0", "@daneel_gcur"), "@24");
+    }
+
+    /// One session asks for the whole server: a try a session would pass tmux's limit of words with many of them.
+    #[test]
+    fn one_session_tries_the_room() {
+        let mut out = read(
+            30,
+            ("off", ""),
+            &[(0, 0, true, "", "")],
+            &[("", "rows", "12")],
+        );
+        let at = out.find(NONCE).expect("names");
+        let empty = |n: usize| "\t".repeat(n);
+        let more = format!(
+            "C\t4\t30\t$1\ton\t9.9\nS\t$1\t\t\t{}\nW\t$1\t@9\t0\t1\t\t6\t\t0{}\n",
+            empty(SESSION_OPTIONS.len()),
+            empty(WINDOW_OPTIONS.len())
+        );
+        out.insert_str(at, &more);
+        let _ = writeln!(out, "{NONCE}@9\n");
+        let commands = plan(&out, NONCE, &Looks::default());
+        assert_eq!(value(&written(&commands), "$1", "@daneel_gshown"), "1");
+        assert_eq!(
+            commands
+                .iter()
+                .flat_map(|c| c.windows(2))
+                .filter(|w| w[0] == "status" && w[1] == "13")
+                .count(),
+            1
+        );
+    }
+
+    /// A status a stock tmux refuses ends its list there, -q or not (measured on 3.8a): where the server says 13 (set by hand, or wrong), those
+    /// writes are the last, so every other one is made. Without -q: a session that is gone stops the list too.
+    #[test]
+    fn a_status_over_five_is_written_last() {
+        let commands = tall("12", "13", &[]);
+        // With the room around it: refused, the room is left at 5 and the next run clamps. It leads with the unset of the window laid out for, so
+        // a refused one leaves none and that run brings the current tab into view; the unset also stops the list where the session is gone,
+        // before a room of 5 that would stay on our tmux
+        assert_eq!(
+            commands.last().expect("commands").join(" "),
+            "set-option -u -t $0 @daneel_gcur ; set-option -gq @daneel_status_room 5 ; set-option -t $0 status 13 ; set-option -gq @daneel_status_room 13 ; set-option -t $0 @daneel_gshown 12 ; set-option -t $0 @daneel_gcur @0"
+        );
+        // the lines shown are said only where the status is taken
+        let earlier = &commands[..commands.len() - 1];
+        assert!(!earlier.iter().flatten().any(|w| w == "@daneel_gshown"));
+        let over = |c: &Vec<String>| {
+            c.windows(2)
+                .any(|w| w[0] == "status" && w[1].parse::<u16>().is_ok_and(|n| n > 5))
+        };
+        assert_eq!(commands.iter().filter(|c| over(c)).count(), 1);
+    }
+
+    /// Only 5 and 13 are rooms; anything else is not known (and 0 is no room less one).
+    #[test]
+    fn a_room_that_is_none_is_unknown() {
+        for room in ["0", "7", "x", "65535"] {
+            let commands = tall("12", room, &[]);
+            assert_eq!(commands.last().expect("commands").join(" "), TRY, "{room}");
+        }
+    }
+
+    #[test]
+    fn the_lines_are_held_to_the_room() {
+        for (rows, room, shown, status) in [
+            ("12", "5", "4", "5"),
+            ("12", "13", "12", "13"),
+            ("8", "13", "8", "9"),
+            ("", "13", "4", "5"),
+            ("2", "5", "2", "3"),
+        ] {
+            let commands = tall(rows, room, &[]);
+            let w = written(&commands);
+            let what = format!("rows_max {rows}, room {room}");
+            assert_eq!(value(&w, "$0", "@daneel_gshown"), shown, "{what}");
+            assert_eq!(value(&w, "$0", "status"), status, "{what}");
+            assert!(
+                !commands.iter().flatten().any(|w| w == "run-shell"),
+                "{what}"
+            );
+        }
+        let w = written(&tall("12", "13", &[]));
+        assert_eq!(value(&w, "$0", "@daneel_l11"), "11");
+        assert_eq!(value(&w, "$0", "@daneel_l3"), "3");
+        // the away line where there is a line for it
+        let away = [("$0", "away", "1")];
+        // only while the tabs take fewer lines than bar.rows_max, or than four: at sixty tabs they take all of rows_max
+        for (rows, room, status) in [
+            ("12", "13", "13"),
+            ("8", "13", "9"),
+            ("4", "5", "5"),
+            ("4", "13", "5"),
+            // up to four lines it is drawn whatever bar.rows_max says
+            ("1", "13", "3"),
+            ("2", "13", "4"),
+            ("2", "5", "4"),
+            ("1", "", "3"),
+        ] {
+            let w = written(&tall(rows, room, &away));
+            assert_eq!(value(&w, "$0", "status"), status, "rows_max {rows}");
+        }
+        // two tabs, two lines: one more for it, in four
+        let two = [(0, 0, true, "", ""), (1, 1, false, "", "")];
+        let out = read(
+            30,
+            ("off", ""),
+            &two,
+            &[("", "room", "13"), ("$0", "away", "1")],
+        );
+        let w = written(&plan(&out, NONCE, &Looks::default()));
+        assert_eq!(value(&w, "$0", "status"), "4");
+    }
+
+    /// The read asks for the room with the rest.
+    #[test]
+    fn the_one_read_asks_for_the_room() {
+        assert!(
+            read_args(NONCE).iter().any(|a| a.starts_with("O\t")
+                && a.contains("\t#{@daneel_status_room}\t#{@daneel_pic}\t"))
+        );
+    }
+
     /// The options as `plan` leaves them, fed back: nothing more to write.
     #[test]
     fn only_what_changed_is_written() {
@@ -1340,7 +1602,7 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_once_shown_stays() {
+    fn a_colour_once_shown_stays_unless_set_by_hand() {
         let windows = [
             (0, 0, true, "", "new"),
             (1, 1, false, "", "infra"),
@@ -1354,7 +1616,7 @@ mod tests {
                 folded: false,
             },
         );
-        // infra was given 3 before web was: it stays, though web shows 3 too; "gone" is dropped, its 1 free for the new one
+        // infra was given 3 and web has it by hand since: infra takes a free one; "gone" is dropped, its 1 free for the new one
         let now = [("", "kept", "3 infra#1 gone#")];
         let w = written(&plan(
             &read(120, ("side", ""), &windows, &now),
@@ -1362,8 +1624,8 @@ mod tests {
             &looks,
         ));
         let slots = ["@0", "@1", "@2"].map(|id| value(&w, id, "@daneel_gslot"));
-        assert_eq!(slots, ["1", "3", "3"]);
-        assert_eq!(value(&w, "", "@daneel_gauto"), "1 new#3 infra#");
+        assert_eq!(slots, ["1", "2", "3"]);
+        assert_eq!(value(&w, "", "@daneel_gauto"), "1 new#2 infra#");
     }
 
     #[test]

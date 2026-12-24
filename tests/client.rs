@@ -201,15 +201,23 @@ fn doctor_warns_of_a_low_token_unless_contrast_is_off() {
     let o = daneel(&h, &["doctor"]);
     assert!(!String::from_utf8_lossy(&o.stdout).contains("warn  theme"));
     assert!(!String::from_utf8_lossy(&o.stdout).contains("warn  bar"));
-    // more lines of tabs than tmux has room for is kept, drawn as four, and said here
-    configure(&h, r#","bar":{"rows_max":6}"#);
-    let o = daneel(&h, &["doctor"]);
-    assert_eq!(o.status.code(), Some(0));
-    let text = String::from_utf8_lossy(&o.stdout);
-    assert!(
-        text.contains("warn  bar: bar.rows_max is 6, and tmux has room for 4 lines of tabs"),
-        "{text}"
+    // More lines of tabs than the running server shows are said only where its layout found the room of a stock tmux (@daneel_status_room,
+    // checks.tmux-bar sets it on both): not where it is 13 or not found out.
+    let socket = h.path("host-a").join("tmux");
+    let tall = format!(
+        r#","bar":{{"rows_max":6}},"tmux":{{"socket":"{}"}}"#,
+        socket.display()
     );
+    configure(&h, &tall);
+    for (room, said) in [("", false), ("13", false), ("5", true)] {
+        h.tmux("host-a", &["set-option", "-g", "@daneel_status_room", room]);
+        let o = daneel(&h, &["doctor"]);
+        assert_eq!(o.status.code(), Some(0));
+        let text = String::from_utf8_lossy(&o.stdout);
+        let line = "warn  bar: bar.rows_max is 6, and the running tmux server has room for 4 lines of tabs";
+        assert_eq!(text.contains(line), said, "room {room:?}: {text}");
+        assert_eq!(text.contains("warn  bar"), said, "room {room:?}: {text}");
+    }
 }
 
 /// Board 40's D and add host: `doctor --host NAME` checks that host only, an off one too (a host being added joins off until it passes); a

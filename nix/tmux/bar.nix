@@ -168,7 +168,7 @@ let
   # client's minus its status lines (a window may be taller than the client: window-size largest, ignore-size). `need` is a format: rows + 2.
   # The items greyed for "not built yet" are no items there (a name that expands to nothing is none, measured); Open here, Respawn and Kill never
   # depend on it.
-  statusLines = "#{?#{m:[2-5],#{status}},#{status},#{?#{==:#{status},off},0,1}}";
+  statusLines = "#{?#{||:#{m:[2-9],#{status}},#{m:1[0-3],#{status}}},#{status},#{?#{==:#{status},off},0,1}}";
   clientRoom = "#{e|-|:#{client_height},${statusLines}}";
   room = "#{?#{e|<|:#{window_height},${clientRoom}},#{window_height},${clientRoom}}";
   short = need: "#{e|<|:${room},${need}}";
@@ -272,10 +272,13 @@ let
     + "#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default],}${formats.hosts}}";
   # how many of the status lines are tabs'; 1 before the first layout
   shownLines = "#{?#{@daneel_gshown},#{@daneel_gshown},1}";
+  # The most lines of tabs: 13 status lines on our tmux (patch 0001), less the hosts line. A stock tmux has 5, and the layout holds to that
+  # (bar_layout.rs ROOM).
+  tabLines = 12;
   line = n:
     let gridLine = "#[align=left]${tabs n}"; in
     if n == 0 then "#{?#{DANEEL_FRAME},,#(#{@daneel_rows})}${gridLine}"
-    else if n == 4 then machines
+    else if n == tabLines then machines
     else "#{?#{e|<|:${toString n},${shownLines}},${gridLine},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
   awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";
   awayPaper = palette.title;
@@ -319,8 +322,8 @@ let
   # The wheel on the bar, one line a notch, while lines are hidden; else what tmux does with it (list-keys of a fresh 3.8a: previous-window and
   # next-window on the Status keys, nothing on the StatusDefault ones, which a cell with no range fires). No program runs for a notch.
   scrolled = to: lib.concatStringsSep " ; " ([ ''set -F @daneel_bar_top "${to}"'' ''set -F @daneel_l0 "#{@daneel_bar_top}"'' ]
-    ++ map (k: ''set -F @daneel_l${toString k} "#{e|+|:#{@daneel_bar_top},${toString k}}"'') [ 1 2 3 ]
-    ++ map (k: ''set -F @daneel_gh${toString k} "#{m:* #{@daneel_l${toString k}} *,#{@daneel_gheads}}"'') [ 0 1 2 3 ]
+    ++ map (k: ''set -F @daneel_l${toString k} "#{e|+|:#{@daneel_bar_top},${toString k}}"'') (lib.range 1 (tabLines - 1))
+    ++ map (k: ''set -F @daneel_gh${toString k} "#{m:* #{@daneel_l${toString k}} *,#{@daneel_gheads}}"'') (lib.range 0 (tabLines - 1))
     # the picture moves with the lines: drawn by the layout, so a program runs for a notch only where there is a picture
     # (coalesced: a burst of notches lays out once or twice, the last position last)
     ++ [ ''if -F "#{client_picture}" { run-shell -b "#{@daneel_rows} wheel" }'' ]);
@@ -625,7 +628,7 @@ in
     # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
     ''setw -g window-status-format "#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},${restingEither}},${restingEither}}"''
     ''setw -g window-status-current-format "${tab current}"''
-  ] ++ wheel ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
+  ] ++ wheel ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
   # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
@@ -653,10 +656,13 @@ in
   # a tab switch brings its line into view and moves the ctx chip's room and a folded group's pill: the layout each time
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'run-shell -b "#{@daneel_rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "tab_filled" "tab_grouped" "tab_tinted" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" ]
+  undrag = drag.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "tab_filled" "tab_grouped" "tab_tinted" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
-    ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ];
+    ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
+    # the configuration's own lines set 0 to 4 again; ours beyond them would stay
+    ++ map (n: "set -gu 'status-format[${toString n}]'") (lib.range 5 tabLines);
   inherit (drag) shadowCommand flashCommand borderless;
+  inherit statusLines;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
   keyStripCols = stripCols;

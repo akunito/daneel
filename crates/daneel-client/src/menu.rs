@@ -22,13 +22,13 @@ const DEADLINE: Duration = Duration::from_secs(1);
 /// Rows that a window keeps beyond a menu's own, its border: measured on 3.8a, 17 items draw whole in 19 lines and 18 do not.
 const ROOM: u32 = 2;
 
-/// The rows a menu may use: the smaller of the window's height and the client's minus its status lines (`off`, `on` or 2 to 5), as bar.nix
+/// The rows a menu may use: the smaller of the window's height and the client's minus its status lines (`off`, `on` or 2 to 13), as bar.nix
 /// `room` has it; unknown is no limit.
 fn room(window: Option<&str>, client: Option<&str>, status: Option<&str>) -> u32 {
     let num = |s: Option<&str>| s.and_then(|s| s.parse::<u32>().ok());
     let lines = match status {
         Some("off") => 0,
-        Some(n) => num(Some(n)).filter(|n| (2..=5).contains(n)).unwrap_or(1),
+        Some(n) => num(Some(n)).filter(|n| (2..=13).contains(n)).unwrap_or(1),
         None => 0,
     };
     let window = num(window).unwrap_or(u32::MAX);
@@ -1393,6 +1393,8 @@ mod tests {
         assert_eq!(room(Some("19"), Some("20"), Some("on")), 19);
         assert_eq!(room(Some("28"), Some("21"), Some("2")), 19);
         assert_eq!(room(Some("28"), Some("21"), Some("off")), 21);
+        // thirteen status lines, on our tmux
+        assert_eq!(room(Some("28"), Some("30"), Some("13")), 17);
         assert_eq!(room(Some("10"), Some("21"), Some("on")), 10);
         assert_eq!(room(None, None, None), u32::MAX);
     }

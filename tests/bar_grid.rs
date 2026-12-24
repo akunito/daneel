@@ -207,6 +207,48 @@ fn a_header_the_wheel_brings_in_is_drawn_without_a_layout() {
     d.out.wait(&SEE, |t| t.contains("▾ api 2"));
 }
 
+/// Twelve lines of tabs on our tmux (thirteen status lines): the wheel moves them all, and the header that a notch brings into the twelfth is
+/// drawn with no layout.
+#[test]
+fn the_wheel_moves_twelve_lines() {
+    let names: Vec<String> = (1..=15).map(|n| format!("t{n:02}")).collect();
+    let tabs: Vec<(&str, &str)> = names
+        .iter()
+        .enumerate()
+        .map(|(n, name)| (name.as_str(), if n < 11 { "" } else { "api" }))
+        .collect();
+    let Some(d) = grid("gridtall", &tabs) else {
+        return;
+    };
+    d.size(50, 30);
+    for (name, value) in [
+        ("DANEEL_BAR_GROUPS", "header"),
+        ("DANEEL_CELL_MIN", "40"),
+        ("DANEEL_ROWS_MAX", "12"),
+    ] {
+        d.here.ok(&["set-environment", "-gh", name, value]);
+    }
+    lay_out(&d);
+    // one column: shell and eleven tabs on twelve lines, the group's header and its four below
+    d.out.wait(&SEE, |t| {
+        t.contains("0 shell") && t.contains("t11") && t.contains("▼5") && !t.contains("▾ api")
+    });
+    let status = d
+        .here
+        .ok(&["display-message", "-p", "#{status} #{@daneel_status_room}"]);
+    assert_eq!(status.trim(), "13 13");
+    d.here.ok(&["set-option", "-g", "@daneel_rows", "true"]);
+    let (x, y) = d.at("t05");
+    d.wheel(x, y, false);
+    d.out.wait(&SEE, |t| {
+        !t.contains("0 shell") && t.contains("▾ api 4") && t.contains("▲1") && t.contains("▼4")
+    });
+    d.wheel(x, y, false);
+    d.out.wait(&SEE, |t| {
+        !t.contains("t01") && t.contains("t12") && t.contains("▲2") && t.contains("▼3")
+    });
+}
+
 /// The ground of a captured cell that has `colour` under it.
 fn ground_of(colour: u32) -> u32 {
     let (r, g, b) = (colour >> 16, (colour >> 8) & 0xff, colour & 0xff);

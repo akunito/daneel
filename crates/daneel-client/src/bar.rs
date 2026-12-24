@@ -285,7 +285,7 @@ pub(crate) struct Client {
 }
 
 /// `PID HELD SHOWS NAME` a client. HELD: this client's drag or any drop flash, this client's rename (DANEEL_RENAMER), its session's away line.
-/// SHOWS: a status line that is on (`status` is on, 2 to 5 or off; `e|>=|` reads on as 0) and has DANEEL_TOAST in it, as written (an option is
+/// SHOWS: a status line that is on (`status` is on, 2 to 13 or off; `e|>=|` reads on as 0) and has DANEEL_TOAST in it, as written (an option is
 /// not expanded by `#{status-format[n]}`: measured on 3.7b and 3.8a).
 const LISTING: &str = "#{client_pid} \
 #{?#{||:#{&&:#{DND_L},#{==:#{DND_C},#{client_name}}},#{||:#{DND_E},#{||:#{==:#{DANEEL_RENAMER},#{client_name}},#{@away}}}},1,0} \

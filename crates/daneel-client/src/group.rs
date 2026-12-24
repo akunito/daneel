@@ -313,10 +313,15 @@ fn change(file: &Path, name: &str, f: impl FnOnce(&mut Look)) -> Result<(), (Cod
 pub(crate) const KEPT: &str = "@daneel_gauto";
 
 /// The colour of each of this server's groups, `names` in the order of their first tabs: a hand-set one is its look's, one that `kept` (the
-/// value of `KEPT`) names keeps that, and a new one takes its place's or, while one is left, the next that no other shows.
+/// value of `KEPT`) names keeps that unless a shown group now has it by hand, and a new one takes its place's or, while one is left, the next that no other shows.
 pub(crate) fn slots(names: &[&str], looks: &Looks, kept: &str) -> Vec<u8> {
     let slots = usize::from(SLOTS);
     let mut taken = [false; SLOTS as usize + 1];
+    // the colours set by hand, on the groups shown (0: automatic)
+    let mut hand = [false; SLOTS as usize + 1];
+    for &name in names {
+        hand[usize::from(looks.of(name).slot)] = true;
+    }
     let mut out: Vec<u8> = names
         .iter()
         .map(|&name| {
@@ -326,7 +331,8 @@ pub(crate) fn slots(names: &[&str], looks: &Looks, kept: &str) -> Vec<u8> {
                     .filter_map(|r| r.split_once(' '))
                     .find(|r| r.1 == name)
                     .and_then(|r| r.0.parse::<u8>().ok())
-                    .filter(|s| (1..=SLOTS).contains(s))
+                    // one set by hand on another group since: this one takes a free colour
+                    .filter(|&s| (1..=SLOTS).contains(&s) && !hand[usize::from(s)])
                     .unwrap_or(0),
                 s => s,
             };
@@ -875,6 +881,20 @@ mod tests {
             slots(&["a", "b", "c", "d"], &looks, "2 b#9 d#"),
             [3, 2, 1, 4]
         );
+    }
+
+    /// A colour set by hand is that group's: an automatic one that was kept the same gives way (seen in kitty: two groups drawn alike).
+    #[test]
+    fn a_kept_colour_gives_way_to_one_set_by_hand() {
+        assert_eq!(slots(&["a", "b"], &Looks::default(), "1 a#3 b#"), [1, 3]);
+        let mut looks = Looks::default();
+        looks.put("a", look(3, false));
+        let got = slots(&["a", "b", "c"], &looks, "3 b#2 c#");
+        assert_eq!((got[0], got[2]), (3, 2), "{got:?}");
+        assert!(![2, 3].contains(&got[1]), "{got:?}");
+        // two set by hand stay as set
+        looks.put("b", look(3, false));
+        assert_eq!(slots(&["a", "b"], &looks, ""), [3, 3]);
     }
 
     #[test]
