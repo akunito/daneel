@@ -304,8 +304,8 @@ fn a_count_that_goes_up_is_bold_for_a_moment() {
             Err(c)
         }
     });
-    // from the first bold seen (audit D3a: from the state's change, the poll's wait counted too)
-    let start = std::time::Instant::now();
+    // and then gone. How long it lasts is the service's own clock (service.rs bold_at, its unit test): measured here, from the first bold seen,
+    // it read 391 and 477 ms of 600 on loaded machines (two gates, 2026-12-24), as the first sight comes late
     daneel_lab::until("not bold", ms(3000), ms(10), || {
         let c = counts();
         if c.contains("1") && !c.contains("#[bold]1#[nobold]") {
@@ -314,11 +314,6 @@ fn a_count_that_goes_up_is_bold_for_a_moment() {
             Err(c)
         }
     });
-    let after = start.elapsed();
-    assert!(
-        after >= ms(500),
-        "bold for less than 600 ms: gone after {after:?}"
-    );
     // a count that goes down is not: no digit in bold once the ask is gone (the plain line has no `!` left: audit D3a, the counts' text
     // always has the asks' range)
     l.set_state("host-a", "wait");

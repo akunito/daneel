@@ -918,17 +918,11 @@ fn keep_bar(
         let mut now = status_now(config, hosts, states);
         let ticking = now.1.ticking;
         let at = Instant::now();
-        if let Some(was) = counted
-            && config.bar.motion != daneel_core::config::Motion::Off
-        {
-            for i in 0..4 {
-                if now.1.total[i] > was[i] {
-                    bold_until[i] = Some(at + bold_for);
-                }
-            }
+        if config.bar.motion != daneel_core::config::Motion::Off {
+            rose(&mut bold_until, counted, now.1.total, at, bold_for);
         }
         counted = Some(now.1.total);
-        let bold = bold_until.map(|u| u.is_some_and(|u| at < u));
+        let bold = bold_at(&bold_until, at);
         if bold.contains(&true) {
             let t = now.1.total;
             let c = daneel_core::state::Counts {
@@ -1925,6 +1919,27 @@ fn age_limit(config: &Config) -> Limit {
 }
 
 /// The plain line, and the bar.
+/// Board 24, "count goes up": each count that rose since `was` is bold until `at` + `bold_for`, by the service's own clock.
+fn rose(
+    until: &mut [Option<Instant>; 4],
+    was: Option<[usize; 4]>,
+    now: [usize; 4],
+    at: Instant,
+    bold_for: Duration,
+) {
+    let Some(was) = was else { return };
+    for i in 0..4 {
+        if now[i] > was[i] {
+            until[i] = Some(at + bold_for);
+        }
+    }
+}
+
+/// Which counts are bold at `at`: those whose end is still ahead.
+fn bold_at(until: &[Option<Instant>; 4], at: Instant) -> [bool; 4] {
+    until.map(|u| u.is_some_and(|u| at < u))
+}
+
 fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (String, status::Bar) {
     let (now, limit) = (since_boot(), age_limit(config));
     let held: Vec<_> = states.iter().map(lock).collect();
@@ -2856,6 +2871,44 @@ pub fn status_line(config: &Config, runtime: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Board 24: a count that rose is bold for 600 ms of the service's own clock, then not; one that did not rise never.
+    #[test]
+    fn a_count_that_rose_is_bold_until_its_end_and_not_after() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut until = [None; 4];
+        rose(&mut until, None, [1, 0, 0, 0], t0, ms(600));
+        assert_eq!(until, [None; 4], "the first count is no rise");
+        rose(&mut until, Some([0, 0, 0, 0]), [1, 0, 0, 0], t0, ms(600));
+        assert_eq!(bold_at(&until, t0), [true, false, false, false]);
+        assert_eq!(bold_at(&until, t0 + ms(599)), [true, false, false, false]);
+        assert_eq!(bold_at(&until, t0 + ms(600)), [false; 4]);
+        rose(
+            &mut until,
+            Some([1, 0, 0, 0]),
+            [1, 0, 0, 0],
+            t0 + ms(300),
+            ms(600),
+        );
+        assert_eq!(
+            bold_at(&until, t0 + ms(650)),
+            [false; 4],
+            "a count that stayed renews nothing"
+        );
+        rose(
+            &mut until,
+            Some([1, 0, 0, 0]),
+            [0, 0, 0, 0],
+            t0 + ms(300),
+            ms(600),
+        );
+        assert_eq!(
+            bold_at(&until, t0 + ms(400)),
+            [true, false, false, false],
+            "a count that fell takes nothing back"
+        );
+    }
+
     use super::*;
 
     #[test]

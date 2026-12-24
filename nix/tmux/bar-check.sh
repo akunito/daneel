@@ -385,7 +385,9 @@ for t in $TMUXES; do
   tm set -wu -t main:0 @daneel_gline
   for o in glines gshown bar_top ghidden_any; do tm set -u -t main "@daneel_$o"; done
   # Respawn (the tab menu) leaves one pane and fires no hook (measured): the item turns the row off
-  grep -qF 'respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off' "$TAB_MENU" || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
+  grep -qF 'respawn-pane -k -t "#{W:#{?#{==:#{window_id},#{DANEEL_TAB}},#{s/ .*//:#{P:#{pane_id} }},}}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off' "$TAB_MENU" || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
+  # never respawn-window -k: on 3.8a it ends the server on a tab of two panes that a client looks at (bar.nix firstOfTab)
+  ! grep -qF 'respawn-window' "$TAB_MENU" || { echo "$t: the tab menu respawns a whole window" >&2; exit 1; }
   tm split-window -d -t main:0 /bin/sh
   tm set -p -t main:0.1 @daneel_noclicks 1
   # a pane drag in the middle of it: the undo ends it, its pane's style too
@@ -468,7 +470,12 @@ for t in $TMUXES; do
   tm bind -n Escape if -F '#{E:@daneel_chosen}' 'display-message x'; tm source-file "$BAR_OFF"
   [ -z "$(escapeKey)" ] || { echo "$t: the undo left the selection's Escape: $(escapeKey)" >&2; exit 1; }
   [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
-  [ "$(rootKey MouseDown3Status)" = "$stock" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
+  # tmux's own menu but its Respawn, which is ours made safe (bar.nix firstPane: respawn-window -k ends a 3.8a server on a tab of two panes)
+  noRespawn() { sed -E 's/Respawn R \{.*\} "#\{\?pane_marked/Respawn R {} "#{?pane_marked/'; }
+  back=$(rootKey MouseDown3Status)
+  [ "$(noRespawn <<<"$back")" = "$(noRespawn <<<"$stock")" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
+  grep -qF 'Respawn R { respawn-window -k }' <<<"$stock" || { echo "$t: tmux's own Respawn is not what the copy replaced: $stock" >&2; exit 1; }
+  if ! grep -qF 'respawn-pane -k' <<<"$back" || grep -qF 'respawn-window' <<<"$back"; then echo "$t: the menu put back respawns a whole window: $back" >&2; exit 1; fi
   # a line that tmux refuses fails the load, as it must. Measured on 3.7b: an unterminated "…" at the end of a file loads
   # with rc 0; an unknown command or a bind with too few arguments fails with rc 1.
   printf 'bind -n\n' >"$TMPDIR/bad.conf"

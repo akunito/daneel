@@ -828,3 +828,95 @@ fn view_only_from_the_tab_menu() {
     );
     d.out.press_when("lab:0", "Close view", &["Escape"]);
 }
+
+/// A tab of two panes, the client looking at it, its second pane active: what Respawn and the bare command do to the server.
+fn two_panes(d: &desk::Desk) -> (String, String, String) {
+    let (w, first) = d.tab("exec cat");
+    d.runs(&first, "cat");
+    let second = d.here.ok(&[
+        "split-window",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &w,
+        "exec cat",
+    ]);
+    let second = second.trim().to_owned();
+    d.here.ok(&["select-pane", "-t", &second]);
+    (w, first, second)
+}
+
+fn alive(d: &desk::Desk) -> bool {
+    d.here
+        .tmux(&["display-message", "-p", "#{pid}"])
+        .status
+        .success()
+}
+
+/// tmux 3.8a's `respawn-window -k` on a tab of two panes that a client looks at ends the whole server, every session with it (measured on
+/// private servers 2026-12-25: 5 of 5; 1 pane 0 of 5; tmux's issue 5757, repaired on the 3.8b branch). So Respawn kills the other panes and
+/// respawns the first: the server lives, the tab keeps its first pane, as respawn-window does.
+#[test]
+fn respawning_a_tab_of_two_panes_keeps_the_server_and_its_first_pane() {
+    let Some(d) = desk("respawn2") else { return };
+    let (w, first, _) = two_panes(&d);
+    let pid = || {
+        d.here
+            .ok(&["display-message", "-p", "-t", &first, "#{pane_pid}"])
+    };
+    let was = pid();
+    d.choose("Respawn", "R");
+    d.asks();
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    daneel_lab::until(
+        "one pane, respawned",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || {
+            let panes = d.here.ok(&["list-panes", "-t", &w, "-F", "#{pane_id}"]);
+            if panes.trim() == first && pid() != was {
+                Ok(())
+            } else {
+                Err(panes)
+            }
+        },
+    );
+    assert!(alive(&d), "the server ended");
+}
+
+/// The negative, a fact of the supported tmux: the bare command ends the server, on a server of tmux's own settings with a client looking at
+/// the tab (the same with Daneel's configuration loaded did not end in one builder's runs: a fact of the plain server is what is pinned).
+/// When this fails, the tmux in use has the repair (3.8b), and Respawn may go back to respawn-window.
+#[test]
+fn a_bare_respawn_window_ends_this_tmux_server() {
+    if std::env::var_os("DANEEL_TMUX_CONF").is_none() {
+        return;
+    }
+    let here = daneel_lab::Server::start("respawnbare-in");
+    here.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    let made = here.ok(&["new-window", "-P", "-F", "#{window_id}", "exec cat"]);
+    let w = made.trim().to_owned();
+    here.ok(&["split-window", "-t", &w, "exec cat"]);
+    let out = daneel_lab::Server::start("respawnbare-out");
+    let attach = format!("exec env -u TMUX tmux -u -S '{}' attach", here.sock());
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    here.wait(&["list-clients", "-F", "#{window_id}"], |t| t.trim() == w);
+    let _ = here.tmux(&["respawn-window", "-k", "-t", &w]);
+    daneel_lab::until(
+        "the server gone",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || {
+            if here
+                .tmux(&["display-message", "-p", "#{pid}"])
+                .status
+                .success()
+            {
+                Err("alive".to_owned())
+            } else {
+                Ok(())
+            }
+        },
+    );
+}
