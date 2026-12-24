@@ -264,6 +264,27 @@ pub(crate) fn lock(file: &Path, name: &str) -> std::io::Result<File> {
     }
 }
 
+/// That lock if no one holds it, at once: `None` while another has it.
+pub(crate) fn try_lock_at(name: &str) -> std::io::Result<Option<File>> {
+    let file = path().ok_or(std::io::ErrorKind::NotFound)?;
+    let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(file.with_file_name(name))?;
+    match held.try_lock() {
+        Ok(()) => Ok(Some(held)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
 /// A file that could not be read, is not Daneel's, is another version's or too large is not written over.
 fn change(file: &Path, name: &str, f: impl FnOnce(&mut Look)) -> Result<(), (Code, &'static str)> {
     let written = (Code::FileWrite, "cannot be written");

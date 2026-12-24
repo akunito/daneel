@@ -322,7 +322,8 @@ let
     ++ map (k: ''set -F @daneel_l${toString k} "#{e|+|:#{@daneel_bar_top},${toString k}}"'') [ 1 2 3 ]
     ++ map (k: ''set -F @daneel_gh${toString k} "#{m:* #{@daneel_l${toString k}} *,#{@daneel_gheads}}"'') [ 0 1 2 3 ]
     # the picture moves with the lines: drawn by the layout, so a program runs for a notch only where there is a picture
-    ++ [ ''if -F "#{client_picture}" { run-shell -b "#{@daneel_rows}" }'' ]);
+    # (coalesced: a burst of notches lays out once or twice, the last position last)
+    ++ [ ''if -F "#{client_picture}" { run-shell -b "#{@daneel_rows} wheel" }'' ]);
   scrollUp = scrolled "#{?#{e|>|:#{@daneel_bar_top},0},#{e|-|:#{@daneel_bar_top},1},0}";
   scrollDown = scrolled "#{?#{e|<|:#{@daneel_bar_top},#{e|-|:#{@daneel_glines},#{@daneel_gshown}}},#{e|+|:#{@daneel_bar_top},1},#{@daneel_bar_top}}";
   wheel = lib.concatMap (to: [

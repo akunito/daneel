@@ -788,6 +788,14 @@ fn lists(commands: &[Vec<String>]) -> Vec<Vec<&str>> {
     lists
 }
 
+/// The waiting place of the wheel's runs, one a server.
+fn wait_name(socket: &Path) -> String {
+    let mut name = lock_name(socket);
+    name.truncate(name.len() - ".lock".len());
+    name.push_str(".wait");
+    name
+}
+
 /// One lock a server, so that one's layouts never wait for another's. FNV-1a: the same name from every build.
 fn lock_name(socket: &Path) -> String {
     let hash = socket
@@ -801,8 +809,11 @@ fn lock_name(socket: &Path) -> String {
 }
 
 /// The verb. Nothing is printed and nothing fails: run-shell draws either over the active pane. `runtime`: where this user's private
-/// files go; without one, no picture.
-pub fn run(runtime: Option<&Path>) {
+/// files go; without one, no picture. `wheel`: a notch's run (the picture follows the lines), coalesced: one run lays out, at most one waits
+/// for it, and a notch that finds one waiting leaves its line to it. Its position is in tmux before its run starts, and the waiting run reads
+/// only once it has the lock, so the last position is the one drawn. A layout reads all of the server's clients, so one waiting run a server
+/// serves each client.
+pub fn run(runtime: Option<&Path>, wheel: bool) {
     let Some(socket) = std::env::var_os("TMUX")
         .as_deref()
         .and_then(daneel_transport::tmux_inside)
@@ -815,7 +826,18 @@ pub fn run(runtime: Option<&Path>) {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // over the read and the writes: a run that read before a change would else write its older values after a later run's (two hooks of one
     // change run two of these). With no lock to be had it runs all the same.
+    let waiting = if wheel {
+        match crate::group::try_lock_at(&wait_name(&socket)) {
+            Ok(Some(slot)) => Some(slot),
+            Ok(None) => return,
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
     let _held = crate::group::lock_at(&lock_name(&socket)).ok();
+    // given up only once this one has the lock: a notch from now on waits behind it, and one before it found it waiting
+    drop(waiting);
     let Some(out) = daneel_transport::local_tmux_at(&socket, &args, deadline) else {
         return;
     };

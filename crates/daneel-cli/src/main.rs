@@ -735,7 +735,13 @@ fn run(a: &Args) -> Result<Output, Error> {
         // The tab bar's layout, run by its hooks (nix/tmux/bar.nix): no configuration is read, nothing is printed and nothing fails.
         #[cfg(feature = "client")]
         ["bar", "layout"] => {
-            daneel_client::bar_layout::run(runtime().as_deref());
+            daneel_client::bar_layout::run(runtime().as_deref(), false);
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        // a notch of the wheel where there is a picture: coalesced with the other notches' runs
+        #[cfg(feature = "client")]
+        ["bar", "layout", "wheel"] => {
+            daneel_client::bar_layout::run(runtime().as_deref(), true);
             Ok(Output::ok(String::new(), Value::Null))
         }
         // The paste: the text on stdin into the prompt of that pane, never sent (for dictation, groups and the inbox alike)

@@ -466,3 +466,121 @@ fn the_bar_is_its_golden_frame_in_every_form() {
         daneel_lab::check_golden(&format!("grid-{form}-120"), &got);
     }
 }
+
+/// A burst of the wheel where there is a picture (our patch 0004): 20 notches at once lay out once or twice, not 20 times, and the picture
+/// last sent is of the last position. Counted by tmux itself: each layout reads with one list-clients, and each picture it sends is a
+/// refresh-client (after-* hooks fire for a command list's commands and run-shell's alike, measured on 3.8a).
+#[test]
+fn a_burst_of_the_wheel_lays_out_once_or_twice_and_draws_the_last_position() {
+    const P: &str = "0004-client-picture-format";
+    match std::env::var("DANEEL_TMUX_PATCHES") {
+        Ok(v) if v.split(' ').any(|p| p == P) => {}
+        _ => {
+            eprintln!("skipped: this tmux has no {P}");
+            return;
+        }
+    }
+    // groups of three: each position of the lines is another picture (one column of plain pills draws the same at every position)
+    let many: Vec<(String, String)> = (1..=30)
+        .map(|i| (format!("t{i:02}"), format!("g{}", i / 3)))
+        .collect();
+    let tabs: Vec<(&str, &str)> = many.iter().map(|(t, g)| (t.as_str(), g.as_str())).collect();
+    let Some(d) = grid("gridburst", &tabs) else {
+        return;
+    };
+    d.size(50, 30);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "40"]);
+    // the terminal's answer to tmux's kitty graphics query: the client has the feature, and a layout gives it a picture
+    let ok: Vec<String> = "\x1b_Gi=1140850687;OK\x1b\\"
+        .bytes()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let keys: Vec<&str> = std::iter::once("-H")
+        .chain(ok.iter().map(String::as_str))
+        .collect();
+    d.out.press_when("lab:0", READY, &keys);
+    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    let client = client.trim();
+    daneel_lab::until(
+        "the client has a picture",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(50),
+        || {
+            lay_out(&d);
+            let has = d
+                .here
+                .ok(&["display-message", "-p", "-c", client, "#{client_picture}"]);
+            if has.trim() == "1" {
+                Ok(())
+            } else {
+                Err(format!("client_picture {has}"))
+            }
+        },
+    );
+    // only the wheel's runs lay out from here: no #() on line 0 (the service's frames leave it out the same way), which reruns the layout on a
+    // redraw and could draw the last position for a wheel that lost it
+    d.here.ok(&["set-environment", "-g", "DANEEL_FRAME", "1"]);
+    let (x, y) = d.at("t01");
+    for (hook, option) in [("list-clients", "@reads"), ("refresh-client", "@sent")] {
+        d.here.ok(&[
+            "set-hook",
+            "-g",
+            &format!("after-{hook}"),
+            &format!("set -gF {option} \"#{{e|+:#{{?{option},#{{{option}}},0}},1}}\""),
+        ]);
+        d.here.ok(&["set-option", "-g", option, "0"]);
+    }
+    let held = || d.here.ok(&["show-options", "-gqv", "@daneel_pics"]);
+    let before = held();
+    let notch = format!("\x1b[<65;{x};{y}M");
+    d.out.press_when("lab:0", READY, &["-l", &notch.repeat(20)]);
+    let count = |option: &str| {
+        d.here
+            .ok(&["show-options", "-gv", option])
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(0)
+    };
+    // settled: the lines at their 20th, and no read for half a second
+    let mut last = (u32::MAX, std::time::Instant::now());
+    daneel_lab::until(
+        "the burst laid out and done",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(50),
+        || {
+            let reads = count("@reads");
+            if reads != last.0 {
+                last = (reads, std::time::Instant::now());
+            }
+            let top = d
+                .here
+                .ok(&["show-options", "-v", "-t", "lab", "@daneel_bar_top"]);
+            if top.trim() == "20"
+                && reads > 0
+                && last.1.elapsed() > std::time::Duration::from_millis(500)
+            {
+                Ok(())
+            } else {
+                Err(format!("top {top}, {reads} reads"))
+            }
+        },
+    );
+    let (reads, sent) = (count("@reads"), count("@sent"));
+    assert!(
+        // with each notch's own run: 20; coalesced: 2 (measured)
+        (1..=8).contains(&reads),
+        "20 notches laid out {reads} times ({sent} pictures sent)"
+    );
+    // the lines' last position is another picture than their first (so the check below can fail)
+    let after = held();
+    assert!(
+        !before.trim().is_empty() && before != after,
+        "the same picture: {before:?}, {after:?}"
+    );
+    // the last picture sent is of the last position: a layout of the same state sends none
+    d.here.ok(&["set-option", "-g", "@sent", "0"]);
+    lay_out(&d);
+    assert_eq!(count("@sent"), 0, "a layout after the burst sent a picture");
+    eprintln!("20 notches: {reads} layouts, {sent} pictures");
+}
