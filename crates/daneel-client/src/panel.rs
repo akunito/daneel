@@ -233,10 +233,10 @@ pub(crate) fn to_wire<'a>(
             for p in panes {
                 let id = p.get("pane_id").and_then(Value::as_i64);
                 if let (Some(z), Value::Object(f)) =
-                    (row.since.iter().find(|z| Some(i64::from(z.0)) == id), p)
+                    (row.since.iter().find(|z| Some(i64::from(z.pane)) == id), p)
                 {
-                    f.push(("since".to_owned(), Value::Int(z.1)));
-                    f.push(("since_least".to_owned(), Value::Bool(z.2)));
+                    f.push(("since".to_owned(), Value::Int(z.at)));
+                    f.push(("since_least".to_owned(), Value::Bool(z.least)));
                 }
             }
         }
@@ -542,7 +542,7 @@ mod tests {
             snoozed: Vec::new(),
             asleep_since: Some(5),
             unanswered_since: Some(7),
-            since: Vec::new(),
+            since: &[],
         };
         let wire = to_wire([(row, true, vec![], None)].into_iter(), Stale::DEFAULT).to_string();
         let v = daneel_json::parse(&wire).expect("JSON");
@@ -592,7 +592,7 @@ mod tests {
             reply,
             age: reply.map(|_| Duration::from_millis(1500)),
             snoozed: Vec::new(),
-            since: Vec::new(),
+            since: &[],
             asleep_since: None,
             unanswered_since: None,
         };
@@ -765,13 +765,14 @@ mod tests {
         let line = "Pn\x1fs\x1f3\x1f@7\x1f%5\x1fw\x1fclaude\x1fask\x1f\x1f\x1f1\x1f1\x1f0\x1f17\x1f/tmp\x1ft";
         let text = format!("DANEEL 1 0 hello UP 42 99 3.7b\n{line}\nEND n\n");
         let reply = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let kept = [crate::service::Since::of(5, 100, true)];
         let sent = Row {
             host: "host-a",
             error: None,
             reply: Some(&reply),
             age: Some(Duration::ZERO),
             snoozed: Vec::new(),
-            since: vec![(5, 100, true)],
+            since: &kept,
             asleep_since: None,
             unanswered_since: None,
         };
@@ -910,7 +911,7 @@ mod tests {
             reply: None,
             age: None,
             snoozed: Vec::new(),
-            since: Vec::new(),
+            since: &[],
             asleep_since: None,
             unanswered_since: None,
         };
