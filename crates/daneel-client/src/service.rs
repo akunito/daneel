@@ -293,7 +293,15 @@ fn keep_orders(
                     None,
                 )
             }
+            Ok(Polled::Held(crate::inbox_store::Held::DoneListMissing)) => (
+                Duration::from_secs(60),
+                Some("the inbox's done list is missing or unreadable: nothing is claimed (docs/configuration.md, inbox.url)".to_owned()),
+            ),
             Ok(Polled::Held(_)) => (Duration::from_secs(60), None),
+            Ok(Polled::NotReady) if lock(shared).report_stopped => {
+                warn("inbox.orders", "the report thread stopped: no order is claimed".to_owned());
+                return;
+            }
             Ok(Polled::NotReady) => (Duration::from_secs(2), None),
             Ok(Polled::Unread) => (
                 backoff(&mut failures),
@@ -371,6 +379,10 @@ struct InboxLoop {
     unwritten: bool,
     /// tmux did not answer at the last work: said once a run (the report holds its last list meanwhile).
     no_tmux: bool,
+    /// The list is of this machine's sessions as tmux gave them last: worked out since the start or since the host was gone. Orders
+    /// are read only against such a list (a gone host's empty one, or the one kept while tmux does not answer after it, would refuse
+    /// a session that is there).
+    listed: bool,
     list: Vec<crate::inbox::Session>,
 }
 
@@ -400,7 +412,8 @@ impl InboxLoop {
     }
 
     fn gone(&mut self) {
-        (self.from, self.ready, self.redo) = (Some(InboxView::Gone), true, None);
+        (self.from, self.ready, self.redo, self.listed) =
+            (Some(InboxView::Gone), true, None, false);
         self.list.clear();
     }
 
@@ -430,7 +443,7 @@ impl InboxLoop {
                 )
             });
         };
-        (self.list, self.ready) = (list, true);
+        (self.list, self.ready, self.listed) = (list, true, true);
         self.redo = left_out.is_some().then_some(at);
         let said = left_out.filter(|_| !self.unwritten);
         self.unwritten = self.redo.is_some();
@@ -588,7 +601,7 @@ fn keep_inbox(
             if changed {
                 let mut sh = lock(shared);
                 sh.sessions = crate::inbox::order_sessions(&state.list);
-                sh.ready = state.ready && state.from != Some(InboxView::Gone);
+                sh.ready = state.listed;
             }
         }
         if !state.ready {
@@ -818,7 +831,9 @@ pub fn serve(
             // curl to the owner's server: apart from everything else (docs/inbox.md); with inbox.url unset none of it exists. The report
             // keeps its minute; the long poll for orders waits up to 40 s: a thread each.
             start(s, &log, "inbox", || {
-                keep_inbox(config, inbox, &hosts, &states, &shared, &log)
+                keep_inbox(config, inbox, &hosts, &states, &shared, &log);
+                // it stops only on a trouble it said: the orders thread would wait for sessions for ever
+                lock(&shared).report_stopped = true;
             });
             start(s, &log, "orders", || {
                 keep_orders(config, inbox, &shared, &log)
@@ -3192,6 +3207,34 @@ mod tests {
 
     /// keep_inbox between ticks: a tmux call that fails ends no session and is tried at the next answer; nothing goes before a list; a
     /// gone host ends its sessions only once it has stayed gone a poll's limit; why a pane was left out is said once a run.
+    /// Orders are read only against a list tmux gave: not before the first, not while the host is gone, and not when it is back but tmux
+    /// has not answered yet (the list then is the gone host's empty one).
+    #[test]
+    fn orders_wait_for_a_list_tmux_gave() {
+        let a = InboxView::Panes(1);
+        let (t1, t2) = (Duration::from_secs(1), Duration::from_secs(2));
+        let mut l = InboxLoop::default();
+        assert!(!l.listed);
+        assert_eq!(l.wants(100, a, Some(t1), 8), Want::Work);
+        let _ = l.worked(a, t1, None);
+        assert!(!l.listed, "tmux slow at the start");
+        let _ = l.worked(a, t1, Some((Vec::new(), None)));
+        assert!(l.listed);
+        l.gone();
+        assert!(
+            !l.listed && l.ready,
+            "gone: a report (of no session), no orders"
+        );
+        assert_eq!(l.wants(200, a, Some(t2), 8), Want::Work);
+        let _ = l.worked(a, t2, None);
+        assert!(
+            !l.listed,
+            "back, tmux slow: the empty list is not this machine's"
+        );
+        let _ = l.worked(a, t2, Some((Vec::new(), None)));
+        assert!(l.listed);
+    }
+
     #[test]
     fn the_inbox_loop_ends_sessions_only_when_they_end() {
         use crate::inbox::Session;

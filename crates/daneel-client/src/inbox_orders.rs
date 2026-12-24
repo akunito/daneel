@@ -73,6 +73,9 @@ impl Server for Curl<'_> {
     }
 }
 
+/// How long the server's claim of an order holds (section 3: 2 minutes), less a margin for the notice.
+const CLAIM_HOLDS: std::time::Duration = std::time::Duration::from_secs(110);
+
 /// What one poll came to, for the log and the backoff.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Polled {
@@ -93,16 +96,30 @@ pub(crate) enum Polled {
     Failed(String),
 }
 
-/// Every notice waiting is tried, oldest first; those not taken (no 2xx) wait for the next pass, in their order. One the server never
-/// takes holds up none behind it.
+/// The notices waiting are tried, oldest first, those taken (a 2xx) written off once. One the server refuses (an HTTP answer) holds up
+/// none of other ids, but the later ones of its own id wait behind it (they would reach the server out of order). A server that does
+/// not answer ends the pass (every call would wait its 20 s), and so does the pass's own time: what is left waits for the next poll.
 pub(crate) fn send_notices(server: &mut dyn Server, store: &mut Store) -> std::io::Result<()> {
-    for n in store.notices().to_vec() {
-        // a 2xx, whatever its body
-        if matches!(server.notice(&n), Answer::Ok(_)) {
-            store.sent(&n.id, n.state)?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut taken: Vec<(String, &'static str)> = Vec::new();
+    let mut behind: Vec<String> = Vec::new();
+    for n in store.notices() {
+        if std::time::Instant::now() > until {
+            break;
+        }
+        if behind.contains(&n.id) {
+            continue;
+        }
+        match server.notice(n) {
+            // a 2xx, whatever its body
+            Answer::Ok(_) => taken.push((n.id.clone(), n.state)),
+            // about this notice alone: the next of its id waits behind it, other ids go on
+            Answer::Status(_) => behind.push(n.id.clone()),
+            // about the server or this machine's token: so would every other call be
+            Answer::Refused(_) | Answer::NoToken | Answer::Failed(_) => break,
         }
     }
-    Ok(())
+    store.sent(&taken)
 }
 
 /// An order ends: its notice stored first (a crash between leaves an end noticed, never one unsaid), then the end.
@@ -146,6 +163,7 @@ pub(crate) fn poll(
         Answer::Ok(b) => b,
         Answer::Refused(c) => return Ok(Polled::Refused(c)),
         Answer::NoToken => return Ok(Polled::NoToken),
+        Answer::Status(c) => return Ok(Polled::Failed(format!("HTTP {c}"))),
         Answer::Failed(why) => return Ok(Polled::Failed(why)),
     };
     let Some(offers) = order::read_offers(&body) else {
@@ -197,6 +215,12 @@ pub(crate) fn poll(
             refused += 1;
             continue;
         }
+        // this machine as the order will be read against it, taken before the claim: a claim that then could not be read is an order
+        // held two minutes on the server for nothing
+        let Some(machine) = here() else {
+            return Ok(Polled::NotReady);
+        };
+        let claimed = std::time::Instant::now();
         let body = match server.claim(&id) {
             Answer::Ok(b) => b,
             // taken meanwhile, or the server failing (a cut-off answer too): the next poll offers it again
@@ -216,9 +240,6 @@ pub(crate) fn poll(
             refused += 1;
             continue;
         }
-        let Some(machine) = here() else {
-            return Ok(Polled::NotReady);
-        };
         let o = match order::read(&line, &machine, sig.is_some()) {
             Ok(o) if o.id == id => o,
             // an order whose line names another id than the one claimed
@@ -236,14 +257,23 @@ pub(crate) fn poll(
         let mut files = Vec::with_capacity(o.materials.len());
         let mut why = None;
         for (n, m) in o.materials.iter().enumerate() {
-            // a material that cannot be fetched (a cut-off answer is a failure) is tried once more
-            let got = match server.material(&id, &m.sha256, m.length) {
+            // a material that cannot be fetched (a cut-off answer is a failure) is tried once more, while the server's claim (2 minutes)
+            // still holds: past it the trouble may be this machine's link, and the order is left to be offered again, not refused
+            let mut got = match server.material(&id, &m.sha256, m.length) {
                 Answer::Ok(b) => Some(b),
-                _ => match server.material(&id, &m.sha256, m.length) {
+                _ => None,
+            };
+            if got.is_none() && claimed.elapsed() < CLAIM_HOLDS {
+                got = match server.material(&id, &m.sha256, m.length) {
                     Answer::Ok(b) => Some(b),
                     _ => None,
-                },
-            };
+                };
+            }
+            if got.is_none() && claimed.elapsed() >= CLAIM_HOLDS {
+                return Ok(Polled::Failed(
+                    "a material took longer than the claim holds".to_owned(),
+                ));
+            }
             let Some(bytes) = got else {
                 why = Some(Reason::MaterialFetch);
                 break;
@@ -421,8 +451,8 @@ mod tests {
         claims: HashMap<String, Answer>,
         materials: Vec<Answer>,
         notice_fails: usize,
-        /// notices of this id are never taken (a 4xx)
-        never_takes: Option<String>,
+        /// the notice of this id and state is never taken (a 4xx)
+        never_takes: Option<(String, &'static str)>,
         claimed: Vec<String>,
         noticed: Vec<String>,
         fetched: usize,
@@ -467,8 +497,12 @@ mod tests {
             }
         }
         fn notice(&mut self, n: &Notice) -> Answer {
-            if self.never_takes.as_deref() == Some(n.id.as_str()) {
-                return Answer::Refused(400);
+            if self
+                .never_takes
+                .as_ref()
+                .is_some_and(|(id, state)| *id == n.id && *state == n.state)
+            {
+                return Answer::Status(409);
             }
             if self.notice_fails > 0 {
                 self.notice_fails -= 1;
@@ -715,7 +749,7 @@ mod tests {
         let bidi = vector("refused/text-bidi.json");
         let leave = vector("good/leave.json");
         let mut f = Fake {
-            never_takes: Some(id_of(&bidi)),
+            never_takes: Some((id_of(&bidi), "refused")),
             ..Fake::default()
         };
         f.offer(&[&bidi]);
@@ -790,5 +824,113 @@ mod tests {
         withdraw(&mut s, &mut many, NOW).expect("withdraw");
         assert!(many.is_empty());
         assert_eq!(s.notices().len(), crate::inbox_store::MAX_NOTICES);
+    }
+
+    /// The poll's deadline: past it nothing new is claimed. The sessions are read again before each claim: gone meanwhile, nothing is
+    /// claimed. The done list's old entries go at the poll itself.
+    #[test]
+    fn a_poll_claims_nothing_past_its_time_or_its_sessions() {
+        let (_r, mut s, _) = store("orders-deadline");
+        let mut f = Fake::default();
+        f.offer(&[&vector("good/leave.json")]);
+        let past = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(2)); // sleep: an instant strictly past `past`
+        assert_eq!(
+            poll(&mut f, &mut s, &here, &sha256, NOW, past).expect("poll"),
+            Polled::Done {
+                stored: 0,
+                refused: 0
+            }
+        );
+        assert!(f.claimed.is_empty());
+        // the first look sees sessions, the one before the claim none
+        let looks = std::cell::Cell::new(0);
+        let once = || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 { here() } else { None }
+        };
+        let mut f = Fake::default();
+        f.offer(&[&vector("good/leave.json")]);
+        assert_eq!(
+            poll(&mut f, &mut s, &once, &sha256, NOW, far()).expect("poll"),
+            Polled::NotReady
+        );
+        assert!(f.claimed.is_empty());
+        // a done list full of what is past its time holds nothing at the next poll
+        let (_r2, _, dir) = store("orders-prune");
+        let lines: String = (0..crate::inbox_store::MAX_DONE as u32)
+            .map(|n| {
+                let mut v = n;
+                let id: String = (0..26)
+                    .map(|_| {
+                        let c = char::from(b'a' + (v % 26) as u8);
+                        v /= 26;
+                        c
+                    })
+                    .collect();
+                format!("{id} pasted {}\n", NOW + 10)
+            })
+            .collect();
+        std::fs::write(dir.join("done"), lines).expect("write");
+        let mut s2 = Store::open(dir, NOW).expect("open");
+        assert_eq!(s2.held(), Some(Held::DoneFull));
+        let mut f = Fake::default();
+        assert_eq!(
+            poll(&mut f, &mut s2, &here, &sha256, NOW + 10, far()).expect("poll"),
+            Polled::Done {
+                stored: 0,
+                refused: 0
+            }
+        );
+    }
+
+    /// The notices of one id reach the server in their order: one it refuses holds the later ones of its id back, not those of others.
+    /// A server that does not answer ends the pass.
+    #[test]
+    fn the_notices_of_an_id_keep_their_order() {
+        let (_r, mut s, _) = store("orders-notice-order");
+        let (a, b) = ("a".repeat(26), "b".repeat(25) + "a");
+        s.notice(Notice {
+            id: a.clone(),
+            state: "delivered",
+            reason: None,
+        })
+        .expect("notice");
+        s.notice(Notice {
+            id: b.clone(),
+            state: "delivered",
+            reason: None,
+        })
+        .expect("notice");
+        s.notice(Notice {
+            id: a.clone(),
+            state: "interrupted",
+            reason: None,
+        })
+        .expect("notice");
+        let mut f = Fake {
+            never_takes: Some((a.clone(), "delivered")),
+            ..Fake::default()
+        };
+        send_notices(&mut f, &mut s).expect("send");
+        assert_eq!(
+            f.noticed,
+            [format!("{b} delivered")],
+            "a's interrupted waits behind its delivered"
+        );
+        assert_eq!(s.notices().len(), 2);
+        // no answer: the pass ends at the first
+        let mut f = Fake {
+            notice_fails: 1,
+            ..Fake::default()
+        };
+        s.notice(Notice {
+            id: b.clone(),
+            state: "interrupted",
+            reason: None,
+        })
+        .expect("notice");
+        send_notices(&mut f, &mut s).expect("send");
+        assert!(f.noticed.is_empty(), "{:?}", f.noticed);
     }
 }

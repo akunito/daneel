@@ -169,43 +169,49 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// The folder, made on a first use with an empty done list; afterwards a missing or unreadable done list claims nothing. A first use
-    /// is known by a mark beside the folder (`inbox.used`): a folder wiped, or another XDG_STATE_HOME's, is no first use, and claims
-    /// nothing until a person looks (the done list is what keeps an ended id from being pasted again). What a crash left: removed (a
-    /// temporary name; the folder of an id that ended).
+    /// The folder, made on a first use with an empty done list; afterwards a missing or unreadable done list claims nothing (the done list
+    /// is what keeps an ended id from being pasted again: docs/configuration.md says how to recover). A first use is known by a mark
+    /// beside the folder (`inbox.used`), written whenever the done list reads and the mark is missing: a folder wiped after its first
+    /// use is no first use; one with nothing in it and no mark (a crash before its done list) is. What a crash left is mended: temporary
+    /// names and the folders of ended ids go; an end whose notice was stored but not its done entry is finished.
     pub(crate) fn open(dir: PathBuf, now: u64) -> io::Result<Store> {
         let mark = dir.with_extension("used");
-        let first = !dir.exists() && !mark.exists();
+        let empty = std::fs::read_dir(&dir).map_or(true, |mut d| d.next().is_none());
+        let first = empty && !mark.exists();
         folder(&dir)?;
         if first {
             write_whole(&dir, "done", b"")?;
-            if let Some(up) = dir.parent() {
-                write_whole(up, "inbox.used", b"")?;
-            }
         }
-        let done = std::fs::read_to_string(dir.join("done")).ok().map(|t| {
+        let done: Option<Vec<Done>> = std::fs::read_to_string(dir.join("done")).ok().map(|t| {
             t.lines()
                 .filter_map(|l| {
                     let mut f = l.split(' ');
                     let (id, end, until) = (f.next()?, f.next()?, f.next()?);
-                    let reason = match f.next() {
-                        Some(r) => Some(daneel_proto::order::Reason::from_word(r)?.word()),
-                        None => None,
-                    };
                     Some(Done {
                         id: daneel_proto::order::is_spelled(id).then(|| id.to_owned())?,
                         end: End::from_word(end)?,
                         until: until.parse().ok()?,
-                        reason,
+                        // a reason another version wrote: the id stays in the list, its reason unsaid
+                        reason: f
+                            .next()
+                            .and_then(daneel_proto::order::Reason::from_word)
+                            .map(|r| r.word()),
                     })
                 })
                 .collect()
         });
+        if done.is_some()
+            && !mark.exists()
+            && let (Some(up), Some(name)) =
+                (mark.parent(), mark.file_name().and_then(|n| n.to_str()))
+        {
+            write_whole(up, name, b"")?;
+        }
         let notices = std::fs::read_to_string(dir.join("notices"))
             .map(|t| t.lines().filter_map(notice_of).collect())
             .unwrap_or_default();
         let mut store = Store { dir, done, notices };
-        store.prune(now)?;
+        // before the prune: a leftover whose end has since been forgotten would be an order again
         if let Ok(entries) = std::fs::read_dir(&store.dir) {
             for e in entries.flatten() {
                 let name = e.file_name().into_string().unwrap_or_default();
@@ -219,6 +225,27 @@ impl Store {
                 }
             }
         }
+        if store.done.is_some() {
+            // an end noticed but not done-listed (a crash between the two): the server takes it as ended, so it ends here too
+            let unfinished: Vec<(String, End, Option<&'static str>)> = store
+                .notices
+                .iter()
+                .filter_map(|n| {
+                    let end = End::from_word(n.state)
+                        .filter(|e| matches!(e, End::Withdrawn | End::Expired | End::Refused))?;
+                    (store.dir.join(&n.id).exists() && store.ended(&n.id).is_none())
+                        .then(|| (n.id.clone(), end, n.reason))
+                })
+                .collect();
+            for (id, end, reason) in unfinished {
+                let expires = store
+                    .line(&id)
+                    .and_then(|l| daneel_proto::order::expires_at(&l))
+                    .unwrap_or(now);
+                store.end(&id, end, reason, expires, now)?;
+            }
+        }
+        store.prune(now)?;
         Ok(store)
     }
 
@@ -379,7 +406,8 @@ impl Store {
     }
 
     /// Room for another notice that nothing else bounds: a withdrawal of an id never known here (32 an answer), which a server that takes
-    /// none could make grow without end. Every other notice comes of a claim, and claims stop at the cap.
+    /// none could make grow without end. The others come of an id stored or ended here, so they are at most the done list and the
+    /// orders stored (4096 + 32) past the cap.
     pub(crate) fn notice_room(&self) -> bool {
         self.notices.len() < MAX_NOTICES
     }
@@ -393,6 +421,12 @@ impl Store {
         {
             return Ok(());
         }
+        // an end makes what waited of the same id moot: the server would get it after the end, and may refuse it for ever
+        if End::from_word(n.state).is_some_and(|e| !matches!(e, End::Interrupted)) {
+            self.notices.retain(|o| {
+                !(o.id == n.id && State::from_word(o.state).is_some_and(|s| s != State::Pasted))
+            });
+        }
         self.notices.push(n);
         self.save_notices()
     }
@@ -402,9 +436,16 @@ impl Store {
         &self.notices
     }
 
-    /// A notice the server took (2xx).
-    pub(crate) fn sent(&mut self, id: &str, state: &str) -> io::Result<()> {
-        self.notices.retain(|n| !(n.id == id && n.state == state));
+    /// The notices the server took (2xx), written once.
+    pub(crate) fn sent(&mut self, taken: &[(String, &'static str)]) -> io::Result<()> {
+        if taken.is_empty() {
+            return Ok(());
+        }
+        self.notices.retain(|n| {
+            !taken
+                .iter()
+                .any(|(id, state)| n.id == *id && n.state == *state)
+        });
         self.save_notices()
     }
 
@@ -639,7 +680,7 @@ mod tests {
             .expect("notice");
         }
         assert_eq!(s.held(), Some(Held::NoticesFull));
-        s.sent(&id(0), "delivered").expect("sent");
+        s.sent(&[(id(0), "delivered")]).expect("sent");
         assert_eq!(s.held(), None);
         let text: String = (0..MAX_DONE)
             .map(|n| format!("{} pasted 99\n", id(n)))
@@ -681,7 +722,7 @@ mod tests {
             back.notices().first().and_then(|n| n.reason),
             Some("bad_text")
         );
-        s.sent(A, "refused").expect("sent");
+        s.sent(&[(A.to_owned(), "refused")]).expect("sent");
         assert_eq!(
             Store::open(dir.clone(), 1).expect("open").notices().len(),
             1
@@ -700,6 +741,55 @@ mod tests {
                 state: "pasted",
                 reason: None
             }]
+        );
+    }
+
+    /// An end makes the waiting notices of its id that are no end moot; one noticed but not done-listed (a crash between) is finished
+    /// at the next open, so a withdrawn order cannot come back.
+    #[test]
+    fn an_end_noticed_is_an_end() {
+        let (_r, dir) = store("inbox-store-unfinished");
+        let mut s = Store::open(dir.clone(), 1000).expect("open");
+        s.put(A, b"x\n", &[]).expect("put");
+        s.notice(Notice {
+            id: A.to_owned(),
+            state: "delivered",
+            reason: None,
+        })
+        .expect("notice");
+        s.notice(Notice {
+            id: A.to_owned(),
+            state: "withdrawn",
+            reason: None,
+        })
+        .expect("notice");
+        assert_eq!(
+            s.notices().iter().map(|n| n.state).collect::<Vec<_>>(),
+            ["withdrawn"]
+        );
+        drop(s);
+        let s = Store::open(dir.clone(), 1000).expect("open");
+        assert_eq!(s.ended(A), Some(End::Withdrawn));
+        assert!(!dir.join(A).exists());
+    }
+
+    /// The mark of a first use is written whenever the done list reads and the mark is missing (a crash before it, a folder of an older
+    /// version); a folder with nothing in it and no mark is a first use (a crash before its done list).
+    #[test]
+    fn the_first_use_mark_mends_itself() {
+        let (_r, dir) = store("inbox-store-mark");
+        let mark = dir.with_extension("used");
+        drop(Store::open(dir.clone(), 1).expect("open"));
+        std::fs::remove_file(&mark).expect("rm");
+        drop(Store::open(dir.clone(), 1).expect("open"));
+        assert!(mark.exists(), "written again");
+        std::fs::remove_dir_all(&dir).expect("rm");
+        std::fs::remove_file(&mark).expect("rm");
+        std::fs::create_dir(&dir).expect("mkdir");
+        assert_eq!(
+            Store::open(dir, 1).expect("open").held(),
+            None,
+            "an empty folder without a mark"
         );
     }
 }

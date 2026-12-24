@@ -301,6 +301,8 @@ pub(crate) fn window(name: &str) -> String {
 pub(crate) struct Shared {
     /// The report thread has a list of this machine's sessions, and the host is not gone: orders may be read against it.
     pub ready: bool,
+    /// The report thread stopped (a trouble it said): no list will come.
+    pub report_stopped: bool,
     pub sessions: Vec<daneel_proto::order::Session>,
     pub held: Option<&'static str>,
     pub withdrawn: Vec<String>,
@@ -528,6 +530,8 @@ pub(crate) enum Answer {
     Ok(Vec<u8>),
     /// 401 or 403.
     Refused(u16),
+    /// Another 4xx: the server answered about this request (a notice it will not take, an order gone).
+    Status(u16),
     NoToken,
     /// Anything else, and what it was (curl's exit or the HTTP status).
     Failed(String),
@@ -601,6 +605,7 @@ fn answer(stdout: &[u8], status: std::process::ExitStatus) -> Answer {
         }
         Ok(c @ 200..=299) => Answer::Failed(format!("HTTP {c} cut off, curl exit {exit}")),
         Ok(c @ (401 | 403)) => Answer::Refused(c),
+        Ok(c @ 400..=499) => Answer::Status(c),
         Ok(c) if c > 0 => Answer::Failed(format!("HTTP {c}")),
         _ => Answer::Failed(format!("curl exit {exit}")),
     }
@@ -639,6 +644,7 @@ pub(crate) fn post(inbox: &Inbox, body: &str) -> (Sent, Vec<String>) {
         }
         Answer::Refused(c) => (Sent::Refused(c), Vec::new()),
         Answer::NoToken => (Sent::NoToken, Vec::new()),
+        Answer::Status(c) => (Sent::Failed(format!("HTTP {c}")), Vec::new()),
         Answer::Failed(why) => (Sent::Failed(why), Vec::new()),
     }
 }
@@ -1397,6 +1403,7 @@ mod tests {
             );
         }
         assert!(matches!(answer(b"\n401", exit(0)), Answer::Refused(401)));
+        assert!(matches!(answer(b"\n409", exit(0)), Answer::Status(409)));
         assert!(matches!(answer(b"\n503", exit(0)), Answer::Failed(_)));
         assert!(matches!(answer(b"", exit(6)), Answer::Failed(_)));
     }
