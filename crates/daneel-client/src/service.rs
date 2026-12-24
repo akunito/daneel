@@ -214,9 +214,45 @@ fn held(r: &Reply, snoozed: &[Snooze], now: i64) -> Vec<(u32, i64)> {
     out
 }
 
+/// What the inbox thread takes from the local host's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InboxView {
+    /// No answer yet since the service started.
+    NoAnswer,
+    /// Down (from the second miss) or its answer too old: no session is reported.
+    Gone,
+    /// What of its agent panes the report says, hashed: pane, conversation, state (and window's name when it is reported).
+    Panes(u64),
+}
+
+fn inbox_view(s: &State, now: Duration, limit: Limit, window: bool) -> InboxView {
+    use std::hash::{Hash, Hasher};
+    let Some((reply, _)) = &s.last else {
+        // one miss before any answer is not yet down
+        return if s.down.is_some() {
+            InboxView::Gone
+        } else {
+            InboxView::NoAnswer
+        };
+    };
+    if s.down.is_some() || !s.is_current(now, limit) {
+        return InboxView::Gone;
+    }
+    let mut h = std::hash::DefaultHasher::new();
+    for p in &reply.panes {
+        if let Some((agent, conv)) = crate::inbox::agent_of(p) {
+            (p.pane_id, agent, conv, &p.state).hash(&mut h);
+            if window {
+                p.window_name.hash(&mut h);
+            }
+        }
+    }
+    InboxView::Panes(h.finish())
+}
+
 /// The inbox's report of this machine's sessions (docs/inbox.md, section 1; inbox.rs). The sessions are worked out again only when the
-/// local poll brings a new answer; while the local host fails (or its tmux is gone) the report says no session, so the server keeps none
-/// that may have ended. A rid file that cannot be read: no report at all (an id must never be made twice for one conversation).
+/// local host's agent panes change (inbox_view); while the host is down or its answer too old (or its tmux is gone) the report says no
+/// session, so the server keeps none that may have ended; before its first answer nothing goes. A rid file that cannot be read: no report at all (an id must never be made twice for one conversation).
 fn keep_inbox(
     config: &Config,
     inbox: &daneel_core::config::Inbox,
@@ -238,6 +274,7 @@ fn keep_inbox(
         );
         return;
     };
+    let mut unwritten = false;
     let mut rids = match crate::inbox::Rids::load(path) {
         Ok(r) => r,
         Err(e) => {
@@ -248,10 +285,12 @@ fn keep_inbox(
     let mut seen = Vec::new();
     let mut schedule = crate::inbox::Schedule::default();
     let mut list: Vec<crate::inbox::Session> = Vec::new();
-    let mut what = crate::inbox::report(name, 0, &list);
-    // the answer the list was worked out from (its time), or that the host was failing
-    let mut from: Option<Option<Duration>> = None;
-    let mut unwritten = false;
+    let mut what = String::new();
+    // what the list was worked out from; none: no answer yet, and no report (it would say every session ended)
+    let mut from: Option<InboxView> = None;
+    // a pane left out (its id not written): worked out again at the next answer, not only at a change
+    let mut redo: Option<Duration> = None;
+    let limit = age_limit(config);
     loop {
         // to the next whole second: a tick's own work does not push the boundary's second past
         let into = std::time::SystemTime::now()
@@ -261,60 +300,69 @@ fn keep_inbox(
             1_000_000_000 - into.min(999_999_999),
         )));
         let now = unix_now();
-        let answer = {
+        let (view, reply) = {
             let held = lock(&states[here]);
-            let at = held
-                .last
-                .as_ref()
-                .map(|(_, at)| *at)
-                .filter(|_| held.error.is_none());
-            (from != Some(at)).then(|| {
-                (
-                    at,
-                    held.last
-                        .as_ref()
-                        .filter(|_| held.error.is_none())
-                        .map(|(r, _)| r.clone()),
-                )
-            })
+            let view = inbox_view(&held, since_boot(), limit, inbox.report_window);
+            let again = from != Some(view)
+                || redo.is_some_and(|r| held.last.as_ref().is_some_and(|(_, at)| *at != r));
+            let reply = match view {
+                InboxView::Panes(_) if again => held.last.as_ref().map(|(r, at)| (r.clone(), *at)),
+                _ => None,
+            };
+            (again.then_some(view), reply)
         };
-        if let Some((at, reply)) = answer {
-            from = Some(at);
-            let carried = reply.as_ref().and_then(|_| crate::inbox::carried(config));
-            list = match (reply, carried) {
-                (Some(reply), Some(carried)) => {
-                    let (sessions, set, left_out) = crate::inbox::sessions(
-                        inbox,
-                        &reply,
-                        &carried,
-                        &mut rids,
-                        &mut seen,
-                        now,
-                        &mut crate::inbox::mint,
-                    );
-                    for (pane_id, rid) in set {
-                        crate::inbox::set_rid(config, pane_id, &rid);
-                    }
-                    if left_out {
-                        // that pane waits for the next answer of the poll; said once
-                        if !unwritten {
-                            warn(
-                                "inbox.unwritten",
-                                "a session's id could not be made or written to the rid file"
-                                    .to_owned(),
+        if let Some(view) = view {
+            if view == InboxView::NoAnswer {
+                continue;
+            }
+            from = Some(view);
+            redo = None;
+            list = match reply {
+                // the server ends the sessions it knows of this machine
+                None => Vec::new(),
+                Some((reply, at)) => {
+                    // no tmux call while no pane has a conversation
+                    let any = reply
+                        .panes
+                        .iter()
+                        .any(|p| crate::inbox::agent_of(p).is_some());
+                    let carried = if any {
+                        crate::inbox::carried(config)
+                    } else {
+                        Some(Vec::new())
+                    };
+                    match carried {
+                        None => Vec::new(),
+                        Some(carried) => {
+                            let (sessions, set, left_out) = crate::inbox::sessions(
+                                inbox,
+                                &reply,
+                                &carried,
+                                &mut rids,
+                                &mut seen,
+                                now,
+                                &mut crate::inbox::mint,
                             );
+                            for (pane_id, rid) in set {
+                                crate::inbox::set_rid(config, pane_id, &rid);
+                            }
+                            if let Some(why) = left_out {
+                                // that pane waits for the next answer of the poll; said once a run
+                                if !unwritten {
+                                    warn("inbox.unwritten", why);
+                                }
+                                redo = Some(at);
+                            }
+                            unwritten = redo.is_some();
+                            sessions
                         }
                     }
-                    unwritten = left_out;
-                    sessions
-                }
-                // the server ends the sessions it knows of this machine
-                _ => {
-                    from = None;
-                    Vec::new()
                 }
             };
             what = crate::inbox::report(name, 0, &list);
+        }
+        if from.is_none() {
+            continue;
         }
         let Some(at) = schedule.tick(now, &what) else {
             continue;
@@ -2805,6 +2853,98 @@ mod tests {
             line("twin")
         );
         daneel_proto::parse(text.as_bytes(), "n").expect("parses")
+    }
+
+    /// The inbox thread's view of the local host: nothing before an answer; one miss changes nothing; down or too old, no session; a
+    /// new view only when what the report says of its agent panes changes.
+    #[test]
+    fn the_inbox_sees_a_change_of_the_agent_panes_only() {
+        let limit = Limit {
+            answer: Duration::from_secs(8),
+            retry: Duration::from_secs(10),
+            parked: Duration::from_secs(600),
+        };
+        let t = Duration::from_secs(100);
+        let view =
+            |s: &State, now: u64| super::inbox_view(s, Duration::from_secs(now), limit, false);
+        let mut s = State::default();
+        assert_eq!(view(&s, 100), InboxView::NoAnswer);
+        s.error = Some((Error::new(Code::HostTimeout, "x"), t));
+        assert_eq!(
+            view(&s, 100),
+            InboxView::NoAnswer,
+            "one miss before any answer"
+        );
+        s.down = Some(1);
+        assert_eq!(view(&s, 100), InboxView::Gone);
+        let mut r = reply(7, 1, "busy");
+        r.panes[0].claude_session = "c1".to_owned();
+        let s = State {
+            last: Some((r.clone(), t)),
+            ..State::default()
+        };
+        let InboxView::Panes(first) = view(&s, 101) else {
+            panic!("panes")
+        };
+        // another answer saying the same of the agent panes, a later poll, a title or a folder changed: the same view
+        let mut same = r.clone();
+        same.panes[0].title = "another title".to_owned();
+        same.panes[0].path = "/srv/other".to_owned();
+        same.panes[1].state = "done".to_owned();
+        let s2 = State {
+            last: Some((same, t + Duration::from_secs(2))),
+            ..State::default()
+        };
+        assert_eq!(
+            view(&s2, 103),
+            InboxView::Panes(first),
+            "the second pane has no conversation"
+        );
+        // its state, its conversation: another view
+        for change in [
+            |r: &mut Reply| r.panes[0].state = "done".to_owned(),
+            |r: &mut Reply| r.panes[0].claude_session = "c2".to_owned(),
+        ] {
+            let mut other = r.clone();
+            change(&mut other);
+            let s3 = State {
+                last: Some((other, t)),
+                ..State::default()
+            };
+            assert_ne!(view(&s3, 101), InboxView::Panes(first));
+        }
+        // the window's name only when it is reported
+        let mut named = r.clone();
+        named.panes[0].window_name = "renamed".to_owned();
+        let s4 = State {
+            last: Some((named, t)),
+            ..State::default()
+        };
+        assert_eq!(view(&s4, 101), InboxView::Panes(first));
+        assert_ne!(
+            super::inbox_view(&s4, Duration::from_secs(101), limit, true),
+            super::inbox_view(&s, Duration::from_secs(101), limit, true)
+        );
+        // one miss after an answer: still that answer; down, or an answer too old: no session
+        let failing = State {
+            last: Some((r.clone(), t)),
+            error: Some((
+                Error::new(Code::HostTimeout, "x"),
+                t + Duration::from_secs(3),
+            )),
+            ..State::default()
+        };
+        assert_eq!(view(&failing, 104), InboxView::Panes(first));
+        let down = State {
+            down: Some(1),
+            ..failing
+        };
+        assert_eq!(view(&down, 104), InboxView::Gone);
+        assert_eq!(
+            view(&s, 100 + 9),
+            InboxView::Gone,
+            "older than the answer's limit"
+        );
     }
 
     /// Audit D5e: news only against the answer just before.

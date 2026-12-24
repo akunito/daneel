@@ -80,6 +80,8 @@ pub(crate) struct Rids {
     pub lines: Vec<Line>,
     /// The lines of each conversation, oldest first: looked up for every pane at every report.
     by_conv: std::collections::HashMap<String, Vec<usize>>,
+    /// Why the last id could not be made or written, for the log.
+    pub failed: Option<String>,
     /// The file ends with a whole line (or is empty): after a write torn half-way the next line starts on a line of its own, else it would
     /// join the fragment, be dropped at the next load, and its id be made again.
     clean: bool,
@@ -118,6 +120,7 @@ impl Rids {
             path,
             lines,
             by_conv,
+            failed: None,
             clean,
         })
     }
@@ -162,17 +165,19 @@ impl Rids {
         );
         self.clean = false;
         f.write_all(text.as_bytes())?;
-        f.sync_all()?;
         self.clean = true;
-        if fresh {
-            // the new name is kept too
-            std::fs::File::open(dir)?.sync_all()?;
-        }
+        // written: in the file for the next load whatever its sync says, so kept here too (else a second id were made for the conversation
+        // now, and the first given at the next start); not given out before the sync holds, at a next answer it is the conversation's free line
         self.by_conv
             .entry(line.conv.clone())
             .or_default()
             .push(self.lines.len());
         self.lines.push(line);
+        f.sync_all()?;
+        if fresh {
+            // the new name is kept too
+            std::fs::File::open(dir)?.sync_all()?;
+        }
         Ok(())
     }
 }
@@ -229,13 +234,21 @@ pub(crate) fn assign(
                 match free {
                     Some(r) => r,
                     None => {
-                        let Ok(r) = mint() else { continue };
+                        let r = match mint() {
+                            Ok(r) => r,
+                            Err(e) => {
+                                rids.failed = Some(format!("no random id: {e}"));
+                                continue;
+                            }
+                        };
                         let line = Line {
                             conv: p.conv.to_owned(),
                             seen: now,
                             rid: r.clone(),
                         };
-                        if rids.add(line).is_err() {
+                        if let Err(e) = rids.add(line) {
+                            rids.failed =
+                                Some(format!("the rid file {}: {e}", rids.path.display()));
                             continue;
                         }
                         r
@@ -356,24 +369,31 @@ pub(crate) enum Sent {
 pub(crate) struct Schedule {
     /// The last report that went: its time and what it said (without `at`).
     sent: Option<(i64, String)>,
-    pending: Option<i64>,
+    /// The boundary the next report waits for, and whether the server asked for it (else a change did, which a change back undoes).
+    pending: Option<(i64, bool)>,
     retry_at: i64,
     failures: u32,
+    /// What the last failure was (refused or no token, else failed): a change of it is logged again.
+    refused: bool,
 }
 
 impl Schedule {
-    /// A report to send now, and the time it carries (a minute boundary, also when it goes late), or none yet.
+    /// A report to send now, and the time it carries: a minute boundary, the one it was planned for, or the minute it goes in when that is
+    /// later (after failures: a report never says a time older than its minute, nor `since` later than `at`), or none yet.
     pub(crate) fn tick(&mut self, now: i64, what: &str) -> Option<i64> {
         let last = self.sent.as_ref().map(|(at, _)| *at);
-        if self.pending.is_none() && self.sent.as_ref().is_none_or(|(_, w)| w != what) {
-            self.pending = Some(due(now, last, true, false));
+        let same = self.sent.as_ref().is_some_and(|(_, w)| w == what);
+        match self.pending {
+            Some((_, false)) if same => self.pending = None,
+            None if !same => self.pending = Some((due(now, last, true, false), false)),
+            _ => {}
         }
         let at = match (self.pending, last) {
-            (Some(p), _) => p,
+            (Some((p, _)), _) => p,
             (None, Some(l)) => due(now, Some(l), false, false),
             (None, None) => return None,
         };
-        (now >= at.max(self.retry_at)).then_some(at)
+        (now >= at.max(self.retry_at)).then_some(at.max(now.div_euclid(MINUTE) * MINUTE))
     }
 
     /// After the call for the report of `at` that said `what`. Returns whether this failure is the first in a row (to be logged once).
@@ -381,19 +401,20 @@ impl Schedule {
         match sent {
             Sent::Ok { asked } => {
                 self.sent = Some((at, what));
-                self.pending = asked.then(|| due(now, Some(at), false, true));
+                self.pending = asked.then(|| (due(now, Some(at), false, true), true));
                 (self.retry_at, self.failures) = (0, 0);
                 false
             }
-            Sent::Refused(_) | Sent::NoToken => {
-                self.retry_at = now + REFUSED;
-                let first = self.failures == 0;
-                self.failures = self.failures.saturating_add(1);
-                first
-            }
-            Sent::Failed(_) => {
-                self.retry_at = now + backoff(self.failures);
-                let first = self.failures == 0;
+            Sent::Refused(_) | Sent::NoToken | Sent::Failed(_) => {
+                let refused = !matches!(sent, Sent::Failed(_));
+                self.retry_at = now
+                    + if refused {
+                        REFUSED
+                    } else {
+                        backoff(self.failures)
+                    };
+                let first = self.failures == 0 || refused != self.refused;
+                self.refused = refused;
                 self.failures = self.failures.saturating_add(1);
                 first
             }
@@ -460,8 +481,8 @@ pub(crate) const CURL_ARGS: [&str; 13] = [
     "-",
 ];
 
-/// One report, POSTed. The token is read at each call. curl gets no environment of the service's but PATH and HOME (an SSLKEYLOGFILE
-/// would write the keys that guard the token).
+/// One report, POSTed. The token is read at each call. curl gets of the service's environment only what finds its certificates and its
+/// proxy, PATH and HOME: an SSLKEYLOGFILE would write the keys that guard the token.
 pub(crate) fn post(inbox: &Inbox, body: &str) -> Sent {
     let Some(token) = token(&inbox.token_file) else {
         return Sent::NoToken;
@@ -473,7 +494,21 @@ pub(crate) fn post(inbox: &Inbox, body: &str) -> Sent {
     };
     let mut c = std::process::Command::new("curl");
     c.args(CURL_ARGS).env_clear();
-    for k in ["PATH", "HOME"] {
+    // what finds its CA certificates (a nixpkgs curl outside NixOS reads NIX_SSL_CERT_FILE) and its proxy
+    for k in [
+        "PATH",
+        "HOME",
+        "NIX_SSL_CERT_FILE",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
+        "https_proxy",
+        "HTTPS_PROXY",
+        "all_proxy",
+        "ALL_PROXY",
+        "no_proxy",
+        "NO_PROXY",
+    ] {
         if let Some(v) = std::env::var_os(k) {
             c.env(k, v);
         }
@@ -509,7 +544,7 @@ pub(crate) fn rids_path() -> Option<PathBuf> {
 
 /// The sessions of this machine's answer, each pane once (a session group lists a pane in each of its sessions), with an id each; and the
 /// panes whose `@daneel_rid` is to be set to theirs (only the service sets it; any program may, which is why the rid file decides).
-/// `since`: kept per id, the minute its state was first seen. The flag: a pane was left out, its id not made or not written.
+/// `since`: kept per id, the minute its state was first seen. The third: why a pane was left out, its id not made or not written.
 pub(crate) fn sessions(
     inbox: &Inbox,
     reply: &Reply,
@@ -518,7 +553,7 @@ pub(crate) fn sessions(
     seen: &mut Vec<(String, &'static str, Option<&'static str>, i64)>,
     now: i64,
     mint: &mut dyn FnMut() -> io::Result<String>,
-) -> (Vec<Session>, Vec<(u32, String)>, bool) {
+) -> (Vec<Session>, Vec<(u32, String)>, Option<String>) {
     let carried_by = |id: u32| {
         carried
             .iter()
@@ -543,7 +578,11 @@ pub(crate) fn sessions(
         });
     }
     let given = assign(&mut panes, rids, now, mint);
-    let left_out = given.len() < panes.len();
+    let left_out = (given.len() < panes.len()).then(|| {
+        rids.failed
+            .take()
+            .unwrap_or_else(|| "a session's id could not be made".to_owned())
+    });
     let mut out = Vec::with_capacity(given.len());
     let mut set = Vec::new();
     let minute = now.div_euclid(MINUTE) * MINUTE;
@@ -882,7 +921,7 @@ mod tests {
                 150,
                 &mut || Ok(spell(&[3; 16])),
             );
-            assert!(!left_out);
+            assert_eq!(left_out, None);
             assert_eq!(set, [(7, list[0].rid.clone())], "the pane is given its id");
             let body = report("host-a", 180, &list);
             let v = daneel_json::parse(&body).expect("json");
@@ -947,7 +986,12 @@ mod tests {
             100,
             &mut || Err(io::Error::other("full")),
         );
-        assert!(list.is_empty() && set.is_empty() && left_out);
+        assert!(list.is_empty() && set.is_empty());
+        assert_eq!(
+            left_out.as_deref(),
+            Some("no random id: full"),
+            "why goes to the log"
+        );
         // a pane without a conversation is no session, and leaves nothing out
         let (list, _, left_out) = sessions(
             &on(false),
@@ -958,7 +1002,7 @@ mod tests {
             100,
             &mut mint,
         );
-        assert_eq!((list.len(), left_out), (1, false));
+        assert_eq!((list.len(), left_out), (1, None));
     }
 
     /// Torn write: the next line starts on a line of its own, so the line is kept at the next load and no id is made twice.
@@ -1064,7 +1108,7 @@ mod tests {
             run(&mut s, 1001, 1020 + 3600 + 1, "a", &mut |_| Sent::Refused(
                 401
             )),
-            [(1020, 1020), (4620, 1020)]
+            [(1020, 1020), (4620, 4620)]
         );
         let mut s = Schedule::default();
         assert_eq!(s.tick(1019, "a"), None);
@@ -1077,6 +1121,56 @@ mod tests {
         assert!(
             !s.done(4620, 1020, "a".to_owned(), &Sent::NoToken),
             "the second is not"
+        );
+        // a refusal after failures is said too
+        let mut s = Schedule::default();
+        assert!(s.done(
+            1020,
+            1020,
+            "a".to_owned(),
+            &Sent::Failed("HTTP 502".to_owned())
+        ));
+        assert!(!s.done(
+            1025,
+            1020,
+            "a".to_owned(),
+            &Sent::Failed("HTTP 502".to_owned())
+        ));
+        assert!(s.done(1035, 1020, "a".to_owned(), &Sent::Refused(403)));
+        // failures for half an hour, then a success: one report, saying its own minute, and the next ten minutes on; no burst of old times
+        let mut s = Schedule::default();
+        let late = &mut |now: i64| {
+            if now < 2855 {
+                Sent::Failed("HTTP 502".to_owned())
+            } else {
+                Sent::Ok { asked: false }
+            }
+        };
+        let sent = run(&mut s, 1001, 3500, "a", late);
+        assert_eq!(sent.last(), Some(&(3420, 3420)), "{sent:?}");
+        let after: Vec<_> = sent.iter().filter(|(now, _)| *now >= 2855).collect();
+        assert_eq!(after, [&(2855, 2820), &(3420, 3420)]);
+        assert!(
+            sent.iter()
+                .all(|(now, at)| at % 60 == 0 && at <= now && now - at < 60),
+            "{sent:?}"
+        );
+        // a change that goes back before its minute: no report for it
+        let mut s = Schedule::default();
+        assert_eq!(run(&mut s, 1001, 1021, "a", ok), [(1020, 1020)]);
+        assert_eq!(run(&mut s, 1030, 1031, "b", ok), []);
+        assert_eq!(run(&mut s, 1031, 1100, "a", ok), []);
+        // but one the server asked for still goes
+        let mut s = Schedule::default();
+        let mut asked = true;
+        let ask = &mut |_| {
+            let a = asked;
+            asked = false;
+            Sent::Ok { asked: a }
+        };
+        assert_eq!(
+            run(&mut s, 1001, 1100, "a", ask),
+            [(1020, 1020), (1080, 1080)]
         );
     }
 
