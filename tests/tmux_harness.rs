@@ -249,3 +249,57 @@ dtl_stop "$s"
 [ "$said" = '|C|es_ES.UTF-8|es_ES.UTF-8' ] || { echo "said: $said" >&2; exit 1; }
 dtl_leak_check"#));
 }
+
+/// Whatever the lab starts looks for a tmux server only in the lab's own empty place: a daneel there with no tmux.socket finds none, never the
+/// developer's (24 Dec: a probe outside this helper wrote on the live server). The developer's TMUX_TMPDIR, XDG_RUNTIME_DIR and TMUX are not
+/// passed on; tmux's fallback /tmp/tmux-UID is the live one where tmux keeps its stock place, so the lab's TMUX_TMPDIR must be set, not unset.
+#[test]
+fn the_lab_has_no_way_to_the_live_server() {
+    let live = |k: &str| match k {
+        "TMUX_TMPDIR" => Some(std::ffi::OsString::from("/live-tmpdir")),
+        "XDG_RUNTIME_DIR" => Some(std::ffi::OsString::from("/live-run")),
+        "TMUX" => Some(std::ffi::OsString::from("/live-tmpdir/tmux-1/default,1,0")),
+        _ => None,
+    };
+    let lab = LabRoot::new("nolive");
+    let mut c = std::process::Command::new("true");
+    daneel_lab::lab_env_from(&mut c, lab.path(), live);
+    let env: Vec<(String, Option<String>)> = c
+        .get_envs()
+        .filter_map(|(k, v)| {
+            Some((
+                k.to_str()?.to_owned(),
+                v.and_then(|v| v.to_str().map(str::to_owned)),
+            ))
+        })
+        .collect();
+    let got = |k: &str| env.iter().find(|e| e.0 == k).and_then(|e| e.1.clone());
+    let run = lab.path().join("run");
+    for k in ["TMUX_TMPDIR", "XDG_RUNTIME_DIR"] {
+        assert_eq!(got(k).as_deref(), run.to_str(), "{k}: {env:?}");
+    }
+    assert_eq!(got("TMUX"), None, "{env:?}");
+    let m = std::fs::metadata(&run).expect("the lab's run dir");
+    assert!(m.is_dir());
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o777,
+        0o700
+    );
+    if !tmux_present() {
+        return;
+    }
+    // the shell lab too: its server's environment is what every pane and popup in it has
+    assert_ok(&lab.sh(r#"set -e
+export TMUX_TMPDIR=/live-tmpdir XDG_RUNTIME_DIR=/live-run
+# dtl_start makes it itself, 0700: not the one lab_env made already
+r=$(dtl_root)
+rm -r "$r/run"
+s=$(dtl_start)
+said=$(tmux -S "$s" display-message -p '#{TMUX_TMPDIR}|#{XDG_RUNTIME_DIR}')
+root=${s%/*}
+dtl_stop "$s"
+[ "$said" = "$root/run|$root/run" ] || { echo "said: $said" >&2; exit 1; }
+mode=$(ls -ld "$root/run" | cut -c1-10)
+[ "$mode" = drwx------ ] || { echo "run is $mode" >&2; exit 1; }
+dtl_leak_check"#));
+}

@@ -19,6 +19,7 @@ mod wait;
 pub use capture::parse_capture;
 pub use golden::{check_golden, check_goldens, frame_text, golden};
 pub use hosts::{Frozen, Hosts, sshd};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -120,6 +121,15 @@ pub fn lab_env_from<'c>(
         c.env("LANG", &v).env("LC_CTYPE", v);
     }
     c.env("LC_MESSAGES", "C");
+    // tmux's own places for a server, and the runtime dir: the lab's, empty. A daneel with no tmux.socket looks there for a server and finds
+    // none, never the developer's (24 Dec: a probe outside this helper, with no tmux.socket, wrote on the live server; tmux's fallback
+    // /tmp/tmux-UID/default is the live one where tmux keeps its stock place)
+    let run = root.join("run");
+    let _ = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&run);
+    c.env("TMUX_TMPDIR", &run).env("XDG_RUNTIME_DIR", &run);
     c.env("SHELL", "/bin/sh")
         .env("TERM", "xterm-256color")
         .env("XDG_CONFIG_HOME", home.join(".config"))

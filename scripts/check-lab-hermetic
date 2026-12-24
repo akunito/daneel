@@ -7,7 +7,9 @@
 # - decoys of the programs a developer has and the lab must not find come first on PATH, and write down their use. Found 2026-12-11: two tests
 #   found the agent installed in the user's profile.
 # With these the gate sees what only the run in the pre-push hook saw, and that run is gone (2026-12-21).
-# TMUX is cleared: tmux takes its socket from there before TMUX_TMPDIR, so inside a tmux CMD would reach the real server and not the decoy.
+# TMUX names the decoy (as a pane of the developer's live server has it name that one): tmux, and daneel without tmux.socket, take their
+# server from there before TMUX_TMPDIR, so a test child that keeps it reaches the decoy and is seen. Unset, such a leak went unseen (audit,
+# 24 Dec); left as the caller's, inside a tmux CMD would reach the real server.
 # CARGO_HOME, RUSTUP_HOME and the target directory stay where they were: they are the toolchain's, not a test's. Not seen: what finds the
 # home through passwd rather than HOME (the lab's sshd sessions get theirs by SetEnv, tests/hosts.rs), and what is written after CMD exits.
 # DANEEL_DECOY_TMP=1 (the gate's sandbox): the decoy server is at /tmp/tmux-UID/default too, which is where a program without TMUX_TMPDIR looks.
@@ -42,8 +44,11 @@ asked() { tmux -S "$live" show-messages | grep ' command: '; }
 decoy=
 if command -v tmux >/dev/null 2>&1; then
 	mkdir -m 700 "$sock/tmux-$uid"
-	env -i PATH="$PATH" HOME="$canary/live" SHELL=/bin/sh TERM=xterm-256color tmux -S "$live" -f /dev/null new-session -d -s "$name" /bin/sh
+	# tmux logs it as `new-session -Pd -F "#{pid}" -s NAME /bin/sh` (flags regrouped; measured on 3.8a): the log is matched on its end
+	pid=$(env -i PATH="$PATH" HOME="$canary/live" SHELL=/bin/sh TERM=xterm-256color tmux -S "$live" -f /dev/null new-session -P -F '#{pid}' -d -s "$name" /bin/sh)
 	decoy=1
+	# a client started with TMUX set is UTF-8 to tmux whatever the locale (tmux.c, main; read on 3.8a): nothing here depends on it today
+	export TMUX="$live,$pid,0"
 	if [ -n "${DANEEL_DECOY_TMP:-}" ]; then
 		[ -d "/tmp/tmux-$uid" ] || mkdir -m 700 "/tmp/tmux-$uid"
 		# not -f: a socket that is there is somebody's
@@ -77,10 +82,10 @@ if [ -n "$decoy" ]; then
 	# All that is in it is what was put there above, and two show-messages, both from here. The log holds 1000 lines (message-limit).
 	if ! got=$(asked); then
 		got="x command: (it is gone)"
-	elif ! printf '%s\n' "$got" | grep -q "new-session -d -s $name /bin/sh\$"; then
+	elif ! printf '%s\n' "$got" | grep -q -e " -s $name /bin/sh\$"; then
 		got="x command: (another server, or so many commands that the log lost the first)"
 	else
-		got=$(printf '%s\n' "$got" | grep -v "new-session -d -s $name /bin/sh\$" || true)
+		got=$(printf '%s\n' "$got" | grep -v -e " -s $name /bin/sh\$" || true)
 		if [ "$(printf '%s\n' "$got" | grep -c ': show-messages$')" -eq 2 ]; then got=$(printf '%s\n' "$got" | grep -v ': show-messages$' || true); fi
 	fi
 	if [ -n "$got" ]; then

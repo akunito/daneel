@@ -60,9 +60,11 @@ dtl_start() (
 	[ ! -e "$sock" ] || dtl_die "socket exists, refusing to reuse a server: $sock" || exit 1
 	# Its own HOME and XDG_* under the root, as daneel_lab::lab_env gives them: a pane's shell must never write into the developer's.
 	home=$root/home
+	# tmux's places and the runtime dir: the lab's, empty (daneel_lab::lab_env says why)
 	mkdir -p "$home" || exit 1
+	{ mkdir -p "$root/run" && chmod 700 "$root/run"; } || exit 1
 	# English whatever the developer's locale, as daneel_lab::lab_env: LC_MESSAGES=C, and an LC_ALL becomes the LANG and LC_CTYPE it stood for
-	env -i PATH="$PATH" ${LANG:+LANG="$LANG"} ${LC_CTYPE:+LC_CTYPE="$LC_CTYPE"} ${LC_ALL:+LANG="$LC_ALL" LC_CTYPE="$LC_ALL"} LC_MESSAGES=C ${TZ:+TZ="$TZ"} ${TMPDIR:+TMPDIR="$TMPDIR"} SHELL=/bin/sh TERM=xterm-256color \
+	env -i PATH="$PATH" ${LANG:+LANG="$LANG"} ${LC_CTYPE:+LC_CTYPE="$LC_CTYPE"} ${LC_ALL:+LANG="$LC_ALL" LC_CTYPE="$LC_ALL"} LC_MESSAGES=C ${TZ:+TZ="$TZ"} ${TMPDIR:+TMPDIR="$TMPDIR"} SHELL=/bin/sh TMUX_TMPDIR="$root/run" XDG_RUNTIME_DIR="$root/run" TERM=xterm-256color \
 		HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_STATE_HOME="$home/.local/state" XDG_DATA_HOME="$home/.local/share" XDG_CACHE_HOME="$home/.cache" \
 		tmux -S "$sock" -f "$conf" new-session -d -s lab -x 80 -y 24 /bin/sh \; set-option -g default-shell /bin/sh \
 		>/dev/null || dtl_die "tmux failed to start on $sock" || exit 1

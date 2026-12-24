@@ -483,7 +483,8 @@
             # kill-server returns before that server has gone: a new-session at once reached it dying ("server exited unexpectedly", once on a
             # busy builder, 2026-12-22), so the decoy that starts another one waits, at most 5 s, until nobody answers there (no pipe: the table splits at a bar).
             hermetic true || { cat "$TMPDIR/err" >&2; exit 1; }
-            hermetic '[ -z "''${TMUX:-}" ]' || { echo "TMUX goes through" >&2; exit 1; }
+            # TMUX names the decoy, never the caller's
+            hermetic 'case ''${TMUX:-} in "" | /nonexistent*) exit 1 ;; esac' || { echo "TMUX is the caller's or none" >&2; exit 1; }
             rc=0; hermetic 'exit 3' || rc=$?; [ "$rc" = 3 ] || { echo "the command's exit code 3 came back as $rc" >&2; exit 1; }
             while IFS='|' read -r cmd says; do
               if hermetic "$cmd"; then echo "check-lab-hermetic passed with: $cmd" >&2; exit 1; fi
@@ -493,6 +494,7 @@
             tmux list-panes -a >&2|1 list-panes -a
             tmux set -g @x 1|1 set-option -g @x 1
             env -u TMUX_TMPDIR tmux list-sessions >&2|1 list-sessions
+            TMUX_TMPDIR=$(mktemp -d) tmux list-sessions >&2|1 list-sessions
             tmux kill-server|it is gone
             tmux show-messages >/dev/null|show-messages
             tmux set -g @x 1; for i in $(seq 1100); do tmux show-messages; done >/dev/null|the log lost the first
