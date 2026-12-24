@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 # Role table: every workspace member must be in exactly one list.
 COMMON="daneel-sys daneel-i18n daneel-json daneel-toml daneel-core daneel-proto daneel-engine daneel-transport daneel-infra"
-CLIENT="daneel-term daneel-tui daneel-client daneel-router daneel-plugins daneel-voice"
+CLIENT="daneel-term daneel-tui daneel-client daneel-router daneel-plugins daneel-voice daneel-picture"
 FULL_ONLY="daneel-sync daneel-host"
 HUB_ONLY="daneel-hub-shell"
 BINARY="daneel-cli"
