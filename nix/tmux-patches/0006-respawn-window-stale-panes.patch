@@ -1,0 +1,108 @@
+diff --git a/screen-redraw.c b/screen-redraw.c
+index 3fb612a7f3..21999728f2 100644
+--- a/screen-redraw.c
++++ b/screen-redraw.c
+@@ -1057,11 +1057,17 @@ redraw_free_scene(struct redraw_scene *scene)
+ 	free(scene);
+ }
+ 
+-/* Mark a window's cached redraw scenes as out of date. */
++/*
++ * Mark a window's cached redraw scenes as out of date. Generations are unique
++ * across all windows so a scene can never match a new window that reuses the
++ * address of a freed one.
++ */
+ void
+ redraw_invalidate_scene(struct window *w)
+ {
+-	w->redraw_scene_generation++;
++	static uint64_t	next_generation;
++
++	w->redraw_scene_generation = ++next_generation;
+ }
+ 
+ /* Mark all cached redraw scenes as out of date. */
+diff --git a/spawn.c b/spawn.c
+index a8ed5fabce..aa96dfb2d2 100644
+--- a/spawn.c
++++ b/spawn.c
+@@ -140,6 +140,7 @@ spawn_window(struct spawn_context *sc, char **cause)
+ 			}
+ 		}
+ 
++		window_unzoom(w, 1);
+ 		sc->wp0 = TAILQ_FIRST(&w->panes);
+ 		TAILQ_REMOVE(&w->panes, sc->wp0, entry);
+ 
+diff --git a/window.c b/window.c
+index 775afcb32e..bdd54b5022 100644
+--- a/window.c
++++ b/window.c
+@@ -444,6 +444,7 @@ window_create(u_int sx, u_int sy, u_int xpixel, u_int ypixel)
+ 
+ 	w->id = next_window_id++;
+ 	RB_INSERT(windows, &windows, w);
++	redraw_invalidate_scene(w);
+ 
+ 	if (gettimeofday(&w->creation_time, NULL) != 0)
+ 		fatal("gettimeofday failed");
+@@ -1181,21 +1182,28 @@ window_add_pane(struct window *w, struct window_pane *other, u_int hlimit,
+ 	return (wp);
+ }
+ 
+-void
+-window_lost_pane(struct window *w, struct window_pane *wp)
++static void
++window_forget_pane(struct window *w, struct window_pane *wp)
+ {
+-	struct window_pane	*lastwp;
+-
+-	log_debug("%s: @%u pane %%%u", __func__, w->id, wp->id);
+-
+ 	if (wp == marked_pane.wp)
+ 		server_clear_marked();
+ 	if (wp == w->modal_last)
+ 		w->modal_last = NULL;
+ 	if (wp == w->was_zoomed)
+ 		w->was_zoomed = NULL;
+-
+ 	window_pane_stack_remove(&w->last_panes, wp);
++	redraw_invalidate_scene(w);
++}
++
++void
++window_lost_pane(struct window *w, struct window_pane *wp)
++{
++	struct window_pane	*lastwp;
++
++	log_debug("%s: @%u pane %%%u", __func__, w->id, wp->id);
++
++	window_forget_pane(w, wp);
++
+ 	if (wp == w->active) {
+ 		lastwp = NULL;
+ 		if (wp == w->modal) {
+@@ -1218,10 +1226,8 @@ window_lost_pane(struct window *w, struct window_pane *wp)
+ 			window_fire_pane_changed(w, w->active, wp);
+ 			window_update_focus(w);
+ 		}
+-	} else if (wp == w->modal) {
++	} else if (wp == w->modal)
+ 		w->modal = w->modal_last = NULL;
+-	}
+-	redraw_invalidate_scene(w);
+ }
+ 
+ void
+@@ -1349,6 +1355,11 @@ window_destroy_panes(struct window *w)
+ 
+ 	while (!TAILQ_EMPTY(&w->panes)) {
+ 		wp = TAILQ_FIRST(&w->panes);
++		window_forget_pane(w, wp);
++		if (wp == w->active)
++			w->active = NULL;
++		if (wp == w->modal)
++			w->modal = NULL;
+ 		TAILQ_REMOVE(&w->panes, wp, entry);
+ 		TAILQ_REMOVE(&w->z_index, wp, zentry);
+ 		window_pane_destroy(wp);

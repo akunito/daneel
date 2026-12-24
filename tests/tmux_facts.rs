@@ -410,6 +410,49 @@ fn attach_in(out: &Server, inner: &Server) {
     inner.wait(&["list-clients", "-F", "#{client_height}"], |h| h == "30");
 }
 
+/// Patch 0006 (upstream's own fix, nix/tmux-patches/README.md): `respawn-window -k` on a window of two panes or more that a client is
+/// looking at ended the whole server on 3.8a (stale pane references in the redraw; 5 of 5, measured with an attached client), and with it
+/// every session; with the fix the server lives and the window has the one new pane. The client must draw after the respawn: a marker in the
+/// status line, seen on the outer screen, is that draw.
+#[test]
+fn respawn_window_keeps_the_server() {
+    if !tmux_present() {
+        return;
+    }
+    const P: &str = "0006-respawn-window-stale-panes";
+    let Some(patched) = has_patch("DANEEL_TMUX_PATCHES", P) else {
+        eprintln!("note: DANEEL_TMUX_PATCHES unset, the patch not tested");
+        return;
+    };
+    let out = Server::start("rwo");
+    let inner = Server::start("rwi");
+    inner.ok(&["split-window", "-t", "lab:0", "sleep 600"]);
+    attach_in(&out, &inner);
+    let w = inner.ok(&["display-message", "-p", "-t", "lab:0", "#{window_id}"]);
+    let _ = inner.tmux(&["respawn-window", "-k", "-t", w.trim(), "sleep 600"]);
+    if !patched {
+        daneel_lab::until(
+            "a stock 3.8a to end",
+            Duration::from_secs(10),
+            Duration::from_millis(20),
+            || {
+                if inner.tmux(&["list-sessions"]).status.success() {
+                    Err("alive".to_owned())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        return;
+    }
+    inner.ok(&["set-option", "-g", "status-left", "RESPAWNED "]);
+    out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        t.contains("RESPAWNED")
+    });
+    let panes = inner.ok(&["list-panes", "-t", "lab:0", "-F", "#{pane_id}"]);
+    assert_eq!(panes.lines().count(), 1, "{panes}");
+}
+
 /// Our patch 0001 (nix/tmux-patches): `status` takes up to 13 lines, each drawn from its `status-format` and clicked like the first. A stock tmux
 /// refuses 6 and up ("unknown value: 13", measured on 3.8 and 3.8a): Daneel tries the number and keeps 5 lines when it is refused.
 #[test]

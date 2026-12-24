@@ -55,6 +55,7 @@
           ./nix/tmux-patches/0003-status-picture.patch
           ./nix/tmux-patches/0004-client-picture-format.patch
           ./nix/tmux-patches/0005-popup-picture.patch
+          ./nix/tmux-patches/0006-respawn-window-stale-panes.patch
         ];
       };
       # The patches' names, for the tests (DANEEL_TMUX_PATCHES: those of the tmux on PATH; DANEEL_TMUX_ALT_PATCHES: of DANEEL_TMUX_ALT)
