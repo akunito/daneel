@@ -12,25 +12,38 @@ Any other popup over the status lines hides the picture, and client_picture is
 menu is drawn in its window's scene in 3.8a and never reaches the status
 lines (measured: a menu at -y S is placed above them).
 
-client_picture_covered is 1 while a popup hides the picture and 0 otherwise,
-empty outside a client: a program can tell a tmux with this rule by it.
+client_picture_covered is 1 while a popup that does not paint its cells covers a
+status line and 0 otherwise, empty outside a client: a program can tell a tmux
+with this rule by it.
+
+Whether a popup paints can change after it opened: its styles are applied
+again where it is drawn (after the status line is), display-popup may change
+an open one, and its program sets its palette (OSC 11, OSC 111) with only the
+popup redrawn. Each of these compares with the last answer and, when it changed,
+redraws the status line from a timer (popup_check_paints): a flag set while
+the client is being drawn is cleared when that drawing ends (measured: the bar
+stayed drawn for the picture after a popup-style change). A theme colour is resolved
+through the client's table first, as the terminal gets it.
 ---
- format.c | 14 ++++++++++++++
- popup.c  | 25 +++++++++++++++++++++++++
- tmux.1   | 14 +++++++++++---
+ format.c | 17 +++++++++++++
+ popup.c  | 83 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ tmux.1   | 12 +++++++---
  tmux.h   |  2 ++
- tty.c    | 46 ++++++++++++++++++++++++++++++++++++----------
- 5 files changed, 88 insertions(+), 13 deletions(-)
+ tty.c    | 63 +++++++++++++++++++++++++++++++++++-------------
+ 5 files changed, 157 insertions(+), 20 deletions(-)
 
 diff --git a/format.c b/format.c
-index 400ac1c..3a9e648 100644
+index 400ac1c..3d6f7c7 100644
 --- a/format.c
 +++ b/format.c
-@@ -1712,6 +1712,17 @@ format_cb_client_picture(struct format_tree *ft)
+@@ -1712,6 +1712,20 @@ format_cb_client_picture(struct format_tree *ft)
  	return (xstrdup("0"));
  }
  
-+/* Callback for client_picture_covered. */
++/*
++ * Callback for client_picture_covered: a popup that does not paint its cells
++ * covers a status line, with a picture or without one.
++ */
 +static void *
 +format_cb_client_picture_covered(struct format_tree *ft)
 +{
@@ -44,7 +57,7 @@ index 400ac1c..3a9e648 100644
  /* Callback for client_termname. */
  static void *
  format_cb_client_termname(struct format_tree *ft)
-@@ -3669,6 +3680,9 @@ static const struct format_table_entry format_table[] = {
+@@ -3669,6 +3683,9 @@ static const struct format_table_entry format_table[] = {
  	{ "client_picture", FORMAT_TABLE_STRING,
  	  format_cb_client_picture
  	},
@@ -55,18 +68,78 @@ index 400ac1c..3a9e648 100644
  	  format_cb_client_pid
  	},
 diff --git a/popup.c b/popup.c
-index 4d6cda0..dcbcdd8 100644
+index 4d6cda0..c956465 100644
 --- a/popup.c
 +++ b/popup.c
-@@ -509,6 +509,31 @@ popup_job_complete_cb(struct job *job)
+@@ -26,10 +26,15 @@
+ 
+ #include "tmux.h"
+ 
++struct popup_data;
++static void	popup_check_paints(struct popup_data *);
++
+ struct popup_data {
+ 	struct client		 *c;
+ 	struct cmdq_item	 *item;
+ 	int			  flags;
++	int			  paints;
++	struct event		  paints_timer;
+ 	char			 *title;
+ 
+ 	char			 *style;
+@@ -77,6 +82,8 @@ popup_free(struct popup_data *pd)
+ {
+ 	server_client_unref(pd->c);
+ 
++	if (event_initialized(&pd->paints_timer))
++		evtimer_del(&pd->paints_timer);
+ 	if (pd->job != NULL)
+ 		job_free(pd->job);
+ 	if (pd->ictx != NULL)
+@@ -223,6 +230,7 @@ popup_draw_cb(struct client *c, void *data)
+ 	struct tty_style_ctx	 style_ctx;
+ 
+ 	popup_reapply_styles(pd);
++	popup_check_paints(pd);
+ 
+ 	screen_init(&s, pd->sx, pd->sy, 0);
+ 	if (pd->s.hyperlinks != NULL) {
+@@ -476,6 +484,7 @@ popup_job_update_cb(struct job *job)
+ 	c->overlay_check = NULL;
+ 	c->overlay_data = NULL;
+ 	input_parse_screen(pd->ictx, s, popup_init_ctx_cb, pd, data, size);
++	popup_check_paints(pd);
+ 	c->overlay_check = popup_check_cb;
+ 	c->overlay_data = pd;
+ 
+@@ -509,6 +518,79 @@ popup_job_complete_cb(struct job *job)
  		server_client_clear_overlay(pd->c);
  }
  
++/* A background as the terminal gets it: a theme colour through the client's table, 8 when it has none (as tty_map_theme_colour does). */
++static int
++popup_resolve_bg(struct client *c, int bg)
++{
++	u_int	n;
++	int	m;
++
++	if (~bg & COLOUR_FLAG_THEME)
++		return (bg);
++	n = bg & 0xff;
++	if (n >= COLOUR_THEME_COUNT)
++		return (8);
++	m = c->theme_colours[n];
++	if (m == -1 || (m & COLOUR_FLAG_THEME))
++		return (8);
++	return (m);
++}
++
 +/*
 + * Does the client's popup paint every cell it covers? Its inside takes the
 + * popup's background where a cell has the default one (the popup style, or
-+ * the pane palette's); a border cell has only its own style's, the inside's
-+ * does not reach it.
++ * the popup's own palette, which its program sets with OSC 11); a border cell
++ * has only its own style's, the inside's does not reach it (the box is drawn
++ * without the palette).
 + */
 +int
 +popup_paints(struct client *c)
@@ -79,22 +152,58 @@ index 4d6cda0..dcbcdd8 100644
 +	bg = pd->defaults.bg;
 +	if (bg == 8)
 +		bg = pd->palette.bg;
-+	if (COLOUR_DEFAULT(bg))
++	if (COLOUR_DEFAULT(popup_resolve_bg(c, bg)))
 +		return (0);
 +	if (pd->border_lines != BOX_LINES_NONE &&
-+	    COLOUR_DEFAULT(pd->border_cell.bg))
++	    COLOUR_DEFAULT(popup_resolve_bg(c, pd->border_cell.bg)))
 +		return (0);
 +	return (1);
++}
++
++/* The status line drawn again, after the redraw that is running now. */
++static void
++popup_paints_timer(__unused int fd, __unused short events, void *arg)
++{
++	struct popup_data	*pd = arg;
++
++	server_status_client(pd->c);
++}
++
++/*
++ * The popup's styles are applied again where it is drawn and its program may
++ * change its palette: when that changes whether it paints, the status line
++ * is drawn again, so client_picture and the picture follow. From a timer: a
++ * flag set while the client is being drawn is cleared when that ends.
++ */
++static void
++popup_check_paints(struct popup_data *pd)
++{
++	struct timeval	tv = { 0, 0 };
++	int		paints = popup_paints(pd->c);
++
++	if (paints == pd->paints)
++		return;
++	pd->paints = paints;
++	if (!event_initialized(&pd->paints_timer))
++		evtimer_set(&pd->paints_timer, popup_paints_timer, pd);
++	evtimer_add(&pd->paints_timer, &tv);
 +}
 +
  int
  popup_present(struct client *c)
  {
+@@ -664,5 +746,6 @@ popup_display(int flags, enum box_lines lines, struct cmdq_item *item, u_int px,
+ 
+ 	server_client_set_overlay(c, 0, popup_check_cb, popup_mode_cb,
+ 	    popup_draw_cb, popup_key_cb, popup_free_cb, popup_resize_cb, pd);
++	pd->paints = popup_paints(c);
+ 	return (0);
+ }
 diff --git a/tmux.1 b/tmux.1
-index ed05c60..e8aa533 100644
+index ed05c60..e6918b8 100644
 --- a/tmux.1
 +++ b/tmux.1
-@@ -1486,9 +1486,16 @@ removes it.
+@@ -1486,9 +1486,14 @@ removes it.
  The
  .Ql client_picture
  format is 1 while the picture would be drawn (the feature, the picture and its
@@ -105,20 +214,18 @@ index ed05c60..e8aa533 100644
 +the bar plainly when it is not; each change of it redraws that client's status
 +line.
 +A popup over the status lines whose every cell has a background of its own
-+(its style's, and its border style's if it has a border) leaves the picture
-+under it; any other popup there hides it and
++(its style's or its program's, and its border style's if it has a border)
++leaves the picture under it; any other popup there hides it and
 +.Ql client_picture
-+is 0 meanwhile, and
-+.Ql client_picture_covered
-+is 1.
++is 0 meanwhile.
  .Fl P
  is used alone: the other flags given with it are ignored.
  The query is not sent when
-@@ -7376,6 +7383,7 @@ The following variables are available, where appropriate:
+@@ -7376,6 +7381,7 @@ The following variables are available, where appropriate:
  .It Li "client_last_session" Ta "" Ta "Name of the client's last session"
  .It Li "client_name" Ta "" Ta "Name of client"
  .It Li "client_picture" Ta "" Ta "1 if the picture of refresh-client -P would be drawn"
-+.It Li "client_picture_covered" Ta "" Ta "1 if a popup without a background of its own hides the picture"
++.It Li "client_picture_covered" Ta "" Ta "1 if a popup that does not paint its cells covers a status line"
  .It Li "client_pid" Ta "" Ta "PID of client process"
  .It Li "client_prefix" Ta "" Ta "1 if prefix key has been pressed"
  .It Li "client_readonly" Ta "" Ta "1 if client is read-only"
@@ -143,7 +250,7 @@ index 051bd4e..0287ce8 100644
  		    const char *, enum box_lines, int);
  
 diff --git a/tty.c b/tty.c
-index 4ce608d..2cfbfa6 100644
+index 4ce608d..d0a970a 100644
 --- a/tty.c
 +++ b/tty.c
 @@ -1693,8 +1693,7 @@ static int
@@ -171,7 +278,31 @@ index 4ce608d..2cfbfa6 100644
  	if (py != NULL)
  		*py = at;
  	if (plines != NULL)
-@@ -1756,8 +1751,39 @@ tty_picture_fits(struct client *c)
+@@ -1731,13 +1726,16 @@ tty_picture_wanted(struct client *c, u_int *py, u_int *plines)
+ }
+ 
+ /*
+- * Would the stored picture be drawn for this client, leaving aside what may
+- * cover it for a while (a popup, a message or a prompt)? This is
+- * #{client_picture}. Whatever changes it redraws the status already: a picture
+- * given, refused or removed (cmd-refresh-client.c), a new terminal feature
+- * (tty_update_features), a resize, the status lines, and the pixel size reply
+- * (tty-keys.c); the window size reply before it comes only while the pixel
+- * size is unknown, when this is 0.
++ * Would the stored picture be drawn for this client, leaving aside a message
++ * or a prompt that covers it for a while? A popup over the status lines that
++ * does not paint every cell hides it (tty_picture_covered). This is
++ * #{client_picture}. Whatever changes it redraws the status: a picture given,
++ * refused or removed (cmd-refresh-client.c), a new terminal feature
++ * (tty_update_features), a resize, the status lines, the pixel size reply
++ * (tty-keys.c), a popup opened, closed, moved or resized (each redraws the
++ * client), and a change of whether a popup paints (popup_check_paints); the
++ * window size reply before the pixel size comes only while that is unknown,
++ * when this is 0.
+  */
+ int
+ tty_picture_fits(struct client *c)
+@@ -1756,8 +1754,39 @@ tty_picture_fits(struct client *c)
  	if (lines == 0 || status_at_line(c) < 0 || tty->xpixel == 0 ||
  	    tty->ypixel == 0)
  		return (0);
