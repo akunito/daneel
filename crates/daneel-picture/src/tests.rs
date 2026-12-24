@@ -275,7 +275,7 @@ fn a_palette_past_256_colours_takes_the_nearest() {
     let mut p = Picture::new(300, 1, Rgba::CLEAR);
     for x in 0..300u32 {
         p.rect(&Rect {
-            x,
+            x: x as i32,
             y: 0,
             w: 1,
             h: 1,
@@ -321,8 +321,8 @@ fn the_worst_bar_is_well_under_the_limit() {
             let w = (6 + next(9)) * cw;
             let fill = Rgba(40 + (n * 7) as u8, 90, 160 + (n * 3) as u8, 255);
             p.rect(&Rect {
-                x,
-                y: l * ch + 3,
+                x: x as i32,
+                y: (l * ch + 3) as i32,
                 w,
                 h: ch - 6,
                 radius: 8,
@@ -331,8 +331,8 @@ fn the_worst_bar_is_well_under_the_limit() {
             });
             // a tint at its foot
             p.rect(&Rect {
-                x: x + 8,
-                y: (l + 1) * ch - 9,
+                x: (x + 8) as i32,
+                y: ((l + 1) * ch - 9) as i32,
                 w: w - 16,
                 h: 4,
                 radius: 0,
@@ -346,8 +346,8 @@ fn the_worst_bar_is_well_under_the_limit() {
     for g in 0..8u32 {
         let l = g % lines;
         p.rect(&Rect {
-            x: next(3000),
-            y: l * ch,
+            x: (next(3000)) as i32,
+            y: (l * ch) as i32,
             w: (20 + next(40)) * cw,
             h: ch,
             radius: 10,
@@ -370,4 +370,149 @@ fn the_worst_bar_is_well_under_the_limit() {
     if let Some(f) = std::env::var_os("DANEEL_PICTURE_OUT") {
         std::fs::write(f, &png).unwrap();
     }
+}
+
+fn look() -> Look {
+    let mut slots = [Rgba::CLEAR; 9];
+    for (i, s) in slots.iter_mut().enumerate().skip(1) {
+        *s = Rgba(20 * i as u8, 200, 100, 255);
+    }
+    Look {
+        pill: Rgba(60, 60, 70, 255),
+        slots,
+        current: Rgba(200, 200, 40, 255),
+        asks: Rgba(220, 60, 60, 255),
+        style: Style::Neutral,
+        tint: 0,
+        border: true,
+        radius: 3,
+    }
+}
+
+#[test]
+fn the_bar_puts_pills_where_the_cells_are_with_the_fixed_margins() {
+    let (cw, ch) = (9, 22);
+    let l = look();
+    let shapes = [
+        Shape::Pill {
+            line: 0,
+            col: 0,
+            width: 4,
+            slot: 0,
+            mark: Mark::None,
+        },
+        Shape::Pill {
+            line: 0,
+            col: 4,
+            width: 4,
+            slot: 0,
+            mark: Mark::Current,
+        },
+        Shape::Pill {
+            line: 1,
+            col: 0,
+            width: 4,
+            slot: 0,
+            mark: Mark::Asks,
+        },
+    ];
+    let p = draw(&shapes, 10, 2, cw, ch, &l);
+    assert_eq!((p.width(), p.height()), (90, 44), "exactly the status area");
+    // inside each pill: its colour; the 2 px of air at its side and the 4 px between lines: clear
+    assert_eq!(p.at(18, 11), Some(l.pill));
+    assert_eq!(p.at(54, 11), Some(l.current));
+    assert_eq!(p.at(18, 33), Some(l.asks));
+    for (x, y) in [
+        (1, 11),
+        (35, 11),
+        (36, 11),
+        (37, 11),
+        (18, 1),
+        (18, 21),
+        (18, 22),
+        (18, 23),
+        (80, 11),
+    ] {
+        assert_eq!(p.at(x, y), Some(Rgba::CLEAR), "({x}, {y})");
+    }
+    assert_eq!(p.at(2, 11), Some(l.pill), "the pill starts 2 px in");
+    assert_eq!(
+        p.at(33, 11),
+        Some(l.pill),
+        "and ends 2 px before its cells do"
+    );
+}
+
+#[test]
+fn a_group_has_its_contour_and_tint_and_stays_open_where_the_scroll_cut_it() {
+    let (cw, ch) = (9, 22);
+    let mut l = look();
+    l.tint = 60;
+    let g = l.slots[3];
+    let shapes = [
+        Shape::Group {
+            slot: 3,
+            top: 0,
+            bottom: 1,
+            col: 0,
+            width: 6,
+            open_top: false,
+            open_bottom: false,
+        },
+        Shape::Group {
+            slot: 3,
+            top: 0,
+            bottom: 1,
+            col: 6,
+            width: 4,
+            open_top: true,
+            open_bottom: false,
+        },
+    ];
+    let p = draw(&shapes, 10, 2, cw, ch, &l);
+    // the closed group: its contour 2 px in from its cells, at the top and at the side
+    assert_eq!(p.at(20, 2), Some(g), "top contour");
+    assert_eq!(p.at(2, 20), Some(g), "side contour");
+    // inside: the tint over the clear background
+    let inside = p.at(20, 20).unwrap();
+    assert_eq!((inside.0, inside.1, inside.2), (g.0, g.1, g.2));
+    assert!(inside.3 > 0 && inside.3 < 255, "{inside:?}");
+    // the open one has no contour along the picture's top edge, only at its sides
+    assert_ne!(p.at(70, 0), Some(g));
+    assert_ne!(p.at(70, 2), Some(g));
+    assert_eq!(p.at(56, 1), Some(g), "its side contour runs to the edge");
+}
+
+#[test]
+fn the_pill_styles() {
+    let (cw, ch) = (9, 22);
+    let mut l = look();
+    let shape = [Shape::Pill {
+        line: 0,
+        col: 0,
+        width: 4,
+        slot: 2,
+        mark: Mark::None,
+    }];
+    l.style = Style::Fill;
+    assert_eq!(draw(&shape, 4, 1, cw, ch, &l).at(18, 11), Some(l.slots[2]));
+    l.style = Style::Bare;
+    assert_eq!(draw(&shape, 4, 1, cw, ch, &l).at(18, 11), Some(Rgba::CLEAR));
+    l.style = Style::Border;
+    let p = draw(&shape, 4, 1, cw, ch, &l);
+    assert_eq!(p.at(18, 11), Some(Rgba::CLEAR));
+    assert_eq!(
+        p.at(18, 2),
+        Some(l.slots[2]),
+        "its border in the group's colour"
+    );
+    // a mark wins over every style
+    let marked = [Shape::Pill {
+        line: 0,
+        col: 0,
+        width: 4,
+        slot: 2,
+        mark: Mark::Asks,
+    }];
+    assert_eq!(draw(&marked, 4, 1, cw, ch, &l).at(18, 11), Some(l.asks));
 }

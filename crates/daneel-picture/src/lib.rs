@@ -5,9 +5,11 @@
 //! above (distance = one row), after PNG's Up filter, which turns a row equal to the one above into zeros. The worst bar asked
 //! for (13 lines of 40 px at 7200 px wide, 30 pills, 8 groups) was estimated at about 31 KiB this way and measured at 31383 bytes (the test `the_worst_bar_is_well_under_the_limit`).
 
+mod bar;
 mod deflate;
 mod png;
 
+pub use bar::{GAP, Look, Mark, Shape, Style, draw};
 pub use deflate::{adler32, deflate, zlib};
 pub use png::crc32;
 
@@ -39,8 +41,9 @@ impl Rgba {
 /// One rounded rectangle: its box in pixels, the corner radius, the fill and an optional contour of a width in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
-    pub x: u32,
-    pub y: u32,
+    /// May start left of or above the picture: what falls outside is cut (a group open at a side runs past the edge).
+    pub x: i32,
+    pub y: i32,
     pub w: u32,
     pub h: u32,
     pub radius: u32,
@@ -136,7 +139,15 @@ impl Picture {
 
     /// Draws `r` over what is there; whatever falls outside the picture is cut.
     pub fn rect(&mut self, r: &Rect) {
-        if r.w == 0 || r.h == 0 || r.x >= self.w || r.y >= self.h {
+        let (w, h) = (i64::from(self.w), i64::from(self.h));
+        let (rx, ry) = (i64::from(r.x), i64::from(r.y));
+        if r.w == 0
+            || r.h == 0
+            || rx >= w
+            || ry >= h
+            || rx + i64::from(r.w) <= 0
+            || ry + i64::from(r.h) <= 0
+        {
             return;
         }
         let fill = self.index(r.fill);
@@ -144,13 +155,14 @@ impl Picture {
         // a signed distance to the rounded box, from each pixel's centre: < 0 inside
         let rad = r.radius.min(r.w / 2).min(r.h / 2) as f32;
         let (hw, hh) = (r.w as f32 / 2.0, r.h as f32 / 2.0);
-        let (cx, cy) = (r.x as f32 + hw, r.y as f32 + hh);
-        let x1 = (r.x + r.w).min(self.w);
-        let y1 = (r.y + r.h).min(self.h);
-        for y in r.y..y1 {
+        let (cx, cy) = (rx as f32 + hw, ry as f32 + hh);
+        let (x0, y0) = (rx.max(0) as u32, ry.max(0) as u32);
+        let x1 = (rx + i64::from(r.w)).min(w) as u32;
+        let y1 = (ry + i64::from(r.h)).min(h) as u32;
+        for y in y0..y1 {
             let qy = ((y as f32 + 0.5) - cy).abs() - (hh - rad);
             let row = y as usize * self.w as usize;
-            for x in r.x..x1 {
+            for x in x0..x1 {
                 let qx = ((x as f32 + 0.5) - cx).abs() - (hw - rad);
                 let outside = qx.max(0.0).hypot(qy.max(0.0));
                 let d = outside + qx.max(qy).min(0.0) - rad;
