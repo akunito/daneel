@@ -25,6 +25,7 @@ pub const VERSION: &str = match option_env!("DANEEL_VERSION") {
 };
 
 mod agent;
+pub mod order;
 mod session_id;
 mod wire;
 

@@ -43,21 +43,7 @@ pub(crate) fn spell(b: &[u8; 16]) -> String {
     out
 }
 
-/// A base32 character's value.
-fn value(c: u8) -> Option<u8> {
-    match c {
-        b'a'..=b'z' => Some(c - b'a'),
-        b'2'..=b'7' => Some(c - b'2' + 26),
-        _ => None,
-    }
-}
-
-/// Whether `s` is an id in the one spelling: the last character carries 3 bits, and the 2 below them are zero.
-pub(crate) fn is_spelled(s: &str) -> bool {
-    s.len() == 26
-        && s.bytes().all(|c| value(c).is_some())
-        && value(s.as_bytes()[25]).is_some_and(|v| v & 3 == 0)
-}
+pub(crate) use daneel_proto::order::is_spelled;
 
 /// 16 bytes from the system's random source. /dev/urandom on Linux and macOS alike: no call of our own into libc for it.
 fn random16() -> io::Result<[u8; 16]> {
