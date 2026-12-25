@@ -258,6 +258,16 @@ fn doctor_checks_one_host_off_or_not() {
         .and_then(Value::as_array)
         .map(<[_]>::len);
     assert_eq!(hosts, Some(1), "that host only: {v}");
+    // the service does not log in to a host that is off, so nothing says it does; to one that is on it does
+    let own = |name: &str| {
+        let (_, v) = json(&h, &["doctor", "--host", name]);
+        let own = v.get("data").and_then(|d| d.get("own_keys"));
+        let o = daneel(&h, &["doctor", "--host", name]);
+        let said = String::from_utf8_lossy(&o.stdout).contains("the service logs in to");
+        (own.map(Value::to_string).unwrap_or_default(), said)
+    };
+    assert_eq!(own("host-b"), ("[]".to_owned(), false));
+    assert_eq!(own("host-a"), (r#"["host-a"]"#.to_owned(), true));
     let left = std::fs::read_dir(h.runtime().join("daneel/k"))
         .expect("dir")
         .count();
@@ -1102,7 +1112,9 @@ fn doctor_warns_of_a_key_that_logs_in_for_the_pollers() {
     );
     let said = String::from_utf8_lossy(&daneel(&h, &["doctor"]).stdout).into_owned();
     assert!(
-        said.contains("warn  ssh: the service logs in to host-a, host-b with your own ssh keys"),
+        said.contains("warn  ssh: the service logs in to host-a, host-b with your own ssh keys")
+            && said
+                .contains("(docs/install.md); a streamed host needs the agent installed first\n"),
         "{said}"
     );
     let (rc, names, said) = doctor("client_key", one, "");

@@ -246,7 +246,7 @@ The tabs stand in a grid: every one as wide as the others, in as many columns as
 
 ## On each host
 
-Install `agent/daneel-agent` (POSIX sh, needs only tmux) somewhere in the `PATH` a non-interactive `ssh host command` has, or give its path in `hosts.<name>.agent` (written out: `~` is not expanded). Host keys must already be in `known_hosts`: Daneel never accepts one by itself.
+Install `agent/daneel-agent` (POSIX sh; needs tmux and the usual system tools: `awk`, `ps`, `id`, `od`, `mktemp`; `tar` and `gzip` for the tmux-resurrect filter) somewhere in the `PATH` a non-interactive `ssh host command` has, or give its path in `hosts.<name>.agent` (written out: `~` is not expanded). Host keys must already be in `known_hosts`: Daneel never accepts one by itself.
 
 Or install nothing, with `hosts.<name>.deliver = "streamed"`: that host then needs a POSIX `sh` and tmux; the login shell may be any. But the key that logs in there has to be allowed to run anything, so a service without a person watching should not have one like that.
 

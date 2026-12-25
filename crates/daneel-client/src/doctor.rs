@@ -25,13 +25,13 @@ fn tmux_risk(version: &str) -> &'static str {
 }
 
 /// Without ssh.identity the service logs in with the person's own keys, which no host limits: the hosts it polls so (`data.own_keys`, one line).
-fn own_keys(config: &Config) -> Vec<&str> {
-    if config.ssh_identity.is_some() {
+/// `full`: the configuration the service runs; of `config`, the hosts checked now, `doctor --host` turns one on that may be off there.
+fn own_keys<'c>(full: &'c Config, config: &Config) -> Vec<&'c str> {
+    if full.ssh_identity.is_some() {
         return Vec::new();
     }
-    config
-        .enabled_hosts()
-        .filter(|h| !h.local)
+    full.enabled_hosts()
+        .filter(|h| !h.local && config.hosts.iter().any(|c| c.name == h.name))
         .map(|h| h.name.as_str())
         .collect()
 }
@@ -172,11 +172,11 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         }
     }
     text.push_str(&skew);
-    let own = own_keys(config);
+    let own = own_keys(full, config);
     if !own.is_empty() {
         let _ = writeln!(
             text,
-            "warn  ssh: the service logs in to {} with your own ssh keys, and can do there whatever you can: give it a key of its own (ssh.identity) and limit that key on each host (docs/install.md)",
+            "warn  ssh: the service logs in to {} with your own ssh keys, and can do there whatever you can: give it a key of its own (ssh.identity) and limit that key on each host (docs/install.md); a streamed host needs the agent installed first",
             own.join(", ")
         );
     }
@@ -419,7 +419,7 @@ mod tests {
         let of = |json: &[u8]| -> Vec<String> {
             let c = daneel_core::config::from_value(daneel_json::parse_bytes(json).expect("JSON"))
                 .expect("valid");
-            own_keys(&c).into_iter().map(str::to_owned).collect()
+            own_keys(&c, &c).into_iter().map(str::to_owned).collect()
         };
         assert_eq!(
             of(br#"{"self":{"name":"host-a"},"hosts":{"host-b":{},"host-c":{},"host-d":{"enabled":false}}}"#),
