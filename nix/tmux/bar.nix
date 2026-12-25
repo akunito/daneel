@@ -497,47 +497,57 @@ let
   # the view's pane of the tab is View only (its option: tab.rs keeps it); the first's, which viewOfTab names (audit: any one's offered Type into
   # it for a first that types)
   roOfTab = "#{==:#{=1:${ofTab "#{P:#{?${view},#{?#{@daneel_view_ro},1,0},}}"}},1}";
+  # Under 13 lines, which the least of the menu above needs, it loses its rules first, then Export as ▸ and Host ▸, then what tmux's own cut
+  # would take from its bottom, Close… excepted: an item at place p of what is left is there from p + 3 lines (it, Close…, the border). `rr`:
+  # the rule rows left there. None in the right click's menu: its run-shell -C expands a rule's `""` before display-menu parses it. One in
+  # prefix u's, bound as it is: a rule is an empty argument, known before anything is expanded (3.8a menu.c menu_add_item), and the two meet
+  # as one once Export as ▸ and Copy target id are gone (no rule after a rule, same place). No client (a check's display -p): no limit.
+  fitsIn = need: "#{||:#{==:#{client_height},},#{e|>=|:${room},${need}}}";
+  fitsAt = rr: n: more: label: "#{?${fitsIn "#{e|+|:${toString (n + rr)},${more}}"},${label},}";
+  pView = "#{?${viewOfTab},1,0}";
+  pLocal = "#{?${ofTab "#{@daneel_host}"},0,1}";
+  rule = "@DANEEL_RULE@";
   # View only or Type into it: `daneel view-mode` sets the mode, ends the view's client there as Close view does (a respawn of a live view hung
   # up its ssh, and a hangup lets the user's client-detached run there now and then: audit), and starts the pane again with it (own.rs)
   viewMode = mode: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} view-mode '${viewOfTab}' ${mode} >/dev/null 2>&1 || :"'';
-  menuItems = lib.concatStringsSep " " [
+  menuItems = rr: let at = fitsAt rr; in lib.concatStringsSep " " [
     # board 26's order and groups (hand check D4). ⏎ is no key here: an item keyed Enter takes Enter from every row, and shows "(Enter)"
     # (measured on 3.7b and 3.8a: Enter on another row ran it). What is not built is greyed, "not built yet", one wording everywhere.
-    ''"Open here" "" { select-window -t "#{DANEEL_TAB}" }''
+    ''"${at 4 "0" "Open here"}" "" { select-window -t "#{DANEEL_TAB}" }''
     # board 45 from the tab: the view's pane starts again in its other mode (viewMode); none on a tab of this machine (Menu-inventory)
-    ''"#{?${viewOfTab},#{?${roOfTab},,View only},}" v { ${viewMode "only"} }''
-    ''"#{?${viewOfTab},#{?${roOfTab},Type into it,},}" i { ${viewMode "type"} }''
+    ''"${at 5 "0" "#{?${viewOfTab},#{?${roOfTab},,View only},}"}" v { ${viewMode "only"} }''
+    ''"${at 5 "0" "#{?${viewOfTab},#{?${roOfTab},Type into it,},}"}" i { ${viewMode "type"} }''
     # Peek (board 45): what that tab shows, in a popup (`daneel peek @W`); none of the tab that is on the screen. Left out where the menu is
     # short, as what is not built: the room was measured without it
     ''"#{?${short tabNeed},,#{?#{==:#{DANEEL_TAB},#{window_id}},-Peek · it is this tab,Peek}}" Space { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} peek #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     '' ${unbuilt tabNeed "Move to ▸ · not built yet"} m "" ${unbuilt tabNeed "Fork here… · not built yet"} f ""''
-    ''"Rename…" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
+    ''"${at 5 pView "Rename…"}" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
     # this one tab's, chosen or not (the menus of a chosen tab and of a group's name are bar-menu's own, at the release)
     ''"#{?${short groupLeast},,Put in group ▸}" p { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} add-menu '#{session_id}' W '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
     ''"#{?#{||:${short groupLeast},#{==:${ofTab "#{@daneel_group}"},}},,Take out of the group}" o { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} out '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
     # a greyed item says why, as the panel's do (b4e55fa), after " · " as "not built yet" (Panel release check F5); short: the menu fits 45
     # columns
-    ''"#{?${ofTab (is "done")},,-}Mark seen#{?${ofTab (is "done")},, · it is not done}" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
+    ''"${at 6 pView "#{?${ofTab (is "done")},,-}Mark seen#{?${ofTab (is "done")},, · it is not done}"}" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
-    ''"#{?${ofTab (is "ask")},,-}#{?${ofTab snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}#{?${ofTab (is "ask")},, · it does not ask}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${ofTab snz},unsnooze,snooze} #{DANEEL_TAB} >/dev/null 2>&1 || :" } ""''
+    ''"${at 7 pView "#{?${ofTab (is "ask")},,-}#{?${ofTab snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}#{?${ofTab (is "ask")},, · it does not ask}"}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${ofTab snz},unsnooze,snooze} #{DANEEL_TAB} >/dev/null 2>&1 || :" } ${rule}''
     # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), where this one was:
     # display-menu -t @W shows nothing for a window that is not the current one (measured on 3.7b and 3.8a), and a click may be on any
     # tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab, argv_for). Export as ▸: the formats into export.dir.
-    ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
+    ''"${at (11 + rr) "0" "Export as ▸"}" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     # Copy target id: as the panel's Y has it, HOST/PID-START/PANE (own.rs: #{pid}-#{start_time}); a view tab's is @daneel_target
-    ''"#{?${short copyLeast},,#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},, · not known}}" Y { set-buffer -w -- "${ofTab target}" ; display-message -d 1500 "copied: ${ofTab target}" } ""''
+    ''"#{?${short copyLeast},,#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},, · not known}}" Y { set-buffer -w -- "${ofTab target}" ; display-message -d 1500 "copied: ${ofTab target}" } ${rule}''
     '' ${unbuilt tabNeed "Swap with… · not built yet"} s ""''
     ''"#{?${short tabLeast},,#{?${ofTab "#{window_start_flag}"},-,}Swap left#{?${ofTab "#{window_start_flag}"}, · it is the first,}}" < { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|-|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     ''"#{?${short tabLeast},,#{?${ofTab "#{window_end_flag}"},-,}Swap right#{?${ofTab "#{window_end_flag}"}, · it is the last,}}" > { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|+|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     # board 26 (letter table): t is a new tab after this one (prefix t is a new window); Mark, Swap marked and New at end are gone (the
     # drag's swap replaces them). A tab that shows another machine has no t and no R: an item whose name expands to nothing is no item
     # (menu.c, read on 3.7b).
-    ''"#{?${ofTab "#{@daneel_host}"},,New tab after this}" t { new-window -a -t "#{session_id}:#{DANEEL_TAB}" }''
-    ''"New session…" n { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-new #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
+    ''"${at 8 pView "#{?${ofTab "#{@daneel_host}"},,New tab after this}"}" t { new-window -a -t "#{session_id}:#{DANEEL_TAB}" }''
+    ''"${at 8 "#{e|+|:${pView},${pLocal}}" "New session…"}" n { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-new #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it); none on a tab of this machine (hand check D4)
-    ''"#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
-    ''"#{?${ofTab "#{@daneel_host}"},,Restart…}" R { ${sureTab "restart" ''kill-pane -a -t "${firstOfTab}" ; respawn-pane -k -t "${firstOfTab}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Close…}" X { if -F "${viewOfTab}" { run-shell -b "${program} close-view '${viewOfTab}' >/dev/null 2>&1; ${tmux}/bin/tmux kill-pane -t '${viewOfTab}' >/dev/null 2>&1 || :" } { ${sureTab "close" ''kill-window -t "#{DANEEL_TAB}"''} } }''
+    ''"${at 10 "0" "#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}"}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
+    ''"${at 9 "#{e|+|:${pView},${pLocal}}" "#{?${ofTab "#{@daneel_host}"},,Restart…}"}" R { ${sureTab "restart" ''kill-pane -a -t "${firstOfTab}" ; respawn-pane -k -t "${firstOfTab}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Close…}" X { if -F "${viewOfTab}" { run-shell -b "${program} close-view '${viewOfTab}' >/dev/null 2>&1; ${tmux}/bin/tmux kill-pane -t '${viewOfTab}' >/dev/null 2>&1 || :" } { ${sureTab "close" ''kill-window -t "#{DANEEL_TAB}"''} } }''
   ];
   pressed = ''set-environment -ghF DANEEL_TAB "#{window_id}"'';
   # from a click: at the pointer; from prefix u (the current tab, no pointer): at its tab
@@ -548,7 +558,7 @@ let
   # Export as ▸ or Host ▸ opens then lies under a button still held, where its release is a choice, -O or not (measured: a held click chose a
   # row of a submenu under the pointer). Without it an item is taken at the release, a motion with no button down only highlights, and a release
   # outside closes. The submenus `daneel menu` builds keep -O: they open with no button down (menu.rs argv_for).
-  menu = ''${pressed} ; run-shell -C "display-menu -M ${escaped "${menuStyle} ${menuTitle}"} -t '#{session_id}:#{active_window_index}' -x M -y M ${escaped menuItems}"'';
+  menu = ''${pressed} ; run-shell -C "display-menu -M ${escaped "${menuStyle} ${menuTitle}"} -t '#{session_id}:#{active_window_index}' -x M -y M ${lib.replaceStrings [ rule ] [ ''#{?${short "13"},,\"\"}'' ] (escaped (menuItems 0))}"'';
   # Board 28: one right-click, the menu of what is under the pointer. A pill: its tab menu; the counts: the counts menu; a host's chip (user|hN,
   # status.rs): that host's menu; anything else: the bar's own menu. The last three are built by `daneel menu` from what the service knows.
   # Those three open on the button's release: a menu that another process opens (run-shell, then display-menu) while the button is down
@@ -725,7 +735,7 @@ in
     + "bind -n MouseDragEnd3Status { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightSlipped} } ; set-environment -gu DANEEL_RDOWN }\n"
     + lib.concatMapStrings (p: "bind -n MouseDragEnd3${p} { set-environment -gu DANEEL_RDOWN }\n") slipElsewhere
     + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
-  tabMenu = "bind u { ${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${menuItems} }";
+  tabMenu = "bind u { ${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${lib.replaceStrings [ rule ] [ ''""'' ] (menuItems 1)} }";
   # tmux's own (list-keys of a fresh server, the same on 3.7b and 3.8): nothing in tmux puts a key back
   stockMenu = "bind -n MouseDown3Status ${stockMenuBody}";
   # a press on the counts opens the panel; on a tab it may be the start of a drag

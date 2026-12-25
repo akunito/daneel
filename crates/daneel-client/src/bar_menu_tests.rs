@@ -354,3 +354,79 @@ fn the_bar_menus_take_their_items_on_the_release() {
     on_release(&mut argv);
     assert_eq!(argv[..2], ["display-menu", "-M"]);
 }
+
+fn fitted(chosen: &[u32], clicked: Clicked, rows: usize, elsewhere: &[&str]) -> Vec<String> {
+    let tabs = tabs();
+    let targets = acts_on(&tabs, chosen, clicked);
+    let mut m = menu(&tabs, &targets, clicked, chosen, &Looks::default(), &REACH);
+    fit(&mut m.entries, rows, elsewhere);
+    labels(&m).into_iter().map(str::to_owned).collect()
+}
+
+/// A short room takes the rules first, then a group's items that are elsewhere too (Fold, Select its tabs, Colour ▸, one by one), then the
+/// bottom, never Close….
+#[test]
+fn a_short_room_takes_the_rules_then_what_is_elsewhere_then_the_bottom_never_close() {
+    let whole = fitted(&[5], Clicked::Group(0), 99, &ELSEWHERE);
+    assert_eq!(whole.len(), 13, "{whole:?}");
+    assert_eq!(fitted(&[5], Clicked::Group(0), 13, &ELSEWHERE), whole);
+    assert_eq!(
+        fitted(&[5], Clicked::Group(0), 12, &ELSEWHERE),
+        [
+            "Select its tabs",
+            "Fold",
+            "Rename…",
+            "Colour ▸",
+            "Swap the two",
+            "Put in group ▸",
+            "Take out of the group",
+            "Mark seen  1 of 2",
+            "Restart…",
+            "Close…",
+            "End the selection"
+        ]
+    );
+    // Fold goes first, then Select its tabs, then Colour ▸
+    let one = fitted(&[5], Clicked::Group(0), 10, &ELSEWHERE);
+    assert_eq!(one[..2], ["Select its tabs", "Rename…"], "{one:?}");
+    let two = fitted(&[5], Clicked::Group(0), 9, &ELSEWHERE);
+    assert_eq!(two[..2], ["Rename…", "Colour ▸"], "{two:?}");
+    let three = fitted(&[5], Clicked::Group(0), 8, &ELSEWHERE);
+    assert_eq!(
+        three,
+        [
+            "Rename…",
+            "Swap the two",
+            "Put in group ▸",
+            "Take out of the group",
+            "Mark seen  1 of 2",
+            "Restart…",
+            "Close…",
+            "End the selection"
+        ]
+    );
+    // then the bottom up, Close… kept
+    assert_eq!(
+        fitted(&[5], Clicked::Group(0), 6, &ELSEWHERE),
+        [
+            "Rename…",
+            "Swap the two",
+            "Put in group ▸",
+            "Take out of the group",
+            "Mark seen  1 of 2",
+            "Close…"
+        ]
+    );
+    assert_eq!(fitted(&[5], Clicked::Group(0), 1, &ELSEWHERE), ["Close…"]);
+    assert_eq!(fitted(&[5], Clicked::Group(0), 0, &ELSEWHERE), ["Close…"]);
+    // a selection's menu has nothing of a group's: after its rules, the bottom
+    assert_eq!(
+        fitted(&[1, 5], Clicked::Tab(1), 4, &[]),
+        [
+            "Swap the two · not in one group",
+            "Put in group ▸",
+            "Take out of the group  1 of 2",
+            "Close…"
+        ]
+    );
+}

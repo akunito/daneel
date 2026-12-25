@@ -588,11 +588,50 @@ fn client<'a>(config: &Config, name: &'a str) -> Result<Client<'a>, Error> {
     })
 }
 
-/// A menu taller than its room is not drawn at all: its rules go first.
-fn show(config: &Config, mut m: Menu, c: &Client, x: &str) -> Result<(), Error> {
-    if m.entries.len() + 2 > c.height as usize {
-        m.entries.retain(|e| !matches!(e, Entry::Line));
+/// A group's own items that are elsewhere too, in the order a short room takes them: Fold (a click on its name), Select its tabs (a Ctrl+click
+/// there), Colour ▸ (`daneel group colour`).
+const ELSEWHERE: [&str; 3] = ["f", "s", "c"];
+/// Close…'s key: the one item that a short room never takes.
+const CLOSE_KEY: &str = "X";
+
+/// The entries as `rows` rows of room hold them: the rules go first, then the `elsewhere` items one by one, then what tmux's own cut would take,
+/// from the bottom up, Close… excepted. A menu taller than its room is drawn over the bar, cut and without its bottom border, and one taller than
+/// its client not at all (measured on 3.8a at 80x20 with 12 status lines: room 8, 6 items whole, 7 cut).
+fn fit(entries: &mut Vec<Entry>, rows: usize, elsewhere: &[&str]) {
+    if entries.len() <= rows {
+        return;
     }
+    entries.retain(|e| !matches!(e, Entry::Line));
+    for k in elsewhere {
+        if entries.len() <= rows {
+            return;
+        }
+        entries.retain(|e| !matches!(e, Entry::Item { key, .. } if key == k));
+    }
+    while entries.len() > rows {
+        let Some(last) = entries
+            .iter()
+            .rposition(|e| !matches!(e, Entry::Item { key, .. } if *key == CLOSE_KEY))
+        else {
+            return;
+        };
+        entries.remove(last);
+    }
+}
+
+fn show(
+    config: &Config,
+    mut m: Menu,
+    c: &Client,
+    x: &str,
+    elsewhere: &[&str],
+) -> Result<(), Error> {
+    // its border takes two rows
+    fit(
+        &mut m.entries,
+        c.height.saturating_sub(2) as usize,
+        elsewhere,
+    );
     let argv = m.argv_for(c.name, x, &c.pane, c.height);
     run(config, argv)
 }
@@ -656,7 +695,12 @@ pub fn open(
         x,
     };
     let m = menu(&tabs, &targets, clicked, &chosen, &group::looks(), &r);
-    show(config, m, &c, x)
+    let elsewhere: &[&str] = if of_group(&targets, clicked).is_some() {
+        &ELSEWHERE
+    } else {
+        &[]
+    };
+    show(config, m, &c, x, elsewhere)
 }
 
 /// The Put in group ▸ submenu over those windows.
@@ -682,7 +726,7 @@ pub fn open_add(
     };
     // its border takes two rows
     let rows = c.height.saturating_sub(2) as usize;
-    show(config, add_menu(&tabs, &targets, rows, &r), &c, x)
+    show(config, add_menu(&tabs, &targets, rows, &r), &c, x, &[])
 }
 
 /// The Colour ▸ submenu of the group that `member` is in.

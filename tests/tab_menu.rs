@@ -8,6 +8,8 @@
 
 #[path = "support/desk.rs"]
 mod desk;
+#[path = "support/menu_rows.rs"]
+mod menu_rows;
 
 use desk::{Desk, READY, SEE, desk};
 use std::time::Duration;
@@ -428,4 +430,105 @@ fn put_in_group_opens_where_the_tab_menu_was() {
     // its bottom at the parent's top (ABOVE_PARENT), or the parent's top row where the room above is less than it is tall
     assert_eq!(sub.0, parent.0, "left column\n{seen}");
     assert_eq!(sub.2 + 1, parent.1, "bottom row\n{seen}");
+}
+
+/// At 80x20 under `lines` status lines, from tabs of no group (three a line, bar.rows_max 12 shows them all) up to `to`.
+fn short_room(d: &Desk, from: usize, to: usize, lines: &str) {
+    for n in from..to {
+        let name = format!("t{n:02}");
+        d.here
+            .ok(&["new-window", "-d", "-n", &name, "exec sleep 1000"]);
+    }
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_ROWS_MAX", "12"]);
+    d.size(80, 20);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    daneel_lab::until(
+        "the status lines",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || match d.here.ok(&["display-message", "-p", "#{status}"]) {
+            n if n.trim() == lines => Ok(()),
+            n => Err(n),
+        },
+    );
+    let last = format!("t{:02}", to - 1);
+    d.out.wait(&SEE, |t| t.contains(&last) && t.contains(READY));
+}
+
+/// The tab menu where its least (13 lines) has no room, at 80x20 under eleven and twelve lines of tabs (8 and 7 rows): its rules go first,
+/// then Export as ▸ and Host ▸, then the bottom up, never Close… or the bottom border. prefix u's keeps one rule, which a binding cannot take.
+#[test]
+fn a_tab_menu_in_a_short_room_keeps_close_and_its_border() {
+    let Some(d) = desk("tabroom") else {
+        return;
+    };
+    d.here.ok(&["set-option", "-g", "automatic-rename", "off"]);
+    d.here.ok(&["rename-window", "-t", "lab:0", "zulu"]);
+    let (w, view) = d.tab("exec sh -c 'exec cat' x view host-b end");
+    d.runs(&view, "cat");
+    for (option, value) in [
+        ("@daneel_host", "host-b"),
+        ("@daneel_target", "host-b/1-2/3"),
+    ] {
+        d.here.ok(&["set-option", "-w", "-t", &w, option, value]);
+    }
+    d.here.ok(&["rename-window", "-t", &w, "vtab"]);
+    d.here.ok(&["select-window", "-t", "lab:0"]);
+    short_room(&d, 0, 30, "12");
+    let local = [
+        "Open here",
+        "Rename…",
+        "Mark seen · it is not done",
+        "Snooze 15 m · it does not ask",
+    ];
+    let open = |on: &str, title: &str| {
+        let (x, y) = d.at_settled(on);
+        let top = format!("╭─{title}");
+        d.right_click_tab(x + 1, y, &top);
+        menu_rows::rows(&d.out.wait(&SEE, |t| t.contains(&top)), title)
+    };
+    let close = |last: &str| {
+        d.out.press_when("lab:0", last, &["Escape"]);
+        d.out.wait(&SEE, |t| !t.contains(last));
+    };
+    let (items, whole) = open("t03", "t03");
+    assert!(whole, "8 rows: no bottom border: {items:?}");
+    assert_eq!(
+        items,
+        [&local[..], &["New tab after this", "Close…"]].concat(),
+        "8 rows"
+    );
+    close("Close…");
+    let (items, whole) = open("vtab", "host-b · vtab");
+    assert!(whole, "8 rows, a view: no bottom border: {items:?}");
+    assert_eq!(
+        items,
+        [
+            "Open here",
+            "View only",
+            "Rename…",
+            "Mark seen · it is not done",
+            "Snooze 15 m · it does not ask",
+            "Close view"
+        ],
+        "8 rows, a view"
+    );
+    close("Close view");
+    // prefix u, on the current tab: one rule stays, and one item less
+    d.out.press_when("lab:0", READY, &["C-b", "u"]);
+    let seen = d.out.wait(&SEE, |t| t.contains("╭─zulu"));
+    let (items, whole) = menu_rows::rows(&seen, "zulu");
+    assert!(whole, "8 rows, prefix u: no bottom border: {items:?}");
+    assert_eq!(
+        items,
+        [&local[..], &["-", "Close…"]].concat(),
+        "8 rows, prefix u"
+    );
+    close("Close…");
+    short_room(&d, 30, 33, "13");
+    let (items, whole) = open("t03", "t03");
+    assert!(whole, "7 rows: no bottom border: {items:?}");
+    assert_eq!(items, [&local[..], &["Close…"]].concat(), "7 rows");
+    close("Close…");
 }

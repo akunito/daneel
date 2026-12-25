@@ -8,6 +8,8 @@
 
 #[path = "support/desk.rs"]
 mod desk;
+#[path = "support/menu_rows.rs"]
+mod menu_rows;
 
 use desk::{Desk, READY, SEE, desk};
 use std::time::Duration;
@@ -1602,5 +1604,110 @@ fn a_pane_split_in_as_the_tab_restarts_stays() {
         "restart 2 tabs?",
         "Restart 2 tabs",
         "Restarted 1 · 1 not:",
+    );
+}
+
+/// Tabs of no group after foxtrot, `t00` on, until the client of 80x20 has `lines` status lines (bar.rows_max 12 shows them all).
+fn grow(d: &Desk, from: usize, to: usize, lines: &str) {
+    for n in from..to {
+        let name = format!("t{n:02}");
+        d.here
+            .ok(&["new-window", "-d", "-n", &name, "exec sleep 1000"]);
+    }
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_ROWS_MAX", "12"]);
+    d.size(80, 20);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    daneel_lab::until(
+        "the status lines",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || match d.here.ok(&["display-message", "-p", "#{status}"]) {
+            n if n.trim() == lines => Ok(()),
+            n => Err(n),
+        },
+    );
+    let last = format!("t{:02}", to - 1);
+    d.out.wait(&SEE, |t| t.contains(&last) && t.contains(READY));
+}
+
+/// What a menu on a group's name and a selection's keep at 80x20 under eleven and twelve lines of tabs (8 and 7 rows for a menu, its border
+/// two of them): the rules go first, then Fold, Select its tabs and Colour ▸, then the bottom up, never Close… or the bottom border.
+#[test]
+fn a_short_room_takes_the_rules_then_what_is_elsewhere_and_keeps_close_and_the_border() {
+    let Some(d) = tabs("menushort") else {
+        return;
+    };
+    grow(&d, 0, 15, "12");
+    choose(&d, &["echo", "foxtrot"]);
+    let both = [
+        (
+            "8 rows",
+            &[
+                "Rename…",
+                "Swap the two",
+                "Put in group ▸",
+                "Take out of the group",
+                "Restart…",
+                "Close…",
+            ][..],
+        ),
+        (
+            "7 rows",
+            &[
+                "Rename…",
+                "Swap the two",
+                "Put in group ▸",
+                "Take out of the group",
+                "Close…",
+            ][..],
+        ),
+    ];
+    for (n, (room, group)) in both.into_iter().enumerate() {
+        if n == 1 {
+            grow(&d, 15, 17, "13");
+        }
+        right_click(&d, "▾ api");
+        let (items, whole) = menu_rows::rows(&opened(&d, "api group · 2 tabs"), "api group");
+        assert!(whole, "{room}: no bottom border: {items:?}");
+        assert_eq!(items, group, "{room}");
+        key(&d, "Close…", "Escape");
+        d.out.wait(&SEE, |t| !t.contains("Close…"));
+        right_click(&d, "echo");
+        let (items, whole) = menu_rows::rows(&opened(&d, "2 tabs"), "2 tabs");
+        assert!(whole, "{room}: no bottom border: {items:?}");
+        assert_eq!(
+            items,
+            [
+                "Swap the two",
+                "Put in group ▸",
+                "Restart…",
+                "Close…",
+                "End the selection"
+            ],
+            "{room}"
+        );
+        key(&d, "Close…", "Escape");
+        d.out.wait(&SEE, |t| !t.contains("Close…"));
+    }
+    // nothing chosen: no End the selection to take, so Restart… goes
+    key(&d, "2 selected", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+    right_click(&d, "▾ api");
+    let (items, whole) = menu_rows::rows(&opened(&d, "api group · 2 tabs"), "api group");
+    assert!(whole, "no bottom border: {items:?}");
+    assert_eq!(
+        items,
+        [
+            "Rename…",
+            "Swap the two",
+            "Put in group ▸",
+            "Take out of the group",
+            "Close…"
+        ]
+    );
+    assert_eq!(
+        groups(&d).split(' ').take(7).collect::<Vec<_>>().join(" "),
+        AS_MADE
     );
 }
