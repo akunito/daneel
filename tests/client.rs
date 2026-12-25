@@ -1353,17 +1353,15 @@ fn new_makes_a_session_on_a_host() {
     );
 }
 
-/// A lab server, this machine's host for `daneel ls` (`self` and its socket), and a fake agent: /bin/sh under the name claude in the lab's
-/// root (tmux shows argv[0]'s base name: measured on 3.8a), run by its absolute path from a script that names it only by $DNL_FAKE, so that
+/// A lab server, this machine's host for `daneel ls` (`self` and its socket), and a fake agent (daneel_lab::fake_agent) in the lab's root,
+/// run by its absolute path from a script that names it only by $DNL_FAKE, so that
 /// the pane's start command names no agent. Never a bare `claude`: a developer's PATH has the real one.
 fn believe_lab(name: &str) -> Option<(Server, std::path::PathBuf)> {
     if !tmux_present() {
         return None;
     }
     let s = Server::start(name);
-    let bin = s.root().join("bin");
-    std::fs::create_dir_all(&bin).expect("mkdir");
-    std::os::unix::fs::symlink("/bin/sh", bin.join("claude")).expect("symlink");
+    daneel_lab::fake_agent(&s.root().join("bin"));
     let config = s.root().join("config.json");
     std::fs::write(
         &config,
@@ -1424,7 +1422,7 @@ fn ls_believes_a_killed_agent_ended() {
         return;
     };
     let root = s.root();
-    // set -m: the agent gets the terminal as it does from a person's shell, so it is in front, and the shell is again once it is gone
+    // bash (the flake sandbox's sh is busybox) with set -m: the agent gets the terminal as it does from a person's shell, so it is in front, and the shell is again once it is gone
     std::fs::write(
         root.join("run.sh"),
         "set -m\n\"$DNL_FAKE\" -c 'echo $$ >\"$DNL_PID\"; sleep 1000; exit 0'\nexec sh\n",
@@ -1443,7 +1441,7 @@ fn ls_believes_a_killed_agent_ended() {
         &fake,
         "-e",
         &format!("DNL_PID={}", pid.display()),
-        &format!("sh {}", root.join("run.sh").display()),
+        &format!("bash {}", root.join("run.sh").display()),
     ]);
     let front = [
         "list-panes",

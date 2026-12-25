@@ -103,6 +103,22 @@ pub fn tmux_present() -> bool {
     found
 }
 
+/// A fake agent in `dir`: bash under the name claude, which tmux shows as `pane_current_command` (argv[0]'s base name, measured on 3.8a).
+/// Not /bin/sh: in the flake's sandbox that is busybox, which picks its applet by that name and ends at once (20 red slow rounds). Never
+/// on a PATH: a bare `claude` is never this, nor the developer's real one in a test.
+pub fn fake_agent(dir: &Path) -> PathBuf {
+    let claude = dir.join("claude");
+    if !claude.exists() {
+        let bash = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|d| d.join("bash"))
+            .find(|p| p.is_file())
+            .expect("bash on PATH");
+        std::fs::create_dir_all(dir).expect("mkdir");
+        std::os::unix::fs::symlink(bash, &claude).expect("symlink");
+    }
+    claude
+}
+
 /// The environment of whatever the lab starts (a tmux server, and so every pane in it; a script that starts one): its own HOME and XDG base
 /// directories under `root`, never the developer's. Found 2026-12-12 (scripts/check-lab-hermetic): an interactive shell in a lab pane appended
 /// to the real ~/.bash_history. From the rest only what finds programs and draws text. English, whatever the developer's locale: ui.lang

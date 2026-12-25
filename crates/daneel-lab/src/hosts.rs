@@ -271,17 +271,11 @@ impl Hosts {
         )
     }
 
-    /// What a host's panes run: /bin/sh under the name claude, so that an agent is in front of each and the `@claude` a test sets is
+    /// What a host's panes run: bash under the name claude (crate::fake_agent), so that an agent is in front of each and the `@claude` a test sets is
     /// believed (daneel-core's believe: a state over a plain shell is an agent that ended). tmux shows argv[0]'s base name (measured on 3.8a).
     /// Outside the host's PATH: a bare `claude` is never this one, nor the developer's real one in a test.
     pub fn fake_agent(&self, host: &str) -> PathBuf {
-        let dir = self.path(host).join("agent-bin");
-        let claude = dir.join("claude");
-        if !claude.exists() {
-            std::fs::create_dir_all(&dir).expect("mkdir agent-bin");
-            std::os::unix::fs::symlink("/bin/sh", &claude).expect("symlink");
-        }
-        claude
+        crate::fake_agent(&self.path(host).join("agent-bin"))
     }
 
     fn tmux_command(&self, host: &str) -> Command {
