@@ -2,14 +2,14 @@
 # the counts and the tabs, then a line with every machine. Over the bar of the tmux configuration that imports it: programs.daneel.tmux.bar of nix/home-manager.nix.
 # The undo of its lines is not here: a configuration with Daneel off must not need this flake (see tmux.bar there).
 # No comma inside #[…] in a branch of #{?…}: tmux splits the conditional on it. No % but in strftime's own: whole lines go through it.
-{ lib, pkgs, daneel, palette, theme, save ? null, pressMenus ? { } }:
+{ lib, pkgs, tmux, daneel, palette, theme, save ? null, pressMenus ? { } }:
 let
-  # Every tmux these lines name (the layout's PATH, the away script, the tab menu's Close view, select, drag): the supported one, built from the
-  # configuration's nixpkgs, never nixpkgs' own tmux (3.7c in the pin of 2026-12-25, a client of another version; checks.one-tmux).
+  # `tmux` is every tmux these lines name (the layout's PATH, the away script, the tab menu's Close view, select, drag): the module's (the
+  # configuration's programs.tmux.package, the tmux of its server, else the supported one built from its nixpkgs), never another build
+  # beside the server's (until 2026-12-25 nixpkgs' 3.7c named here talked to a 3.8a server; checks.one-tmux).
   # Measured 2026-12-25, a 3.7c client against the patched 3.8a server: both speak protocol 8 (3.8a's new MSG_WRITE_DONE is asked for by
   # a client flag that 3.7c never sets), and each kind of command the layout and the scripts send (the read chain, status 13,
   # refresh-client -P, run-shell -C, kill-pane, a 400 KB buffer both ways) gave the output, error and exit code of a 3.8a client.
-  tmux = (import ./supported.nix).package pkgs;
   # The registry's defaults (crates/daneel-core/src/config/keys.rs writes this file): what the bar says while no service has pushed what it runs.
   defaults = builtins.fromJSON (builtins.readFile ../settings-defaults.json);
   # A value the service pushes (DANEEL_<NAME>, in hidden global environment variables as the counts), or the default until one has been

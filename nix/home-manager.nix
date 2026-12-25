@@ -11,6 +11,12 @@ let
   # theme.rs's colours of `theme` with the settings' tokens (nix/tmux/palette.nix), for the bar and for the two formats below
   palettes = import ./tmux/palette.nix { inherit lib; tokens = cfg.settings.theme.tokens or { }; };
   paletteOf = theme: palettes.${theme} // { inherit (palettes) rgb; };
+  # The one tmux of the bar's lines and of the service: the configuration's programs.tmux.package when it has one, whatever it is (a
+  # configuration that pins its hosts' tmux has it built already, patches and all: building lib.tmux again over that pkgs.tmux would apply the
+  # patches twice, and the lines would name a second build; one that does not pin runs nixpkgs' own, and its server is that one too:
+  # docs/install.md says how to pin it to lib.tmux), else the supported one (nix/tmux/supported.nix, checks.one-tmux).
+  # Home Manager's package is nullable (tmux installed some other way): then the supported one too.
+  tmux = if config.programs.tmux.enable && config.programs.tmux.package != null then config.programs.tmux.package else (import ./tmux/supported.nix).package pkgs;
   json = pkgs.formats.json { };
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   identity = cfg.settings.ssh.identity or "";
@@ -66,8 +72,7 @@ in
       path = lib.mkOption {
         type = lib.types.listOf lib.types.package;
         default = [
-          # without programs.tmux: the supported tmux (nix/tmux/supported.nix, checks.one-tmux), never nixpkgs' own, a client of another version
-          (if config.programs.tmux.enable then config.programs.tmux.package else (import ./tmux/supported.nix).package pkgs)
+          tmux
           pkgs.openssh
           pkgs.coreutils
         ]
@@ -123,7 +128,7 @@ in
       default =
         { save ? null, theme ? cfg.settings.theme.name or "dark", pressMenus ? { } }:
         import ./tmux/bar.nix {
-          inherit lib pkgs save theme pressMenus;
+          inherit lib pkgs tmux save theme pressMenus;
           daneel = cfg;
           palette = paletteOf theme;
         };

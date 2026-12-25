@@ -1,5 +1,5 @@
 #!/bin/sh
-# check-one-tmux TMUX STORE_PATHS: the bar's built lines run one tmux, TMUX (the build of lib.tmux), and no other. STORE_PATHS is the
+# check-one-tmux TMUX STORE_PATHS: the bar's built lines run one tmux, TMUX (lib.tmux's build, or the configuration's programs.tmux.package), and no other. STORE_PATHS is the
 # store-paths file of a closureInfo of those lines: every store path they name, and every one those name in turn (the away, alone and drag
 # scripts). Another tmux there is a client of another version talking to the supported server: until 2026-12-25 the layout ran through
 # nixpkgs' 3.7c (`PATH=${pkgs.tmux}/bin` in bar.nix). A closure without TMUX is refused too: then the check read nothing.

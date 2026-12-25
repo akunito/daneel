@@ -1,6 +1,6 @@
 # The one tmux Daneel supports, here and nowhere else: what is developed and gated on (flake.nix's tmuxSupported), exported (lib.tmux) for a
-# configuration that pins its hosts' tmux to it, and what the bar's lines run (bar.nix), so that no other tmux, nixpkgs' own included, is a
-# client of the server. Moving it is scripts/tmux-upgrade's procedure, then one bump with the configuration's pin and nix/versions.txt.
+# configuration that pins its hosts' tmux to it, and what the bar's lines and the service run when the configuration has no
+# programs.tmux.package (home-manager.nix), so that no other tmux, nixpkgs' own included, is a client of the server. Moving it is scripts/tmux-upgrade's procedure, then one bump with the configuration's pin and nix/versions.txt.
 rec {
   version = "3.8a";
   hash = "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";

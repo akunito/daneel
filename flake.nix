@@ -138,8 +138,10 @@
 
       # What a tmux configuration of the bar is made of (checks.tmux-bar, tests/menus.rs through packages.tmux-conf).
       # `package` is what the configuration's store paths name: the checks that only read the text pass a stub, so the release build is not on their path.
-      barConfOf =
-        pkgs: package:
+      barConfOf = pkgs: package: barConfWith pkgs package [ ];
+      # and with modules of the configuration's own (one-tmux: a configuration with programs.tmux)
+      barConfWith =
+        pkgs: package: own:
         let
           hm =
             (home-manager.lib.homeManagerConfiguration {
@@ -155,7 +157,8 @@
                   programs.daneel.enable = true;
                   programs.daneel.package = package;
                 }
-              ];
+              ]
+              ++ own;
             }).config;
           bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
           textOf = b: lib.concatLines (b.lines ++ [ b.bind b.next b.back b.palette b.menu b.tabMenu b.doubleClick b.scrollHook ] ++ b.drag ++ b.awayLines ++ b.paneLines);
@@ -750,8 +753,9 @@
           # the candidate's (candidateChecks: not in the gate)
           tmux-bar-next = tmuxBarOn "tmux-bar-next" [ tools.tmux-next ];
 
-          # Every tmux the bar's lines and the service name is tools.tmux (lib.tmux's build): their closure names no other
-          # (scripts/check-one-tmux). The module builds it from the configuration's nixpkgs (nix/tmux/supported.nix), which here is this
+          # Without programs.tmux, every tmux the bar's lines and the service name is tools.tmux (lib.tmux's build): their closure names no
+          # other (scripts/check-one-tmux); with it, the configuration's package, and with programs.tmux but no package, tools.tmux again
+          # (withOwn, withNone below). The module builds it from the configuration's nixpkgs (nix/tmux/supported.nix), which here is this
           # flake's: the same path. The lines are every attribute a configuration reads (barRead), in both themes: on.conf alone left out
           # the off lines, where select.nix's tmux is (audit of becd139d: select back on pkgs.tmux stayed green). The service's unit is that
           # of a configuration without programs.tmux, whose own package it would take.
@@ -767,9 +771,20 @@
                 barConfTest.hm.xdg.configFile."systemd/user/daneel.service".source;
               other = v: pkgs.runCommand "tmux-${v}" { } "mkdir -p $out/bin && touch $out/bin/tmux";
               naming = t: pkgs.writeText "on.conf" (barConfTest.onText + "run-shell -b '${t}/bin/tmux list-sessions'\n");
+              # A configuration with programs.tmux (one that pins its hosts' tmux, patches and all, in its pkgs.tmux): its lines and its service
+              # name that package and no other. Building lib.tmux over such a pkgs.tmux applied the patches a second time (a bump of a
+              # configuration that pins tmux, 2026-12-25).
+              userTmux = pkgs.runCommand "tmux-${tools.tmux.version}-own" { } "mkdir -p $out/bin && touch $out/bin/tmux";
+              withOwn = barConfWith pkgs (stubDaneel pkgs) [ { programs.tmux = { enable = true; package = userTmux; }; } ];
+              linesOf = conf: theme: pkgs.writeText "lines-${theme}.conf" (lib.concatMapStrings (k: textOf (conf.hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; inherit theme; }).${k} + "\n") barRead);
+              # and programs.tmux with no package (Home Manager's is nullable: tmux installed some other way): the supported one
+              withNone = barConfWith pkgs (stubDaneel pkgs) [ { programs.tmux = { enable = true; package = null; }; } ];
+              allOf = conf: paths [ conf.on conf.onLight (linesOf conf "dark") (linesOf conf "light") conf.hm.xdg.configFile."systemd/user/daneel.service".source ];
             in
             mkCheck "one-tmux" [ ] ''
               scripts/check-one-tmux ${tools.tmux} ${paths [ barConfTest.on barConfTest.onLight (readOf "dark") (readOf "light") unit ]}
+              scripts/check-one-tmux ${userTmux} ${allOf withOwn}
+              scripts/check-one-tmux ${tools.tmux} ${allOf withNone}
               for bad in ${paths [ (naming (other "3.7c")) ]} ${paths [ (naming (other tools.tmux.version)) ]} ${paths [ (pkgs.writeText "none.conf" "set -g @x 1\n") ]}; do
                 if scripts/check-one-tmux ${tools.tmux} "$bad" 2>"$TMPDIR/err"; then echo "check-one-tmux passed with $bad" >&2; exit 1; fi
                 grep -q '^check-one-tmux: ' "$TMPDIR/err" || { echo "wrong failure for $bad:" >&2; cat "$TMPDIR/err" >&2; exit 1; }
