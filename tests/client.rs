@@ -175,6 +175,8 @@ fn doctor_warns_of_a_tmux_server_of_another_version() {
             )),
             "{l}"
         );
+        // 3.8's menu crash (docs/tmux-versions.md, item 69) is said on 3.8's line only
+        assert_eq!(l.contains(" runs tmux 3.8;"), l.contains("item 69"), "{l}");
     }
 }
 

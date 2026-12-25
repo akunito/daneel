@@ -91,7 +91,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   errors                  list the error codes
   version, help
 
-With --dry-run, what would change something only says so. After --, nothing is an option.
+--dry-run goes with config set, config unset, config import, snooze, unsnooze, new, group send and select send: what would
+change is said and nothing is done; any other command refuses it. After --, nothing is an option.
 
 Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed.
 ";
@@ -415,6 +416,17 @@ fn word(arg: OsString) -> Result<String, Error> {
         .map_err(|_| usage("an argument is not valid UTF-8"))
 }
 
+/// The commands that take --dry-run; HELP's --dry-run line names the same (a test compares them).
+fn takes_dry_run(words: &[&str]) -> bool {
+    matches!(
+        words,
+        ["config", "set" | "unset" | "import", ..]
+            | ["snooze" | "unsnooze", ..]
+            | ["new", ..]
+            | ["group" | "select", "send", ..]
+    )
+}
+
 fn run(a: &Args) -> Result<Output, Error> {
     let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
     if a.host.is_some() && !matches!(words.first(), Some(&"panel" | &"doctor")) {
@@ -490,15 +502,7 @@ fn run(a: &Args) -> Result<Output, Error> {
     if (a.on.is_some() || a.name.is_some()) && words.first() != Some(&"new") {
         return Err(usage("--on and --name go with new"));
     }
-    if a.dry_run
-        && !matches!(
-            words.as_slice(),
-            ["config", "set" | "unset" | "import", ..]
-                | ["snooze" | "unsnooze", ..]
-                | ["new", ..]
-                | ["group" | "select", "send", ..]
-        )
-    {
+    if a.dry_run && !takes_dry_run(&words) {
         return Err(usage(
             "--dry-run goes with a command that changes something",
         ));
@@ -3163,6 +3167,48 @@ fn errors() -> Output {
 #[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
+
+    /// HELP's --dry-run line names each command that takes it, and those only: each one it names is let through, the rest of HELP's
+    /// commands are refused.
+    #[test]
+    fn help_names_the_commands_that_take_dry_run() {
+        let line = HELP
+            .split("\n\n")
+            .find(|p| p.starts_with("--dry-run goes with "))
+            .expect("HELP has the --dry-run line");
+        let list =
+            &line["--dry-run goes with ".len()..line.find(':').expect("a colon after the list")];
+        let named: Vec<Vec<&str>> = list
+            .split([',', '\n'])
+            .flat_map(|p| p.split(" and "))
+            .map(|c| c.split_whitespace().collect::<Vec<_>>())
+            .filter(|c| !c.is_empty())
+            .collect();
+        assert_eq!(named.len(), 8, "{named:?}");
+        for c in &named {
+            assert!(
+                takes_dry_run(c),
+                "HELP names {c:?}, which refuses --dry-run"
+            );
+        }
+        // negatives: commands of HELP that change something or only read, none of which HELP names
+        for c in [
+            &["ls"][..],
+            &["doctor"],
+            &["seen", "@1"],
+            &["rename"],
+            &["export"],
+            &["config", "get", "poll.interval_ms"],
+            &["group", "set", "web"],
+            &["init"],
+        ] {
+            assert!(!named.iter().any(|n| n.as_slice() == c), "{c:?}");
+            assert!(
+                !takes_dry_run(c),
+                "{c:?} takes --dry-run, and HELP does not say so"
+            );
+        }
+    }
 
     /// `daneel paste NAME`: any NAME of the configuration, this machine's own too; `host` (view, open) still refuses it.
     #[test]

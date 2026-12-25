@@ -13,6 +13,36 @@ pub fn supported_tmux() -> Option<&'static str> {
     tmux_line(FILE)
 }
 
+/// A tmux whose server can end, with every session: 3.8 while a menu is open for a pane that ends (docs/tmux-versions.md, item 69:
+/// 23 of 25 on 3.8, 0 of 75 on 3.8a). Only the version is known here (the agent's hello): 3.8a without patch 0006 (respawn-window -k of a
+/// window of two panes, nix/tmux-patches/README.md) cannot be told from a patched one, so nothing is said of it.
+fn tmux_risk(version: &str) -> &'static str {
+    if version == "3.8" {
+        "; on 3.8 the server can end with every session when a pane ends while a menu is open for it (docs/tmux-versions.md, item 69)"
+    } else {
+        ""
+    }
+}
+
+/// Without ssh.identity the service logs in with the person's own keys, which no host limits: one line naming the hosts it polls so.
+fn own_keys(config: &Config) -> Option<String> {
+    if config.ssh_identity.is_some() {
+        return None;
+    }
+    let mut names = String::new();
+    for h in config.enabled_hosts().filter(|h| !h.local) {
+        if !names.is_empty() {
+            names.push_str(", ");
+        }
+        names.push_str(&h.name);
+    }
+    (!names.is_empty()).then(|| {
+        format!(
+            "warn  ssh: the service logs in to {names} with your own ssh keys, and can do there whatever you can: give it a key of its own (ssh.identity) and limit that key on each host (docs/install.md)"
+        )
+    })
+}
+
 fn tmux_line(file: &str) -> Option<&str> {
     for l in file.lines() {
         let mut w = l.split_whitespace();
@@ -117,8 +147,10 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
                     skewed.push(Value::from(host.name.as_str()));
                     let _ = writeln!(
                         skew,
-                        "warn  tmux: {} runs tmux {}; Daneel supports {v} only: restart that tmux server after its package is {v} (it keeps its sessions only if a resurrect/continuum setup saves them)",
-                        host.name, s.version
+                        "warn  tmux: {} runs tmux {}; Daneel supports {v} only: restart that tmux server after its package is {v} (it keeps its sessions only if a resurrect/continuum setup saves them){}",
+                        host.name,
+                        s.version,
+                        tmux_risk(&s.version)
                     );
                 }
                 checks.push(Value::object([
@@ -143,6 +175,10 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         }
     }
     text.push_str(&skew);
+    if let Some(w) = own_keys(config) {
+        text.push_str(&w);
+        text.push('\n');
+    }
     // Another key or certificate of the ssh configuration is a login without the forced command, which nobody would notice. A warning: the host answers.
     let mut besides = Vec::new();
     for (host, keys) in other_keys(config, &answers) {
@@ -362,6 +398,41 @@ mod tests {
                 .get("data")
                 .is_some_and(|d| d.get("shift_click").is_some())
         );
+    }
+
+    #[test]
+    fn tmux_3_8_is_warned_of_and_no_other() {
+        assert!(tmux_risk("3.8").contains("item 69"));
+        for v in ["3.8a", "3.7b", "3.9", "3.8b", "next-3.8", ""] {
+            assert_eq!(tmux_risk(v), "", "{v}");
+        }
+    }
+
+    #[test]
+    fn the_persons_own_keys_are_warned_of_until_ssh_identity_is_set() {
+        let of = |json: &[u8]| {
+            own_keys(
+                &daneel_core::config::from_value(daneel_json::parse_bytes(json).expect("JSON"))
+                    .expect("valid"),
+            )
+        };
+        let w = of(br#"{"self":{"name":"host-a"},"hosts":{"host-b":{},"host-c":{},"host-d":{"enabled":false}}}"#)
+            .expect("polled with the person's own keys");
+        assert!(
+            w.contains("logs in to host-b, host-c with your own ssh keys"),
+            "{w}"
+        );
+        assert!(!w.contains("host-a") && !w.contains("host-d"), "{w}");
+        // negatives: a key of its own; only this machine, read without ssh; only a host that is off
+        assert_eq!(
+            of(br#"{"ssh":{"identity":"/k/poller"},"hosts":{"host-b":{}}}"#),
+            None
+        );
+        assert_eq!(
+            of(br#"{"self":{"name":"host-a"},"hosts":{"host-a":{}}}"#),
+            None
+        );
+        assert_eq!(of(br#"{"hosts":{"host-b":{"enabled":false}}}"#), None);
     }
 
     #[test]
