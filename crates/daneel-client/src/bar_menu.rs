@@ -640,6 +640,8 @@ fn show(
     c: &Client,
     x: &str,
     elsewhere: &[&str],
+    tabs: usize,
+    group: bool,
 ) -> Result<(), Error> {
     // its border takes two rows
     fit(
@@ -647,8 +649,29 @@ fn show(
         c.height.saturating_sub(2) as usize,
         elsewhere,
     );
-    let argv = m.argv_for(c.name, x, &c.pane, c.height);
+    let mut argv = m.argv_for(c.name, x, &c.pane, c.height);
+    // measured as tmux gets it (run takes the -O away too: twice is harmless)
+    on_release(&mut argv);
+    if let Some(why) = too_long(&argv, tabs, group) {
+        return Err(Error::new(Code::Usage, why));
+    }
     run(config, argv)
+}
+
+/// A menu tmux would refuse as "command too long" (bar.rs ARGV_MAX and ARGV_WORDS, measured on 3.8a): said as what the person did, which
+/// was choosing that many tabs, or a click on a group that holds them, which nobody chose (research, read: about 230 chosen tabs got
+/// tmux's words).
+fn too_long(argv: &[String], tabs: usize, group: bool) -> Option<String> {
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    (crate::bar::cost(&words) > crate::bar::ARGV_MAX || words.len() > crate::bar::ARGV_WORDS).then(
+        || {
+            if group {
+                format!("too many tabs in this group for one menu ({tabs})")
+            } else {
+                format!("too many tabs chosen for one menu ({tabs}): choose fewer")
+            }
+        },
+    )
 }
 
 /// These menus are opened by a program, with no button down, and several of their items open another menu: they take their items as the
@@ -718,12 +741,9 @@ pub fn open(
         &r,
         c.width,
     );
-    let elsewhere: &[&str] = if of_group(&targets, clicked).is_some() {
-        &ELSEWHERE
-    } else {
-        &[]
-    };
-    show(config, m, &c, x, elsewhere)
+    let group = of_group(&targets, clicked).is_some();
+    let elsewhere: &[&str] = if group { &ELSEWHERE } else { &[] };
+    show(config, m, &c, x, elsewhere, targets.len(), group)
 }
 
 /// The Put in group ▸ submenu over those windows.
@@ -749,7 +769,15 @@ pub fn open_add(
     };
     // its border takes two rows
     let rows = c.height.saturating_sub(2) as usize;
-    show(config, add_menu(&tabs, &targets, rows, &r), &c, x, &[])
+    show(
+        config,
+        add_menu(&tabs, &targets, rows, &r),
+        &c,
+        x,
+        &[],
+        targets.len(),
+        false,
+    )
 }
 
 /// A group's Rename… on a client of `EDITOR_COLUMNS` and more: the line editor of a tab's (`daneel bar-menu rename-group`) in a popup of one

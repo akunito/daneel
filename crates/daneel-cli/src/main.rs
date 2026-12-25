@@ -422,6 +422,16 @@ fn word(arg: OsString) -> Result<String, Error> {
         .map_err(|_| usage("an argument is not valid UTF-8"))
 }
 
+/// The refusal of --dry-run names the commands that take it, as HELP's line does (it said "a command that changes something").
+fn dry_run_refused() -> String {
+    let line = HELP
+        .split("\n\n")
+        .find(|p| p.starts_with("--dry-run goes with "))
+        .unwrap_or("--dry-run goes with a command that changes something");
+    let list = line.split(':').next().unwrap_or(line);
+    list.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The commands that take --dry-run; HELP's --dry-run line names the same (a test compares them).
 fn takes_dry_run(words: &[&str]) -> bool {
     matches!(
@@ -512,9 +522,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         return Err(usage("--on and --name go with new"));
     }
     if a.dry_run && !takes_dry_run(&words) {
-        return Err(usage(
-            "--dry-run goes with a command that changes something",
-        ));
+        return Err(usage(dry_run_refused()));
     }
     if a.detect != (words == ["init"]) {
         return Err(usage("it is `daneel init --detect`"));
@@ -3249,6 +3257,17 @@ fn errors() -> Output {
 #[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
+
+    /// The refusal of --dry-run says which commands take it.
+    #[test]
+    fn a_refused_dry_run_names_the_commands_that_take_it() {
+        assert_eq!(
+            dry_run_refused(),
+            "--dry-run goes with config set, config unset, config import, snooze, unsnooze, new, group send and select send"
+        );
+        let a = args(["ls", "--dry-run"].map(OsString::from).to_vec()).expect("parsed");
+        assert_eq!(run(&a).err().map(|e| e.message), Some(dry_run_refused()));
+    }
 
     /// HELP's --dry-run line names each command that takes it, and those only: each one it names is let through, and every other command
     /// of HELP's usage block, wherever it stands in a line, is refused.

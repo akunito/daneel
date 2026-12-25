@@ -515,8 +515,7 @@ pub(crate) fn said_of(said: &str) -> (&str, &str) {
 pub(crate) const ARGV_MAX: usize = 16_364;
 /// And at most this many words, whatever their bytes: 1001 are "command too long" in the client (measured on 3.8a, a list of 1003 and one
 /// command of 1001). `show` sends a fixed number of them, held under it by a test.
-#[cfg(test)]
-const ARGV_WORDS: usize = 1_000;
+pub(crate) const ARGV_WORDS: usize = 1_000;
 
 /// What a list of words costs of `ARGV_MAX`.
 pub(crate) fn cost(words: &[&str]) -> usize {

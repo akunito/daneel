@@ -307,7 +307,8 @@ impl Setup {
                     .to_string()
             },
             head_style(),
-            w,
+            // cut short of `esc`, the way out, with a blank before it (it ran under it at about 38 columns)
+            if w > 16 { w - 6 } else { w },
         );
         if w > 16 {
             f.put(w - 4, 1, "esc", dim_style(), w);
@@ -1210,6 +1211,19 @@ mod tests {
             }
         }
         theme::install(&theme::DARK, "dark", false, false);
+    }
+
+    /// A narrow terminal: the title is cut before `esc`, which stays whole with a blank before it.
+    #[test]
+    fn a_long_title_stops_before_esc() {
+        for w in [38, 45] {
+            let mut s = setup();
+            s.name = "a-machine-with-a-long-name".into();
+            let f = s.render(w, 24);
+            let t = text(&f);
+            let row = t.lines().nth(1).unwrap_or("");
+            assert!(row.trim_end().ends_with("… esc"), "{w}: {row:?}");
+        }
     }
 
     /// Board 42: step 2 as drawn; space ticks; ⏎ checks what was ticked; ⏎ goes on past a host that failed; step 5 asks for the change

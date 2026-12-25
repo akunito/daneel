@@ -492,3 +492,57 @@ fn a_groups_rename_is_the_line_editor_where_it_fits() {
         "{narrow}"
     );
 }
+
+/// About 230 chosen tabs made a menu tmux refused as "command too long" (research, read): the person is told how many tabs, before tmux is
+/// asked; a few go as they did.
+#[test]
+fn too_many_chosen_tabs_are_said_as_tabs() {
+    let make = |n: u32| -> Vec<Tab> {
+        (1..=n)
+            .map(|id| Tab {
+                id,
+                index: id - 1,
+                gi: None,
+                group: None,
+                name: format!("tab-{id}"),
+                machine: String::new(),
+                state: String::new(),
+            })
+            .collect()
+    };
+    let argv_of = |n: u32| {
+        let tabs = make(n);
+        let chosen: Vec<u32> = (1..=n).collect();
+        let targets = acts_on(&tabs, &chosen, Clicked::Tab(1));
+        let mut m = menu(
+            &tabs,
+            &targets,
+            Clicked::Tab(1),
+            &chosen,
+            &group::looks(),
+            &REACH,
+            120,
+        );
+        fit(&mut m.entries, 40, &[]);
+        (m.argv_for("/dev/pts/1", "7", "%1", 42), targets.len())
+    };
+    // measured here: 35 words whatever the count, 671 bytes at 5 tabs, 11522 at 1000, 35522 at 3000 (short ids and program path; real ones
+    // are longer, so the research's ~230)
+    let (few, n) = argv_of(5);
+    assert_eq!(too_long(&few, n, false), None);
+    let (many, n) = argv_of(3000);
+    let words: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert!(
+        crate::bar::cost(&words) > crate::bar::ARGV_MAX || words.len() > crate::bar::ARGV_WORDS,
+        "the case is past tmux's limit"
+    );
+    assert_eq!(
+        too_long(&many, n, false).as_deref(),
+        Some("too many tabs chosen for one menu (3000): choose fewer")
+    );
+    assert_eq!(
+        too_long(&many, n, true).as_deref(),
+        Some("too many tabs in this group for one menu (3000)"),
+        "a group's click: nobody chose them"
+    );
+}
