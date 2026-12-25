@@ -276,9 +276,11 @@ fn bar_of(
     }
     let mut dropped = 0;
     if chips.len() + MORE > max {
-        // what a person loses least first: calm chips, then working, done, erred, asking last; within a state from the last
+        // what a person loses least first: calm chips, then working, done, erred, asking last; within a state from the last; this machine's
+        // chip never before another (it alone carries the ✉ of orders: audit, a calm own chip went first among 60 calm hosts)
+        let own_at = hosts.iter().position(|h| own == Some(h.host));
         let mut order: Vec<usize> = (0..spans.len()).collect();
-        order.sort_by_key(|&i| (spans[i].2, std::cmp::Reverse(i)));
+        order.sort_by_key(|&i| (Some(i) == own_at, spans[i].2, std::cmp::Reverse(i)));
         let mut gone = vec![false; spans.len()];
         let (mut size, mut worst) = (chips.len(), 0);
         for i in order {
@@ -1077,6 +1079,84 @@ pub(crate) mod tests {
             "{}",
             plain(&some)
         );
+    }
+
+    /// This machine's chip goes last, calm or not: it alone carries the ✉ of orders.
+    #[test]
+    fn this_machines_chip_is_left_out_last() {
+        let many = 60;
+        let names: Vec<String> = (0..many).map(|i| format!("host-{i:02}")).collect();
+        let rows: Vec<HostStatus> = (0..many)
+            .map(|i| status_row(&names[i], Counts::default()))
+            .collect();
+        let own = Some(names[many - 1].as_str());
+        let all = lean(&rows, own, 3, usize::MAX).0.len();
+        let (some, dropped) = lean(&rows, own, 3, all / 3);
+        assert!(dropped > 20, "{dropped}");
+        assert!(some.contains("host-59"), "this machine's chip is kept");
+        assert!(some.contains(theme::glyph("✉")), "and its orders with it");
+    }
+
+    /// No chip kept is calmer than one left out, and within a state they go from the last: erred and done hosts are not calm.
+    #[test]
+    fn chips_go_by_urgency_then_from_the_last() {
+        let names: Vec<String> = (0..40).map(|i| format!("host-{i:02}")).collect();
+        let of = |n: u32| match n {
+            0 => Counts::default(),
+            1 => Counts {
+                working: 1,
+                ..Counts::default()
+            },
+            2 => Counts {
+                done: 1,
+                ..Counts::default()
+            },
+            _ => Counts {
+                error: 1,
+                ..Counts::default()
+            },
+        };
+        // the states mixed, so that an order by place alone would fail
+        let state = |i: usize| ((i * 7) % 4) as u32;
+        let rows: Vec<HostStatus> = (0..40)
+            .map(|i| status_row(&names[i], of(state(i))))
+            .collect();
+        let all = lean(&rows, None, 0, usize::MAX).0.len();
+        let (some, dropped) = lean(&rows, None, 0, all * 2 / 5);
+        assert!(dropped > 15 && dropped < 35, "{dropped}");
+        let kept = |i: usize| some.contains(names[i].as_str());
+        for a in 0..40 {
+            for b in 0..40 {
+                if kept(a) && !kept(b) {
+                    assert!(
+                        state(b) < state(a) || (state(b) == state(a) && b > a),
+                        "{} (state {}) kept, {} (state {}) left out",
+                        names[a],
+                        state(a),
+                        names[b],
+                        state(b)
+                    );
+                }
+            }
+        }
+    }
+
+    fn status_row(name: &str, c: Counts) -> HostStatus<'_> {
+        HostStatus {
+            host: name,
+            label: name,
+            counts: Some(c),
+            rejected: 0,
+            panes: 1,
+            error: None,
+            age: Some(Duration::from_secs(1)),
+            stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+            asleep: None,
+        }
     }
 
     /// Chips left out to fit go calm first and asking last, from the last within a state; `+N` is in the colour of the most urgent it hides.
