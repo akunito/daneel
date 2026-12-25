@@ -4,6 +4,7 @@
 #   SUPPORTED_TMUX, SUPPORTED_VERSION   the one that Daneel supports
 #   STOCK_TMUX          the same release without our patches
 #   STATUS_LINES        the format a menu counts the status lines by (bar.nix)
+#   ICOUNT              icount.c built: a process's user-space instructions while a command runs (the frame cost)
 #   BAR_ON, BAR_OFF, BAR_ON_LIGHT       the lines of the bar, those that take it out, and the light theme's
 #   BAR_ON_LIGHT_LOW    a light bar that cannot be read: the contrast check's negative
 #   BAR_NO_SAVE         the drag's lines without a command to save with
@@ -1608,8 +1609,8 @@ EOF
   eq "/" titleRow || { echo "$t: the pane titles' own undo left $was" >&2; exit 1; }
   [ -z "$(tp_ show -gqv @daneel_panes)" ] || { echo "$t: the pane titles' own undo left their switch" >&2; exit 1; }
   tp_ kill-server; rm -f "$pa"
-  # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
-  # attached; how it is measured is at `pairs` below. Measured on a laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after;
+  # D3 frame cost: what the tmux server does for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
+  # attached; how it is counted is at `pairs` below. Measured on a laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after;
   # board 22's 1.4 and the 5 asked for are not reachable with formats (plan d3-motion, "Frame cost (b)"). Bounded by tmux's own bar in the same place, not in µs: CPU time moves with the machine
   # (2026-12-14, the laptop at load 1: 3.7b 9400 µs, over the 9000 that was the bound; 16 busy cores: 18300) and a full flake
   # check failed on it at load 10.6. Daneel over tmux's own: 3.9, 4.2, 3.4 on 3.7b, 3.8, 3.8a at load 1; 3.8 and 3.8 at load 12.
@@ -1625,8 +1626,11 @@ EOF
       v=$(tp show -gv window-status-format); for _ in 1 2 3 4 5; do tp setw -ga window-status-format "$v"; done
       v=$(tp show -gv window-status-current-format); tp setw -ga window-status-current-format "$v"; tp setw -ga window-status-current-format "$v"
     fi
-    # heavy: the state marks and both ends of a pill expanded once more in each resting tab, drawing nothing
-    [ "$mode" != heavy ] || tp setw -ga window-status-format '#{?#{E:@daneel_tab_state}#{E:@daneel_lcap}#{E:@daneel_rcap},,}'
+    # heavy, worstheavy: the state marks and both ends of a pill expanded once more in each resting tab, drawing nothing; twice in worstheavy,
+    # where once is only 5 % more work (6.631 over tmux's own against 6.30: most of that form's redraw is not the resting tabs' format)
+    v='#{?#{E:@daneel_tab_state}#{E:@daneel_lcap}#{E:@daneel_rcap},,}'
+    [ "$mode" != worstheavy ] || v=$v$v
+    [[ $mode != *heavy ]] || tp setw -ga window-status-format "$v"
     for _ in $(seq 29); do tp new-window -d -t main /bin/sh; done
     # tall: twelve lines of tabs in a client with room for them, in cells wide enough that sixty tabs take more
     [ "$tall" != tall ] || { height=30; tp set-environment -gh DANEEL_ROWS_MAX 12; tp set-environment -gh DANEEL_CELL_MIN 30; }
@@ -1634,7 +1638,7 @@ EOF
     await "a client" 5 not eq "" tp list-clients -F x
     c=$(tp list-clients -F '#{client_name}'); [ -n "$c" ] || { echo "$t: no client attached for the frame cost" >&2; exit 1; }
     for _ in $(seq $((tabs - 30))); do tp new-window -d -t main /bin/sh; done
-    if [ "$mode" = worst ]; then
+    if [[ $mode == worst* ]]; then
       # what costs most: the side form, eight groups, none folded, filled pills, a state on three tabs in four, lines hidden at both ends
       k=0; for w in $(tp list-windows -t main -F '#{window_id}'); do
         k=$((k + 1)); [ $k -le 2 ] || tp set -w -t "$w" @daneel_group "group$((k % 8))"
@@ -1655,104 +1659,109 @@ EOF
       tallNow() { echo "$(tp show -v -t main @daneel_gshown) $(tp display -p -t main '#{status}')"; }
       await "twelve lines of tabs in a status of 13" 10 eq "12 13" tallNow
     fi
-    if [ "$mode" = worst ]; then
+    if [[ $mode == worst* ]]; then
       # the wheel's place in the middle, so that both marks are worked out (the side form has no header: no line has a head)
       tp set -t main @daneel_bar_top 1; for k in $(seq 0 11); do tp set -t main @daneel_l"$k" $((1 + k)); done
       { [ "$(tp show -v -t main @daneel_ghidden_any)" = 1 ] && tp list-windows -t main -F '#{@daneel_gslot}' | grep -q .; } || { echo "$t: the worst case has no group or nothing hidden" >&2; exit 1; }
     fi
     perfPid[$name]=$(tp display -p '#{pid}') perfClient[$name]=$c
-    [ -r "/proc/${perfPid[$name]}/schedstat" ] || { echo "$t: no /proc/${perfPid[$name]}/schedstat: this kernel has no schedstats, the redraw cannot be measured" >&2; exit 1; }
   }
   perfStop() { local n; for n; do "$t" -S "$TMPDIR/po-$n" kill-server; "$t" -S "$TMPDIR/pi-$n" kill-server; rm -f "$TMPDIR/pi-$n" "$TMPDIR/po-$n"; done; }
-  # pairs "LABEL NAME..."...: the server's CPU for one redraw of each NAME, into perfBest[LABEL.NAME] (µs), from nothing. more: the same pairs
-  # again, the best so far kept. 7 rounds, in each one pair of every group in turn; in a pair, 25 frames of its servers, frame by frame in turn, so that they are measured in the same second and whatever the
-  # machine does in it; the best of the 7 for each. The groups take turns so that one group's 7 pairs lie across the whole measuring: taken one
+  # pairs "LABEL NAME..."...: what the server of each NAME retires for one redraw, in user-space instructions (icount.c, perf_event_open), into
+  # perfBest[LABEL.NAME], from nothing. 3 rounds, in each one every group in turn; in a group, 25 frames of its servers, frame by frame in turn;
+  # the fewest of the 3 counts. Instructions and not CPU time (/proc's schedstat, until 2026-12-25): that moved with the load by more than the
+  # bound's room, the bar over tmux's own 6.31 alone and 6.09 to 7.37 at load 20-30 against a bound of 6.458. What was measured of that way:
+  # the groups take turns so that one group's 7 pairs lie across the whole measuring: taken one
   # after the other they fell inside one spell of load, and the bar read 6.44 times tmux's own (a run at load 10, 2026-12-24).
   # Measured in batches of 100 one after the other, /proc's 10 ms ticks were also 100 µs a frame, a tenth of tmux's own: the same bar read 5.5
   # to 6.6 times it. Hence /proc's schedstat, whose first field is the process's time on a CPU in ns.
-  pairs() { perfBest=(); more "$@"; }
-  more() {
-    local n k f ran g label names; local -A from
-    for k in $(seq 7); do
+  # A round's count can read some 6 % high for tmux's own (the first after its server starts, mostly), never low: hence the fewest.
+  # frames TMUX SOCKET CLIENT...: 25 frames of each server
+  # shellcheck disable=SC2329 # run by icount through export -f
+  frames() {
+    local t=$1 f i a; shift; a=("$@")
+    for ((f = 0; f < 25; f++)); do
+      for ((i = 0; i < ${#a[@]}; i += 2)); do
+        "$t" -S "${a[i]}" refresh-client -S -t "${a[i + 1]}" || exit 1; sleep 0.01 # sleep: the pause between two frames
+      done
+    done
+    sleep 0.05 # sleep: what the last frames started ends in this count
+  }
+  export -f frames
+  pairs() {
+    local k g label names n i v; local -a pids args got
+    perfBest=()
+    for k in 1 2 3; do
       for g; do
         read -r label names <<<"$g"
-        for n in $names; do read -r ran _ <"/proc/${perfPid[$n]}/schedstat"; from[$n]=$ran; done
-        for f in $(seq 25); do
-          for n in $names; do
-            "$t" -S "$TMPDIR/pi-$n" refresh-client -S -t "${perfClient[$n]}"; sleep 0.01 # sleep: the pause between two frames
-          done
-        done
-        sleep 0.05 # sleep: what the last frames started ends in this pair
+        pids=() args=()
+        for n in $names; do pids+=("${perfPid[$n]}"); args+=("$TMPDIR/pi-$n" "${perfClient[$n]}"); done
+        read -ra got <<<"$("$ICOUNT" "${pids[@]}" -- "$BASH" -c 'frames "$@"' frames "$t" "${args[@]}")"
+        [ "${#got[@]}" -eq "${#pids[@]}" ] || { echo "$t: the redraw cannot be counted" >&2; exit 1; }
+        i=0
         for n in $names; do
-          read -r ran _ <"/proc/${perfPid[$n]}/schedstat"; ran=$(((ran - from[$n]) / 25000))
-          [ "$ran" -gt 0 ] || { echo "$t: no CPU time read for $n: does this kernel fill /proc/PID/schedstat?" >&2; exit 1; }
-          [ -n "${perfBest[$label.$n]:-}" ] && [ "$ran" -ge "${perfBest[$label.$n]}" ] || perfBest[$label.$n]=$ran
+          v=$((got[i] / 25)) i=$((i + 1))
+          [ "$v" -gt 0 ] || { echo "$t: no instructions counted for $n" >&2; exit 1; }
+          [ -n "${perfBest[$label.$n]:-}" ] && [ "$v" -ge "${perfBest[$label.$n]}" ] || perfBest[$label.$n]=$v
         done
       done
     done
   }
-  ratio() { local r=$(($1 * 100 / $2)); printf '%d.%02d' $((r / 100)) $((r % 100)); }
-  # within LABEL NAME OWN BOUND: NAME's best is at most BOUND thousandths of OWN's. When the 7 pairs say it is over, 7 pairs more, once, and the
-  # best of the 14 counts: each side keeps its best, so more pairs only bring the figure nearer the truth (a shared run read 12472 over 1911,
-  # 6.53 times, 1 % over the bound, at load about 6). The bounds are what they were.
+  ratio() { local r=$(($1 * 1000 / $2)); printf '%d.%03d' $((r / 1000)) $((r % 1000)); }
+  # within LABEL NAME OWN BOUND: NAME's count is at most BOUND thousandths of OWN's
   within() {
-    local label=$1 name=$2 ref=$3 bound=$4 x y
-    x=${perfBest[$label.$name]} y=${perfBest[$label.$ref]}
-    [ "$y" -gt 0 ] || return 1
-    [ $((x * 1000)) -gt $((y * bound)) ] || return 0
-    more "$label $name $ref"
-    echo "$t: $name over $bound thousandths of $ref: 7 pairs: $x/$y = $(ratio "$x" "$y"); 14 pairs: ${perfBest[$label.$name]}/${perfBest[$label.$ref]} = $(ratio "${perfBest[$label.$name]}" "${perfBest[$label.$ref]}")"
-    [ $((${perfBest[$label.$name]} * 1000)) -le $((${perfBest[$label.$ref]} * bound)) ]
+    local x=${perfBest[$1.$2]} y=${perfBest[$1.$3]}
+    [ $((x * 1000)) -le $((y * $4)) ]
   }
+  # the counter says it when it cannot count (no such process), and does not answer 0
+  if "$ICOUNT" 999999999 -- true 2>/dev/null; then echo "$t: the instruction counter counts a process that is not there" >&2; exit 1; fi
   perfStart own stock 30; perfStart us bar 30; perfStart slow slow 30; perfStart heavy heavy 30
-  pairs "main us own" "slow slow own" "heavy heavy us own"
-  heavy=${perfBest[heavy.heavy]} usHeavy=${perfBest[heavy.us]} ownHeavy=${perfBest[heavy.own]}
-  # The bound is the ratio measured alone + 25 %, set from batches measured one after the other: the grid on a laptop with nothing else running
-  # (2026-12-24, load 0.6-1.3, this check three times, each the fastest of its three rounds): 6200 µs over 1200, 6400 over 1100, 6200 over 1200;
-  # the best 5.17 times, so 6.458. In pairs, in this check the same day (load 2): 7497 µs over 1373, 7348 over 1268 and 7205 over 1231, 5.46,
-  # 5.79 and 5.85 times, and 6.24 while the machine was busy (10319 over 1654); its batches of before read 5.54, 6.27 and 5.92 that afternoon.
-  within main us own 6458 || { echo "$t: a redraw of the bar costs ${perfBest[main.us]} µs, over 6.458 times tmux's own (${perfBest[main.own]})" >&2; exit 1; }
+  pairs "main us own" "slow slow own" "heavy heavy own"
+  # The bar over tmux's own: 8.028 to 8.079 (0.6 % wide) in ten tries at load 17 to 44 and one at load 7, the best of 3 rounds in each
+  # (2026-12-25, this check's own code, a Zen 3 laptop; in µs of CPU time it was 20 % wide). The heavier format below, same tries: 8.955 to
+  # 9.005. 8.500 is between them, 5 % over the highest and 5 % under the lowest heavier one: not the ratio + 25 % of the CPU-time bounds,
+  # which the heavier one would pass. A compiler or a tmux that moves the ratio: measured again then.
+  within main us own 8500 || { echo "$t: a redraw of the bar takes ${perfBest[main.us]} instructions, $(ratio "${perfBest[main.us]}" "${perfBest[main.own]}") times tmux's own (${perfBest[main.own]}), over 8.500" >&2; exit 1; }
   us=${perfBest[main.us]} own=${perfBest[main.own]}
-  # And it measures the work: the tabs' formats several times over are over the bound by the same path, after 14 pairs too, and cost more than
-  # 1.8 times as much
-  if within slow slow own 6458; then echo "$t: the frame-cost check measures nothing: with each tab several times ${perfBest[slow.slow]} µs is within the bound (tmux's own ${perfBest[slow.own]})" >&2; exit 1; fi
+  # And it counts the work: the tabs' formats several times over are over the bound by the same path, and take more than 1.8 times as many
+  if within slow slow own 8500; then echo "$t: the frame-cost check measures nothing: with each tab several times ${perfBest[slow.slow]} instructions are within the bound (tmux's own ${perfBest[slow.own]})" >&2; exit 1; fi
   slow=${perfBest[slow.slow]} ownSlow=${perfBest[slow.own]}
-  [ $(( slow * 10 )) -gt $(( us * 18 )) ] || { echo "$t: the frame-cost check measures nothing: $slow µs with each tab several times, $us once" >&2; exit 1; }
+  [ $(( slow * 10 )) -gt $(( us * 18 )) ] || { echo "$t: the frame-cost check measures nothing: $slow instructions with each tab several times, $us once" >&2; exit 1; }
+  # and the bound itself is red for a little more work: a format some 15 % heavier in CPU time (13 to 20 % in four runs), 12 % in instructions
+  if within heavy heavy own 8500; then echo "$t: the frame-cost bound does not see a heavier format: ${perfBest[heavy.heavy]} instructions, $(ratio "${perfBest[heavy.heavy]}" "${perfBest[heavy.own]}") times tmux's own (${perfBest[heavy.own]}), within 8.500" >&2; exit 1; fi
+  heavy=${perfBest[heavy.heavy]} ownHeavy=${perfBest[heavy.own]}
   perfStop own us slow heavy
-  # and it tells a little more work from noise: a format some 15 % heavier reads so in the same pairs (13 to 20 % in four runs). The bound does
-  # not always fail that one (6.28, 6.53, 6.52, 7.07 and 6.44 times in five runs): it is 10 to 18 % over what the bar reads with the machine
-  # quiet, so it catches some 20 % more work and up. 6 % here, not more: one run read the heavier one 12.7 % over (audit)
-  [ $(( heavy * 100 )) -ge $(( usHeavy * 106 )) ] || { echo "$t: the frame-cost check does not see a heavier format: $heavy µs against $usHeavy (tmux's own $ownHeavy)" >&2; exit 1; }
-  echo "$t: a redraw $us µs, tmux's own $own (the slowed one $slow over $ownSlow; the heavier one $heavy against $usHeavy, over $ownHeavy)"
+  echo "$t: a redraw $us instructions, tmux's own $own: $(ratio "$us" "$own") (bound 8.500; the slowed one $(ratio "$slow" "$ownSlow"); the heavier one $(ratio "$heavy" "$ownHeavy"), red against the bound)"
   # With half the 30 tabs chosen (select.nix): measured alone in batches (2026-12-24, after the picture and the twelve lines) 8000 µs where the
   # bar with nothing chosen took 7400 and tmux's own 1200. No bound.
   perfStart own30 stock 30; perfStart sel selected 30
   pairs "sel sel own30"
   sel=${perfBest[sel.sel]} own30=${perfBest[sel.own30]}
   perfStop own30 sel
-  echo "$t: a redraw with half the 30 tabs chosen $sel µs, tmux's own $own30 (no bound)"
-  # the grid's worst case at 60 tabs, within the bound below of tmux's own with 60
-  perfStart own60 stock 60; perfStart worst worst 60
+  echo "$t: a redraw with half the 30 tabs chosen $sel instructions, tmux's own $own30: $(ratio "$sel" "$own30") (no bound)"
+  # the grid's worst case at 60 tabs, within the bound below of tmux's own with 60; worstheavy is its negative
+  perfStart own60 stock 60; perfStart worst worst 60; perfStart worstheavy worstheavy 60
   tall="not measured"
   if [ "$t" = "$SUPPORTED_TMUX" ]; then
     perfStart tall worst 60 tall
-    pairs "worst worst own60" "tall tall own60"
-    tall=${perfBest[tall.tall]}
+    pairs "worst worst own60" "tall tall own60" "worstheavy worstheavy own60"
+    tall=$(ratio "${perfBest[tall.tall]}" "${perfBest[tall.own60]}")
     perfStop tall
   else
-    pairs "worst worst own60"
+    pairs "worst worst own60" "worstheavy worstheavy own60"
   fi
-  # measured as the bound above: 9300 µs over 1900, 2000, 1900; the best 4.65 times, so 5.813. In pairs: 11192 over 2256, 10905 over 2167 and 10107
-  # over 2027, 4.96, 5.03 and 4.99 times
-  # Twelve lines of tabs (bar.rows_max 12, the same 60 tabs, lines still hidden; on the supported tmux only, which has patch 0001) have no
-  # bound: measured alone on a laptop (2026-12-24, load 0.4-1.7, this check twice): 20900 and 21000 µs over 1900 and 2000, against 9500 and
+  # 6.257 to 6.323 (1.1 % wide) in the same eleven tries, best of 3; 6.650 is 5 % over the highest, and 5 % under the heavier form (worstheavy,
+  # perfStart). Twelve lines of tabs (bar.rows_max 12, the same 60 tabs, lines still hidden; on the supported
+  # tmux only, which has patch 0001) have no bound: 14.6 times in the same tries. In µs of CPU time, measured alone on a laptop (2026-12-24, load
+  # 0.4-1.7, this check twice): 20900 and 21000 µs over 1900 and 2000, against 9500 and
   # 9300 at four lines in the same runs; in pairs the same day, 24095, 23853, 22620 and 22570 µs. Mostly the 40 pills more that are drawn (about 220 µs each, estimated); the walks are about a sixth:
   # a bare #{W:} of the 60 windows is about 100 µs a line, about 240 µs with the line test each pill's format starts with (measured alone,
   # formats only).
-  over60=; within worst worst own60 5813 || over60=1
   worst=${perfBest[worst.worst]} own60=${perfBest[worst.own60]}
-  perfStop own60 worst
-  echo "$t: the grid's worst at 60 tabs: a redraw $worst µs, tmux's own $own60; with twelve lines of tabs $tall (no bound)"
-  [ -z "$over60" ] || { echo "$t: the worst form at 60 tabs costs $worst µs, over 5.813 times tmux's own ($own60)" >&2; exit 1; }
+  within worst worst own60 6650 || { echo "$t: the worst form at 60 tabs takes $worst instructions, $(ratio "$worst" "$own60") times tmux's own ($own60), over 6.650" >&2; exit 1; }
+  heavy=$(ratio "${perfBest[worstheavy.worstheavy]}" "${perfBest[worstheavy.own60]}")
+  if within worstheavy worstheavy own60 6650; then echo "$t: the bound at 60 tabs does not see a heavier format: $heavy times tmux's own, within 6.650" >&2; exit 1; fi
+  echo "$t: the grid's worst at 60 tabs: a redraw $worst instructions, tmux's own $own60: $(ratio "$worst" "$own60") (bound 6.650; the heavier one $heavy, red against it); with twelve lines of tabs $tall (no bound)"
+  perfStop own60 worst worstheavy
   echo "$t: ok"
 done

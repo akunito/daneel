@@ -360,7 +360,9 @@
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
             benchmarked (mkCheck name tmuxes ''
-              TMUXES="${lib.concatMapStringsSep " " lib.getExe tmuxes}" SUPPORTED_TMUX=${lib.getExe tools.tmux} SUPPORTED_VERSION=${tools.tmux.version} \
+              # the frame cost's counter (user-space instructions of a server, perf_event_open); in C, and not perf: 278 MiB for one number
+              $CC -O2 -Wall -Werror -o "$TMPDIR/icount" ${./nix/tmux/icount.c}
+              ICOUNT="$TMPDIR/icount" TMUXES="${lib.concatMapStringsSep " " lib.getExe tmuxes}" SUPPORTED_TMUX=${lib.getExe tools.tmux} SUPPORTED_VERSION=${tools.tmux.version} \
                 STOCK_TMUX=${lib.getExe (tmuxAt pkgs tmuxSupported.version tmuxSupported.hash [ ])} \
                 STATUS_LINES=${lib.escapeShellArg bar.statusLines} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \

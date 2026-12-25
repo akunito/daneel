@@ -56,7 +56,7 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 	# the flake check after it finds it built and runs nothing timed here, so it takes no lock (2026-12-23: the lock round whole lands and
 	# gates held about three hours of waits a day, mostly for work done on the builders)
 	# Its inputs first, with no lock: they build on the builders (measured 2026-12-24: 85 s of a gate's five minutes alone were these, with
-	# eight jobs waiting behind it). Then the check as a shared holder: its paired measure read 6.24 against the bound 6.458 at load 15.6, and
+	# eight jobs waiting behind it). Then the check as a shared holder: it was red at load while its frame cost was CPU time (until 2026-12-25; instructions now), and
 	# it mostly sleeps. A red there is run once more alone, as `heavy timed` takes the lock (through the turn first: flock is not fair, and
 	# shared holders that overlap would keep a plain flock out for good), and that result counts; the log says both.
 	# With no builders the inputs build here, so as a shared holder like any other build. With builders, no lock: that assumes they answer (with
