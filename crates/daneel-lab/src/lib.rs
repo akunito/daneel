@@ -103,18 +103,41 @@ pub fn tmux_present() -> bool {
     found
 }
 
-/// A fake agent in `dir`: bash under the name claude, which tmux shows as `pane_current_command` (argv[0]'s base name, measured on 3.8a).
+/// A PATH without the folders that hold a real agent program (claude, opencode, codex): a lab pane, or anything a test starts, never finds the
+/// developer's real one (hosts.rs `tools` does the same for the hosts, with daneel too). What the lab needs must be left: said here, not as a
+/// test that fails for no reason it gives.
+pub fn no_agents(path: &std::ffi::OsStr) -> std::ffi::OsString {
+    let agent = |d: &Path| {
+        ["claude", "opencode", "codex"]
+            .iter()
+            .any(|p| d.join(p).exists())
+    };
+    let kept: Vec<PathBuf> = std::env::split_paths(path).filter(|d| !agent(d)).collect();
+    for tool in ["tmux", "sh"] {
+        assert!(
+            kept.iter().any(|d| d.join(tool).exists())
+                || !std::env::split_paths(path).any(|d| d.join(tool).exists()),
+            "the lab's PATH lost {tool}: it was in a folder with claude, opencode or codex"
+        );
+    }
+    std::env::join_paths(kept).expect("PATH")
+}
+
+/// A fake agent in `dir`: bash under the name claude, which tmux on Linux shows as `pane_current_command` (argv[0]'s base name: measured with `exec -a` in tests/open.rs a_seen_agent_stays_a_row…, not by this link, which names the process the same).
 /// Not /bin/sh: in the flake's sandbox that is busybox, which picks its applet by that name and ends at once (20 red slow rounds). Never
 /// on a PATH: a bare `claude` is never this, nor the developer's real one in a test.
 pub fn fake_agent(dir: &Path) -> PathBuf {
     let claude = dir.join("claude");
-    if !claude.exists() {
-        let bash = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
-            .map(|d| d.join("bash"))
-            .find(|p| p.is_file())
-            .expect("bash on PATH");
-        std::fs::create_dir_all(dir).expect("mkdir");
-        std::os::unix::fs::symlink(bash, &claude).expect("symlink");
+    let bash = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|d| d.join("bash"))
+        .find(|p| p.is_file())
+        .expect("bash on PATH");
+    std::fs::create_dir_all(dir).expect("mkdir");
+    // made once: another caller may have made it meanwhile
+    match std::os::unix::fs::symlink(bash, &claude) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => panic!("symlink {}: {e}", claude.display()),
     }
     claude
 }
@@ -137,10 +160,13 @@ pub fn lab_env_from<'c>(
     let home = root.join("home");
     let _ = std::fs::create_dir_all(&home);
     c.env_clear();
-    for k in ["PATH", "LANG", "LC_CTYPE", "TZ", "TMPDIR"] {
+    for k in ["LANG", "LC_CTYPE", "TZ", "TMPDIR"] {
         if let Some(v) = get(k) {
             c.env(k, v);
         }
+    }
+    if let Some(v) = get("PATH") {
+        c.env("PATH", no_agents(&v));
     }
     // what LC_ALL set (characters, numbers, dates) stays set by LANG and LC_CTYPE; only messages are English (audit: a bash printf in a
     // lab pane would have taken LANG's decimal comma)

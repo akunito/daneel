@@ -1400,3 +1400,79 @@ fn the_flake_path_guard_sees_each_spelling() {
         );
     }
 }
+
+/// What starts a bare agent program in test code: the developer's PATH has the real claude, and a lab pane ran it once (snapshot2's first
+/// run). A test runs a fake by its absolute path (daneel_lab::fake_agent, Hosts::as_agent) or a path that cannot exist. Comment lines are
+/// left out. The words are put together here, so that this file does not hold what it looks for.
+fn bare_agent_spawns(text: &str) -> Vec<String> {
+    let mut spawns = Vec::new();
+    for p in ["claude", "opencode"].map(|w| w.to_owned()) {
+        for form in [
+            "Command::new(\"{}\")",
+            "\"exec {} ",
+            "\"exec {}\"",
+            "\"{} -",
+            "\"{};",
+            "'{} -",
+            "'{};",
+            "'{}'",
+            "; {} ",
+            "; {}'",
+            "; {}\"",
+            "-c '{} ",
+            "-c '{}'",
+            "-c \"{} ",
+            "-c \"{};",
+        ] {
+            spawns.push(form.replace("{}", &p));
+        }
+    }
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .filter(|l| spawns.iter().any(|s| l.contains(s.as_str())))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// No test starts a bare claude or opencode (audit of believe: a lab pane could have found the real one). Negative: each form is found;
+/// a path, a comment and a word in a longer text are not.
+#[test]
+fn no_test_starts_a_bare_agent() {
+    let repo = PathBuf::from(REPO);
+    let mut found = Vec::new();
+    let mut dirs = vec![repo.join("tests"), repo.join("crates/daneel-lab/src")];
+    for e in std::fs::read_dir(repo.join("crates")).expect("crates") {
+        let t = e.expect("entry").path().join("tests");
+        if t.is_dir() {
+            dirs.push(t);
+        }
+    }
+    for d in dirs {
+        let mut sources = Vec::new();
+        sources_under(&d, &mut sources);
+        for s in sources {
+            found.extend(bare_agent_spawns(&s));
+        }
+    }
+    assert!(found.is_empty(), "a bare agent program started: {found:#?}");
+    let c = ["cla", "ude"].concat();
+    for bad in [
+        format!("Command::new(\"{c}\")"),
+        format!("s.ok(&[\"new-window\", \"exec {c} --resume x\"]);"),
+        format!("\"sh -c '{c}; exec sh'\""),
+        format!("\"{c} -p hi\""),
+        format!("\"true; {c}\""),
+    ] {
+        assert_eq!(bare_agent_spawns(&bad).len(), 1, "{bad}");
+    }
+    for fine in [
+        format!("\"/nonexistent/{c} --resume x\""),
+        format!("// sh -c '{c}; exec sh'"),
+        format!("t.contains(\"host-a 0 {c} asks\")"),
+        format!("\"command\":\"{c}\""),
+        format!("until(\"{c} ran\", ms(5000)"),
+        format!("\"sh -c '{c}=1; exec sleep 1000'\""),
+    ] {
+        assert!(bare_agent_spawns(&fine).is_empty(), "{fine}");
+    }
+}

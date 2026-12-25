@@ -272,7 +272,7 @@ impl Hosts {
     }
 
     /// What a host's panes run: bash under the name claude (crate::fake_agent), so that an agent is in front of each and the `@claude` a test sets is
-    /// believed (daneel-core's believe: a state over a plain shell is an agent that ended). tmux shows argv[0]'s base name (measured on 3.8a).
+    /// believed (daneel-core's believe: a state over a plain shell is an agent that ended). On Linux tmux shows argv[0]'s base name (measured with `exec -a`, tests/open.rs a_seen_agent_stays_a_row…; a symlink alone cannot tell argv[0] from the process name).
     /// Outside the host's PATH: a bare `claude` is never this one, nor the developer's real one in a test.
     pub fn fake_agent(&self, host: &str) -> PathBuf {
         crate::fake_agent(&self.path(host).join("agent-bin"))
