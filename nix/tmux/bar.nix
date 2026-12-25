@@ -2,7 +2,7 @@
 # the counts and the tabs, then a line with every machine. Over the bar of the tmux configuration that imports it: programs.daneel.tmux.bar of nix/home-manager.nix.
 # The undo of its lines is not here: a configuration with Daneel off must not need this flake (see tmux.bar there).
 # No comma inside #[…] in a branch of #{?…}: tmux splits the conditional on it. No % but in strftime's own: whole lines go through it.
-{ lib, pkgs, daneel, palette, theme, save ? null }:
+{ lib, pkgs, daneel, palette, theme, save ? null, pressMenus ? { } }:
 let
   # The registry's defaults (crates/daneel-core/src/config/keys.rs writes this file): what the bar says while no service has pushed what it runs.
   defaults = builtins.fromJSON (builtins.readFile ../settings-defaults.json);
@@ -189,8 +189,8 @@ let
   menuStyle = "-b rounded -S fg=${ui},bg=${status} -s bg=${status},fg=${text} -H bg=${active},fg=${ground},bold";
 
   pane = import ./pane.nix {
-    inherit lib;
-    bar = { inherit ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet; };
+    inherit lib pressMenus;
+    bar = { inherit ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet stockMenuBody; };
   };
 
   select = import ./select.nix { inherit lib program pushed dim bright; tmux = "${pkgs.tmux}/bin/tmux"; };

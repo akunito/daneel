@@ -120,14 +120,14 @@ in
       # Its colours are theme.rs's (nix/tmux/palette.nix), with the settings' theme.tokens; a configuration that follows theme.name builds
       # both and picks one when tmux reads it (tmux has no format in menu and popup styles, measured: they cannot follow it at run time).
       default =
-        { save ? null, theme ? cfg.settings.theme.name or "dark" }:
+        { save ? null, theme ? cfg.settings.theme.name or "dark", pressMenus ? { } }:
         import ./tmux/bar.nix {
-          inherit lib pkgs save theme;
+          inherit lib pkgs save theme pressMenus;
           daneel = cfg;
           palette = paletteOf theme;
         };
-      defaultText = lib.literalMD "a function `{ save ? null, theme ? settings.theme.name or \"dark\" }` returning the bar's tmux lines (nix/tmux/bar.nix)";
-      description = "The tmux bar, tab menu and tab drag of Daneel, for a tmux configuration to put together. `save`: a program run after a drag moves a tab or a window, or null. `theme`: dark or light.";
+      defaultText = lib.literalMD "a function `{ save ? null, theme ? settings.theme.name or \"dark\", pressMenus ? { } }` returning the bar's tmux lines (nix/tmux/bar.nix)";
+      description = "The tmux bar, tab menu and tab drag of Daneel, for a tmux configuration to put together. `save`: a program run after a drag moves a tab or a window, or null. `theme`: dark or light. `pressMenus`: a right press's menu of your own (tmux key name: command text) in place of Daneel's safe one on that key; what the press does first stays Daneel's.";
     };
     # R1b: views are in no save. After tmux-resurrect is loaded and the user's own post-save-layout hook is set, which then runs after the filter.
     tmux.resurrect = lib.mkOption {

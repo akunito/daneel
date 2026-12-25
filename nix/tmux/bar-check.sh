@@ -182,7 +182,7 @@ for t in $TMUXES; do
   # its negative: one of tmux's own put back as it was is told
   grep ' MouseDown3Empty ' "$MENU_STOCK" >"$TMPDIR/stock-empty.conf"; tm source-file "$TMPDIR/stock-empty.conf"
   if rightPresses 2>/dev/null; then echo "$t: tmux's own right press passed" >&2; exit 1; fi
-  grep -E '^bind-key -T root MouseDown3Empty ' "$BAR_ON" >"$TMPDIR/empty-back.conf"; tm source-file "$TMPDIR/empty-back.conf"
+  grep -E '^bind -n MouseDown3Empty ' "$BAR_ON" >"$TMPDIR/empty-back.conf" || :; [ -s "$TMPDIR/empty-back.conf" ] || { echo "$t: no MouseDown3Empty line in the bar's" >&2; exit 1; }; tm source-file "$TMPDIR/empty-back.conf"
   rightPresses || exit 1
   rootKey MouseDown1Status | grep -qF 'switch-client -t =' || { echo "$t: no tmux press when the drag is off" >&2; exit 1; }
   rootKey MouseDown1Status | grep -qF 'DANEEL_COUNTS_CLICK' || { echo "$t: the counts do not read mouse.counts_click" >&2; exit 1; }
@@ -304,8 +304,9 @@ for t in $TMUXES; do
   fp=$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_left},#{pane_top} #{pane_width}x#{pane_height}')
   tm kill-pane -t "$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_id}')"
   [ "$fp" = "3,2 20x5" ] || { echo "$t: a shadow made at 3,2 20x5 is $fp" >&2; exit 1; }
-  # not tmux's own menus, bound again as they are (pane.nix menuPresses, `bind-key`): their New Pane is tmux's
-  n=$(grep -v '^bind-key -T root ' "$BAR_ON" | grep -o 'new-pane [^ ]* [^ ]*' | wc -l); b=$(grep -oF "new-pane -d $BORDERLESS" "$BAR_ON" | wc -l)
+  # not tmux's own menus on empty space, bound again as they are (pane.nix menuPresses): their New Pane is tmux's
+  [ "$(grep -cE '^bind -n (M-)?MouseDown3Empty .*new-pane ; join-pane' "$BAR_ON")" = 2 ] || { echo "$t: tmux's own menus on empty space are not the two the count leaves out" >&2; exit 1; }
+  n=$(grep -vE '^bind -n (M-)?MouseDown3Empty ' "$BAR_ON" | grep -o 'new-pane [^ ]* [^ ]*' | wc -l); b=$(grep -oF "new-pane -d $BORDERLESS" "$BAR_ON" | wc -l)
   [ "$n" -gt 0 ] && [ "$n" = "$b" ] || { echo "$t: $((n - b)) of $n new-pane in on.conf without borderless" >&2; exit 1; }
   # A view tab, made the way own.rs makes it (new-window, then set-option -w @daneel_host in the same list, current): its row on
   # with one pane, and its line the view header (board 45), while a window of here keeps its title; red with no window-linked hook
@@ -1481,6 +1482,57 @@ for t in $TMUXES; do
   await "its Swap right, from [$before]" 3 eq "one three four five two " order
   eq one tr2 display -p -t main '#W' || { echo "$t: its Swap right changed the current tab: $was" >&2; exit 1; }
   ro2 kill-server; tr2 kill-server; rm -f "$ri" "$ro"
+  # The right presses Daneel binds. tmux's own menus there, as Daneel bound them until 2026-12-25 (menu-stock.conf behind unpressed), had
+  # holes, measured on 3.8a: a tab named `cat1 #(touch …)`, Alt+right click, Rename, Enter made the file (-F -I "#W", then rename-window
+  # "%%", which expands its argument); Respawn was respawn-window -k (3.8a ends the whole server on a tab of two panes a client looks at);
+  # the session menu is a run-shell -C with the sessions' names in its text; the pane menu put #{q:mouse_word} and the line and the link into
+  # commands. The whole root table, then the tab's Rename driven.
+  hs=$TMPDIR/hs ho=$TMPDIR/ho; th() { "$t" -S "$hs" "$@"; }
+  holes='rename-(window|session)[^;}]*%%|respawn-window|run-shell -C [^;]*session_name|#\{q:mouse_'
+  th -f /dev/null new-session -d -s main -n one -x 140 -y 27 /bin/sh
+  # the check can fail: tmux's own root table has every one of them
+  [ "$(th list-keys -T root | grep -cE "$holes")" -ge 4 ] || { echo "$t: tmux's own right-press menus have none of the holes: the check sees nothing" >&2; exit 1; }
+  th set -g default-shell /bin/sh; th source-file "$BAR_ON"; th set -g mouse on
+  bad=$(th list-keys -T root | grep -E "$holes" || :)
+  [ -z "$bad" ] || { echo "$t: a right press Daneel binds runs a name, a word or a whole tab's respawn: $bad" >&2; exit 1; }
+  for k in MouseDown3StatusLeft M-MouseDown3StatusLeft M-MouseDown3Status MouseDown3Pane M-MouseDown3Pane MouseDown3Empty M-MouseDown3Empty; do
+    th list-keys -T root | grep -E "^bind-key +-T root +$k " | grep -qF 'set-environment -gu DANEEL_PRESSED' || { echo "$t: $k is not Daneel's press" >&2; exit 1; }
+  done
+  th rename-window -t main:0 "cat1 ##(touch $TMPDIR/hostile)"
+  eq "cat1 #(touch $TMPDIR/hostile)" th display -p -t main:0 '#{window_name}' || { echo "$t: the hostile name is not $was" >&2; exit 1; }
+  printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/ho.conf"
+  "$t" -S "$ho" -f "$TMPDIR/ho.conf" new-session -d -s lab -x 140 -y 30 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $hs attach -t main"
+  await "a client" 5 not eq "" th list-clients -F x
+  hc=$(th list-clients -F '#{client_name}')
+  ho2() { "$t" -S "$ho" "$@"; }
+  named() { ho2 capture-pane -p -t lab | grep -q 'cat1'; }
+  await "the hostile tab in the bar" 10 named
+  [ ! -e "$TMPDIR/hostile" ] || { echo "$t: drawing a tab ran what its name says" >&2; exit 1; }
+  cap=$(ho2 capture-pane -p -t lab); y=$(printf '%s\n' "$cap" | grep -n 'cat1' | tail -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "${y}p")
+  xh=$(( $(printf '%s' "${line%%cat1*}" | LC_ALL=C.UTF-8 wc -m) + 2 ))
+  # Alt: the button's 8. The press alone, as a hand holds it: tmux's menu, opened at the press without -O, closes at a release on no item
+  # (measured on 3.8a: press and release at once showed no menu, the press alone did)
+  ho2 send-keys -t lab -l "$(printf '\033[<10;%s;%sM' "$xh" "$y")"
+  tabmenu() { ho2 capture-pane -p -t lab | grep -q 'Rename'; }
+  await "the tab menu of an Alt+right click (at $xh,$y)" 3 tabmenu
+  th send-keys -K -c "$hc" n
+  prompt() { ho2 capture-pane -p -t lab | grep -q '(rename-window)'; }
+  await "its Rename's prompt" 3 prompt
+  th send-keys -K -c "$hc" Enter
+  await "the prompt gone" 3 not prompt
+  th refresh-client -S
+  sleep 0.5 # sleep: a #() job tmux would have started runs in its own time, and nothing shows it did not
+  [ ! -e "$TMPDIR/hostile" ] || { echo "$t: Alt+right click, Rename, Enter ran what the tab's name says" >&2; exit 1; }
+  eq "cat1 #(touch $TMPDIR/hostile)" th display -p -t main:0 '#{window_name}' || { echo "$t: Rename, Enter did not keep the name as it was: $was" >&2; exit 1; }
+  # its negative: tmux's own tab menu on the same press, the same steps, makes the file
+  grep ' M-MouseDown3Status ' "$MENU_STOCK" >"$TMPDIR/stock-tab.conf"; th source-file "$TMPDIR/stock-tab.conf"
+  ho2 send-keys -t lab -l "$(printf '\033[<10;%s;%sM' "$xh" "$y")"
+  await "tmux's own tab menu of an Alt+right click" 3 tabmenu
+  th send-keys -K -c "$hc" n
+  await "tmux's own Rename's prompt" 3 prompt
+  th send-keys -K -c "$hc" Enter
+  await "the file tmux's own Rename makes: the check above sees nothing" 5 test -e "$TMPDIR/hostile"
+  ho2 kill-server; th kill-server; rm -f "$hs" "$ho" "$TMPDIR/hostile"
   # bar.rows_max 12 with thirty tabs and the twenty-fifth current: twelve lines of tabs where the server takes thirteen status lines (our
   # patch 0001), four on a stock tmux, which the layout learns from its own `status 13` (the room, @daneel_status_room). The current tab is on
   # the bar on both.

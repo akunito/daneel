@@ -346,7 +346,15 @@
               # the pane module by itself, as a configuration may take it (docs/configuration.md)
               panesOn = pkgs.writeText "panes-on.conf" (lib.concatLines bar.paneLines);
               panesOff = pkgs.writeText "panes-off.conf" (lib.concatLines bar.unpane);
+              # pressMenus: a configuration's own menu on one of Daneel's right presses, behind what the press does first; a key Daneel does
+              # not bind is an error, not a binding nobody sees
+              mine = (hm.programs.daneel.tmux.bar { pressMenus."M-MouseDown3Status" = "display-message mine"; }).paneLines;
+              boundAs = key: lines: lib.filter (lib.hasPrefix "bind -n ${key} ") lines;
+              wrongKey = builtins.tryEval (builtins.deepSeq (hm.programs.daneel.tmux.bar { pressMenus.MouseDown3Statuss = "x"; }).paneLines true);
             in
+            assert boundAs "M-MouseDown3Status" mine == [ "bind -n M-MouseDown3Status { set-environment -gu DANEEL_PRESSED ; display-message mine }" ];
+            assert boundAs "M-MouseDown3Status" bar.paneLines != boundAs "M-MouseDown3Status" mine && boundAs "M-MouseDown3Pane" bar.paneLines == boundAs "M-MouseDown3Pane" mine;
+            assert !wrongKey.success;
             assert asksFirst bar.paneLines && !(asksFirst [ "set-hook -g 'window-layout-changed[12]' 'run-shell -C \"set @a 1\"'" ]);
             assert unsetsPanesFirst offLines bar.unpane && !(unsetsPanesFirst (lib.remove "set -gu @daneel_panes" offLines) bar.unpane) && !(unsetsPanesFirst offLines (builtins.tail bar.unpane));
             assert stopsLayoutFirst offLines && !(stopsLayoutFirst ([ "run-shell -C \"set -gu @daneel_tab\"" ] ++ offLines));

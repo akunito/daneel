@@ -13,7 +13,7 @@
 # -k fires no hook (measured; there is no after-respawn-window): the tab menu's Respawn turns the row off itself (bar.nix). The undo resets
 # pane-border-format to tmux's default, a user's own global one too; while Daneel is on, the windows' values hide a global pane-border-status,
 # and a window's own is put back by the undo.
-{ lib, bar }:
+{ lib, bar, pressMenus ? { } }:
 let
   inherit (bar) ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet;
   # Board 21: the title row is a band of the bar's colour across the pane, the clicks chip at its right end. Measured on 3.7b: #[fill=…] carries
@@ -155,7 +155,7 @@ let
     # (checks.tmux-bar red under load, 2026-12-23)
     DoubleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -H ; send-keys -X select-word ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
     TripleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { copy-mode -H ; send-keys -X select-line ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
-    MouseDown3Pane = ''if -F -t = "#{||:${app},#{&&:#{pane_in_mode},#{?#{m/r:(copy|view)-mode,#{pane_mode}},0,1}}}" { select-pane -t = ; send-keys -M ; ${pressed} } { ${unpressed} ; ${menu} }'';
+    MouseDown3Pane = ''if -F -t = "#{||:${app},#{&&:#{pane_in_mode},#{?#{m/r:(copy|view)-mode,#{pane_mode}},0,1}}}" { select-pane -t = ; send-keys -M ; ${pressed} } { ${unpressed} ; ${press.MouseDown3Pane} }'';
   };
   # tmux binds none of these, and an event no binding takes goes to a pane that wants the mouse (measured: the release of a click that the
   # switch kept from the program reached it); a pane in copy mode gets them as before
@@ -173,13 +173,46 @@ let
   # compares the file with a fresh server. Sourced, not written into the block: tmux parses a { } block when it reads the file, even where
   # it does not run. A file's store path is its name and content: a copy of it elsewhere is the same path.
   stock = [ "source-file ${./pane-stock.conf}" "source-file ${./menu-stock.conf}" ];
-  # tmux's own menus on a right press that stay bound under Daneel, as list-keys prints them (checks.tmux-bar holds the file to a fresh
-  # server): a press of theirs takes DANEEL_PRESSED too, as each of Daneel's does. The undo sources the file.
-  menuPresses = map
-    (l:
-      let m = builtins.match "bind-key +-T root ([^ ]+) +(.*)" l;
-      in "bind-key -T root ${builtins.elemAt m 0} ${unpressed} \\; ${builtins.elemAt m 1}")
-    (lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./menu-stock.conf)));
+  # The right presses Daneel binds where it draws no menu of its own: tmux's own menus there, made safe. Until 2026-12-25 they were tmux's
+  # own text (menu-stock.conf), whose holes were measured on 3.8a: a tab named `cat1 #(touch …)`, Alt+right click, Rename, Enter made the
+  # file; Respawn was respawn-window -k. The wording is the configuration's, measured there (2026-12-25), and what was read in 3.8a for it:
+  #   - an item of display-menu is expanded as a format when the menu opens and parsed as a command when picked: a name or a path in it is ##
+  #     there, so that it is expanded where it is used and never parsed
+  #   - rename-window and rename-session expand their argument as a format, #(shell) included: the typed name goes through an option, which
+  #     expands to its text and no further
+  #   - %1, not %%: in a { } template %% turns every ' into '\'' although nothing parses it again
+  #   - a run-shell -C command is expanded before it is parsed: tmux's own session menu runs what a session's name says when it only opens.
+  #     This one is a display-menu of six fixed slots; an item whose name expands to nothing is left out
+  #   - A rename-session to a name another session has fails, and a command that fails ends its `;` list: the unset did not run and the
+  #     session's @rename_to then won over a global one (a tab got the wrong name, measured). Inside `if -F 1 { }` the failure ends only that
+  #     block (measured on 3.8a).
+  #   - the pane menu takes the word, the line and the link under the mouse into commands: q: in a { } block ran nothing, but it leaves a
+  #     leading ~ (the parser makes it the home directory, "Syntax error" for ~nobody), and list-keys and the menu's item drop the block's `--`
+  #     (a word or a line beginning with - became flags: nothing typed or copied). So each of the six is a string (kept verbatim), with q/s:
+  #     one single-quoted word, which the parser leaves alone.
+  # The tab menu is bar.nix's stockMenuBody (Respawn as kill-pane -a ; respawn-pane -k, Rename through options). The two on empty space put
+  # nothing from outside into a command and stay tmux's own. A configuration gives its own in pressMenus (key: command text); what the press
+  # does first (unpressed, and MouseDown3Pane's condition) stays Daneel's. menu-stock.conf and pane-stock.conf stay tmux's own, for the undo.
+  sessionSlot = n: ''"#{S/t:#{?#{&&:#{==:#{loop_index},${toString n}},#{!:#{session_active}}},Switch To #[underscore]#{session_name},}}" "" { switch-client -t "=#{S/t:#{?#{==:#{loop_index},${toString n}},#{session_id},}}" }'';
+  renameSession = ''command-prompt -p "(rename-session)" -I "##S" { set -- @rename_to "%1" ; if -F 1 { rename-session -- "##{@rename_to}" } ; set -u @rename_to }'';
+  sessionMenu = ''display-menu -t = -x M -y W -T "#[align=centre]#{session_name}" ${lib.concatMapStringsSep " " sessionSlot (lib.range 0 5)} "" Renumber N { move-window -r } Rename r { ${renameSession} } Detach d { detach-client } "" "New Session" s { new-session } "New Window" w { new-window }'';
+  paneMenu = ''display-menu -T "#[align=centre]#{pane_index} (#{pane_id})" -t = -x M -y M "#{?#{m/r:(copy|view)-mode,#{pane_mode}},Go To Top,}" < { send-keys -X history-top } "#{?#{m/r:(copy|view)-mode,#{pane_mode}},Go To Bottom,}" > { send-keys -X history-bottom } "" "#{?#{==:#{pane_mode},copy-mode},#{?copy_line_numbers,Hide Line Numbers,Show Line Numbers},}" L { send-keys -X line-numbers-toggle } "#{?#{==:#{pane_mode},copy-mode},#{?refresh_active,Refresh Off,Refresh On},}" r { send-keys -X refresh-toggle } "" "#{?#{&&:#{buffer_size},#{!:#{pane_in_mode}}},Paste #[underscore]#{=/9/...:buffer_sample},}" p { paste-buffer } "" "#{?mouse_word,Search For #[underscore]#{=/9/...:mouse_word},}" C-r "if -F '#{?#{m/r:(copy|view)-mode,#{pane_mode}},0,1}' 'copy-mode -t='; send -Xt= search-backward -- #{q/s:mouse_word}" "#{?mouse_word,Type #[underscore]#{=/9/...:mouse_word},}" C-y "copy-mode -q; send-keys -l -- #{q/s:mouse_word}" "#{?mouse_word,Copy #[underscore]#{=/9/...:mouse_word},}" c "copy-mode -q; set-buffer -- #{q/s:mouse_word}" "#{?mouse_line,Copy Line,}" l "copy-mode -q; set-buffer -- #{q/s:mouse_line}" "" "#{?mouse_hyperlink,Type #[underscore]#{=/9/...:mouse_hyperlink},}" C-h "copy-mode -q; send-keys -l -- #{q/s:mouse_hyperlink}" "#{?mouse_hyperlink,Copy #[underscore]#{=/9/...:mouse_hyperlink},}" h "copy-mode -q; set-buffer -- #{q/s:mouse_hyperlink}" "" "#{?#{#{pane_floating_flag}},Move,}" "" { display-menu -T "#[align=centre]Move" -x L -y L Centre c { move-pane -P centre } "" "Top Left" 1 { move-pane -P top-left } "Top Right" 2 { move-pane -P top-right } "Bottom Left" 3 { move-pane -P bottom-left } "Bottom Right" 4 { move-pane -P bottom-right } "" Top t { move-pane -P top-centre } Bottom b { move-pane -P bottom-centre } Left l { move-pane -P centre-left } Right r { move-pane -P centre-right } } "#{?#{#{pane_floating_flag}},Move & Resize,}" "" { display-menu -T "#[align=centre]Move & Resize" -x L -y L Fill 0 { resize-pane -x "100%" -y "100%" ; move-pane -P top-left } "" "Top Left" 1 { resize-pane -x "50%" -y "50%" ; move-pane -P top-left } "Top Right" 2 { resize-pane -x "50%" -y "50%" ; move-pane -P top-right } "Bottom Left" 3 { resize-pane -x "50%" -y "50%" ; move-pane -P bottom-left } "Bottom Right" 4 { resize-pane -x "50%" -y "50%" ; move-pane -P bottom-right } "" Top t { resize-pane -x "100%" -y "50%" ; move-pane -P top-centre } Bottom b { resize-pane -x "100%" -y "50%" ; move-pane -P bottom-centre } Left l { resize-pane -x "50%" -y "100%" ; move-pane -P centre-left } Right r { resize-pane -x "50%" -y "100%" ; move-pane -P centre-right } } "#{?#{#{pane_floating_flag}},Tile,}" t { join-pane } "#{?#{!:#{pane_floating_flag}},Float,}" f { break-pane -W } "#{?#{!:#{pane_floating_flag}},Horizontal Split,}" h { split-window -h } "#{?#{!:#{pane_floating_flag}},Vertical Split,}" v { split-window -v } "" "#{?#{&&:#{!:#{pane_floating_flag}},#{>:#{window_panes},1}},Swap Up,}" u { swap-pane -U } "#{?#{&&:#{!:#{pane_floating_flag}},#{>:#{window_panes},1}},Swap Down,}" d { swap-pane -D } "#{?pane_marked_set,,-}Swap Marked" s { swap-pane } "" Kill X { kill-pane } Respawn R { respawn-pane -k } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } "#{?#{>:#{window_panes},1},,-}#{?window_zoomed_flag,Unzoom,Zoom}" z { resize-pane -Z }'';
+  stockOf = key:
+    let m = lib.findFirst (x: x != null) null (map (builtins.match "bind-key +-T root ${key} +(.*)") (lib.splitString "\n" (builtins.readFile ./menu-stock.conf)));
+    in assert lib.assertMsg (m != null) "menu-stock.conf has no ${key}"; builtins.head m;
+  pressDefaults = {
+    MouseDown3StatusLeft = sessionMenu;
+    "M-MouseDown3StatusLeft" = sessionMenu;
+    "M-MouseDown3Status" = bar.stockMenuBody;
+    MouseDown3Pane = menu;
+    "M-MouseDown3Pane" = paneMenu;
+    MouseDown3Empty = stockOf "MouseDown3Empty";
+    "M-MouseDown3Empty" = stockOf "M-MouseDown3Empty";
+  };
+  unknownPresses = lib.attrNames (removeAttrs pressMenus (lib.attrNames pressDefaults));
+  press = assert lib.assertMsg (unknownPresses == [ ]) "pressMenus: Daneel binds no right press ${lib.concatStringsSep ", " unknownPresses} (it binds ${lib.concatStringsSep ", " (lib.attrNames pressDefaults)})"; pressDefaults // pressMenus;
+  # a press of these takes DANEEL_PRESSED too, as each of Daneel's does; in a block, so that a ; of the text stays in the binding
+  menuPresses = map (k: "bind -n ${k} { ${unpressed} ; ${press.${k}} }") (lib.filter (k: k != "MouseDown3Pane") (lib.attrNames pressDefaults));
 in
 {
   lines = [
