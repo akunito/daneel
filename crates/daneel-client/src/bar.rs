@@ -362,9 +362,51 @@ fn clients_of(listed: &str) -> Vec<Client> {
         .collect()
 }
 
-/// Only the toasts, and the clients redrawn: what a toast's change needs, not all that `show` sets.
-pub(crate) fn toast(config: &Config, toasts: &str) -> Option<Vec<Client>> {
-    frame(config, "DANEEL_TOAST", toasts, true)
+/// Only the toasts, and the clients redrawn: what a toast's change needs, not all that `show` sets; and whether they were cut to fit
+/// (`toasts_in`).
+pub(crate) fn toast(config: &Config, toasts: &str) -> Option<(Vec<Client>, bool)> {
+    let fits = toasts_in(toasts, TOAST_ROOM);
+    let cut = matches!(fits, std::borrow::Cow::Owned(_));
+    Some((frame(config, "DANEEL_TOAST", &fits, true)?, cut))
+}
+
+/// What `frame`'s other words leave of ARGV_MAX for the toasts (a test holds it to them).
+const TOAST_ROOM: usize = {
+    let words = [
+        "set-environment",
+        "-gh",
+        "DANEEL_TOAST",
+        ";",
+        "list-clients",
+        "-F",
+        LISTING,
+    ];
+    // and the toasts' own NUL
+    let (mut n, mut i) = (1, 0);
+    while i < words.len() {
+        n += words[i].len() + 1;
+        i += 1;
+    }
+    ARGV_MAX - n
+};
+
+/// The toasts in at most `max` bytes: the last entry that does not fit whole cut with `…`, or left out when not even its text began.
+fn toasts_in(toasts: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    const END: &str = "…␞";
+    if toasts.len() <= max {
+        return Cow::Borrowed(toasts);
+    }
+    let mut at = max.saturating_sub(END.len());
+    while !toasts.is_char_boundary(at) {
+        at -= 1;
+    }
+    let head = &toasts[..at];
+    Cow::Owned(match (head.rfind('␞'), head.rfind('␟')) {
+        (Some(r), Some(t)) if t > r => format!("{head}{END}"),
+        (Some(r), _) => head[..r + '␞'.len_utf8()].to_owned(),
+        _ => String::new(),
+    })
 }
 
 /// Board 24's pulse (pulse.rs): the tabs it tints, every client redrawn.
@@ -1043,6 +1085,46 @@ mod tests {
         let (_, _, toasted) = show(&config, line.trim_end(), &b, "␞1␟saved␞").expect("arrives");
         assert!(toasted);
         assert_eq!(get("DANEEL_TOAST"), "␞1␟saved␞");
+    }
+
+    /// The toasts sent alone fit tmux's list too: cut at the end with `…`, each entry still closed, the rest whole.
+    #[test]
+    fn toasts_alone_fit_the_list() {
+        let words = |v: &str| {
+            cost(&[
+                "set-environment",
+                "-gh",
+                "DANEEL_TOAST",
+                v,
+                ";",
+                "list-clients",
+                "-F",
+                LISTING,
+            ])
+        };
+        assert_eq!(words(""), ARGV_MAX - TOAST_ROOM);
+        let entry = |pid: u32, n: usize| format!("{pid}␟{}␞", "t".repeat(n));
+        let mut many = "␞".to_owned();
+        for pid in 0..200 {
+            many.push_str(&entry(pid, 100));
+        }
+        assert!(words(&many) > ARGV_MAX);
+        let fit = toasts_in(&many, TOAST_ROOM);
+        assert!(words(&fit) <= ARGV_MAX, "{}", fit.len());
+        assert!(fit.ends_with("…␞") && many.starts_with(fit.trim_end_matches("…␞")));
+        // what fits is left as it is
+        let few = format!("␞{}{}", entry(1, 10), entry(2, 10));
+        assert_eq!(toasts_in(&few, TOAST_ROOM), few);
+        // cut inside an entry's text: that one ends in …; inside its pid: left out
+        assert_eq!(
+            toasts_in(&few, few.len() - 2),
+            format!("␞{}2␟ttttt…␞", entry(1, 10))
+        );
+        assert_eq!(
+            toasts_in(&few, 3 + entry(1, 10).len() + 7),
+            format!("␞{}", entry(1, 10))
+        );
+        assert_eq!(toasts_in(&few, 2), "");
     }
 
     /// What the toasts of asks read (ANSWER d5e (2)): a client's window and a view tab's target.

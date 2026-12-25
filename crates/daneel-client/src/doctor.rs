@@ -36,6 +36,29 @@ fn own_keys<'c>(full: &'c Config, config: &Config) -> Vec<&'c str> {
         .collect()
 }
 
+/// doctor's note when this machine's tmux program (`tmux -V`) is not the supported one.
+pub(crate) fn tmux_program_note(said: Option<&str>, supported: Option<&str>) -> Option<String> {
+    let (v, s) = (said?, supported?);
+    (v != s).then(|| {
+        format!(
+            "warn  tmux: this machine's tmux program is tmux {v} (tmux -V); Daneel is tested only on {s}: the bar, the service and the tmux server they talk to should all be {s} (a client and a server of two versions may not understand each other)"
+        )
+    })
+}
+
+/// What `tmux -V` says here: the program the bar, the service and its client run. Alone, without `-S`: it asks no server.
+fn tmux_program() -> Option<String> {
+    let mut c = std::process::Command::new("tmux");
+    c.arg("-V").env_remove("TMUX");
+    let f = daneel_transport::run(&mut c, Duration::from_secs(2), 4096).ok()?;
+    if !f.status.success() {
+        return None;
+    }
+    let said = String::from_utf8_lossy(&f.stdout);
+    let said = said.trim();
+    Some(said.strip_prefix("tmux ").unwrap_or(said).to_owned())
+}
+
 fn tmux_line(file: &str) -> Option<&str> {
     for l in file.lines() {
         let mut w = l.split_whitespace();
@@ -63,6 +86,17 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
     let line = crate::terminal::line(last.as_ref(), crate::utc_offset_cached());
     r.text.push_str(&line);
     r.text.push('\n');
+    // the service's last fit of the bar (status::fit), and the tmux program here
+    let budget = runtime.and_then(|rt| crate::service::budget(config, rt));
+    let program = tmux_program();
+    let notes = [
+        budget.and_then(crate::status::Cut::line),
+        tmux_program_note(program.as_deref(), supported_tmux()),
+    ];
+    for n in notes.into_iter().flatten() {
+        r.text.push_str(&n);
+        r.text.push('\n');
+    }
     let said = last.map_or(Value::Null, |l| {
         Value::object([
             ("result", Value::from(l.answer.word())),
@@ -75,6 +109,11 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
         && let Some((_, Value::Object(data))) = top.iter_mut().find(|(k, _)| k == "data")
     {
         data.push(("shift_click".into(), said));
+        data.push(("bar_budget".into(), crate::status::Cut::json(budget)));
+        data.push((
+            "tmux_program".into(),
+            program.map_or(Value::Null, Value::from),
+        ));
     }
     Ok(r)
 }
@@ -384,6 +423,20 @@ mod tests {
     fn the_supported_version_is_the_tmux_line_of_the_file() {
         // which one it is, is nix/versions.txt's to say (checks.versions compares it to the tools)
         assert!(supported_tmux().is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())));
+    }
+
+    /// The tmux program here is what the bar, the service and its client run: another version than the one Daneel is tested on is said.
+    #[test]
+    fn another_tmux_program_is_noted() {
+        assert_eq!(tmux_program_note(Some("3.8a"), Some("3.8a")), None);
+        assert_eq!(tmux_program_note(None, Some("3.8a")), None);
+        assert_eq!(tmux_program_note(Some("3.8a"), None), None);
+        assert_eq!(
+            tmux_program_note(Some("3.7b"), Some("3.8a")).as_deref(),
+            Some(
+                "warn  tmux: this machine's tmux program is tmux 3.7b (tmux -V); Daneel is tested only on 3.8a: the bar, the service and the tmux server they talk to should all be 3.8a (a client and a server of two versions may not understand each other)"
+            )
+        );
     }
 
     #[test]

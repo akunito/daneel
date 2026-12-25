@@ -59,6 +59,8 @@ struct Toasting {
     started: i64,
     /// Hosts that went silent while sessions worked, for the notification thread: the host's place, and what to say. Quiet hours keep them.
     silent: Mutex<Vec<(usize, String)>>,
+    /// What the bar's thread last cut to fit tmux's list (status::fit), for `doctor` and `ls`. A leaf lock.
+    cut: Mutex<status::Cut>,
 }
 
 impl Toasting {
@@ -887,6 +889,7 @@ pub fn serve(
         ended: Mutex::new(crate::ended::List::new(unix_now())),
         started: unix_now(),
         silent: Mutex::new(Vec::new()),
+        cut: Mutex::default(),
     };
     // the notification's, and the bar's
     let (leaving, bar_leaving) = (
@@ -1016,6 +1019,7 @@ fn keep_bar(
     // what of tmux's one list the bar's values may take (bar::ARGV_MAX), and what was last cut to fit it
     let room = bar::room(config);
     let mut cut = status::Cut::default();
+    let mut toast_cut = false;
     loop {
         let news = std::mem::take(&mut *lock(&toasting.news));
         let fetched = if news.is_empty() {
@@ -1059,24 +1063,29 @@ fn keep_bar(
         };
         let mut now = status_now(config, hosts, states, orders.len(), Some(room));
         if now.1.cut != cut {
+            // logged when a cut starts and when it ends, not on each change of its numbers at the edge (doctor and ls have those)
+            if now.1.cut.any() != cut.any() {
+                let c = now.1.cut;
+                let n = |n: usize| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
+                let (level, ev) = if c.any() {
+                    (Level::Warn, "bar.cut")
+                } else {
+                    (Level::Info, "bar.whole")
+                };
+                lock(log).event(
+                    level,
+                    ev,
+                    &[
+                        ("status", Value::Bool(c.status)),
+                        ("lean", Value::Bool(c.lean)),
+                        ("aliases", n(c.aliases)),
+                        ("snoozed", n(c.snoozed)),
+                        ("hosts", n(c.hosts)),
+                    ],
+                );
+            }
             cut = now.1.cut;
-            let n = |n: usize| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
-            let (level, ev) = if cut.any() {
-                (Level::Warn, "bar.cut")
-            } else {
-                (Level::Info, "bar.whole")
-            };
-            lock(log).event(
-                level,
-                ev,
-                &[
-                    ("status", Value::Bool(cut.status)),
-                    ("lean", Value::Bool(cut.lean)),
-                    ("aliases", n(cut.aliases)),
-                    ("snoozed", n(cut.snoozed)),
-                    ("hosts", n(cut.hosts)),
-                ],
-            );
+            *lock(&toasting.cut) = cut;
         }
         let ticking = now.1.ticking;
         let at = Instant::now();
@@ -1127,7 +1136,13 @@ fn keep_bar(
             }
         }
         if shown.is_some() && toasts != toasted {
-            if let Some(c) = bar::toast(config, &toasts) {
+            if let Some((c, cut)) = bar::toast(config, &toasts) {
+                // once when it starts: a toast for each of very many clients
+                if cut && !toast_cut {
+                    let n = Value::Int(i64::try_from(toasts.len()).unwrap_or(i64::MAX));
+                    lock(log).event(Level::Warn, "bar.toast_cut", &[("bytes", n)]);
+                }
+                toast_cut = cut;
                 lock(&toasting.queue).1 = c;
                 toasted = toasts;
             }
@@ -2226,6 +2241,10 @@ fn answer(
             let text = panel_text(config, hosts, states, toasting);
             return peer.write_all(text.as_bytes());
         }
+        g if g == request("budget", config) => {
+            let cut = *lock(&toasting.cut);
+            return peer.write_all(cut.to_wire().as_bytes());
+        }
         g if g.ends_with('\n')
             && g.starts_with(&format!("{} ", request("snooze", config).trim_end())) =>
         {
@@ -2314,7 +2333,9 @@ fn answer(
             .zip(&held)
             .map(|(h, s)| row(h, s, now))
             .collect();
-        render(&rows, Source::Service)
+        let mut r = render(&rows, Source::Service);
+        r.push_data("bar_budget", status::Cut::json(Some(*lock(&toasting.cut))));
+        r
     };
     peer.write_all(report.to_wire().as_bytes())
 }
@@ -2897,6 +2918,12 @@ pub fn running(runtime: &Path) -> Running {
         Ok(b) => parse_bytes(&b).map_or(Running::Older, Running::Values),
         Err(_) => Running::None,
     }
+}
+
+/// What the running service last cut of the bar to fit tmux's list; `None` when there is none, or it is older and does not say.
+pub(crate) fn budget(config: &Config, runtime: &Path) -> Option<status::Cut> {
+    let said = ask("budget", config, runtime, PEER_TIMEOUT).ok()?;
+    status::Cut::from_wire(std::str::from_utf8(&said).ok()?)
 }
 
 /// `ls` from a running service; `None` when there is none, or it does not answer as expected, and the hosts have to be asked directly.
@@ -3952,6 +3979,7 @@ mod tests {
             ended: Mutex::new(crate::ended::List::new(0)),
             started: 0,
             silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
         };
         let item = |pane: u32| daneel_infra::notify::Item {
             key: crate::missed::item_key("host-a", (42, 99), pane),
@@ -4026,6 +4054,7 @@ mod tests {
             ended: Mutex::new(crate::ended::List::new(0)),
             started: 0,
             silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
         };
         let states = [Mutex::new(State {
             last: Some((reply(42, 99, "blocked:permission"), since_boot())),

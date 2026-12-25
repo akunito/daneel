@@ -178,6 +178,20 @@ pub(crate) fn lean(
     (b.hosts, dropped)
 }
 
+/// How urgent a host's chip is, for which to leave out first: 0 calm, 1 working, 2 done, 3 erred, 4 asking.
+fn urgency(h: &HostStatus) -> u8 {
+    let c = h.counts.unwrap_or_default();
+    if c.blocked > 0 {
+        4
+    } else if h.error.is_some() || c.error > 0 {
+        3
+    } else if c.done > 0 {
+        2
+    } else {
+        u8::from(c.working > 0)
+    }
+}
+
 /// What the `+N` after the chips that fit takes at most, with the line's end.
 const MORE: usize = 32;
 
@@ -190,7 +204,8 @@ fn bar_of(
     max: usize,
 ) -> (Bar, usize) {
     let mut total = Counts::default();
-    let mut dropped = 0;
+    // each chip's bytes and how urgent its host is, for leaving some out (only where there is a limit)
+    let mut spans: Vec<(usize, usize, u8)> = Vec::new();
     let mut chips = format!(
         "{}{}",
         ink(theme::dim(), theme::status()),
@@ -203,10 +218,6 @@ fn bar_of(
             h.error.is_none() || (h.stale.counts && is_stale(h)),
         ) {
             total.add(c);
-        }
-        if dropped > 0 {
-            dropped += 1;
-            continue;
         }
         let mark = chips.len();
         chips.push_str(&ink(theme::text(), theme::status()));
@@ -259,13 +270,43 @@ fn bar_of(
                 escaped(&head),
             );
         }
-        if chips.len() + MORE > max {
-            chips.truncate(mark);
-            dropped = 1;
+        if max != usize::MAX {
+            spans.push((mark, chips.len(), urgency(h)));
         }
     }
-    if dropped > 0 {
-        let _ = write!(chips, "{} +{dropped}", fg(theme::dim()));
+    let mut dropped = 0;
+    if chips.len() + MORE > max {
+        // what a person loses least first: calm chips, then working, done, erred, asking last; within a state from the last
+        let mut order: Vec<usize> = (0..spans.len()).collect();
+        order.sort_by_key(|&i| (spans[i].2, std::cmp::Reverse(i)));
+        let mut gone = vec![false; spans.len()];
+        let (mut size, mut worst) = (chips.len(), 0);
+        for i in order {
+            if size + MORE <= max {
+                break;
+            }
+            size -= spans[i].1 - spans[i].0;
+            gone[i] = true;
+            dropped += 1;
+            worst = worst.max(spans[i].2);
+        }
+        let mut kept = String::with_capacity(size + MORE);
+        kept.push_str(&chips[..spans.first().map_or(chips.len(), |s| s.0)]);
+        for (&(a, b, _), gone) in spans.iter().zip(&gone) {
+            if !gone {
+                kept.push_str(&chips[a..b]);
+            }
+        }
+        // in the colour of the most urgent it hides, as the tabs' ▲N and ▼N (bar.nix markColour)
+        let colour = [
+            theme::dim(),
+            theme::working(),
+            theme::done(),
+            theme::error(),
+            theme::asks(),
+        ][usize::from(worst)];
+        let _ = write!(kept, "{} +{dropped}", fg(colour));
+        chips = kept;
     }
     chips.push_str("#[default]");
     let bar = Bar {
@@ -293,6 +334,85 @@ pub(crate) struct Cut {
 impl Cut {
     pub(crate) fn any(self) -> bool {
         self != Cut::default()
+    }
+
+    /// For `doctor` and `ls` (the service's `budget` answer): `SNOOZED ALIASES HOSTS LEAN STATUS`, numbers and 0 or 1.
+    pub(crate) fn to_wire(self) -> String {
+        format!(
+            "{} {} {} {} {}\n",
+            self.snoozed,
+            self.aliases,
+            self.hosts,
+            u8::from(self.lean),
+            u8::from(self.status)
+        )
+    }
+
+    pub(crate) fn from_wire(said: &str) -> Option<Cut> {
+        let mut w = said.strip_suffix('\n')?.split(' ');
+        let mut n = || w.next()?.parse::<usize>().ok();
+        let (snoozed, aliases, hosts, lean, status) = (n()?, n()?, n()?, n()?, n()?);
+        let flag = |v: usize| (v <= 1).then_some(v == 1);
+        let cut = Cut {
+            snoozed,
+            aliases,
+            hosts,
+            lean: flag(lean)?,
+            status: flag(status)?,
+        };
+        w.next().is_none().then_some(cut)
+    }
+
+    /// `bar_budget` of `doctor --json` and `ls --json`: null where no service said it.
+    pub(crate) fn json(cut: Option<Cut>) -> daneel_json::Value {
+        use daneel_json::Value;
+        let Some(c) = cut else {
+            return Value::Null;
+        };
+        let n = |n: usize| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
+        Value::object([
+            ("over", Value::Bool(c.any())),
+            ("snoozed", n(c.snoozed)),
+            ("aliases", n(c.aliases)),
+            ("hosts", n(c.hosts)),
+            ("lean", Value::Bool(c.lean)),
+            ("status", Value::Bool(c.status)),
+        ])
+    }
+
+    /// `doctor`'s line, when anything was cut.
+    pub(crate) fn line(self) -> Option<String> {
+        if !self.any() {
+            return None;
+        }
+        let mut dropped = Vec::new();
+        for (n, one, many) in [
+            (self.snoozed, "snooze", "snoozes"),
+            (self.aliases, "alias", "aliases"),
+            (self.hosts, "machine's chip", "machines' chips"),
+        ] {
+            if n > 0 {
+                dropped.push(format!("{n} {}", if n == 1 { one } else { many }));
+            }
+        }
+        let mut less = Vec::new();
+        if self.lean {
+            less.push("the chips without their words");
+        }
+        if self.status {
+            less.push("the plain line cut");
+        }
+        let mut out = String::from("warn  budget: ");
+        if !dropped.is_empty() {
+            out.push_str(&dropped.join(", "));
+            out.push_str(" not sent");
+            if !less.is_empty() {
+                out.push_str("; ");
+            }
+        }
+        out.push_str(&less.join(", "));
+        out.push_str(" (the bar's list for tmux is over 16,364 bytes)");
+        Some(out)
     }
 }
 
@@ -956,6 +1076,126 @@ pub(crate) mod tests {
             plain(&some).ends_with(&format!(" +{dropped}")),
             "{}",
             plain(&some)
+        );
+    }
+
+    /// Chips left out to fit go calm first and asking last, from the last within a state; `+N` is in the colour of the most urgent it hides.
+    #[test]
+    fn chips_left_out_are_the_calm_ones_first() {
+        let many = 40;
+        let names: Vec<String> = (0..many).map(|i| format!("host-{i:02}")).collect();
+        let calm = Counts::default();
+        let asks = Counts {
+            blocked: 1,
+            ..Counts::default()
+        };
+        let row = |i: usize, c: Counts| HostStatus {
+            host: &names[i],
+            label: &names[i],
+            counts: Some(c),
+            rejected: 0,
+            panes: 1,
+            error: None,
+            age: Some(Duration::from_secs(1)),
+            stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+            asleep: None,
+        };
+        // the one that asks is the last
+        let rows: Vec<HostStatus> = (0..many)
+            .map(|i| row(i, if i == many - 1 { asks } else { calm }))
+            .collect();
+        let all = lean(&rows, None, 0, usize::MAX).0.len();
+        let (some, dropped) = lean(&rows, None, 0, all / 2);
+        assert!(
+            some.len() <= all / 2 && dropped > 10,
+            "{} {dropped}",
+            some.len()
+        );
+        assert!(some.contains("host-39"), "the one that asks keeps its chip");
+        assert!(
+            some.contains("host-00") && !some.contains("host-38"),
+            "calm ones go from the last"
+        );
+        let mark = |s: &str| s.rsplit("#[fg=").next().map(|m| m[..7].to_owned());
+        assert_eq!(
+            mark(&some),
+            Some(format!("#{:06x}", theme::dim())),
+            "only calm ones hidden"
+        );
+        // every one asks: those hidden are asking ones, and +N says so in their colour
+        let rows: Vec<HostStatus> = (0..many).map(|i| row(i, asks)).collect();
+        let all = lean(&rows, None, 0, usize::MAX).0.len();
+        let (some, dropped) = lean(&rows, None, 0, all / 2);
+        assert!(dropped > 10 && plain(&some).ends_with(&format!(" +{dropped}")));
+        assert_eq!(mark(&some), Some(format!("#{:06x}", theme::asks())));
+    }
+
+    /// What the service says of its last fit, to `doctor` (a line) and to `ls --json` (`bar_budget`).
+    #[test]
+    fn what_was_cut_is_said_to_doctor_and_ls() {
+        assert_eq!(Cut::default().line(), None);
+        let cut = Cut {
+            status: false,
+            lean: true,
+            aliases: 2,
+            snoozed: 150,
+            hosts: 0,
+        };
+        assert_eq!(
+            cut.line().as_deref(),
+            Some(
+                "warn  budget: 150 snoozes, 2 aliases not sent; the chips without their words (the bar's list for tmux is over 16,364 bytes)"
+            )
+        );
+        let one = Cut {
+            status: true,
+            snoozed: 1,
+            aliases: 1,
+            hosts: 1,
+            lean: true,
+        };
+        assert_eq!(
+            one.line().as_deref(),
+            Some(
+                "warn  budget: 1 snooze, 1 alias, 1 machine's chip not sent; the chips without their words, the plain line cut (the bar's list for tmux is over 16,364 bytes)"
+            )
+        );
+        let lean = Cut {
+            lean: true,
+            ..Cut::default()
+        };
+        assert_eq!(
+            lean.line().as_deref(),
+            Some(
+                "warn  budget: the chips without their words (the bar's list for tmux is over 16,364 bytes)"
+            )
+        );
+        for c in [Cut::default(), cut, one, lean] {
+            assert_eq!(Cut::from_wire(&c.to_wire()), Some(c), "{c:?}");
+        }
+        assert_eq!(cut.to_wire(), "150 2 0 1 0\n");
+        // an older service answers nothing; a broken answer is no answer
+        for bad in [
+            "",
+            "1 2 3 1\n",
+            "1 2 3 1 2\n",
+            "a 2 3 1 0\n",
+            "1 2 3 1 0 9\n",
+        ] {
+            assert_eq!(Cut::from_wire(bad), None, "{bad:?}");
+        }
+        assert_eq!(Cut::json(None), daneel_json::Value::Null);
+        assert_eq!(
+            Cut::json(Some(cut)).to_string(),
+            r#"{"over":true,"snoozed":150,"aliases":2,"hosts":0,"lean":true,"status":false}"#
+        );
+        assert_eq!(
+            Cut::json(Some(Cut::default())).to_string(),
+            r#"{"over":false,"snoozed":0,"aliases":0,"hosts":0,"lean":false,"status":false}"#
         );
     }
 

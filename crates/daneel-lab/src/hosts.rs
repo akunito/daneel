@@ -151,7 +151,8 @@ impl Hosts {
         self.root.path().join(rel)
     }
 
-    /// The first tmux on `client_path`: it only talks to this lab's servers. Anything else it refuses and notes down, and the lab fails.
+    /// The first tmux on `client_path`: it only talks to this lab's servers. Anything else it refuses and notes down, and the lab fails;
+    /// but `-V` alone, which prints the version and asks no server (doctor).
     fn guard_tmux(&self) {
         let dir = self.path("guard");
         std::fs::create_dir(&dir).expect("mkdir guard");
@@ -163,7 +164,7 @@ impl Hosts {
         crate::write_program(
             &file,
             &format!(
-                "#!/bin/sh\np=; s=; for a; do [ \"$p\" = -S ] && s=$a && break; p=$a; done\ncase $s in *..*) ;; {0}/*) exec {1} \"$@\" ;; esac\necho \"tmux $*\" >>{0}/refused\nexit 97\n",
+                "#!/bin/sh\n[ \"$*\" != -V ] || exec {1} -V\np=; s=; for a; do [ \"$p\" = -S ] && s=$a && break; p=$a; done\ncase $s in *..*) ;; {0}/*) exec {1} \"$@\" ;; esac\necho \"tmux $*\" >>{0}/refused\nexit 97\n",
                 self.root.path().display(),
                 real.display()
             ),

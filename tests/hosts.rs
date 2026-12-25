@@ -54,6 +54,29 @@ fn hosts_are_reachable_and_separate() {
     );
 }
 
+/// The lab's tmux guard lets `tmux -V` by, which asks no server, and nothing that would find one by itself.
+#[test]
+fn the_guard_lets_only_the_bare_version_by() {
+    let (true, Some(sshd)) = (tmux_present(), sshd()) else {
+        return;
+    };
+    let h = Hosts::start("guardv", &sshd, &["host-a"]);
+    let run = |args: &[&str]| {
+        Command::new(h.path("guard/tmux"))
+            .args(args)
+            .output()
+            .expect("spawn")
+    };
+    let o = run(&["-V"]);
+    assert_ok(&o);
+    assert!(stdout(&o).starts_with("tmux "), "{}", stdout(&o));
+    assert_eq!(h.refused(), None);
+    for args in [&["ls"][..], &["-V", "ls"], &["-u", "-V"], &[]] {
+        assert_eq!(run(args).status.code(), Some(97), "{args:?}");
+        assert_eq!(h.refused(), Some(format!("tmux {}\n", args.join(" "))));
+    }
+}
+
 #[test]
 fn unknown_host_key_is_refused() {
     let (true, Some(sshd)) = (tmux_present(), sshd()) else {

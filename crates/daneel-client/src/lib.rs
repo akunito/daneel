@@ -132,6 +132,15 @@ impl Report {
         }
     }
 
+    /// A field more in `data`, also in an error's envelope (which carries the data of what did work).
+    fn push_data(&mut self, key: &str, value: Value) {
+        if let Value::Object(top) = &mut self.json
+            && let Some((_, Value::Object(data))) = top.iter_mut().find(|(k, _)| k == "data")
+        {
+            data.push((key.to_owned(), value));
+        }
+    }
+
     /// From the service to `ls`.
     fn to_wire(&self) -> String {
         let mut s = String::from("{\"exit\":");

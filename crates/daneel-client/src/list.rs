@@ -42,7 +42,11 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
             unanswered_since: None,
         })
         .collect();
-    Ok(render(&rows, Source::Hosts))
+    let mut r = render(&rows, Source::Hosts);
+    // what a running service last cut of the bar: it knows that, whoever was asked for the panes
+    let budget = runtime.and_then(|rt| crate::service::budget(config, rt));
+    r.push_data("bar_budget", crate::status::Cut::json(budget));
+    Ok(r)
 }
 
 pub(crate) fn render(rows: &[Row], source: Source) -> Report {
