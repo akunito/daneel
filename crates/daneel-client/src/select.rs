@@ -184,7 +184,7 @@ fn here(args: &[&str]) -> Result<String, Error> {
         .ok_or_else(|| Error::new(Code::Unknown, "tmux did not answer"))
 }
 
-/// Unbinds Escape where it is ours and no client has anything chosen (select.nix).
+/// Unbinds Escape where it is ours (DANEEL_ESC 1; 0 is false) and no client has anything chosen (select.nix).
 const ESC_OFF: &str = "#{&&:#{==:#{DANEEL_SEL},},#{DANEEL_ESC}}";
 
 /// A root Escape that is not the selection's, from `list-keys -T root`.
@@ -196,7 +196,8 @@ fn foreign_escape(out: &str) -> bool {
     })
 }
 
-/// The variable's value and the session's tabs, in one call, and the root table where Escape is not ours yet. A blank between fields: a client with no UTF-8 locale gets a tab printed as _.
+/// The variable's value and the session's tabs, in one call, and the root table where Escape is not ours (declined before too: a person may
+/// have taken theirs back since). A blank between fields: a client with no UTF-8 locale gets a tab printed as _.
 /// The last field is empty for a view that the bar leaves out (hidden: it has no line); such a tab is in no range.
 fn read(session: &str) -> Result<(String, Vec<Row>, bool), Error> {
     let out = here(&[
@@ -212,7 +213,7 @@ fn read(session: &str) -> Result<(String, Vec<Row>, bool), Error> {
         ";",
         "if-shell",
         "-F",
-        "#{!:#{DANEEL_ESC}}",
+        "#{!=:#{DANEEL_ESC},1}",
         "list-keys -T root",
     ])?;
     let (value, rows) = rows(&out);
@@ -247,10 +248,19 @@ fn rows(out: &str) -> (String, Vec<Row>) {
     (value, rows)
 }
 
-/// `bind`: Escape may be bound if something is chosen after this (never after a `clear`, which has not read whether it is free).
-fn write_back(client: &str, sel: &Selection, bind: bool) -> Result<(), Error> {
+/// `free`: whether Escape is the selection's to bind if something is chosen after this; `None` after a `clear`, which has not read it. Where it
+/// is a person's own, DANEEL_ESC 0 says so to what has no key table to read: a load of the bar's lines (bar.nix) binds only where it is unset.
+fn write_back(client: &str, sel: &Selection, free: Option<bool>) -> Result<(), Error> {
     let value = written(client, sel);
-    let on = if bind { "#{@daneel_esc_on}" } else { "" };
+    let (mark, on) = match free {
+        // a mark of before is out, so that @daneel_esc_on, which asks for unset, binds
+        Some(true) => (
+            "if-shell -F '#{==:#{DANEEL_ESC},0}' 'set-environment -gu DANEEL_ESC'",
+            "#{@daneel_esc_on}",
+        ),
+        Some(false) => ("set-environment -gh DANEEL_ESC 0", ""),
+        None => ("", ""),
+    };
     here(&[
         "set-environment",
         "-ghF",
@@ -264,12 +274,22 @@ fn write_back(client: &str, sel: &Selection, bind: bool) -> Result<(), Error> {
         ";",
         "run-shell",
         "-C",
+        mark,
+        ";",
+        "run-shell",
+        "-C",
         on,
         ";",
         "if-shell",
         "-F",
         ESC_OFF,
         "unbind-key -q -n Escape ; set-environment -gu DANEEL_ESC",
+        ";",
+        // nothing chosen: no mark either
+        "if-shell",
+        "-F",
+        "#{==:#{DANEEL_SEL},}",
+        "set-environment -gu DANEEL_ESC",
         ";",
         "refresh-client",
         "-S",
@@ -299,7 +319,7 @@ pub fn clicked(
     };
     let (value, rows, foreign) = read(session)?;
     let next = click(&parse(&value, client), how, on, &rows);
-    write_back(client, &next, !foreign)
+    write_back(client, &next, Some(!foreign))
 }
 
 /// The windows of that session that the client has chosen, `@ID`, in the bar's order.
@@ -317,7 +337,7 @@ pub fn chosen(client: &str, session: &str) -> Result<Vec<String>, Error> {
 /// Ends the client's selection.
 pub fn clear(client: &str) -> Result<(), Error> {
     checked(client)?;
-    write_back(client, &Selection::default(), false)?;
+    write_back(client, &Selection::default(), None)?;
     redraw()
 }
 

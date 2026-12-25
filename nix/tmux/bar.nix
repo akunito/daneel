@@ -786,9 +786,10 @@ whole // {
     after = [
       # The title rows are kept (undo-names.nix), and `lines` may be without the pane titles: then the older rows and their format would stay
       # with nothing left that takes them out. A format that is not Daneel's is a person's, or the lines' own.
-      ''if -F "#{!:#{@daneel_panes}}" { ${pane.restore} ; if -F "#{m:*control|3*,#{pane-border-format}}" { set -gu pane-border-format } }''
-      # source-file lets other commands in halfway: a choice made then, while the selection's lines were out, gets its Escape here
-      ''if -F "#{&&:#{DANEEL_SEL},#{!:#{DANEEL_ESC}}}" { run-shell -C "#{@daneel_esc_on}" }''
+      ''if -F "#{!:#{@daneel_panes}}" { ${pane.restoreKept} ; if -F "#{m:*control|3*,#{pane-border-format}}" { set -gu pane-border-format } }''
+      # source-file lets other commands in halfway: a choice made then, while the selection's lines were out, gets its Escape here (not where
+      # `daneel select` declined it for a person's own: DANEEL_ESC 0)
+      ''if -F "#{&&:#{DANEEL_SEL},#{==:#{DANEEL_ESC},}}" { run-shell -C "#{@daneel_esc_on}" }''
     ];
   };
   inherit (generation) offPrologue offEpilogue;

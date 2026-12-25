@@ -657,13 +657,21 @@ for t in $TMUXES; do
   tv resize-pane -t "$pane" -D 2; await "the second resize counted" 10 winched 2
   before=$(kept)
   # tmux 3.8a sends a resize at once and holds the next ones for 250 ms (server-client.c, server_client_check_pane_resize): those become one
-  # SIGWINCH, or none where the size ends as it was. So a quiet time before the load and after it: without it the load's own could not be told.
+  # SIGWINCH, or two where the size ends as it was (it resizes twice then, so that the program sees a change). So a quiet time before the load and after it: without it the load's own could not be told.
   quiet() { sleep 0.4; } # sleep: longer than tmux's 250 ms resize timer
   quiet; : >"$winch"
   # chosen tabs go with the load, whole: what is chosen, its Escape and that the Escape is ours
   tv set-environment -gh DANEEL_SEL ' c@1 '; tv run-shell -C '#{@daneel_esc_on}'
   [ "$(selection | grep -cE "$chosenAndEscape")" = 3 ] || { echo "$t: nothing chosen before the load: $(selection)" >&2; exit 1; }
-  tv source-file "$LIVE_NEXT"; [ "$(tv show -gqv @daneel_qq)" = 1 ] || { echo "$t: the next generation did not load" >&2; exit 1; }
+  # loaded(FILE): FILE sourced, and the layout run that ends it waited for: it is in the background, and may change the status lines late
+  loaded() {
+    local ran=$TMPDIR/ran; rm -f "$ran"
+    sed "s|run-shell -b \"#{@daneel_rows}\" }\$|run-shell -b \"#{@daneel_rows} ; : >$ran\" }|" "$1" >"$TMPDIR/loaded.conf"
+    grep -qF ": >$ran" "$TMPDIR/loaded.conf" || { echo "$t: $1 ends with no layout run" >&2; exit 1; }
+    tv source-file "$TMPDIR/loaded.conf"; await "the layout run at the end of the load" 10 test -e "$ran"
+  }
+  if (loaded /dev/null) 2>/dev/null; then echo "$t: a load with no layout run was waited for as done" >&2; exit 1; fi
+  loaded "$LIVE_NEXT"; [ "$(tv show -gqv @daneel_qq)" = 1 ] || { echo "$t: the next generation did not load" >&2; exit 1; }
   settle
   [ "$(kept)" = "$before" ] || { echo "$t: a change of generation lost what was set:" >&2; diff <(echo "$before") <(kept) >&2; exit 1; }
   if selection | grep -qE "$chosenAndEscape"; then echo "$t: a change of generation left part of the selection: $(selection)" >&2; exit 1; fi
@@ -675,7 +683,7 @@ for t in $TMUXES; do
   # negative: a recorded undo that takes out what was set, too
   setUp "$LIVE_WHOLE"; before=$(kept)
   quiet; : >"$winch"
-  tv source-file "$LIVE_NEXT"; settle
+  loaded "$LIVE_NEXT"; settle
   if [ "$(kept)" = "$before" ]; then echo "$t: an undo of everything left what was set as it was" >&2; exit 1; fi
   quiet
   [ "$(winches)" -ge 2 ] || { echo "$t: an undo of the title rows and the lines again were $(winches) SIGWINCH: the count would not see a resize" >&2; exit 1; }
@@ -690,6 +698,26 @@ for t in $TMUXES; do
   if daneelFormat; then echo "$t: a generation without the pane titles left their format" >&2; exit 1; fi
   tv set -g pane-border-format mine; tv source-file "$LIVE_NOPANES"
   [ "$(tv show -gv pane-border-format)" = mine ] || { echo "$t: a generation without the pane titles took a person's own format" >&2; exit 1; }
+  # and a window's own pane-border-status where Daneel set no row (no @daneel_border) stays, though the format is Daneel's
+  tv set -gu pane-border-format; tv source-file "$LIVE_ON"; tv set -w -t main:3 pane-border-status bottom; tv set -wu -t main:3 @daneel_border
+  tv source-file "$LIVE_NOPANES"
+  [ "$(tv show -wqv -t main:3 pane-border-status)" = bottom ] || { echo "$t: a generation without the pane titles took a window's own pane-border-status" >&2; exit 1; }
+  tv set -wu -t main:3 pane-border-status
+  # an Escape of a person's own, over which Daneel declined to bind (the click is the bar's own command): no load takes it over, so no clear
+  # of the selection unbinds it
+  tv source-file "$LIVE_ON"
+  client=$(tv list-clients -F '#{client_name}') session=$(tv display -p -t main '#{session_id}')
+  selectCmd() { TMUX=$lv,1,0 XDG_CONFIG_HOME=$kc XDG_STATE_HOME=$ks sh -c "$(tv show -gv @daneel_select_cmd) $1" >/dev/null; }
+  theirs() { tv list-keys -T root | grep -E -- '-T root +Escape ' | grep -qF '@mine'; }
+  tv bind -n Escape set-option -g @mine 1
+  selectCmd "one '$client' '$session' window '$(tv display -p -t main:2 '#{window_id}')'"
+  { tv show-environment -gh | grep -q '^DANEEL_SEL=' && theirs; } || { echo "$t: nothing chosen beside a person's Escape: $(selection)" >&2; exit 1; }
+  tv source-file "$LIVE_ON"
+  theirs || { echo "$t: a load bound Escape over a person's own: $(tv list-keys -T root | grep -E ' Escape ')" >&2; exit 1; }
+  selectCmd "clear '$client'"
+  theirs || { echo "$t: the selection's end took a person's Escape" >&2; exit 1; }
+  if tv show-environment -gh | grep -qE '^DANEEL_(SEL|ESC)='; then echo "$t: the selection left: $(selection)" >&2; exit 1; fi
+  tv unbind -n Escape
   tv kill-server; to kill-server; rm -f "$lv" "$lo"
   # The candidate's client against a server of the supported tmux (a host after an upgrade until its server restarts): Daneel on and
   # off load through it, and the server's own pane keys come back. Not in the gate, whose tmux is both.

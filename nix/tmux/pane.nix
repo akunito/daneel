@@ -80,9 +80,13 @@ let
   # not tell: a configuration may set it above these lines, and is loaded again (audit).
   mine = "#{m:*control|3*,#{pane-border-format}}";
   perWindow = commands: ''run-shell -C "#{S:#{W:${commands}}}"'';
-  # the windows' own pane-border-status back where Daneel set a title row. Every load since @daneel_border sets it on each window, so the look at
-  # the format is for a window of a Daneel from before it.
-  restore = perWindow "#{?#{||:#{!=:#{@daneel_border},},${mine}},set -uw -t #{window_id} pane-border-status ; #{?#{||:#{==:#{@daneel_border},},#{==:#{@daneel_border},-}},,set -w -t #{window_id} pane-border-status #{@daneel_border} ; }set -uw -t #{window_id} @daneel_border ; ,}";
+  # The windows' own pane-border-status back, on the windows that `set` names. Every load since @daneel_border sets it on each window of
+  # Daneel's rows. The off takes the title format for a sign too, for a window of a Daneel from before it; the format is global, so that takes
+  # every window, a row that a person set on one with no @daneel_border too (measured on 3.8a), and after a load, where rows are only made with
+  # @daneel_border, it is not asked.
+  restoreWhere = set: perWindow "#{?${set},set -uw -t #{window_id} pane-border-status ; #{?#{||:#{==:#{@daneel_border},},#{==:#{@daneel_border},-}},,set -w -t #{window_id} pane-border-status #{@daneel_border} ; }set -uw -t #{window_id} @daneel_border ; ,}";
+  restore = restoreWhere "#{||:#{!=:#{@daneel_border},},${mine}}";
+  restoreKept = restoreWhere "#{!=:#{@daneel_border},}";
   # daneel-client's VIEW_HEADER (a Rust test holds the file equal to it); no quote in it, so it goes inside the option's double quotes.
   # It is written in theme.rs's dark colours; here each becomes this bar's (tmux-bar refuses one that stays).
   viewHeader =
@@ -247,7 +251,7 @@ in
   ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${lib.optionalString (isPress k) "${unpressed} ; "}${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed
     ++ map (k: "bind -n ${k} { ${echo} }") echoed ++ map (k: "bind -n ${k} { ${release} }") releases ++ menuPresses;
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
-  inherit restore;
+  inherit restoreKept;
   undo = [
     "set -gu @daneel_panes"
     "set-hook -gu 'window-layout-changed[12]'"

@@ -5,7 +5,8 @@
 # table has an Any that hands keys on with `send-keys -K` or not, and the pasted lines are then typed ones (measured on tmux 3.8a, a selection
 # lasting minutes is a time when somebody pastes). Escape is bound in root instead, only while some client has something chosen (a root Escape
 # stands between every Esc and vim or an agent's screen), and handed to the pane where this client has nothing chosen in its session.
-# DANEEL_ESC says the binding is ours. Every list of commands that changes DANEEL_SEL ends by binding or unbinding it. An Escape that a person
+# DANEEL_ESC 1 says the binding is ours, 0 that `daneel select` declined to bind over a person's own (no format reads a key table), and it is
+# unset where neither: what binds asks for unset, never for false. Every list of commands that changes DANEEL_SEL ends by binding or unbinding it. An Escape that a person
 # bound themselves is left: `daneel select` reads the root table before the binding is made (`list-keys -T root`; `list-keys -T root Escape`
 # fails where it is unbound and would end the call, measured on 3.8a), ours being the one that names @daneel_chosen. No format reads a key
 # table, so one bound over ours while tabs are chosen goes with the selection.
@@ -18,8 +19,8 @@ let
   chosen = "#{?#{DANEEL_SEL},#{m:* #{client_name}#{window_id} *,#{DANEEL_SEL}},0}";
   # an x for each chosen tab of the client's session: empty when none is
   marks = "#{W:#{?#{E:@daneel_chosen},x,}}";
-  # ours, once no client has anything chosen
-  escOff = ''if -F "#{&&:#{==:#{DANEEL_SEL},},#{DANEEL_ESC}}" { unbind -q -n Escape ; set-environment -gu DANEEL_ESC }'';
+  # once no client has anything chosen: ours is unbound (1 alone is true), and the variable goes, the mark of a declined one too
+  escOff = ''if -F "#{==:#{DANEEL_SEL},}" { if -F "#{DANEEL_ESC}" { unbind -q -n Escape } ; set-environment -gu DANEEL_ESC }'';
   # nothing left but the blank the value begins with: no variable
   tidy = ''if -F "#{==:#{DANEEL_SEL}, }" { set-environment -gu DANEEL_SEL } ; ${escOff}'';
   # the records of the client named by `who` out; a `.` in the name is only a `.` (measured: unescaped, `a.b` took `axb`'s)
@@ -60,7 +61,7 @@ in
     ''set -g @daneel_chosen "${chosen}"''
     ''set -g @daneel_select_cmd "${program} select"''
     # run by `daneel select` with `run-shell -C`, which is done before the next command of its list (measured)
-    ''set -g @daneel_esc_on { if -F "#{&&:#{DANEEL_SEL},#{!:#{DANEEL_ESC}}}" { bind -n Escape { if -F "#{?#{DANEEL_SEL},${marks},}" { ${clear} ; refresh-client -S } { send-keys Escape ; if -F "${has}" { ${clear} ; refresh-client -S } } } ; set-environment -gh DANEEL_ESC 1 } }''
+    ''set -g @daneel_esc_on { if -F "#{&&:#{DANEEL_SEL},#{==:#{DANEEL_ESC},}}" { bind -n Escape { if -F "#{?#{DANEEL_SEL},${marks},}" { ${clear} ; refresh-client -S } { send-keys Escape ; if -F "${has}" { ${clear} ; refresh-client -S } } } ; set-environment -gh DANEEL_ESC 1 } }''
     ''set-hook -g 'client-detached[15]' { if -F "#{DANEEL_SEL}" { ${without "hook_client"} } }''
     ''set-hook -g 'client-session-changed[15]' { if -F "${has}" { if -F "#{?${marks},0,1}" { ${without "hook_client"} ; refresh-client -S ; ${redraw} } } }''
   ] ++ each (k: key: ''bind -n ${key} { set-environment -gu DANEEL_PRESSED ; if -F "${onTab}" { ${act k.how} ; ${redraw} } }'');

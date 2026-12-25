@@ -172,6 +172,15 @@ fn a_persons_own_escape_is_left_alone() {
         theirs();
     };
     choose();
+    // declined, and said so: a load of the bar's lines must not take "chosen and not bound" for its own to bind (bar.nix)
+    let esc = || {
+        d.here
+            .ok(&["show-environment", "-gh"])
+            .lines()
+            .find(|l| l.starts_with("DANEEL_ESC="))
+            .map(str::to_owned)
+    };
+    assert_eq!(esc().as_deref(), Some("DANEEL_ESC=0"));
     // their Escape ends nothing, so the bar does not say that it does
     d.out
         .wait(&SEE, |t| t.contains("1 selected") && !t.contains("· esc"));
@@ -188,9 +197,22 @@ fn a_persons_own_escape_is_left_alone() {
     no_variable(&d);
     theirs();
     choose();
+    assert_eq!(esc(), None, "nothing chosen, and the mark stays");
+    choose();
+    // theirs taken back while tabs are chosen: the next choice binds the selection's
+    d.here.ok(&["unbind-key", "-n", "Escape"]);
+    click(&d, CTRL, "delta");
+    wait_escape(&d, true);
+    assert_eq!(esc().as_deref(), Some("DANEEL_ESC=1"));
+    d.here.ok(&["run-shell", &clear]);
+    no_variable(&d);
+    d.here
+        .ok(&["bind-key", "-n", "Escape", "set-option", "-g", "@mine", "1"]);
+    choose();
     d.here.ok(&["detach-client", "-t", &c]);
     no_variable(&d);
     theirs();
+    assert_eq!(esc(), None, "their client gone, and the mark stays");
 }
 
 /// Nothing on the screen shows a choice whose tab closed: the next Esc, which the program still gets, ends it and gives the key back.

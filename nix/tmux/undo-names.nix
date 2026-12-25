@@ -36,7 +36,7 @@ rec {
     # the away line
     ++ words "@daneel_hint @daneel_room @daneel_nrows @away @away_since @away_before @away_gen"
     # the windows' title rows and the format that draws them until the lines set it again (bar.nix's `live` takes both out after lines without
-    # the pane titles; the off takes a row for Daneel's by @daneel_border, and by the format only where a Daneel from before it set the row), and
+    # the pane titles, on the windows with @daneel_border; the off takes every window for Daneel's while the format is Daneel's, pane.nix), and
     # a pane's clicks switch
     ++ words "pane-border-status pane-border-format @daneel_border @daneel_noclicks";
   # the names that are not in exactly one of two lists, and the lines that are no list's

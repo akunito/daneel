@@ -483,6 +483,10 @@ mod tests {
                 // select.rs, `clear`: the layout for the picture, a constant
                 r##""run-shell -b \"#{@daneel_rows} wheel\"","##,
                 r#""unbind-key -q -n Escape ; set-environment -gu DANEEL_ESC","#,
+                // select.rs, DANEEL_ESC's marks: constants
+                r#""if-shell -F '#{==:#{DANEEL_ESC},0}' 'set-environment -gu DANEEL_ESC'","#,
+                r#"Some(false) => ("set-environment -gh DANEEL_ESC 0", ""),"#,
+                r#""set-environment -gu DANEEL_ESC","#,
                 r#""set-hook -g '","#,
                 r###"r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"###,
                 r#"let idle = format!("set-option -p -t {id} @claude idle");"#,
