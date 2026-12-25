@@ -805,9 +805,10 @@
               # `line` is a function of the status line's number, 0 to 12 (bar.nix tabLines): every one of them
               textOf = v: if lib.isList v then lib.concatLines v else if lib.isFunction v then lib.concatMapStrings (n: v n + "\n") (lib.range 0 12) else v;
               # `live` takes the lines and gives those of a deploy, which name the undo's file: the closure has what that one names too
-              readOf = theme:
-                let b = barConfTest.hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; inherit theme; };
-                in pkgs.writeText "read-${theme}.conf" (lib.concatMapStrings (k: textOf (if k == "live" then b.live { lines = barConfTest.linesOf b; } else b.${k}) + "\n") barRead);
+              linesOf = conf: theme:
+                let b = conf.hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; inherit theme; };
+                in pkgs.writeText "read-${theme}.conf" (lib.concatMapStrings (k: textOf (if k == "live" then b.live { lines = conf.linesOf b; } else b.${k}) + "\n") barRead);
+              readOf = linesOf barConfTest;
               unit =
                 assert lib.assertMsg (!barConfTest.hm.programs.tmux.enable) "one-tmux reads the service of a configuration without programs.tmux";
                 barConfTest.hm.xdg.configFile."systemd/user/daneel.service".source;
@@ -818,7 +819,6 @@
               # configuration that pins tmux, 2026-12-25).
               userTmux = pkgs.runCommand "tmux-${tools.tmux.version}-own" { } "mkdir -p $out/bin && touch $out/bin/tmux";
               withOwn = barConfWith pkgs (stubDaneel pkgs) [ { programs.tmux = { enable = true; package = userTmux; }; } ];
-              linesOf = conf: theme: pkgs.writeText "lines-${theme}.conf" (lib.concatMapStrings (k: textOf (conf.hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; inherit theme; }).${k} + "\n") barRead);
               # and programs.tmux with no package (Home Manager's is nullable: tmux installed some other way): the supported one
               withNone = barConfWith pkgs (stubDaneel pkgs) [ { programs.tmux = { enable = true; package = null; }; } ];
               inUndo = t: pkgs.writeText "live.conf" (lib.concatLines (barConfTest.generation.live { lines = [ barConfTest.onText ]; undo = [ "run-shell -b '${t}/bin/tmux list-sessions'" ]; }));
