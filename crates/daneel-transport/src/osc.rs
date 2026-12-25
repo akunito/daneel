@@ -18,7 +18,12 @@
 //! - such a string goes to CAN, SUB or the next ESC (with `\\` its ST); a BEL is skipped inside it, unlike an OSC;
 //! - after an ESC, a C0 byte that is not CAN or SUB, and 0x7f-0xff, keep tmux in its escape state (it runs the C0 byte, ignores the rest):
 //!   they go, and what follows is still read as the ESC's;
-//! - C1 bytes are not controls to tmux (0x80-0xff are UTF-8 in ground and data in a string), and `ESC` + an intermediate never starts either.
+//! - C1 bytes are not controls to tmux (0x80-0xff are UTF-8 in ground and data in a string), and `ESC` + an intermediate never starts either;
+//! - every string, an OSC too, is over 5 s after it began, whatever came since (tmux's timer, `STRING_LIMIT`): the reader gives the time.
+//!
+//! It is a deny list: everything else passes as it came, OSC 8 links, titles (OSC 0, 1 and 2) and progress (OSC 9;4) among them.
+
+use std::time::{Duration, Instant};
 
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
@@ -26,6 +31,11 @@ const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;
 /// An OSC's prefix held while its number is read; one longer is dropped (no number that long is meant).
 const HELD_MAX: usize = 256;
+/// tmux ends every string this long after it began, whatever came since: input.c of 3.8a starts its ground timer (5 s) in input_enter_dcs,
+/// _osc, _apc and _rename, and no byte restarts it. Measured 2026-12-25 on 3.8a: after `ESC P q`, text 1 s and 3 s later was eaten and text
+/// 6 s later shown; CAN and SUB inside a DCS's data are data (its handler state has no ANYWHERE), and past 1 MiB the data is discarded
+/// without ending it. Only `ESC \\` and this end a DCS: a view that waited for one froze for good on an unended `ESC P q` (measured).
+const STRING_LIMIT: Duration = Duration::from_secs(5);
 
 /// The bytes tmux skips inside an OSC (its osc_string table).
 const fn skipped(b: u8) -> bool {
@@ -62,6 +72,10 @@ pub struct Strip {
     /// its place (it ends any string in tmux and does nothing in ground), else what follows would be read as that OSC's own (a random test
     /// found `ESC ] ESC P CAN 52 ...` coming out as `ESC ] 52`).
     open: bool,
+    /// When the string or OSC being read began, if a time was given.
+    begun: Option<Instant>,
+    /// The time of what is being fed (`at`).
+    now: Option<Instant>,
 }
 
 impl Default for Strip {
@@ -78,6 +92,8 @@ impl Strip {
             number: 0,
             digits: false,
             open: false,
+            begun: None,
+            now: None,
         }
     }
 
@@ -106,6 +122,24 @@ impl Strip {
         self.open = true;
     }
 
+    /// The time of the bytes fed next: the reader's, at each read. A string begun `STRING_LIMIT` or more before is over, and what follows is
+    /// read from ground (what tmux had of it is gone there too; an OSC let through has tmux's own timer). Without a time a string lasts to
+    /// its end.
+    pub fn at(&mut self, now: Instant) {
+        if let Some(b) = self.begun
+            && matches!(
+                self.state,
+                State::Osc | State::DropOsc | State::DropString | State::DropDcs { .. }
+            )
+            && now.saturating_duration_since(b) >= STRING_LIMIT
+        {
+            self.held.clear();
+            self.state = State::Text;
+            self.begun = None;
+        }
+        self.now = Some(now);
+    }
+
     /// Appends `input` to `out` without what may not pass.
     pub fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) {
         let mut i = 0;
@@ -131,12 +165,14 @@ impl Strip {
                     i += 1;
                     match b {
                         b']' => {
+                            self.begun = self.now;
                             self.state = State::Osc;
                             self.held.clear();
                             self.number = 0;
                             self.digits = false;
                         }
                         b'P' => {
+                            self.begun = self.now;
                             self.dropping(out);
                             self.state = State::DropDcs {
                                 data: false,
@@ -144,6 +180,7 @@ impl Strip {
                             }
                         }
                         b'_' | b'^' | b'X' | b'k' => {
+                            self.begun = self.now;
                             self.dropping(out);
                             self.state = State::DropString;
                         }
@@ -287,6 +324,7 @@ impl Strip {
         self.open = false;
         self.held.clear();
         self.state = State::Text;
+        self.begun = None;
     }
 }
 
@@ -391,6 +429,58 @@ mod tests {
 
     /// The stream ends where tmux may still be inside something: the next stream into the same pane (a view started again) must not
     /// finish it. A held ESC goes; an OSC let through and not ended is ended by a CAN.
+    /// tmux ends every string 5 s after it began, whatever came since, CAN and SUB inside a DCS's data included (measured on 3.8a): a view that
+    /// waited for its end froze for good on an unended `ESC P q`.
+    #[test]
+    fn a_string_is_over_five_seconds_after_it_began() {
+        let t0 = std::time::Instant::now();
+        let s3 = t0 + std::time::Duration::from_secs(3);
+        let s49 = t0 + std::time::Duration::from_millis(4900);
+        let s6 = t0 + std::time::Duration::from_secs(6);
+        let cases: [(&[u8], &[u8]); 8] = [
+            (b"\x1bPq", b"\x18MID\x1aSUB\x1b[1m"),
+            (b"\x1bP1;2", b"MID"),
+            (b"\x1b_Gi=1", b"MID"),
+            (b"\x1b^", b"MID"),
+            (b"\x1bX", b"MID"),
+            (b"\x1bk", b"MID"),
+            (b"\x1b]52;c;", b"MID"),
+            (b"\x1b]5", b"0"),
+        ];
+        for (begin, mid) in cases {
+            let mut s = Strip::new();
+            let mut out = Vec::new();
+            s.at(t0);
+            // an OSC whose number is still being read is held only while digits come
+            let held = begin == b"\x1b]5";
+            s.feed(begin, &mut out);
+            s.feed(if held { b"0" } else { b"ONE" }, &mut out);
+            // the time runs from the string's start, not from its last byte
+            s.at(s3);
+            s.feed(mid, &mut out);
+            s.at(s49);
+            s.feed(if held { b"1" } else { b"MORE" }, &mut out);
+            assert_eq!(out, b"", "{begin:?}: before 5 s it is still the string's");
+            s.at(s6);
+            s.feed(b"TWO", &mut out);
+            assert_eq!(out, b"TWO", "{begin:?}");
+            // and the next one has a time of its own
+            s.feed(b"\x1bPq", &mut out);
+            s.at(s6 + std::time::Duration::from_secs(4));
+            s.feed(b"X", &mut out);
+            s.at(s6 + std::time::Duration::from_secs(5));
+            s.feed(b"Y", &mut out);
+            assert_eq!(out, b"TWOY", "{begin:?}");
+        }
+    }
+
+    /// Without a time (the reader gives one per read) a string lasts to its end.
+    #[test]
+    fn without_a_time_a_string_lasts_to_its_end() {
+        assert_eq!(all(b"\x1bPqONE\x18TWO\x1b[1mTHREE"), b"");
+        assert_eq!(all(b"\x1bPqONE\x1b\\TWO"), b"TWO");
+    }
+
     #[test]
     fn the_end_of_a_stream_leaves_tmux_in_ground() {
         both(b"x\x1b", b"x");
