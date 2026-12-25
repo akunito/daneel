@@ -67,14 +67,22 @@ fn changes_show_within_an_interval() {
     let Some(l) = Lab::new("d2", r#"{"interval_ms":500}"#) else {
         return;
     };
+    l.mark_poll_ends();
     let _s = l.service();
     l.wait("both hosts", served);
     let (t, before) = (Instant::now(), l.calls("host-a"));
+    // A change is shown by the first poll that starts after it: counted in polls, not milliseconds. Under two heavy runs on one machine the
+    // polls themselves slowed and a change showed after 1.79 s (red against 1000 ms, green alone); on the builders with two busy CPUs 415
+    // changes took 494 ms median, 522 ms at most, and each was seen by the first poll after it (measured 2026-12-25). So when it shows, at most
+    // one poll has both started and ended since the change; a second one may have started, when polls outlast the interval. A service that
+    // shows an answer one poll late has two ended. How often it polls is the assertion after the loop.
     for i in 0..20 {
         let (set, want) = [("ask", "blocked"), ("busy", "working"), ("done", "done")][i % 3];
+        let mark = l.mark();
         l.set_state("host-a", set);
-        let took = l.wait(want, |v| state(v, "host-a") == Some(want));
-        assert!(took < Duration::from_millis(1000), "change {i}: {took:?}");
+        l.wait(want, |v| state(v, "host-a") == Some(want));
+        let ended = l.polls_ended_since("host-a", mark);
+        assert!(ended <= 1, "change {i}: shown after {ended} whole polls");
     }
     let expected = t.elapsed().as_millis() / 500;
     let calls = l.calls("host-a") - before;

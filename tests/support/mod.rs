@@ -105,6 +105,39 @@ impl Lab {
         text.lines().filter(|l| *l == host).count()
     }
 
+    /// From now on each ssh also writes "<destination> end" once it has ended, before the service has its answer, for `polls_ended_since`.
+    /// Only for a test of the service's polls: the wrapper then runs ssh rather than exec-ing it, and a poll past its time is killed with its
+    /// whole group (run_with), but a view's ssh is killed alone, which left the real ssh running and the view's pane alive (tests/open.rs red,
+    /// 2026-12-25).
+    pub fn mark_poll_ends(&self) {
+        let script = format!(
+            "#!/bin/sh\nfor a; do case $a in host-?) echo \"$a\" >>'{0}' ;; esac; done\nssh \"$@\"\nr=$?\nfor a; do case $a in host-?) echo \"$a end\" >>'{0}' ;; esac; done\nexit $r\n",
+            self.h.path("calls").display()
+        );
+        daneel_lab::write_program(&self.h.path("ssh"), &script);
+    }
+
+    /// Where the call log ends now, for `polls_ended_since`.
+    pub fn mark(&self) -> usize {
+        let text = std::fs::read_to_string(self.h.path("calls")).unwrap_or_default();
+        text.lines().count()
+    }
+
+    /// The calls to `host` that both started and ended after `mark`. Calls to one host never overlap while it polls.
+    pub fn polls_ended_since(&self, host: &str, mark: usize) -> usize {
+        let text = std::fs::read_to_string(self.h.path("calls")).unwrap_or_default();
+        let (mut open, mut ended) = (false, 0);
+        for l in text.lines().skip(mark) {
+            if l == host {
+                open = true;
+            } else if open && l.strip_suffix(" end") == Some(host) {
+                open = false;
+                ended += 1;
+            }
+        }
+        ended
+    }
+
     pub fn set_state(&self, host: &str, state: &str) {
         self.h.tmux(
             host,
