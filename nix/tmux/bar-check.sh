@@ -718,27 +718,21 @@ for t in $TMUXES; do
     hand() { sleep 0.05; } # sleep: a hand's pace
     # the tab two, pressed and moved until it is lifted
     grab() { m 0 $((xt + 2)) M; hand; m 32 $((xt + 5)) M; hand; }
-    want=:; [ "$mode" = full ] && want=3:
-    # J and T in one read, judged only where the clock puts it between the two steps, whenever the motion and the read took
-    # place within their commands: on a loaded machine 260 ms end past 350 ms and T is there (red in a gate). Else again.
-    inside=
-    for try in 1 2 3 4 5 6 7 8 9 10; do
-      grab; m 32 $((xf + 20)) M; hand
-      m0=$(date +%s%3N); m 32 $((xf + 1)) M; m1=$(date +%s%3N)
-      sleep 0.24 # sleep: between the two steps, 175 and 350 ms
-      r0=$(date +%s%3N); jt=$(ti display -p '#{DND_J}:#{DND_T}'); r1=$(date +%s%3N)
-      sleep 0.3 # sleep: past the second step
-      t2=$(ti show-environment -gh DND_T 2>/dev/null || true)
-      # cancel before the release, so that no drop menu opens over the client
-      ti send-keys -K -c "$c" Escape; m 0 $((xf + 1)) m
-      sleep 1.3; clean "esc and a release, $mode" # sleep: past the 1 s of "cancelled"
-      [ "$t2" = DND_T=3 ] || { echo "$t: $mode: more than 540 ms on a tab, T=[$t2]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
-      [ $((r0 - m1)) -gt 190 ] && [ $((r1 - m0)) -lt 345 ] || { echo "$t: $mode: try $try read $((r0 - m1)) to $((r1 - m0)) ms after the motion, not judged" >&2; continue; }
-      inside=1
-      [ "$jt" = "$want" ] || { echo "$t: $mode: $((r0 - m1)) to $((r1 - m0)) ms after the motion J:T=[$jt], not [$want]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
-      break
-    done
-    [ -n "$inside" ] || { echo "$t: $mode: no read fell between the two steps in 10 drags" >&2; exit 1; }
+    # J and T by their ORDER, as the server sets them (the hook below, as the drop's): full sets J at half the dwell, then T at the dwell;
+    # reduced T alone. A read between the two steps by the clock was judged only when it fell between 175 and 350 ms, and beside load
+    # (17 to 38) none of ten did: red with no fault. The delays themselves are drag.nix's text (dwell/2, dwell).
+    want="T=3"; [ "$mode" = full ] && want="J=3 T=3"
+    ti set-hook -g 'after-set-environment[99]' 'set -gaF @dnd_order "^^#{hook_arguments}"'
+    grab; m 32 $((xf + 20)) M; hand
+    ti set -g @dnd_order ''
+    m 32 $((xf + 1)) M
+    await "the tab armed, $mode" 5 eq DND_T=3 ti show-environment -gh DND_T
+    jt=$(ti show -gv @dnd_order | sed 's/\^\^/\n/g' | { grep -E '^-[A-Za-z]+ DND_[JT] [^ ]+$' || :; } | sed -E 's/^-[A-Za-z]+ DND_([JT]) ([^ ]+)$/\1=\2/' | paste -sd ' ')
+    ti set-hook -gu 'after-set-environment[99]'
+    # cancel before the release, so that no drop menu opens over the client
+    ti send-keys -K -c "$c" Escape; m 0 $((xf + 1)) m
+    sleep 1.3; clean "esc and a release, $mode" # sleep: past the 1 s of "cancelled"
+    [ "$jt" = "$want" ] || { echo "$t: $mode: on a tab the drag set [$jt], not [$want]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
   done
   # board 22 "Drop flash" and D3d "Drop settle", in the gate by their ORDER: what the drag code sets, recorded by the server as it sets it,
   # whatever the machine's load. A hook after each set-environment appends what it did to an option (measured on 3.8a: it runs for each
@@ -1163,13 +1157,15 @@ for t in $TMUXES; do
   printf '%s' "$cap" | grep -q 'esc cancels · the zone is chosen at release' || { echo "$t: the bar does not say what ends a pane drag" >&2; printf '%s\n' "$cap" >&2; exit 1; }
   [ -n "$(ti show -pv -t "$p3" window-style)" ] || { echo "$t: the lifted pane is not dimmed" >&2; exit 1; }
   # Esc, then the held button moves on over the title (Opus audit: on 3.8a every motion has the key of where the drag began)
-  ti send-keys -K -c "$c" Escape; await "the end of the drag on Esc" 3 eq "" dpd; set -- $(tcell "$p3"); mm 32 $(( $1 + 4 )) "$2" M
+  # "cancelled" (DND_V) is taken off by its own timer 1 s after Esc (drag.nix, run-shell -d 1): read with the drag's end in one call, the
+  # moment Esc is handled. Read after the two moves below, it was gone beside load (seen: "cancelled []")
+  ti send-keys -K -c "$c" Escape; await "the end of the drag on Esc, said cancelled" 3 eq "|$c" ti display -p '#{DPD_S}|#{DND_V}'; set -- $(tcell "$p3"); mm 32 $(( $1 + 4 )) "$2" M
   sleep 0.2 # sleep: nothing is to come
   [ -z "$(dpd)" ] || { echo "$t: a motion after Esc lifted the pane again" >&2; exit 1; }
   mm 0 4 4 m
   sleep 0.2 # sleep: nothing is to come
-  [ -z "$(dpd)" ] && [ -z "$(ti show -pv -t "$p3" window-style)" ] && [ "$(ti display -p '#{DND_V}')" = "$c" ] || {
-    echo "$t: Esc left the pane drag: [$(dpd)] style [$(ti show -pv -t "$p3" window-style)] cancelled [$(ti display -p '#{DND_V}')]" >&2; exit 1; }
+  [ -z "$(dpd)" ] && [ -z "$(ti show -pv -t "$p3" window-style)" ] || {
+    echo "$t: Esc left the pane drag: [$(dpd)] style [$(ti show -pv -t "$p3" window-style)]" >&2; exit 1; }
   # its own pane, the status line: nothing moves, and it says cancelled
   before=$(ti list-panes -t main:0 -F '#{pane_id}#{pane_left}#{pane_top}' | tr '\n' ' ')
   lift "$p3"; drop "$(bcell "$p3" 4 4)"; await "the end of a drag dropped on itself" 3 eq "" dpd
