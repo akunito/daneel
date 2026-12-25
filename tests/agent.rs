@@ -2568,3 +2568,108 @@ fn paste_goes_only_into_an_idle_agent_and_sends_nothing() {
     );
     no_buffer();
 }
+
+/// `snapshot2`: the P lines of `snapshot` and two fields more, the pane's death and whether its start command names an agent (a 0 or a 1, never the
+/// command's text). Cases measured on 3.8a; each has its negative beside it. The polling key may ask for it.
+#[test]
+fn snapshot2_tells_dead_panes_and_agents_in_the_start_command() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("snap2");
+    s.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    s.ok(&["rename-window", "-t", "lab:0", "plain"]);
+    // (window, start command, dead, flag): the agent is a path that cannot exist, so those panes end at once and stay, dead; never a bare
+    // `claude`: a developer's PATH has the real one, and a lab pane ran it (first run of this test)
+    let cases = [
+        (
+            "wrap",
+            "sh -c '/nonexistent/claude; exec sleep 1000'",
+            "0",
+            "1",
+        ),
+        ("gone", "true", "1", "0"),
+        ("agent", "/nonexistent/claude --resume x", "1", "1"),
+        ("path", "/opt/x/claude", "1", "1"),
+        ("alike", "sh -c 'exec sleep 1000' claude-x", "0", "0"),
+    ];
+    for (name, cmd, _, _) in cases {
+        s.ok(&["new-window", "-d", "-t", "lab:", "-n", name, cmd]);
+    }
+    s.wait(
+        &["list-panes", "-a", "-F", "#{window_name}=#{pane_dead}"],
+        |o| {
+            ["gone=1", "agent=1", "path=1"]
+                .iter()
+                .all(|w| o.lines().any(|l| l == *w))
+        },
+    );
+    let want = |name: &str| -> (&str, &str) {
+        if name == "plain" {
+            return ("0", "0");
+        }
+        let c = cases.iter().find(|c| c.0 == name).expect("a case");
+        (c.2, c.3)
+    };
+    let tail = |out: &[u8]| -> Vec<(String, String, String, usize)> {
+        let prefix = format!("P{NONCE}");
+        String::from_utf8_lossy(out)
+            .lines()
+            .filter(|l| l.starts_with(&prefix))
+            .map(|l| {
+                let f: Vec<&str> = l.split('\u{1f}').collect();
+                (
+                    f[5].to_owned(),
+                    f[f.len() - 2].to_owned(),
+                    f[f.len() - 1].to_owned(),
+                    f.len(),
+                )
+            })
+            .collect()
+    };
+    for shell in shells() {
+        for locale in ["C", "C.UTF-8"] {
+            let o = run(shell, s.sock(), &["snapshot2"], locale);
+            assert!(
+                o.status.success() && o.stderr.is_empty(),
+                "{shell} {locale}: {o:?}"
+            );
+            let rows = tail(&o.stdout);
+            assert_eq!(rows.len(), 1 + cases.len(), "{shell} {locale}: {o:?}");
+            for (name, dead, flag, n) in &rows {
+                assert_eq!(
+                    *n,
+                    1 + daneel_proto::FIELDS.len() + 2,
+                    "{shell} {locale} {name}"
+                );
+                assert_eq!(
+                    (dead.as_str(), flag.as_str()),
+                    want(name),
+                    "{shell} {locale} {name}"
+                );
+            }
+            // the old verb is unchanged for an old client: the same panes, the parser's field count
+            let old = run(shell, s.sock(), &["snapshot"], locale);
+            assert_eq!(
+                read(&old.stdout).map(|r| r.panes.len()),
+                Ok(1 + cases.len()),
+                "{shell} {locale}"
+            );
+        }
+        let forced = Command::new(shell)
+            .args([AGENT, "forced"])
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .env(
+                "SSH_ORIGINAL_COMMAND",
+                format!("daneel-agent snapshot2 {NONCE}"),
+            )
+            .output()
+            .expect("spawn agent");
+        assert!(forced.status.success(), "{shell}: {forced:?}");
+        assert_eq!(
+            tail(&forced.stdout).len(),
+            1 + cases.len(),
+            "{shell}: {forced:?}"
+        );
+    }
+}
