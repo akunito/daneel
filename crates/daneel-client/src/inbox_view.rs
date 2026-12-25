@@ -101,7 +101,7 @@ impl InboxReader {
         all.truncate(MOST);
         // the rid file only when a row needs it
         if all.iter().any(|w| w.session.is_some())
-            && let Some(text) = rids.and_then(|p| std::fs::read_to_string(p).ok())
+            && let Some(text) = rids.and_then(|p| crate::inbox::read_rids(&p).ok())
         {
             let pairs = crate::inbox::rid_pairs(&text);
             for w in &mut all {
@@ -355,5 +355,33 @@ mod tests {
             .map(|w| w.created_at)
             .collect();
         assert_eq!(got, (961..=992).collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn a_pipe_for_the_rid_file_names_nothing_and_holds_nothing() {
+        let root = daneel_lab::LabRoot::new("inbox-view-pipe");
+        let dir = root.path().join("inbox");
+        // an order with a session: only that reads the rid file
+        let order = vector("leave.json").replace("hjw2mpu6vk3zraro6vkz3fho3q", &id(1));
+        put(&dir, &id(1), &order, "delivered");
+        let pipe = root.path().join("rids");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        let (send, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let read = InboxReader::default().read(&dir, Some(pipe), 0);
+            send.send(
+                read.iter()
+                    .map(|w| w.conversation.clone())
+                    .collect::<Vec<_>>(),
+            )
+        });
+        assert_eq!(
+            got.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok(vec![None])
+        );
     }
 }

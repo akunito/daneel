@@ -76,7 +76,7 @@ pub(crate) struct Rids {
 impl Rids {
     /// A missing file is an empty list; a line that is not three good fields is left out (and never rewritten: the file is only appended).
     pub(crate) fn load(path: PathBuf) -> io::Result<Rids> {
-        let text = match std::fs::read_to_string(&path) {
+        let text = match read_rids(&path) {
             Ok(t) => t,
             Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(e),
@@ -162,6 +162,31 @@ impl Rids {
         }
         Ok(())
     }
+}
+
+/// The most of the rid file that is read. A line is under 200 bytes, so this is over 20 000 ids, years of new conversations. Over it is an
+/// error and never a cut read: ids past the cut would be made and appended again.
+pub(crate) const RIDS_MOST: u64 = 4 << 20;
+
+/// The rid file's text. A plain file only: a pipe in its place would hold the open until somebody wrote.
+pub(crate) fn read_rids(path: &Path) -> io::Result<String> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the rid file is not a file",
+        ));
+    }
+    let mut s = String::new();
+    std::fs::File::open(path)?
+        .take(RIDS_MOST + 1)
+        .read_to_string(&mut s)?;
+    if s.len() as u64 > RIDS_MOST {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the rid file is too large",
+        ));
+    }
+    Ok(s)
 }
 
 /// A line of the rid file: conversation, seen, id.
@@ -387,28 +412,32 @@ pub(crate) fn marked(waiting: Vec<crate::Waiting>) -> Vec<Marked> {
 /// own, then or later: the bar's mark has their number.
 #[derive(Default)]
 pub(crate) struct OrderToasts {
-    told: Vec<String>,
+    /// Each with its expiry, and kept until then: a read of the folder that failed gives a list without it.
+    told: Vec<(String, u64)>,
     last: Option<u64>,
 }
 
 impl OrderToasts {
-    /// `now`: milliseconds on any steady clock. `heard`: some client shows toasts and is not held; without one nothing is told, so that the
-    /// toast comes when there is somebody (a toast for every client reaches only those known now, or within 5 s).
+    /// `now`: milliseconds on any steady clock; `unix`: seconds, as the expiries are. `heard`: whether some client shows toasts and is not
+    /// held, asked only when an order is new; without one nothing is told, so that the toast comes when there is somebody (a toast for every
+    /// client reaches only those known now, or within 5 s).
     pub(crate) fn due<'a>(
         &mut self,
         now: u64,
-        heard: bool,
+        unix: u64,
+        heard: impl FnOnce() -> bool,
         orders: &'a [Marked],
     ) -> Option<&'a Marked> {
-        if !heard {
+        self.told.retain(|t| t.1 > unix);
+        let new = |told: &[(String, u64)], o: &Marked| o.high && !told.iter().any(|t| t.0 == o.id);
+        if !orders.iter().any(|o| new(&self.told, o)) || !heard() {
             return None;
         }
-        self.told.retain(|t| orders.iter().any(|o| o.id == *t));
         let mut first = None;
-        for o in orders.iter().filter(|o| o.high) {
-            if !self.told.contains(&o.id) {
+        for o in orders {
+            if new(&self.told, o) {
                 first = first.or(Some(o));
-                self.told.push(o.id.clone());
+                self.told.push((o.id.clone(), o.expires_at));
             }
         }
         let first = first?;
@@ -1543,8 +1572,9 @@ mod tests {
         let ids: Vec<(&str, bool)> = m.iter().map(|o| (o.id.as_str(), o.high)).collect();
         assert_eq!(ids, [("n", false), ("a", true)]);
         let mut t = OrderToasts::default();
-        let due =
-            |t: &mut OrderToasts, now, m: &[Marked]| t.due(now, true, m).map(|o| o.id.clone());
+        let due = |t: &mut OrderToasts, now, m: &[Marked]| {
+            t.due(now, 0, || true, m).map(|o| o.id.clone())
+        };
         assert_eq!(due(&mut t, 1000, &m), Some("a".to_owned()));
         assert_eq!(due(&mut t, 90_000, &m), None, "told already");
         let two = marked(vec![waiting("a", "high"), waiting("b", "high")]);
@@ -1561,8 +1591,42 @@ mod tests {
     fn a_toast_waits_for_a_client() {
         let m = [mark("a", 100)];
         let mut t = OrderToasts::default();
-        assert_eq!(t.due(1000, false, &m), None);
-        assert_eq!(t.due(2000, true, &m).map(|o| o.id.as_str()), Some("a"));
+        assert_eq!(t.due(1000, 1, || false, &m), None);
+        assert_eq!(
+            t.due(2000, 2, || true, &m).map(|o| o.id.as_str()),
+            Some("a")
+        );
+    }
+
+    /// A list that is empty for one read does not make a told order new; an expired one is forgotten.
+    #[test]
+    fn a_told_order_is_kept_until_it_expires() {
+        let m = [mark("a", 100)];
+        let mut t = OrderToasts::default();
+        assert!(t.due(1000, 1, || true, &m).is_some());
+        assert_eq!(t.due(70_000, 70, || true, &[]), None);
+        assert_eq!(t.due(71_000, 71, || true, &m), None, "told already");
+        assert_eq!(t.due(140_000, 100, || true, &[]), None);
+        assert!(t.told.is_empty(), "{:?}", t.told);
+    }
+
+    /// A pipe or an overgrown file in the rid file's place: an error at once, never a wait for a writer.
+    #[test]
+    fn the_rid_file_is_a_plain_file_of_a_limited_size() {
+        let (d, _) = rids("inbox-rids-odd");
+        std::fs::create_dir_all(d.path()).expect("dir");
+        let pipe = d.path().join("pipe");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        let (send, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(Rids::load(pipe).is_err()));
+        assert_eq!(got.recv_timeout(Duration::from_secs(10)), Ok(true));
+        let big = d.path().join("big");
+        std::fs::write(&big, vec![b'\n'; RIDS_MOST as usize + 1]).expect("write");
+        assert!(Rids::load(big).is_err());
     }
 
     #[test]

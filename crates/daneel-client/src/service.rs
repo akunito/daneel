@@ -1022,12 +1022,16 @@ fn keep_bar(
         };
         see_views(config, hosts, toasting, fetched, &mut looked);
         let orders = lock(shared).orders.clone();
-        let (orders, expires_in) =
-            crate::inbox::live(orders, u64::try_from(unix_now()).unwrap_or(0));
-        let heard = lock(&toasting.queue).1.iter().any(|c| c.shows && !c.held);
+        let unix = u64::try_from(unix_now()).unwrap_or(0);
+        let (orders, expires_in) = crate::inbox::live(orders, unix);
         // not before this machine's panes are known (or there is no such host): the toast names one
         if (!hosts.iter().any(|h| h.local) || local_windows(hosts, states, config).is_some())
-            && let Some(o) = order_toasts.due(toasting.ms(), heard, &orders)
+            && let Some(o) = order_toasts.due(
+                toasting.ms(),
+                unix,
+                || heard(&toasting.queue, || bar::clients(config)),
+                &orders,
+            )
         {
             let pane = o
                 .conversation
@@ -2558,6 +2562,22 @@ fn pane_of_conversation(panes: &[daneel_proto::Pane], conversation: &str) -> Opt
     let first = of.next()?;
     of.all(|p| p.pane_id == first.pane_id)
         .then(|| format!("{} {}", first.window_index, first.window_name))
+}
+
+/// Whether some client shows toasts and is not held. The list at hand is up to bar::RENEW old, and a toast for a client that has left since
+/// is lost for good: when it names one, tmux is asked again (`fresh`) and the answer kept.
+fn heard(
+    queue: &Mutex<(crate::toast::Toasts, Vec<bar::Client>)>,
+    fresh: impl FnOnce() -> Option<Vec<bar::Client>>,
+) -> bool {
+    let hears = |c: &[bar::Client]| c.iter().any(|c| c.shows && !c.held);
+    if !hears(&lock(queue).1) {
+        return false;
+    }
+    let Some(now) = fresh() else { return false };
+    let any = hears(&now);
+    lock(queue).1 = now;
+    any
 }
 
 fn order_toast(o: &crate::inbox::Marked, pane: Option<&str>) -> crate::toast::Toast {
@@ -4504,5 +4524,23 @@ mod tests {
         );
         assert!(lock(&shared).orders.is_empty());
         assert!(*lock(&changed.0), "the bar is woken");
+    }
+
+    /// A client named by the list at hand that has left since is not one the toast can reach.
+    #[test]
+    fn a_client_that_left_does_not_hear() {
+        let one = || bar::Client {
+            pid: 1,
+            name: "client-a".to_owned(),
+            held: false,
+            shows: true,
+        };
+        let queue = Mutex::new((crate::toast::Toasts::with([0; 4]), vec![one()]));
+        assert!(!heard(&queue, || Some(Vec::new())));
+        assert!(lock(&queue).1.is_empty(), "the fresh list is kept");
+        assert!(!heard(&queue, || panic!("nobody named: not asked")));
+        lock(&queue).1 = vec![one()];
+        assert!(heard(&queue, || Some(vec![one()])));
+        assert!(!heard(&queue, || None));
     }
 }
