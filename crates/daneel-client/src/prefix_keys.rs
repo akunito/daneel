@@ -360,7 +360,8 @@ pub fn hand_made(command: &str) -> bool {
 #[derive(Debug, Default)]
 pub struct Plan {
     pub lines: String,
-    pub taken: Vec<(usize, String, Option<Bound>)>,
+    /// Each key taken: the action, the key, what was on it, and whether it was kept (the same key, Daneel's binding on it already).
+    pub taken: Vec<(usize, String, Option<Bound>, bool)>,
     /// The actions it gave a key up for or took one for.
     pub changed: Vec<usize>,
 }
@@ -452,7 +453,7 @@ pub fn plan(s: &Server, want: &[Option<String>; 5], load: bool) -> Plan {
         let _ = writeln!(l, "set -g {} {key}", option(a, "at"));
         let _ = writeln!(l, "bind-key -T prefix {key} {{ {} }}", o.cmd);
         put(&mut slots, key, Slot::Taken);
-        p.taken.push((i, key.to_owned(), before));
+        p.taken.push((i, key.to_owned(), before, keep));
         if !keep {
             p.changed.push(i);
         }
@@ -568,6 +569,15 @@ fn lock(runtime: Option<&Path>, socket: &Path, until: Instant) -> Option<std::fs
 pub struct Applied {
     pub text: String,
     pub json: Value,
+    pub outcome: Outcome,
+}
+
+/// What a run of `apply` found: the keys bound as wanted, a server where the bar is not loaded (no command to bind), or no server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Bound,
+    NotLoaded,
+    NoServer,
 }
 
 /// The keys `config` gives; with none (a configuration that does not load) the defaults where the server has no key of Daneel's yet, so
@@ -598,19 +608,26 @@ pub fn apply(
     let until = Instant::now() + deadline;
     let left = || until.saturating_duration_since(Instant::now());
     let _held = lock(runtime, socket, until);
-    let s = read(socket, left())
-        .ok_or_else(|| Error::new(Code::TmuxDown, "no tmux server answered"))?;
-    let nothing = |text: &str| Applied {
+    let nothing = |text: &str, outcome| Applied {
         text: text.to_owned(),
         json: Value::object([("keys", Value::Array(Vec::new()))]),
+        outcome,
+    };
+    let Some(s) = read(socket, left()) else {
+        // asked only when nothing answered: a tmux that does not start is not a server that is down
+        return match tmux_runs(left()) {
+            Some(why) => Err(Error::new(Code::Spawn, format!("cannot run tmux: {why}"))),
+            None => Ok(nothing("no tmux server answered\n", Outcome::NoServer)),
+        };
     };
     if s.options.iter().all(|o| o.cmd.is_empty()) {
         return Ok(nothing(
             "the bar is not loaded in this tmux server: no key to bind\n",
+            Outcome::NotLoaded,
         ));
     }
     let Some(want) = wanted(config, &s) else {
-        return Ok(nothing(""));
+        return Ok(nothing("", Outcome::Bound));
     };
     let p = plan(&s, &want, load);
     let mut failed = String::new();
@@ -622,18 +639,28 @@ pub fn apply(
         let table = if ok {
             parse_table(&out)
         } else {
-            failed = said;
+            // a file tmux does not parse is said on stdout, before the table (measured on 3.8a: `-:2: syntax error`), and was not
+            // reported at all
+            let printed = out.split(RECORD).next().unwrap_or_default().trim();
+            failed = if !said.is_empty() {
+                said
+            } else if !printed.is_empty() {
+                printed.to_owned()
+            } else {
+                "its lines were not taken".to_owned()
+            };
             let args = ["list-keys", "-T", "prefix", "-F", t.as_str()];
             daneel_transport::local_tmux_at(socket, &args, left())
                 .map(|o| parse_table(&o))
                 .unwrap_or_default()
         };
         let mut back = String::new();
-        for (i, key, before) in &p.taken {
+        for (i, key, before, kept) in &p.taken {
             let a = PREFIX[*i].0;
             match table.iter().find(|b| b.key == *key) {
-                // a refused bind left what was there: not Daneel's
-                Some(b) if ok || before.as_ref() != Some(b) => {
+                // a refused bind left what was there: not Daneel's; but a kept key had Daneel's binding already, and its records say what
+                // to give back (dropped, an off would leave Daneel's binding there and the person's would be lost)
+                Some(b) if ok || *kept || before.as_ref() != Some(b) => {
                     let _ = write!(back, "set -g {} ", option(a, "ours"));
                     quoted(&mut back, &b.ours());
                     back.push('\n');
@@ -678,6 +705,7 @@ pub fn apply(
     Ok(Applied {
         text,
         json: Value::object([("keys", Value::Array(rows))]),
+        outcome: Outcome::Bound,
     })
 }
 
@@ -694,11 +722,11 @@ pub fn server(config: &Config, load: bool) -> Option<PathBuf> {
     daneel_transport::local_socket(config)
 }
 
-/// `keys apply` after a change of keys.prefix.* (the settings' Apply): `Err` says why tmux does not have it; no server is no error (the bar
-/// binds them as it loads).
-pub fn apply_configured(config: &Config, runtime: Option<&Path>) -> Result<(), String> {
+/// `keys apply` after a change of keys.prefix.* (the settings' Apply): `Err` says why tmux does not have it; no server, or one without the
+/// bar, is no error (the bar binds them as it loads), and the outcome says which.
+pub fn apply_configured(config: &Config, runtime: Option<&Path>) -> Result<Outcome, String> {
     let Some(socket) = server(config, false) else {
-        return Ok(());
+        return Ok(Outcome::NoServer);
     };
     apply(
         Some(config),
@@ -707,8 +735,18 @@ pub fn apply_configured(config: &Config, runtime: Option<&Path>) -> Result<(), S
         false,
         Duration::from_secs(5),
     )
-    .map(drop)
+    .map(|a| a.outcome)
     .map_err(|e| e.to_string())
+}
+
+/// Why `tmux` does not start from this PATH, or `None` where it does.
+fn tmux_runs(deadline: Duration) -> Option<String> {
+    let mut c = std::process::Command::new("tmux");
+    c.arg("-V");
+    match daneel_transport::run_with(&mut c, std::process::Stdio::null(), deadline, 4096) {
+        Err(daneel_transport::RunError::Spawn(e)) => Some(e.to_string()),
+        _ => None,
+    }
 }
 
 /// What the clash check says of one action.

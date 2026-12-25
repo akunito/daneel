@@ -2694,15 +2694,7 @@ pub fn popup(
                         // them is bound even when another file failed
                         let bound = keys_apply(dir, runtime);
                         let said = s.said.take().unwrap_or_default();
-                        let done = said.split([':', '·']).next().unwrap_or_default().trim();
-                        s.said = Some(match (&failed, bound) {
-                            (None, Ok(())) => t::KEYS_BOUND.fill(&[&done]).to_string(),
-                            (None, Err(why)) => t::KEYS_NOT_BOUND.fill(&[&done, &why]).to_string(),
-                            (Some(_), Ok(())) => said,
-                            (Some(_), Err(why)) => {
-                                t::KEYS_NOT_BOUND.fill(&[&said, &why]).to_string()
-                            }
-                        });
+                        s.said = Some(keys_said(said, failed.is_some(), bound));
                         s.tmux = tmux_prefix(dir);
                     }
                     // until the service reads it, it answers nobody who did (hand check b5b1d7c N6: an empty panel): not left to R
@@ -3070,7 +3062,28 @@ fn tmux_prefix(dir: &Path) -> Option<daneel_client::prefix_keys::Server> {
 
 /// `daneel keys apply` in this process (prefix_keys.rs, the same binary): it binds the prefix keys whose configuration is not what tmux has,
 /// and leaves the others (a key the user took back stays theirs). Without `--load`, which is the tmux configuration's. No service restart.
-fn keys_apply(dir: &Path, runtime: Option<&Path>) -> Result<(), String> {
+/// What the footer says after an Apply that binds keys.prefix.*: `said`, Apply's own words; `failed`, whether a file was not written.
+fn keys_said(
+    said: String,
+    failed: bool,
+    bound: Result<daneel_client::prefix_keys::Outcome, String>,
+) -> String {
+    use daneel_client::prefix_keys::Outcome;
+    let done = said.split([':', '·']).next().unwrap_or_default().trim();
+    match (failed, bound) {
+        (false, Ok(Outcome::Bound)) => t::KEYS_BOUND.fill(&[&done]).to_string(),
+        (false, Ok(Outcome::NotLoaded)) => t::KEYS_NOT_LOADED.fill(&[&done]).to_string(),
+        (false, Ok(Outcome::NoServer)) => t::KEYS_NO_SERVER.fill(&[&done]).to_string(),
+        (false, Err(why)) => t::KEYS_NOT_BOUND.fill(&[&done, &why]).to_string(),
+        (true, Ok(_)) => said,
+        (true, Err(why)) => t::KEYS_NOT_BOUND.fill(&[&said, &why]).to_string(),
+    }
+}
+
+fn keys_apply(
+    dir: &Path,
+    runtime: Option<&Path>,
+) -> Result<daneel_client::prefix_keys::Outcome, String> {
     let c = daneel_core::config::Layers::load(dir)
         .and_then(|l| l.config())
         .map_err(|e| e.said_bare().to_string())?;
@@ -3918,6 +3931,35 @@ pub(crate) mod tests {
         s.key(Key::Backspace);
         assert_eq!(pend(&s, "keys.prefix.back"), Some("none"));
         assert_eq!(s.prefix_keys().keyless().collect::<Vec<_>>(), ["back"]);
+    }
+
+    /// After an Apply of keys.prefix.* the footer says what tmux has: bound, a server without the bar, no server, or why not; with a file
+    /// not written, Apply's own words.
+    #[test]
+    fn the_apply_of_a_prefix_key_says_what_tmux_has() {
+        use daneel_client::prefix_keys::Outcome;
+        let said =
+            |failed, bound| keys_said("applied 1: keys.prefix.panel".to_owned(), failed, bound);
+        assert_eq!(
+            said(false, Ok(Outcome::Bound)),
+            "applied 1: bound in tmux at once"
+        );
+        assert_eq!(
+            said(false, Ok(Outcome::NotLoaded)),
+            "applied 1 · the bar is not loaded in this tmux server: it binds them when it loads"
+        );
+        assert_eq!(
+            said(false, Ok(Outcome::NoServer)),
+            "applied 1 · no tmux server runs here: the bar binds them when it loads"
+        );
+        assert_eq!(
+            said(false, Err("refused".to_owned())),
+            "applied 1 · not bound in tmux: refused · daneel keys apply"
+        );
+        assert_eq!(
+            said(true, Ok(Outcome::Bound)),
+            "applied 1: keys.prefix.panel"
+        );
     }
 
     /// esc after the key, or C-c before one, leaves everything as it was; a key that cannot be one is refused, and nothing is pending.

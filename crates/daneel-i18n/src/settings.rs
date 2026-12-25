@@ -414,6 +414,10 @@ crate::texts! {
     KEYS_BOUND = "{0}: bound in tmux at once";
     /// settings, after an Apply of keys.prefix.* that `daneel keys apply` did not bind: {0} what Apply said, {1} why
     KEYS_NOT_BOUND = "{0} · not bound in tmux: {1} · daneel keys apply";
+    /// settings, after an Apply of keys.prefix.* where tmux runs without the bar: {0} what Apply said
+    KEYS_NOT_LOADED = "{0} · the bar is not loaded in this tmux server: it binds them when it loads";
+    /// settings, after an Apply of keys.prefix.* with no tmux server: {0} what Apply said
+    KEYS_NO_SERVER = "{0} · no tmux server runs here: the bar binds them when it loads";
     /// settings, a row's apply word: keys.prefix.*, which `daneel keys apply` binds when Apply has written them
     APPLY_AT_ONCE = "at once";
     /// settings, a prefix key's capture: {0} ✓, {1} the key

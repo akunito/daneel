@@ -268,6 +268,85 @@ fn a_key_moved_away_gives_the_old_one_back_at_once() {
     assert_eq!(table(&s), before);
 }
 
+/// `config set` says what tmux has when it cannot bind: a server without the bar, no server; and `keys apply` with no tmux to run says that,
+/// not that no server answered.
+#[test]
+fn config_set_says_when_tmux_does_not_have_it() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("pk-said");
+    configure(&s, "");
+    let set = |s: &Server, key: &str| {
+        daneel(
+            s,
+            &[
+                "config",
+                "set",
+                "--scope",
+                "shared",
+                "keys.prefix.back",
+                key,
+            ],
+        )
+    };
+    let (rc, said) = set(&s, "B");
+    assert_eq!(rc, Some(0), "{said}");
+    assert!(
+        said.contains("the bar is not loaded in this tmux server: it binds it when it loads"),
+        "{said}"
+    );
+    assert!(!said.contains("tmux has it now"), "{said}");
+    let mut c = Command::new(env!("CARGO_BIN_EXE_daneel"));
+    daneel_lab::lab_env(&mut c, s.root());
+    let empty = s.root().join("no-tmux-here");
+    std::fs::create_dir_all(&empty).expect("mkdir");
+    let o = c
+        .env("PATH", &empty)
+        .args(["keys", "apply"])
+        .output()
+        .expect("spawn daneel");
+    let text =
+        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+    assert_ne!(o.status.code(), Some(0), "{text}");
+    assert!(text.contains("cannot run tmux"), "{text}");
+    assert!(!text.contains("no tmux server answered"), "{text}");
+    s.ok(&["kill-server"]);
+    let (rc, said) = set(&s, "C");
+    assert_eq!(rc, Some(0), "{said}");
+    assert!(
+        said.contains("no tmux server answered: the bar binds it when it loads"),
+        "{said}"
+    );
+}
+
+/// A key kept as it was (the same key, Daneel's binding on it) when a line of another action is refused in the same run: its records stay,
+/// and the undo gives back what the person had there (audit: they were dropped, and Daneel's binding stayed after an off).
+#[test]
+fn a_kept_key_keeps_its_records_when_another_line_is_refused() {
+    let Some(s) = server("pk-kept") else { return };
+    s.ok(&["bind-key", "g", "display-message", "mine"]);
+    let before = table(&s);
+    load(&s);
+    assert_eq!(opt(&s, "panel", "at"), "g");
+    // next's command one that tmux refuses (a bar's lines of another version, say)
+    s.ok(&[
+        "set-option",
+        "-g",
+        "@daneel_key_next_cmd",
+        "display-message x }",
+    ]);
+    let said = load_broken(&s);
+    assert!(said.contains("refused"), "{said}");
+    assert_eq!(opt(&s, "panel", "at"), "g", "{said}");
+    assert!(
+        opt(&s, "panel", "was").contains("display-message mine"),
+        "{said}"
+    );
+    undo(&s);
+    assert_eq!(table(&s), before);
+}
+
 /// `config set` of a prefix key binds it at once (Apply kind `at once`), without a service.
 #[test]
 fn config_set_binds_a_prefix_key_at_once() {

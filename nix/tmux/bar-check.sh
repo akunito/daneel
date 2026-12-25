@@ -106,6 +106,20 @@ for t in $TMUXES; do
   tm bind y run-shell -b "daneel panel"
   if ownKeys >/dev/null; then echo "$t: prefix y runs Daneel and the check passed" >&2; exit 1; fi
   tm unbind y
+  # The apply runs the configuration's tmux: a server with no tmux on its PATH gets the keys all the same (audit: with a bare `tmux` it bound
+  # none and said nothing). Its negative: the same line without the PATH it is given binds nothing there.
+  np=$TMPDIR/np nobin=$TMPDIR/nobin
+  env PATH="$nobin" "$t" -S "$np" -f /dev/null new-session -d /bin/sh
+  "$t" -S "$np" source-file "$BAR_ON"
+  [ "$("$t" -S "$np" show -gqv @daneel_key_panel_at)" = g ] || { echo "$t: with no tmux on the server's PATH the apply bound no key" >&2; exit 1; }
+  # a socket of its own: a client of the one just killed can still reach the server while it exits ("server exited unexpectedly", once
+  # in a gate run at load)
+  "$t" -S "$np" kill-server; np2=$TMPDIR/np2
+  env PATH="$nobin" "$t" -S "$np2" -f /dev/null new-session -d /bin/sh
+  { grep '^set -g @daneel_key_' "$BAR_ON"; grep 'keys apply --load' "$BAR_ON" | sed 's/PATH=[^ ]* //'; } >"$TMPDIR/bare-apply.conf"
+  "$t" -S "$np2" source-file "$TMPDIR/bare-apply.conf"
+  [ -z "$("$t" -S "$np2" show -gqv @daneel_key_panel_at)" ] || { echo "$t: the apply without its PATH bound a key there: the check above sees nothing" >&2; exit 1; }
+  "$t" -S "$np2" kill-server; rm -f "$np" "$np2"
   # an agent's state as the core reads it (state.rs from_wire): blocked and blocked:* are ask, working is busy, in the tab and in the
   # pane's title (hand check D4, round 3: the bar knew only ask)
   for w in ask:ask blocked:ask blocked:permission:ask blocked:auth:ask working:busy busy:busy done:done error:error; do

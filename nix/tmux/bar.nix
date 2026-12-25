@@ -722,8 +722,10 @@ let
   # either; a deploy goes by that exit code.
   # Measured on 3.8a, the release build, at a cold start of a server with the bar's lines (6 starts, half a core, load 2.5, 2026-12-25):
   # the apply 24 to 75 ms, the whole start 297 to 309 ms against 225 to 298 without the line.
+  # It runs the configuration's tmux, as keysUndo does, not whatever the server's PATH has: with none there it bound no key and said nothing
+  # (audit). `\$PATH`: tmux would put its own environment's in a double-quoted string as it parses.
   prefixKeys = map (a: "set -g @daneel_key_${a}_cmd { ${keyCommands.${a}} }") actions
-    ++ [ ''if-shell "${pkgs.coreutils}/bin/timeout 1 ${program} keys apply --load >/dev/null 2>&1 || :" ""'' ];
+    ++ [ ''if-shell "PATH=${tmux}/bin:\$PATH ${pkgs.coreutils}/bin/timeout 1 ${program} keys apply --load >/dev/null 2>&1 || :" ""'' ];
   # a double click on a tab renames it (board Rename)
   # mouse.double_click: rename, or off (tmux binds nothing there). A key binding expands no format and command-prompt's command neither:
   # the tab by DANEEL_TAB, as the tab menu has it, and -F expands the prompt's command once as it opens, before what is typed goes in

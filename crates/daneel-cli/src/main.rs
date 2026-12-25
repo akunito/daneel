@@ -1368,6 +1368,9 @@ fn keys_apply(a: &Args) -> Result<Output, Error> {
         a.load,
         deadline,
     )?;
+    if done.outcome == prefix_keys::Outcome::NoServer {
+        return Err(Error::new(Code::TmuxDown, "no tmux server answered"));
+    }
     c?;
     Ok(Output::ok(done.text, done.json))
 }
@@ -2899,7 +2902,16 @@ fn applied_now(a: &Args, key: &str) -> String {
         };
         let deadline = std::time::Duration::from_secs(5);
         return match prefix_keys::apply(Some(&c), &socket, runtime().as_deref(), false, deadline) {
-            Ok(_) => "tmux has it now".to_owned(),
+            Ok(d) => match d.outcome {
+                prefix_keys::Outcome::Bound => "tmux has it now".to_owned(),
+                prefix_keys::Outcome::NotLoaded => {
+                    "the bar is not loaded in this tmux server: it binds it when it loads"
+                        .to_owned()
+                }
+                prefix_keys::Outcome::NoServer => {
+                    "no tmux server answered: the bar binds it when it loads".to_owned()
+                }
+            },
             Err(e) => format!("tmux did not take it: {e}"),
         };
     }
