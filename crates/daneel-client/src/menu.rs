@@ -50,8 +50,8 @@ pub enum What<'a> {
     TabNew(&'a str),
 }
 
-/// Where a menu opens: under a column of the status line (a right click), or at the client's current tab (a submenu of the tab menu,
-/// which a key may have opened: there is no pointer then). tmux has no submenus: the second display-menu opens near the first.
+/// Where a menu opens: under a column of the status line (a right click), or where the tab menu was (its submenu: a key may have opened
+/// that one, so there is no pointer to go by). tmux has no submenus: the second display-menu opens near the first.
 #[derive(Clone, Copy)]
 pub enum At<'a> {
     Column(&'a str),
@@ -174,8 +174,8 @@ pub fn open(
     };
     let (target, x) = match at {
         At::Column(x) => (pane, x),
-        // the clicked client's own pane, at its current tab: display-menu -t @W -x W -y W shows nothing for a window that is not the
-        // current one (measured on 3.7b and 3.8a), and the tab menu may be of any tab
+        // the clicked client's own pane, whose window the tab menu was drawn on: display-menu -t @W shows nothing for a window that is
+        // not the current one (measured on 3.7b and 3.8a), and the tab menu may be of any tab
         At::Tab(_) => (pane, "W"),
     };
     let argv = m.argv_for(client, x, target, height);
@@ -860,7 +860,9 @@ impl Menu {
             "-t",
             target,
             "-x",
-            x,
+            // a submenu of the tab menu (`W`): at the left of the menu it comes from, which tmux keeps on the window (L; above it by -y).
+            // tmux's own W is the current tab, and the tab menu may be of another one
+            if x == "W" { "L" } else { x },
             "-y",
             match x {
                 "W" => ABOVE_PARENT,
@@ -1471,7 +1473,9 @@ mod tests {
         // a tab menu's submenu opens above its parent, not over the item that opened it (tests/tab_menu.rs stands in for this argv)
         let above = m.argv("client-1", "W", "%3");
         assert!(
-            above.windows(2).any(|w| w == ["-y", super::ABOVE_PARENT]),
+            above
+                .windows(4)
+                .any(|w| w == ["-x", "L", "-y", super::ABOVE_PARENT]),
             "{above:?}"
         );
         assert!(a.windows(2).any(|w| w == ["-t", "%3"]), "{a:?}");

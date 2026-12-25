@@ -16,7 +16,7 @@ use std::time::Duration;
 const RIGHT: u8 = 2;
 
 /// A desk whose tab menu runs a stand-in for `daneel`: `menu export` and `menu tab-host` open, as `daneel menu` does (menu.rs argv_for: -O -M,
-/// at the tab), a submenu of `rows` rows (36: taller than the window, so that it lies under the pointer wherever that is); a row of it that is
+/// where the tab menu was), a submenu of `rows` rows (36: taller than the window, so that it lies under the pointer wherever that is); a row of it that is
 /// chosen says which.
 /// Its first tab, `zulu`, is current, and shows another machine by its options (so that the menu has Host ▸).
 fn menu_desk(name: &str, rows: usize) -> Option<Desk> {
@@ -27,7 +27,7 @@ fn menu_desk(name: &str, rows: usize) -> Option<Desk> {
         .collect();
     let script = d.here.root().join("standin");
     let text = format!(
-        "#!/bin/sh\ncase \"$1 $2\" in 'menu export' | 'menu tab-host') exec tmux -S '{}' display-menu -O -M -c \"$DANEEL_CLIENT\" -t lab: -x W -y '{}' -T sub{rows} ;; esac\n",
+        "#!/bin/sh\ncase \"$1 $2\" in 'menu export' | 'menu tab-host') exec tmux -S '{}' display-menu -O -M -c \"$DANEEL_CLIENT\" -t lab: -x L -y '{}' -T sub{rows} ;; esac\n",
         d.here.sock(),
         daneel_client::menu::ABOVE_PARENT,
     );
@@ -366,4 +366,66 @@ fn another_clients_drag_onto_a_held_tab_opens_nothing() {
     d.here.ok(&["rename-window", "-t", "lab:0", "zulu1"]);
     let seen = d.out.wait(&other, |t| t.contains("zulu1"));
     assert!(!seen.contains("Export as"), "{seen}");
+}
+
+/// Where the menu titled `says` is drawn: its left column, its top row and its bottom row.
+fn menu_box(seen: &str, says: &str) -> (usize, usize, usize) {
+    let lines: Vec<&str> = seen.lines().collect();
+    let (top, byte) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(y, l)| {
+            let title = l.find(says)?;
+            Some((y, l[..title].rfind('╭')?))
+        })
+        .unwrap_or_else(|| panic!("no menu {says} in\n{seen}"));
+    let left = lines[top][..byte].chars().count();
+    let bottom = (top..lines.len())
+        .find(|&y| lines[y].chars().nth(left) == Some('╰'))
+        .unwrap_or_else(|| panic!("no bottom of {says} in\n{seen}"));
+    (left, top, bottom)
+}
+
+/// Put in group ▸ opens where the tab menu was and above it, not over the current tab, which is another one here and stands far from the
+/// clicked one.
+#[test]
+fn put_in_group_opens_where_the_tab_menu_was() {
+    let Some(d) = desk("tabaddplace") else {
+        return;
+    };
+    // `bar-menu` reaches its server
+    let dir = d.here.root().join("home/.config/daneel");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let config = format!(r#"{{"tmux":{{"socket":"{}"}}}}"#, d.here.sock());
+    std::fs::write(dir.join("config.json"), config).expect("write");
+    d.here.ok(&["set-option", "-g", "automatic-rename", "off"]);
+    for tab in ["alpha", "bravo", "charlie", "delta", "echo"] {
+        let made = d.here.ok(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-n",
+            tab,
+            "exec sleep 1000",
+        ]);
+        if tab == "alpha" {
+            d.here
+                .ok(&["set-option", "-w", "-t", &made, "@daneel_group", "web"]);
+        }
+    }
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.here.ok(&["select-window", "-t", "lab:echo"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    let (x, y) = d.at_settled("bravo");
+    d.right_click_tab(x + 1, y, "Put in group ▸");
+    let seen = d.out.wait(&SEE, |t| t.contains("Put in group ▸"));
+    let parent = menu_box(&seen, "bravo");
+    d.out.press_when("lab:0", "Put in group ▸", &["p"]);
+    let seen = d.out.wait(&SEE, |t| t.contains("put bravo in"));
+    let sub = menu_box(&seen, "put bravo in");
+    // its bottom at the parent's top (ABOVE_PARENT), or the parent's top row where the room above is less than it is tall
+    assert_eq!(sub.0, parent.0, "left column\n{seen}");
+    assert_eq!(sub.2 + 1, parent.1, "bottom row\n{seen}");
 }

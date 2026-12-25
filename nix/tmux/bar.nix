@@ -521,9 +521,9 @@ let
     ''"#{?${ofTab (is "done")},,-}Mark seen#{?${ofTab (is "done")},, · it is not done}" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
     ''"#{?${ofTab (is "ask")},,-}#{?${ofTab snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}#{?${ofTab (is "ask")},, · it does not ask}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${ofTab snz},unsnooze,snooze} #{DANEEL_TAB} >/dev/null 2>&1 || :" } ""''
-    # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), at the current tab:
-    # display-menu -t @W -x W -y W shows nothing for a window that is not the current one (measured on 3.7b and 3.8a), and a click may
-    # be on any tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab). Export as ▸: the formats into export.dir.
+    # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), where this one was:
+    # display-menu -t @W shows nothing for a window that is not the current one (measured on 3.7b and 3.8a), and a click may be on any
+    # tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab, argv_for). Export as ▸: the formats into export.dir.
     ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     # Copy target id: as the panel's Y has it, HOST/PID-START/PANE (own.rs: #{pid}-#{start_time}); a view tab's is @daneel_target
     ''"#{?${short copyLeast},,#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},, · not known}}" Y { set-buffer -w -- "${ofTab target}" ; display-message -d 1500 "copied: ${ofTab target}" } ""''
