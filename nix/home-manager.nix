@@ -66,7 +66,8 @@ in
       path = lib.mkOption {
         type = lib.types.listOf lib.types.package;
         default = [
-          (if config.programs.tmux.enable then config.programs.tmux.package else pkgs.tmux)
+          # without programs.tmux: the supported tmux (nix/tmux/supported.nix, checks.one-tmux), never nixpkgs' own, a client of another version
+          (if config.programs.tmux.enable then config.programs.tmux.package else (import ./tmux/supported.nix).package pkgs)
           pkgs.openssh
           pkgs.coreutils
         ]

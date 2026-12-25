@@ -80,8 +80,9 @@ subst() {
 	fi
 	sed -i "$3" "$1"
 }
-subst "$wt/flake.nix" '^ *tmux-next = tmuxAt pkgs "[^"]*" "[^"]*";$' \
-	"s|^\\( *tmux-next = tmuxAt pkgs \\)\"[^\"]*\" \"[^\"]*\";\$|\\1\"$ver\" \"$hash\";|"
+# its line ends in the patches, none for a candidate (`[ ];`): the pattern that wanted `";` matched nothing from ca8ec743 to 2026-12-25
+subst "$wt/flake.nix" '^ *tmux-next = tmuxAt pkgs "[^"]*" "[^"]*" \[ \];$' \
+	"s|^\\( *tmux-next = tmuxAt pkgs \\)\"[^\"]*\" \"[^\"]*\"\\( \\[ \\];\\)\$|\\1\"$ver\" \"$hash\"\\2|"
 subst "$wt/nix/versions.txt" '^tmux-next ' "s|^tmux-next .*\$|tmux-next $ver|"
 git -C "$wt" add -A
 {
@@ -92,7 +93,7 @@ git -C "$wt" add -A
 	printf '%s\n' "${pin:-$ver is the candidate already, with this hash}" | sed 's/^/    /'
 } >>"$rep"
 
-# the candidate's tmux binary, from the same recipe as tmuxAt in flake.nix
+# the candidate's tmux binary, from the same recipe as `at` in nix/tmux/supported.nix (tmuxAt in flake.nix)
 echo "tmux-upgrade: building tmux $ver"
 rc=0
 nix build --no-link --print-out-paths --impure --option builders "${DANEEL_BUILDERS-}" --expr "let f = builtins.getFlake \"git+file://$wt\"; p = f.inputs.nixpkgs.legacyPackages.x86_64-linux; in p.tmux.overrideAttrs (o: { version = \"$ver\"; src = p.fetchFromGitHub { owner = \"tmux\"; repo = \"tmux\"; rev = \"$ver\"; hash = \"$hash\"; }; patches = (o.patches or [ ]) ++ f.lib.tmux.patches; })" >"$dir/tmux-build.out" 2>"$dir/tmux-build.log" || rc=$?
@@ -192,7 +193,7 @@ cat >>"$rep" <<EOT
 1. Read the stock-keys diff above (keys.diff): a binding that moved or went away may need nix/tmux/pane-stock.conf updated (the undo's copy of tmux's own pane keys; tmux-bar-next stops where they differ): commit the new keys on the bump's branch and run this again there.
 2. Run the test suites of the configuration that uses Daneel's bar with this tmux: what it adds to the bar is not in the two builds above.
 3. For each item of docs/tmux-versions.md that this run changed, re-measure on $ver and edit the item the same day.
-4. Move tmuxSupported (flake.nix), the tmux line of nix/versions.txt and the consuming configuration's own pin together in ONE bump: that configuration refuses a pair that disagrees. In the same bump tmux-next becomes another version than the supported one (flake.nix refuses the same): the version just left, until there is a new candidate.
+4. Move the supported tmux (nix/tmux/supported.nix: version and hash), the tmux line of nix/versions.txt and the consuming configuration's own pin together in ONE bump: that configuration refuses a pair that disagrees. In the same bump tmux-next becomes another version than the supported one (flake.nix refuses the same): the version just left, until there is a new candidate.
 5. Every host's tmux server is restarted on the new version (daneel doctor names the ones that were not): the old one is not supported from that bump on.
 EOT
 if [ "$fail" -eq 0 ]; then

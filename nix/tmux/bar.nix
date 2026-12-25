@@ -4,6 +4,12 @@
 # No comma inside #[…] in a branch of #{?…}: tmux splits the conditional on it. No % but in strftime's own: whole lines go through it.
 { lib, pkgs, daneel, palette, theme, save ? null, pressMenus ? { } }:
 let
+  # Every tmux these lines name (the layout's PATH, the away script, the tab menu's Close view, select, drag): the supported one, built from the
+  # configuration's nixpkgs, never nixpkgs' own tmux (3.7c in the pin of 2026-12-25, a client of another version; checks.one-tmux).
+  # Measured 2026-12-25, a 3.7c client against the patched 3.8a server: both speak protocol 8 (3.8a's new MSG_WRITE_DONE is asked for by
+  # a client flag that 3.7c never sets), and each kind of command the layout and the scripts send (the read chain, status 13,
+  # refresh-client -P, run-shell -C, kill-pane, a 400 KB buffer both ways) gave the output, error and exit code of a 3.8a client.
+  tmux = (import ./supported.nix).package pkgs;
   # The registry's defaults (crates/daneel-core/src/config/keys.rs writes this file): what the bar says while no service has pushed what it runs.
   defaults = builtins.fromJSON (builtins.readFile ../settings-defaults.json);
   # A value the service pushes (DANEEL_<NAME>, in hidden global environment variables as the counts), or the default until one has been
@@ -193,10 +199,10 @@ let
     bar = { inherit ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet stockMenuBody; };
   };
 
-  select = import ./select.nix { inherit lib program pushed dim bright; tmux = "${pkgs.tmux}/bin/tmux"; };
+  select = import ./select.nix { inherit lib program pushed dim bright; tmux = "${tmux}/bin/tmux"; };
 
   drag = import ./drag.nix {
-    inherit lib pkgs save;
+    inherit lib pkgs save tmux;
     bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed item pre; inherit (palette) rgb; name = nameRest; inherit (formats) hosts; };
   };
 
@@ -216,7 +222,7 @@ let
   # The layout (crates/daneel-client/src/bar_layout.rs, the grid of grid.rs): which tab goes on which line, in cells of one width, and how many
   # lines there are. It runs from the module's hooks (relayout, scrollHook) and from line 0's #(), and everything runs it by the option
   # @daneel_rows, so that a test can put its own build there.
-  rows = "PATH=${pkgs.tmux}/bin ${program} bar layout";
+  rows = "PATH=${tmux}/bin ${program} bar layout";
   layoutNow = ''run-shell -b \"#{@daneel_rows}\"'';
 
   # Board 27's Hide from bar, per client: a view of a hidden machine is not drawn for that client (own::hide's ␞KEY HOST␞ records, KEY
@@ -317,7 +323,7 @@ let
   # cleared by an older timer (@away_gen). What goes into @away is made here of numbers and a time only: the bar draws it as it is.
   away = pkgs.writeShellScript "daneel-away" ''
     # the session's number: its id, $N, would be a shell variable in run-shell's command
-    T=${pkgs.tmux}/bin/tmux s=$(printf '$%s' "$2")
+    T=${tmux}/bin/tmux s=$(printf '$%s' "$2")
     # away.enabled: off, nothing is noted and nothing is shown
     # nor with the bar taken out while a focus hook was on its way (@daneel_rows; the undo removes these options)
     [ "$($T display -p '#{&&:#{!=:#{@daneel_rows},},${enabled "AWAY_ON" "away.enabled"}}')" = 1 ] || exit 0
@@ -531,7 +537,7 @@ let
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it); none on a tab of this machine (hand check D4)
     ''"#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
-    ''"#{?${ofTab "#{@daneel_host}"},,Restart…}" R { ${sureTab "restart" ''kill-pane -a -t "${firstOfTab}" ; respawn-pane -k -t "${firstOfTab}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Close…}" X { if -F "${viewOfTab}" { run-shell -b "${program} close-view '${viewOfTab}' >/dev/null 2>&1; ${pkgs.tmux}/bin/tmux kill-pane -t '${viewOfTab}' >/dev/null 2>&1 || :" } { ${sureTab "close" ''kill-window -t "#{DANEEL_TAB}"''} } }''
+    ''"#{?${ofTab "#{@daneel_host}"},,Restart…}" R { ${sureTab "restart" ''kill-pane -a -t "${firstOfTab}" ; respawn-pane -k -t "${firstOfTab}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Close…}" X { if -F "${viewOfTab}" { run-shell -b "${program} close-view '${viewOfTab}' >/dev/null 2>&1; ${tmux}/bin/tmux kill-pane -t '${viewOfTab}' >/dev/null 2>&1 || :" } { ${sureTab "close" ''kill-window -t "#{DANEEL_TAB}"''} } }''
   ];
   pressed = ''set-environment -ghF DANEEL_TAB "#{window_id}"'';
   # from a click: at the pointer; from prefix u (the current tab, no pointer): at its tab

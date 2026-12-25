@@ -9,7 +9,7 @@
 # event has no position (mouse_x is empty) and the key is none at all (Invalid#…, only Any gets it). The release is always
 # right. So the shadow of a split can be late in a window of several panes; where it lands is not. In 3.8a every event has the
 # key of where the drag began and a position only in the active pane. A popup opened during a drag swallows the rest of it.
-{ lib, pkgs, bar, save }:
+{ lib, pkgs, tmux, bar, save }:
 # save: a program run after a move (a session saver), or null
 let
   inherit (bar) ui ground status text active slot dim lifted bright;
@@ -216,7 +216,7 @@ let
       *) m='⇄ swap' w="and this window trade places" ;;
     esac
     # without control characters: a name must not write to this terminal
-    n=$(${pkgs.tmux}/bin/tmux display -p -t "$1" '#{window_index} #{window_name}' 2>/dev/null | ${pkgs.coreutils}/bin/tr -d '[:cntrl:]')
+    n=$(${tmux}/bin/tmux display -p -t "$1" '#{window_index} #{window_name}' 2>/dev/null | ${pkgs.coreutils}/bin/tr -d '[:cntrl:]')
     printf '\033[?25l\n  \033[48;2;${bar.rgb ui}m\033[38;2;${bar.rgb ground}m\033[1m %s \033[0m\n\n  \033[38;2;${bar.rgb bright}m%s %s\033[0m' "$m" "$n" "$w"
     exec ${pkgs.coreutils}/bin/sleep 10
   '';

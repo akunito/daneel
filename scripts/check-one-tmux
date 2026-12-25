@@ -1,0 +1,26 @@
+#!/bin/sh
+# check-one-tmux TMUX STORE_PATHS: the bar's built lines run one tmux, TMUX (the build of lib.tmux), and no other. STORE_PATHS is the
+# store-paths file of a closureInfo of those lines: every store path they name, and every one those name in turn (the away, alone and drag
+# scripts). Another tmux there is a client of another version talking to the supported server: until 2026-12-25 the layout ran through
+# nixpkgs' 3.7c (`PATH=${pkgs.tmux}/bin` in bar.nix). A closure without TMUX is refused too: then the check read nothing.
+set -eu
+[ "$#" -eq 2 ] || {
+	echo "usage: check-one-tmux TMUX STORE_PATHS" >&2
+	exit 2
+}
+want=$1
+paths=$2
+[ -s "$paths" ] || {
+	echo "check-one-tmux: $paths is empty" >&2
+	exit 1
+}
+# a tmux build is named tmux-<version>, patched or not; the same version built otherwise is another path, so paths are compared, not names
+bad=$(grep -E '/[0-9a-z]{32}-tmux-[0-9][^/]*$' "$paths" | grep -vxF -- "$want" || true)
+if [ -n "$bad" ]; then
+	printf '%s\n' "$bad" | sed "s|^|check-one-tmux: another tmux than $want: |" >&2
+	exit 1
+fi
+grep -qxF -- "$want" "$paths" || {
+	echo "check-one-tmux: the lines never name $want: the check read nothing" >&2
+	exit 1
+}

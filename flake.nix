@@ -29,41 +29,16 @@
       # tell which agent a host runs. `-`, not `+`: on the wire a version is a token of `._-`.
       fullVersion = "${version}-${self.shortRev or self.dirtyShortRev or "unknown"}";
 
-      tmuxAt =
-        pkgs: version: hash: patches:
-        pkgs.tmux.overrideAttrs (old: {
-          inherit version;
-          src = pkgs.fetchFromGitHub {
-            owner = "tmux";
-            repo = "tmux";
-            rev = version;
-            inherit hash;
-          };
-          patches = (old.patches or [ ]) ++ patches;
-        });
-
-      # The one tmux Daneel supports, here and nowhere else: what is developed and gated on, exported (lib.tmux) for a configuration that
-      # pins its hosts' tmux to it. Moving it is scripts/tmux-upgrade's procedure, then one bump with the configuration's pin.
-      tmuxSupported = {
-        version = "3.8a";
-        hash = "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
-        # Our own patches, never sent upstream (nix/tmux-patches/README.md). Daneel runs on the same tmux without them: it tries what a
-        # patch adds and does without it when tmux refuses (measured on 3.8a: `status 13` is "unknown value", a move key "invalid key").
-        patches = [
-          ./nix/tmux-patches/0001-status-lines-13.patch
-          ./nix/tmux-patches/0002-mouse-move-status.patch
-          ./nix/tmux-patches/0003-status-picture.patch
-          ./nix/tmux-patches/0004-client-picture-format.patch
-          ./nix/tmux-patches/0005-popup-picture.patch
-          ./nix/tmux-patches/0006-respawn-window-stale-panes.patch
-        ];
-      };
+      # The one tmux Daneel supports (version, hash, our patches) and nixpkgs' recipe on another source: nix/tmux/supported.nix, which the
+      # bar's lines read too (bar.nix), so that they run this tmux and no other.
+      tmuxSupported = import ./nix/tmux/supported.nix;
+      tmuxAt = tmuxSupported.at;
       # The patches' names, for the tests (DANEEL_TMUX_PATCHES: those of the tmux on PATH; DANEEL_TMUX_ALT_PATCHES: of DANEEL_TMUX_ALT)
       patchNames = lib.concatMapStringsSep " " (p: lib.removeSuffix ".patch" (baseNameOf p)) tmuxSupported.patches;
 
       # Every tool the build and the tests depend on. nix/versions.txt says which versions they must be.
       toolsFor = pkgs: {
-        tmux = tmuxAt pkgs tmuxSupported.version tmuxSupported.hash tmuxSupported.patches;
+        tmux = tmuxSupported.package pkgs;
         # The next candidate (while there is none, the version just left: 3.8, whose crash tests/tmux_facts.rs shows), not in the gate: its checks run on demand (legacyPackages.<system>.candidate, scripts/tmux-upgrade). The gate has it
         # only as DANEEL_TMUX_ALT, the server of another version that three tests need (client/server skew, doctor's warning, the 3.8 menu crash).
         tmux-next = tmuxAt pkgs "3.8" "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=" [ ];
@@ -294,6 +269,9 @@
           barConf = barConfOf pkgs p.full;
           # The three test checks read only the text of the configuration: a stub daneel keeps the release build off their path.
           barConfTest = barConfOf pkgs (stubDaneel pkgs);
+          # what the tmux configuration of a user reads of the bar (it was written for one in another repository): checks.tmux-bar asks for
+          # each, checks.one-tmux reads each, the off lines' included
+          barRead = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
           # checks.tmux-bar on the given tmux binaries (the gate's, or the candidate's: tmux-bar-next)
           tmuxBarOn =
             name: tmuxes:
@@ -306,8 +284,7 @@
               ownColours = theme: lib.concatMapStringsSep " " palettes.rgb (lib.filter (v: lib.hasPrefix "#" v) (lib.flatten (lib.attrValues palettes.${theme})));
               foreign = theme: text: lib.subtractLists (lib.filter lib.isString (lib.flatten (lib.attrValues palettes.${theme}))) (lib.unique (map builtins.head (builtins.filter builtins.isList (builtins.split "(#[0-9a-f]{6})" text))));
               onLightLow = pkgs.writeText "on-light-low.conf" (lib.replaceStrings [ lightPalette.text ] [ lightPalette.status ] barConf.onLightText);
-              # what the tmux configuration of a user reads (it was written for one in another repository)
-              read = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
+              read = barRead;
               missing = names: builtins.filter (k: !(bar ? ${k})) names;
               # every DND_ variable the bar sets or reads (and the service's client list) is one the undo removes (audit D3 L8)
               dnd = text: lib.unique (map builtins.head (builtins.filter builtins.isList (builtins.split "DND_([A-Z]+)" text)));
@@ -773,6 +750,33 @@
           # the candidate's (candidateChecks: not in the gate)
           tmux-bar-next = tmuxBarOn "tmux-bar-next" [ tools.tmux-next ];
 
+          # Every tmux the bar's lines and the service name is tools.tmux (lib.tmux's build): their closure names no other
+          # (scripts/check-one-tmux). The module builds it from the configuration's nixpkgs (nix/tmux/supported.nix), which here is this
+          # flake's: the same path. The lines are every attribute a configuration reads (barRead), in both themes: on.conf alone left out
+          # the off lines, where select.nix's tmux is (audit of becd139d: select back on pkgs.tmux stayed green). The service's unit is that
+          # of a configuration without programs.tmux, whose own package it would take.
+          # It can fail: a line that names another version, one that names another build of the same version, lines that name none.
+          one-tmux =
+            let
+              paths = roots: "${pkgs.closureInfo { rootPaths = roots; }}/store-paths";
+              # `line` is a function of the status line's number, 0 to 12 (bar.nix tabLines): every one of them
+              textOf = v: if lib.isList v then lib.concatLines v else if lib.isFunction v then lib.concatMapStrings (n: v n + "\n") (lib.range 0 12) else v;
+              readOf = theme: pkgs.writeText "read-${theme}.conf" (lib.concatMapStrings (k: textOf (barConfTest.hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; inherit theme; }).${k} + "\n") barRead);
+              unit =
+                assert lib.assertMsg (!barConfTest.hm.programs.tmux.enable) "one-tmux reads the service of a configuration without programs.tmux";
+                barConfTest.hm.xdg.configFile."systemd/user/daneel.service".source;
+              other = v: pkgs.runCommand "tmux-${v}" { } "mkdir -p $out/bin && touch $out/bin/tmux";
+              naming = t: pkgs.writeText "on.conf" (barConfTest.onText + "run-shell -b '${t}/bin/tmux list-sessions'\n");
+            in
+            mkCheck "one-tmux" [ ] ''
+              scripts/check-one-tmux ${tools.tmux} ${paths [ barConfTest.on barConfTest.onLight (readOf "dark") (readOf "light") unit ]}
+              for bad in ${paths [ (naming (other "3.7c")) ]} ${paths [ (naming (other tools.tmux.version)) ]} ${paths [ (pkgs.writeText "none.conf" "set -g @x 1\n") ]}; do
+                if scripts/check-one-tmux ${tools.tmux} "$bad" 2>"$TMPDIR/err"; then echo "check-one-tmux passed with $bad" >&2; exit 1; fi
+                grep -q '^check-one-tmux: ' "$TMPDIR/err" || { echo "wrong failure for $bad:" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+                echo "rejected as expected: $(cat "$TMPDIR/err")"
+              done
+            '';
+
           # nix/tmux/texts.nix at evaluation: a label is its English where nothing is published, a typo in an id or a slot count, a
           # composition the width test does not know, a quote in a slot format and a format of 8191 bytes each fail evaluation.
           tmux-texts =
@@ -934,6 +938,6 @@
       });
 
       # The tmux this Daneel supports, for a configuration that pins its hosts' tmux to it (it reads lib.tmux.version and .hash).
-      lib.tmux = tmuxSupported;
+      lib.tmux = { inherit (tmuxSupported) version hash patches; };
     };
 }
