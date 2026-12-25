@@ -3168,8 +3168,8 @@ fn errors() -> Output {
 mod tests {
     use super::*;
 
-    /// HELP's --dry-run line names each command that takes it, and those only: each one it names is let through, the rest of HELP's
-    /// commands are refused.
+    /// HELP's --dry-run line names each command that takes it, and those only: each one it names is let through, and every other command
+    /// of HELP's usage block is refused.
     #[test]
     fn help_names_the_commands_that_take_dry_run() {
         let line = HELP
@@ -3191,21 +3191,46 @@ mod tests {
                 "HELP names {c:?}, which refuses --dry-run"
             );
         }
-        // negatives: commands of HELP that change something or only read, none of which HELP names
+        // Both ways, over every command of HELP's usage block (the words that start a line there, up to the first that is not one): the
+        // ones the --dry-run line names take it, the others refuse it, so a command added to one side and not the other is red.
+        let usage = &HELP[..HELP
+            .find("\n\n--dry-run")
+            .expect("the usage block ends before it")];
+        let commands: Vec<Vec<&str>> = usage
+            .lines()
+            .filter(|l| {
+                l.starts_with("  ") && l.as_bytes().get(2).is_some_and(u8::is_ascii_lowercase)
+            })
+            .map(|l| {
+                l.split_whitespace()
+                    .take_while(|w| {
+                        w.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+                            && !w.starts_with('-')
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|c| !c.is_empty())
+            .collect();
+        assert!(commands.len() > 40, "{commands:?}");
+        for c in &commands {
+            assert_eq!(
+                takes_dry_run(c),
+                named.contains(c),
+                "{c:?}: takes --dry-run is {}, HELP's line says {}",
+                takes_dry_run(c),
+                named.contains(c)
+            );
+        }
         for c in [
             &["ls"][..],
             &["doctor"],
-            &["seen", "@1"],
-            &["rename"],
-            &["export"],
-            &["config", "get", "poll.interval_ms"],
-            &["group", "set", "web"],
-            &["init"],
+            &["seen"],
+            &["config", "get"],
+            &["group", "set"],
         ] {
-            assert!(!named.iter().any(|n| n.as_slice() == c), "{c:?}");
             assert!(
-                !takes_dry_run(c),
-                "{c:?} takes --dry-run, and HELP does not say so"
+                commands.iter().any(|n| n.as_slice() == c),
+                "{c:?} not read from HELP"
             );
         }
     }

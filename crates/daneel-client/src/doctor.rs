@@ -24,23 +24,16 @@ fn tmux_risk(version: &str) -> &'static str {
     }
 }
 
-/// Without ssh.identity the service logs in with the person's own keys, which no host limits: one line naming the hosts it polls so.
-fn own_keys(config: &Config) -> Option<String> {
+/// Without ssh.identity the service logs in with the person's own keys, which no host limits: the hosts it polls so (`data.own_keys`, one line).
+fn own_keys(config: &Config) -> Vec<&str> {
     if config.ssh_identity.is_some() {
-        return None;
+        return Vec::new();
     }
-    let mut names = String::new();
-    for h in config.enabled_hosts().filter(|h| !h.local) {
-        if !names.is_empty() {
-            names.push_str(", ");
-        }
-        names.push_str(&h.name);
-    }
-    (!names.is_empty()).then(|| {
-        format!(
-            "warn  ssh: the service logs in to {names} with your own ssh keys, and can do there whatever you can: give it a key of its own (ssh.identity) and limit that key on each host (docs/install.md)"
-        )
-    })
+    config
+        .enabled_hosts()
+        .filter(|h| !h.local)
+        .map(|h| h.name.as_str())
+        .collect()
 }
 
 fn tmux_line(file: &str) -> Option<&str> {
@@ -108,6 +101,7 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     let mut errors = Vec::new();
     let mut skew = String::new();
     let mut skewed = Vec::new();
+    let mut crash = Vec::new();
     let supported = supported_tmux();
     for (host, answer) in &answers {
         let result = answer
@@ -143,6 +137,9 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
                     "ok    {}: agent {}, tmux {}",
                     host.name, r.agent.version, s.version
                 );
+                if !tmux_risk(&s.version).is_empty() {
+                    crash.push(Value::from(host.name.as_str()));
+                }
                 if let Some(v) = supported.filter(|v| *v != s.version) {
                     skewed.push(Value::from(host.name.as_str()));
                     let _ = writeln!(
@@ -175,9 +172,13 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         }
     }
     text.push_str(&skew);
-    if let Some(w) = own_keys(config) {
-        text.push_str(&w);
-        text.push('\n');
+    let own = own_keys(config);
+    if !own.is_empty() {
+        let _ = writeln!(
+            text,
+            "warn  ssh: the service logs in to {} with your own ssh keys, and can do there whatever you can: give it a key of its own (ssh.identity) and limit that key on each host (docs/install.md)",
+            own.join(", ")
+        );
     }
     // Another key or certificate of the ssh configuration is a login without the forced command, which nobody would notice. A warning: the host answers.
     let mut besides = Vec::new();
@@ -246,6 +247,11 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     let data = Value::object([
         ("hosts", Value::Array(checks)),
         ("tmux_other", Value::Array(skewed)),
+        ("tmux_menu_crash", Value::Array(crash)),
+        (
+            "own_keys",
+            Value::Array(own.iter().map(|n| Value::from(*n)).collect()),
+        ),
         ("other_keys", Value::Array(besides)),
         (
             "keyless",
@@ -410,29 +416,26 @@ mod tests {
 
     #[test]
     fn the_persons_own_keys_are_warned_of_until_ssh_identity_is_set() {
-        let of = |json: &[u8]| {
-            own_keys(
-                &daneel_core::config::from_value(daneel_json::parse_bytes(json).expect("JSON"))
-                    .expect("valid"),
-            )
+        let of = |json: &[u8]| -> Vec<String> {
+            let c = daneel_core::config::from_value(daneel_json::parse_bytes(json).expect("JSON"))
+                .expect("valid");
+            own_keys(&c).into_iter().map(str::to_owned).collect()
         };
-        let w = of(br#"{"self":{"name":"host-a"},"hosts":{"host-b":{},"host-c":{},"host-d":{"enabled":false}}}"#)
-            .expect("polled with the person's own keys");
-        assert!(
-            w.contains("logs in to host-b, host-c with your own ssh keys"),
-            "{w}"
+        assert_eq!(
+            of(br#"{"self":{"name":"host-a"},"hosts":{"host-b":{},"host-c":{},"host-d":{"enabled":false}}}"#),
+            ["host-b", "host-c"]
         );
-        assert!(!w.contains("host-a") && !w.contains("host-d"), "{w}");
         // negatives: a key of its own; only this machine, read without ssh; only a host that is off
+        let none: [&str; 0] = [];
         assert_eq!(
             of(br#"{"ssh":{"identity":"/k/poller"},"hosts":{"host-b":{}}}"#),
-            None
+            none
         );
         assert_eq!(
             of(br#"{"self":{"name":"host-a"},"hosts":{"host-a":{}}}"#),
-            None
+            none
         );
-        assert_eq!(of(br#"{"hosts":{"host-b":{"enabled":false}}}"#), None);
+        assert_eq!(of(br#"{"hosts":{"host-b":{"enabled":false}}}"#), none);
     }
 
     #[test]

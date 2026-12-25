@@ -161,6 +161,23 @@ fn doctor_warns_of_a_tmux_server_of_another_version() {
         .expect("tmux_other");
     let said: Vec<&str> = said.iter().filter_map(Value::as_str).collect();
     assert_eq!(said, want, "{v}");
+    // data.tmux_menu_crash: the hosts on 3.8 (docs/tmux-versions.md, item 69), and no other
+    let crash: Vec<&str> = v
+        .get("data")
+        .and_then(|d| d.get("tmux_menu_crash"))
+        .and_then(Value::as_array)
+        .expect("tmux_menu_crash")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let on_3_8: Vec<&str> = ["host-a", "host-b"]
+        .into_iter()
+        .filter(|n| h.tmux(n, &["display-message", "-p", "#{version}"]) == "3.8")
+        .collect();
+    assert_eq!(crash, on_3_8, "{v}");
+    if alt.as_deref().is_some_and(|a| a.contains("tmux-3.8/")) {
+        assert_eq!(crash, ["host-b"], "{v}");
+    }
     let o = daneel(&h, &["doctor"]);
     assert!(o.status.success());
     let out = String::from_utf8_lossy(&o.stdout);
@@ -1078,9 +1095,21 @@ fn doctor_warns_of_a_key_that_logs_in_for_the_pollers() {
         rc == 0 && v.to_string().contains(r#""other_keys":[]"#),
         "{v}"
     );
+    // and without ssh.identity the service polls with the person's own keys: said in data.own_keys and in one line
+    assert!(
+        v.to_string().contains(r#""own_keys":["host-a","host-b"]"#),
+        "{v}"
+    );
+    let said = String::from_utf8_lossy(&daneel(&h, &["doctor"]).stdout).into_owned();
+    assert!(
+        said.contains("warn  ssh: the service logs in to host-a, host-b with your own ssh keys"),
+        "{said}"
+    );
     let (rc, names, said) = doctor("client_key", one, "");
     assert_eq!((rc, names.as_str()), (0, "[]"), "{said}");
     assert!(!said.contains("warn  ssh"), "{said}");
+    let (_, v) = json(&h, &["doctor"]);
+    assert!(v.to_string().contains(r#""own_keys":[]"#), "{v}");
     // the host refuses this one, and yet it answers
     let other = h.path("client_key").display().to_string();
     let (rc, names, said) = doctor("host-a/host_key", one, "");
