@@ -93,8 +93,10 @@ crate::texts! {
     UNFOLD = "Unfold";
     /// a group's menu: a new name in tmux's prompt
     RENAME_GROUP = "Rename…";
-    /// tmux's prompt for it
+    /// tmux's prompt for it, on a client under 24 columns
     RENAME_PROMPT = "rename the group to ›";
+    /// what the line that renames a group names, after "rename" and before "›"; {0}: the group
+    RENAME_GROUP_WHAT = "{0} group";
     /// a group's menu: the item that opens the colours
     GROUP_COLOUR = "Colour ▸";
     /// that submenu's title; {0}: the group

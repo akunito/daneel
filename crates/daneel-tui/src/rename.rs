@@ -1,4 +1,5 @@
-//! Renaming a tab of the bar (board Rename of the mockups): one line over the hosts line, the old name selected, so that typing replaces it.
+//! Renaming a tab of the bar or a group (board Rename of the mockups): one line over the hosts line, the old name selected, so that typing
+//! replaces it.
 
 use daneel_core::config::Config;
 use daneel_core::{Code, Error, theme};
@@ -266,13 +267,46 @@ pub fn rename(config: &Config, window: &str) -> Result<(), Error> {
     .ok_or_else(|| Error::new(Code::Unknown, "that window is gone"))?;
     let shown = shown.trim_end_matches('\n');
     let (index, name) = shown.split_once('\t').unwrap_or(("", shown));
-    let mut edit = Rename::new(&format!("{index} {name}"), name);
+    let Some(name) = edit(&format!("{index} {name}"), name)? else {
+        return Ok(());
+    };
+    // `--`: a name may begin with a minus; literal: rename-window expands formats.
+    let done = local_tmux(
+        config,
+        &[
+            "rename-window",
+            "-t",
+            window,
+            "--",
+            &daneel_transport::literal(&name),
+        ],
+        DEADLINE,
+    );
+    done.map(drop)
+        .ok_or_else(|| Error::new(Code::Unknown, "that window is gone"))
+}
+
+/// Renames the group that the window `member` (`@` and its number) is in, in the terminal of a popup: the same line as a tab's.
+pub fn rename_group(config: &Config, member: &str) -> Result<(), Error> {
+    let old = daneel_client::group::name_of(config, member)?;
+    let what = daneel_i18n::menus::RENAME_GROUP_WHAT
+        .fill(&[&old])
+        .to_string();
+    match edit(&what, &old)? {
+        Some(new) => daneel_client::group::rename(config, member, &new),
+        None => Ok(()),
+    }
+}
+
+/// The line in this terminal until it is saved (the new name) or cancelled (none).
+fn edit(label: &str, name: &str) -> Result<Option<String>, Error> {
+    let mut edit = Rename::new(label, name);
     let failed = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let mut terminal = Terminal::open().map_err(failed)?;
     loop {
         let (w, _) = terminal.size();
         if terminal.show(edit.render(w)).is_err() {
-            return Ok(());
+            return Ok(None);
         }
         for e in terminal.wait(None, Duration::from_secs(60)) {
             let done = match e {
@@ -286,25 +320,8 @@ pub fn rename(config: &Config, window: &str) -> Result<(), Error> {
             };
             match done {
                 None => {}
-                Some(Done::Cancel) => return Ok(()),
-                Some(Done::Save(name)) => {
-                    drop(terminal);
-                    // `--`: a name may begin with a minus; literal: rename-window expands formats.
-                    let done = local_tmux(
-                        config,
-                        &[
-                            "rename-window",
-                            "-t",
-                            window,
-                            "--",
-                            &daneel_transport::literal(&name),
-                        ],
-                        DEADLINE,
-                    );
-                    return done
-                        .map(drop)
-                        .ok_or_else(|| Error::new(Code::Unknown, "that window is gone"));
-                }
+                Some(Done::Cancel) => return Ok(None),
+                Some(Done::Save(name)) => return Ok(Some(name)),
             }
         }
     }

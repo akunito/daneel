@@ -87,7 +87,7 @@ const REACH: Reach = Reach {
 fn shown_with(chosen: &[u32], clicked: Clicked, looks: &Looks) -> Vec<String> {
     let tabs = tabs();
     let targets = acts_on(&tabs, chosen, clicked);
-    let m = menu(&tabs, &targets, clicked, chosen, looks, &REACH);
+    let m = menu(&tabs, &targets, clicked, chosen, looks, &REACH, 80);
     labels(&m).into_iter().map(str::to_owned).collect()
 }
 
@@ -176,6 +176,7 @@ fn two_tabs_swap_in_one_group_and_two_groups_join_and_fold() {
             chosen,
             &looks,
             &REACH,
+            80,
         );
         m.entries.iter().any(
             |e| matches!(e, Entry::Item { label, grey: true, .. } if label.starts_with("Swap")),
@@ -272,12 +273,22 @@ fn items_carry_ids_and_no_name() {
     }
     let targets = acts_on(&tabs, &[5, 1], Clicked::Tab(5));
     let looks = Looks::default();
-    let m = menu(&tabs, &targets, Clicked::Tab(5), &[5, 1], &looks, &REACH);
+    let m = menu(
+        &tabs,
+        &targets,
+        Clicked::Tab(5),
+        &[5, 1],
+        &looks,
+        &REACH,
+        80,
+    );
     let add = add_menu(&tabs, &targets, 9, &REACH);
     let members = acts_on(&tabs, &[], Clicked::Group(0));
-    let group = menu(&tabs, &members, Clicked::Group(0), &[], &looks, &REACH);
+    let group = menu(&tabs, &members, Clicked::Group(0), &[], &looks, &REACH, 80);
+    // under 24 columns a group's Rename… is tmux's prompt
+    let narrow = menu(&tabs, &members, Clicked::Group(0), &[], &looks, &REACH, 23);
     let colours = colour_menu("api", 1, 9, &REACH);
-    let all = m.entries.iter().chain(&add.entries);
+    let all = m.entries.iter().chain(&add.entries).chain(&narrow.entries);
     for e in all.chain(&group.entries).chain(&colours.entries) {
         let Entry::Item { label, run, .. } = e else {
             continue;
@@ -330,6 +341,7 @@ fn an_item_carries_only_the_tabs_it_holds_for() {
             chosen,
             &Looks::default(),
             &REACH,
+            80,
         );
         (targets, m)
     };
@@ -358,7 +370,15 @@ fn the_bar_menus_take_their_items_on_the_release() {
 fn fitted(chosen: &[u32], clicked: Clicked, rows: usize, elsewhere: &[&str]) -> Vec<String> {
     let tabs = tabs();
     let targets = acts_on(&tabs, chosen, clicked);
-    let mut m = menu(&tabs, &targets, clicked, chosen, &Looks::default(), &REACH);
+    let mut m = menu(
+        &tabs,
+        &targets,
+        clicked,
+        chosen,
+        &Looks::default(),
+        &REACH,
+        80,
+    );
     fit(&mut m.entries, rows, elsewhere);
     labels(&m).into_iter().map(str::to_owned).collect()
 }
@@ -428,5 +448,42 @@ fn a_short_room_takes_the_rules_then_what_is_elsewhere_then_the_bottom_never_clo
             "Take out of the group  1 of 2",
             "Close…"
         ]
+    );
+}
+
+/// A group's Rename… is the tab's line editor where the client has its 24 columns, and tmux's prompt where it has not.
+#[test]
+fn a_groups_rename_is_the_line_editor_where_it_fits() {
+    let tabs = tabs();
+    let members = acts_on(&tabs, &[], Clicked::Group(0));
+    let rename = |columns| {
+        let m = menu(
+            &tabs,
+            &members,
+            Clicked::Group(0),
+            &[],
+            &Looks::default(),
+            &REACH,
+            columns,
+        );
+        m.entries
+            .into_iter()
+            .find_map(|e| match e {
+                Entry::Item { key: "r", run, .. } => Some(run.as_str().to_owned()),
+                _ => None,
+            })
+            .expect("Rename…")
+    };
+    let wide = rename(24);
+    assert!(
+        wide.split(' ').take(2).eq(["run-shell", "-b"])
+            && wide.contains("daneel bar-menu rename @1 "),
+        "{wide}"
+    );
+    let narrow = rename(23);
+    assert!(
+        narrow.split(' ').next() == Some("command-prompt")
+            && narrow.contains("rename the group to ›"),
+        "{narrow}"
     );
 }

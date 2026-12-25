@@ -353,12 +353,10 @@ fn a_groups_menu_selects_folds_colours_and_renames_it() {
     right_click(&d, "▾ web");
     opened(&d, "web group · 2 tabs");
     key(&d, "Rename…", "r");
-    // the name is there to be changed
+    // the name is there, chosen: what is typed takes its place
     d.out
-        .press_when("lab:0", "rename the group to › web", &["C-u"]);
-    d.out
-        .press_when("lab:0", "rename the group to ›", &["-l", "ui side"]);
-    d.out.press_when("lab:0", "ui side", &["Enter"]);
+        .press_when("lab:0", "rename web group › web", &["-l", "ui side"]);
+    d.out.press_when("lab:0", "› ui side", &["Enter"]);
     wait_groups(
         &d,
         "zulu= alpha=api bravo=api charlie=ui side delta=ui side echo= foxtrot=",
@@ -570,10 +568,9 @@ fn rename_keeps_an_automatic_colour() {
     right_click(&d, "▾ web");
     opened(&d, "web group · 2 tabs");
     key(&d, "Rename…", "r");
-    d.out.press_when("lab:0", "rename the group to ›", &["C-u"]);
     d.out
-        .press_when("lab:0", "rename the group to ›", &["-l", "ui"]);
-    d.out.press_when("lab:0", "ui", &["Enter"]);
+        .press_when("lab:0", "rename web group › web", &["-l", "ui"]);
+    d.out.press_when("lab:0", "› ui ", &["Enter"]);
     wait_groups(&d, "zulu= alpha= bravo= charlie=ui delta=ui echo= foxtrot=");
     wait_listed(&d, "ui  colour 2");
 }
@@ -1709,5 +1706,54 @@ fn a_short_room_takes_the_rules_then_what_is_elsewhere_and_keeps_close_and_the_b
     assert_eq!(
         groups(&d).split(' ').take(7).collect::<Vec<_>>().join(" "),
         AS_MADE
+    );
+}
+
+/// A group's Rename… writes where a tab's does: the line editor on the last line, with its keys, and the first line of tabs stays in sight.
+/// Escape keeps the name.
+#[test]
+fn a_groups_rename_is_the_tabs_line_on_the_last_line() {
+    let Some(d) = tabs("menurename") else {
+        return;
+    };
+    right_click(&d, "▾ api");
+    opened(&d, "api group · 2 tabs");
+    key(&d, "Rename…", "r");
+    let seen = d.out.wait(&SEE, |t| t.contains("rename api group › api"));
+    let rows: Vec<&str> = seen.lines().collect();
+    let at = rows.iter().position(|l| l.contains("rename api group ›"));
+    assert_eq!(at, Some(rows.len() - 1), "not on the last line:\n{seen}");
+    let last = rows[rows.len() - 1];
+    assert!(
+        last.contains("↵ save") && last.contains("esc cancel"),
+        "{last}"
+    );
+    assert!(
+        rows.iter().any(|l| l.contains("zulu")) && !seen.contains(READY),
+        "the first line of tabs is covered, or the hosts line is not:\n{seen}"
+    );
+    // while it is open the client is held, as a tab's rename holds it (DANEEL_RENAMER: bar.rs, toasts wait for it)
+    let renamer = format!("DANEEL_RENAMER={}", client(&d));
+    d.here.wait(&["show-environment", "-gh"], |t| {
+        t.lines().any(|l| l == renamer)
+    });
+    d.out.press_when("lab:0", "rename api group", &["Escape"]);
+    d.out.wait(&SEE, |t| {
+        !t.contains("rename api group") && t.contains(READY)
+    });
+    d.here.wait(&["show-environment", "-gh"], |t| {
+        !t.contains("DANEEL_RENAMER")
+    });
+    assert_eq!(groups(&d), AS_MADE);
+    // and ↵ saves
+    right_click(&d, "▾ api");
+    opened(&d, "api group · 2 tabs");
+    key(&d, "Rename…", "r");
+    d.out
+        .press_when("lab:0", "rename api group › api", &["-l", "core"]);
+    d.out.press_when("lab:0", "› core", &["Enter"]);
+    wait_groups(
+        &d,
+        "zulu= alpha=core bravo=core charlie=web delta=web echo= foxtrot=",
     );
 }

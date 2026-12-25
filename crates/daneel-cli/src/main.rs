@@ -1466,6 +1466,9 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["unfold", member] => menus::fold(&c, &[member], false),
         ["fold-each", ref members @ ..] => menus::fold(&c, members, true),
         ["renamed", ref windows @ ..] => menus::renamed(&c, &var("DANEEL_PROMPTED")?, windows),
+        ["rename", member] => menus::open_rename(&c, &client, member, &program()?),
+        // in the popup that `rename` opens
+        ["rename-group", member] => daneel_tui::rename_group(&c, member),
         ["swap", one, other] => daneel_client::group::swap(&c, one, other),
         ["seen", ref windows @ ..] => menus::seen(&c, windows),
         ["ask", what, session, x] => {

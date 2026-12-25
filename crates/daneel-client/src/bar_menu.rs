@@ -25,7 +25,7 @@ use daneel_core::config::Config;
 use daneel_core::theme;
 use daneel_core::{Code, Error};
 use daneel_i18n::menus as text;
-use daneel_transport::{last_arg, local_tmux, local_tmux_opened};
+use daneel_transport::{last_arg, local_tmux, local_tmux_opened, local_tmux_opened_child};
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(3);
@@ -33,6 +33,8 @@ const DEADLINE: Duration = Duration::from_secs(3);
 const AROUND_NAMES: usize = 14;
 /// The variable, with the client's pid after it, that the new group's prompt leaves the typed name in.
 const NAMED: &str = "DANEEL_MNAME_";
+/// The client that renames a tab or a group (bar.nix `rename`).
+const RENAMER: &str = "DANEEL_RENAMER";
 
 /// A tab of the session that the bar draws.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -214,8 +216,18 @@ fn prompt(r: &Reach, asks: &str, head: &str, ids: &[u32], typed: Option<u32>) ->
     }
 }
 
-/// The items that only a group's name has; `ids`: its tabs.
-fn group_items(r: &Reach, name: &str, ids: &[u32], chosen: &[u32], looks: &Looks) -> Vec<Entry> {
+/// The columns that the line editor of a tab's Rename… and a group's needs (bar.nix `rename`): under them, tmux's prompt.
+const EDITOR_COLUMNS: usize = 24;
+
+/// The items that only a group's name has; `ids`: its tabs. `columns`: the client's.
+fn group_items(
+    r: &Reach,
+    name: &str,
+    ids: &[u32],
+    chosen: &[u32],
+    looks: &Looks,
+    columns: usize,
+) -> Vec<Entry> {
     let mut out = Vec::with_capacity(4);
     let not = ids.iter().filter(|id| !chosen.contains(id)).count();
     // by one of its windows: its place on the bar may be another's by the time the item is chosen
@@ -237,17 +249,19 @@ fn group_items(r: &Reach, name: &str, ids: &[u32], chosen: &[u32], looks: &Looks
         "f",
         r.run(&[verb, &member], &[]),
     ));
-    out.push(item(
-        text::RENAME_GROUP.get().to_owned(),
-        "r",
+    // the tab's line on the last line, where it fits; tmux's prompt, on the first status line, where not
+    let rename = if columns >= EDITOR_COLUMNS {
+        r.run(&["rename", &member], &[])
+    } else {
         prompt(
             r,
             text::RENAME_PROMPT.get(),
             "renamed",
             ids,
             ids.first().copied(),
-        ),
-    ));
+        )
+    };
+    out.push(item(text::RENAME_GROUP.get().to_owned(), "r", rename));
     out.push(item(
         text::GROUP_COLOUR.get().to_owned(),
         "c",
@@ -256,7 +270,7 @@ fn group_items(r: &Reach, name: &str, ids: &[u32], chosen: &[u32], looks: &Looks
     out
 }
 
-/// The menu over `targets`; `chosen`: what this client has chosen.
+/// The menu over `targets`; `chosen`: what this client has chosen; `columns`: the client's.
 pub fn menu(
     tabs: &[Tab],
     targets: &[&Tab],
@@ -264,6 +278,7 @@ pub fn menu(
     chosen: &[u32],
     looks: &Looks,
     r: &Reach,
+    columns: usize,
 ) -> Menu {
     let title = title(tabs, targets, clicked);
     let ids: Vec<u32> = targets.iter().map(|t| t.id).collect();
@@ -273,7 +288,7 @@ pub fn menu(
         .map(|t| t.id)
         .collect();
     let mut entries = match of_group(targets, clicked) {
-        Some(name) => group_items(r, name, &ids, chosen, looks),
+        Some(name) => group_items(r, name, &ids, chosen, looks, columns),
         None => Vec::new(),
     };
     if let [a, b] = targets {
@@ -694,7 +709,15 @@ pub fn open(
         session,
         x,
     };
-    let m = menu(&tabs, &targets, clicked, &chosen, &group::looks(), &r);
+    let m = menu(
+        &tabs,
+        &targets,
+        clicked,
+        &chosen,
+        &group::looks(),
+        &r,
+        c.width,
+    );
     let elsewhere: &[&str] = if of_group(&targets, clicked).is_some() {
         &ELSEWHERE
     } else {
@@ -727,6 +750,72 @@ pub fn open_add(
     // its border takes two rows
     let rows = c.height.saturating_sub(2) as usize;
     show(config, add_menu(&tabs, &targets, rows, &r), &c, x, &[])
+}
+
+/// A group's Rename… on a client of `EDITOR_COLUMNS` and more: the line editor of a tab's (`daneel bar-menu rename-group`) in a popup of one
+/// line over the hosts line, as bar.nix `rename` opens it for a tab, and as there the client is the renamer while it is open (DANEEL_RENAMER:
+/// toasts wait for it, bar.rs). One command list, as bar.nix's: display-popup -E holds what follows it until it closes (3.8a: CMD_RETURN_WAIT),
+/// so this waits for it too. -y is a format to display-popup, and its bottom row: the client's height is its last line (3.8a cmd-display-menu.c).
+pub fn open_rename(
+    config: &Config,
+    client_name: &str,
+    member: &str,
+    program: &str,
+) -> Result<(), Error> {
+    let id = number(member).ok_or_else(|| Error::new(Code::Usage, "bar-menu rename @WINDOW"))?;
+    let member = format!("@{id}");
+    let line = ShellLine::new([program, "bar-menu", "rename-group", member.as_str()]);
+    let panel = format!("bg=#{:06x}", theme::panel());
+    let client = format!("DANEEL_CLIENT={client_name}");
+    let line = line.into_arg();
+    let argv = [
+        "set-environment",
+        "-gh",
+        RENAMER,
+        client_name,
+        ";",
+        "display-popup",
+        "-B",
+        "-E",
+        "-c",
+        client_name,
+        "-e",
+        &client,
+        "-x",
+        "0",
+        "-y",
+        "#{client_height}",
+        "-w",
+        "100%",
+        "-h",
+        "1",
+        "-s",
+        &panel,
+        &line,
+        ";",
+        "set-environment",
+        "-gu",
+        RENAMER,
+    ];
+    let open = local_tmux_opened_child(config, &argv, Duration::from_millis(200));
+    let ended = match open {
+        Ok(Some(mut child)) => match child.wait() {
+            Ok(s) if s.success() => Ok(()),
+            Ok(s) => Err(s.to_string()),
+            Err(e) => Err(e.to_string()),
+        },
+        Ok(None) => Ok(()),
+        Err(e) => Err(e),
+    };
+    // a list that failed on the way leaves the rest of it undone
+    if let Err(e) = ended {
+        let _ = tmux(config, &["set-environment", "-gu", RENAMER]);
+        return Err(Error::new(
+            Code::Unknown,
+            format!("tmux did not open the popup: {e}"),
+        ));
+    }
+    Ok(())
 }
 
 /// The Colour ▸ submenu of the group that `member` is in.
