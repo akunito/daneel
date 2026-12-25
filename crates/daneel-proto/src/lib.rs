@@ -71,9 +71,11 @@ pub const FIELDS: [&str; 15] = [
 /// whether its start command names an agent, as a flag, so that no command text crosses the wire. A wrapper pane (`sh -c 'claude; exec sh'`)
 /// shows the shell while the agent runs, so "an agent's program in front" alone would call it ended.
 /// Measured on 3.8a: `sh -c 'claude; exec sh'` 1, a path ending in /claude 1, `claude --resume x` 1, a program named claude-<word> 0, `/bin/sh` 0, `true` 0; and a dead
-/// pane started as `claude …` still says pane_current_command claude with pane_dead 1.
+/// pane started as `claude …` still says pane_current_command claude with pane_dead 1. tmux writes a newline or a tab of the start command as
+/// `\n`, `\t` (measured on 3.8a: `sh -c 'true<NL>claude'` gave 0 before the `\\[nt]` here). As tmux reads it; agent.rs doubles each
+/// backslash for the agent's printf.
 pub const DEAD_FIELD: &str = "pane_dead";
-pub const AGENT_START: &str = "#{?#{m/r:(^|[^a-zA-Z0-9_.-])(claude|opencode|bwrap)([^a-zA-Z0-9_.-]|$),#{pane_start_command}},1,0}";
+pub const AGENT_START: &str = "#{?#{m/r:(^|[^a-zA-Z0-9_.-]|\\\\[nt])(claude|opencode|bwrap)([^a-zA-Z0-9_.-]|$),#{pane_start_command}},1,0}";
 
 /// `list-panes -f`: no views (`_dnl_*`), no bootstrap session, and no pane that is a view of another machine here, told by the command that
 /// daneel-client's `own::join` starts it with, the whole of it: an agent started with a text of those words is listed. Not by the options of its tab:

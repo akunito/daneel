@@ -100,7 +100,7 @@ CAPABILITIES=hello,snapshot,snapshot2,view,history,new,new-check,dirs,close,seen
 PANE_FILTER='#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{m/r:daneel[^ ]* view [a-z0-9-]+ [0-9]+-[0-9]+ [0-9]+$,#{pane_start_command}}}}'
 VIEW_COMMAND='daneel[^ ]* view [a-z0-9-]+ [0-9]+-[0-9]+ [0-9]+$'
 PANE_FORMAT=$(printf '\037#{=512;s/[\001-\037\177]/_/:session_name}\037#{=512;s/[\001-\037\177]/_/:window_index}\037#{=512;s/[\001-\037\177]/_/:window_id}\037#{=512;s/[\001-\037\177]/_/:pane_id}\037#{=512;s/[\001-\037\177]/_/:window_name}\037#{=512;s/[\001-\037\177]/_/:pane_current_command}\037#{=512;s/[\001-\037\177]/_/:@claude}\037#{=512;s/[\001-\037\177]/_/:@claude_session}\037#{=512;s/[\001-\037\177]/_/:@opencode_session}\037#{=512;s/[\001-\037\177]/_/:window_active}\037#{=512;s/[\001-\037\177]/_/:pane_active}\037#{=512;s/[\001-\037\177]/_/:session_attached}\037#{=512;s/[\001-\037\177]/_/:window_activity}\037#{=512;s/[\001-\037\177]/_/:pane_current_path}\037#{=512;s/[\001-\037\177]/_/:pane_title}')
-PANE_FORMAT2="$PANE_FORMAT"$(printf '\037#{=512;s/[\001-\037\177]/_/:pane_dead}\037#{?#{m/r:(^|[^a-zA-Z0-9_.-])(claude|opencode|bwrap)([^a-zA-Z0-9_.-]|$),#{pane_start_command}},1,0}')
+PANE_FORMAT2="$PANE_FORMAT"$(printf '\037#{=512;s/[\001-\037\177]/_/:pane_dead}\037#{?#{m/r:(^|[^a-zA-Z0-9_.-]|\\\\[nt])(claude|opencode|bwrap)([^a-zA-Z0-9_.-]|$),#{pane_start_command}},1,0}')
 HISTORY_ROW=$(printf '#{?#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{m/r:daneel[^ ]* view [a-z0-9-]+ [0-9]+-[0-9]+ [0-9]+$,#{pane_start_command}}}},1,0}\t#{window_index}\t#{=512;s/[\001-\037\177]/_/:window_name}')
 WIDTH_ROW=$(printf 'w\t#{pane_width}')
 # END GENERATED

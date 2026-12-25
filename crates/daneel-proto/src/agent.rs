@@ -18,7 +18,8 @@ pub fn agent_constants() -> String {
     // `snapshot2`: the same and two more; an agent of before answers `snapshot` only, and a client asks for what the hello offers
     let _ = writeln!(
         s,
-        "PANE_FORMAT2=\"$PANE_FORMAT\"$(printf '\\037#{{=512;s/[\\001-\\037\\177]/_/:{DEAD_FIELD}}}\\037{AGENT_START}')"
+        "PANE_FORMAT2=\"$PANE_FORMAT\"$(printf '\\037#{{=512;s/[\\001-\\037\\177]/_/:{DEAD_FIELD}}}\\037{}')",
+        AGENT_START.replace('\\', "\\\\")
     );
     // `history`'s line for each window of the pane: in the shell's printf, as `history_row` has it for this machine.
     let _ = writeln!(

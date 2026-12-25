@@ -2610,6 +2610,15 @@ fn snapshot2_tells_dead_panes_and_agents_in_the_start_command() {
         ("agent", "/nonexistent/claude --resume x", "1", "1"),
         ("path", "/opt/x/claude", "1", "1"),
         ("alike", "sh -c 'exec sleep 1000' claude-x", "0", "0"),
+        // the agent's word after a newline or a tab (tmux writes them \n, \t), after a quote, in `#{…}`, and the other two names; as words
+        // a shell assigns, never runs
+        ("nl", "sh -c ':\nclaude=1; exec sleep 1000'", "0", "1"),
+        ("tab", "sh -c ':\tclaude=1; exec sleep 1000'", "0", "1"),
+        ("quote", "sh -c 'x=\"claude\"; exec sleep 1000'", "0", "1"),
+        ("fmt", "sh -c 'x=\"#{claude}\"; exec sleep 1000'", "0", "1"),
+        ("bwrap", "sh -c 'bwrap=1; exec sleep 1000'", "0", "1"),
+        ("oc", "sh -c 'opencode=1; exec sleep 1000'", "0", "1"),
+        ("inword", "sh -c 'x=myclaude; exec sleep 1000'", "0", "0"),
     ];
     for (name, cmd, _, _) in cases {
         s.ok(&["new-window", "-d", "-t", "lab:", "-n", name, cmd]);
