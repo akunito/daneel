@@ -1808,6 +1808,7 @@ BEGIN {
   # Daneel's own, each set by this configuration or its program to what the reason says (bar.nix, drag.nix, select.nix, pane.nix).
   ALLOW["DANEEL_TAB"] = "a window id: the press sets it from #{window_id}"
   ALLOW["DANEEL_SEL"] = "client names and window ids: daneel select's records"
+  ALLOW["DANEEL_ESC"] = "1, 0 or unset: daneel select's mark whose Escape it is, constants (select.rs, select.nix)"
   ALLOW["DANEEL_PANEL_W"] = ALLOW["DANEEL_PANEL_H"] = "a number: the service writes panel.size's integers (bar.rs)"
   ALLOW["DND_*"] = "the drag's: ids, indices, client names, and a range's name only under a full match (drag.nix)"
   # …but these four hold what a range or the layout's option says, as it is: compared, or taken under a full match
