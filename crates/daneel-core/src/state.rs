@@ -59,13 +59,15 @@ impl AgentState {
 }
 
 /// The programs that are an agent by their name in front (`pane_current_command`); bwrap is a sandbox one runs in, and shows in front of it.
-/// tmux reads argv[0]'s base name on Linux, the process's name on macOS (its osdep files, not measured).
+/// "In front" is what tmux names there: on Linux argv[0]'s base name (measured on 3.8a: `exec -a claude` and `exec -a /p/bin/claude` both show
+/// claude, tests/open.rs a_seen_agent_stays_a_row…); on macOS the process's name (its osdep file, not measured: the real claude's may be
+/// `.claude-wrapped` or `node`). So that name alone never ends a pane: only a known shell in front does (`judge`).
 pub const AGENT_PROGRAMS: [&str; 3] = ["claude", "opencode", "bwrap"];
 
 /// Shells by their name in front: what shows after an agent crashed or was killed, and what a wrapper (`sh -c 'claude; exec sh'`) shows while
 /// its agent runs. A login shell's `-` is taken off first.
-pub const SHELLS: [&str; 11] = [
-    "sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "mksh", "ash", "tcsh", "csh",
+pub const SHELLS: [&str; 12] = [
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "mksh", "ash", "tcsh", "csh", "busybox",
 ];
 
 pub fn is_agent_program(command: &str) -> bool {
@@ -81,8 +83,9 @@ pub fn is_shell(command: &str) -> bool {
 pub enum Degree {
     /// The agent's program is in front: the hook's state holds.
     Confirmed,
-    /// Kept and counted, but what is in front is not the agent's program: a wrapper's shell while its agent runs, or an agent of before that
-    /// does not say (`snapshot`). Never ended by this.
+    /// Kept and counted, but what is in front is not the agent's program: a wrapper's shell while its agent runs, another program (an agent
+    /// whose name tmux does not show as claude, macOS; or `vi` after it quit without its hook), or an agent of before that does not say
+    /// (`snapshot`). Never ended by this: counting a live agent beats hiding one.
     Unconfirmed,
     /// Its agent is gone: a faint row with its last word, no count, no toast.
     Ended,
@@ -126,9 +129,9 @@ pub enum Why {
     NotSaid,
     /// The pane is dead (remain-on-exit), whatever its name still says.
     Dead,
-    /// A shell in front, and no agent in its start command: the agent crashed, was killed, or quit without its hook.
+    /// A shell in front, and no agent in its start command: the agent crashed, was killed, quit without its hook, or is stopped (Ctrl-Z).
     Ended,
-    /// Another program in front (`vi` after the agent quit without its hook).
+    /// Another program than a shell in front, and no agent in its start command: kept, unconfirmed (macOS names a process, not argv[0]).
     NotInFront,
     NoState,
     NoAgent,
@@ -201,7 +204,7 @@ pub fn judge(command: &str, raw: Option<AgentState>, dead: bool, start: Option<b
             Some(true) => (Some(s), Degree::Unconfirmed, Why::Wrapper),
             None => (Some(s), Degree::Unconfirmed, Why::NotSaid),
             Some(false) if is_shell(command) => (None, Degree::Ended, Why::Ended),
-            Some(false) => (None, Degree::Ended, Why::NotInFront),
+            Some(false) => (Some(s), Degree::Unconfirmed, Why::NotInFront),
         },
         None if front => (None, Degree::NoState, Why::NoState),
         None => (None, Degree::None, Why::NoAgent),

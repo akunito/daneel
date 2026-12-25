@@ -451,19 +451,33 @@ fn a_shell_in_front_after_the_agent_is_ended() {
     assert_eq!(shown(&alive), (Some("working"), "confirmed", "in_front", 1));
 }
 
-/// (b) `vi` in front after the agent quit without its hook: ended, said as "not in front". Negative: the agent in front again, counted.
+/// (b) Another program than a shell in front, no agent in the start command (`vi` after the agent quit without its hook, or an agent whose
+/// name macOS shows otherwise): kept and counted, unconfirmed, "not in front"; the name alone never ends a pane. Negative: a shell in front
+/// with the same flag is ended; and the agent in front again is confirmed.
 #[test]
 fn another_program_in_front_is_not_in_front() {
-    assert_eq!(
-        shown(&seen("vi", "ask", false, false)),
-        (None, "ended", "not_in_front", 0)
-    );
+    for other in ["vi", "node", ".claude-wrapped"] {
+        assert_eq!(
+            shown(&seen(other, "ask", false, false)),
+            (Some("blocked"), "unconfirmed", "not_in_front", 1),
+            "{other}"
+        );
+    }
+    for shell in ["sh", "busybox", "-zsh", "fish"] {
+        assert_eq!(
+            shown(&seen(shell, "ask", false, false)),
+            (None, "ended", "ended", 0),
+            "{shell}"
+        );
+    }
     assert_eq!(
         shown(&seen("claude", "ask", false, false)),
         (Some("blocked"), "confirmed", "in_front", 1)
     );
     // bwrap is a sandbox an agent runs in, and shows in front of it
     assert_eq!(shown(&seen("bwrap", "ask", false, false)).1, "confirmed");
+    // dead wins over any name
+    assert_eq!(shown(&seen("vi", "ask", true, false)).2, "dead");
 }
 
 /// (c) remain-on-exit keeps a dead pane and its name, claude: ended. Negative: the same pane alive, its done counted.

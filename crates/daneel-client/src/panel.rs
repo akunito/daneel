@@ -180,7 +180,7 @@ pub struct PaneRow {
 
 /// The programs that are an agent by their name (`pane_current_command`): a pane of one is an agent's with no state too (Panel release check
 /// F2; seen leaves `idle`, own.rs). The bar's `agent` and agent/daneel-agent's VIEW_TITLE have the same list (tests/menus.rs holds them
-/// equal); bwrap is a sandbox one runs in. tmux reads argv[0] on Linux, the process's name on macOS (read in its osdep files, not measured).
+/// equal); bwrap is a sandbox one runs in. tmux reads argv[0] on Linux (measured with `exec -a`, tests/open.rs), the process's name on macOS (its osdep file, not measured).
 pub const AGENT_COMMANDS: [&str; 3] = daneel_core::state::AGENT_PROGRAMS;
 
 impl PaneRow {

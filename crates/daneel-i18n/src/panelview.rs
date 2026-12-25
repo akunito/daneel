@@ -189,11 +189,9 @@ crate::texts! {
     MISSED_FOOTER = "missed {0}", "perdidos {0}", "nieodebrane {0}";
     /// a pane whose command is a shell, its row's words
     SHELL [same] = "shell", "shell", "shell";
-    /// the row of an agent that ended (a shell in front again, its pane dead): faint, never counted
+    /// the row of an agent that ended (a shell in front again, Ctrl-Z too, or its pane dead): faint, never counted
     AGENT_ENDED [same] = "agent ended", "agent ended", "agent ended";
-    /// the row of an agent whose pane shows another program than a shell (vi after the agent quit without its hook)
-    AGENT_NOT_IN_FRONT [same] = "agent not in front", "agent not in front", "agent not in front";
-    /// an ended row with the hook's last word; {0}: AGENT_ENDED or AGENT_NOT_IN_FRONT, {1}: the state's word (asks, done…)
+    /// an ended row with the hook's last word; {0}: AGENT_ENDED, {1}: the state's word (asks, done…)
     LAST_SAID [same] = "{0} · last said {1}", "{0} · last said {1}", "{0} · last said {1}";
     /// the row of an agent's program with no state from a hook: idle, not counted
     AGENT_NO_STATE [same] = "agent · no state", "agent · no state", "agent · no state";

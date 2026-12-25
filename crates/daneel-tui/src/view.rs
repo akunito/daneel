@@ -2336,7 +2336,7 @@ fn place(h: &HostPanes, p: &PaneRow, say: Say) -> String {
     s
 }
 
-use daneel_core::state::{Degree, SHELLS, Why};
+use daneel_core::state::{Degree, SHELLS};
 
 /// What goes on in it.
 /// `narrow`: a queue row under 80 columns (board 48): the state's words, never the agent's title; snoozed is `snoozed · back HH:MM`.
@@ -2347,13 +2347,9 @@ fn work(p: &PaneRow, waiting: bool, narrow: bool, now: i64, offset: i64) -> (Str
         _ => &p.title,
     };
     let Some(s) = p.state else {
-        // believe: "agent ended · last said ask", "agent not in front · …", "agent · no state"
+        // believe: "agent ended · last said asks", "agent · no state"
         if p.ended() {
-            let gone = if p.why == Why::NotInFront {
-                pv::AGENT_NOT_IN_FRONT.get()
-            } else {
-                pv::AGENT_ENDED.get()
-            };
+            let gone = pv::AGENT_ENDED.get();
             let t = match p.last {
                 Some(l) => pv::LAST_SAID.fill(&[&gone, &says(l).0]).to_string(),
                 None => gone.to_owned(),
@@ -2989,8 +2985,8 @@ mod tests {
         assert!(t.contains("·4") && !t.contains("no agent"), "{t}");
     }
 
-    /// believe, as the service sends it (degree, why): an agent that ended is a faint row with its last word and no count; one not in front
-    /// says so; an agent with no state is "agent · no state" in the idle class; a wrapper's sh with a state is counted as that state.
+    /// believe, as the service sends it (degree, why): an agent that ended is a faint row with its last word and no count; another program
+    /// in front keeps its state, counted; an agent with no state is "agent · no state" in the idle class; a wrapper's sh with a state is counted as that state.
     /// Negative: the same panes from a service of before (no degree) end nothing: the ended ones count as their state again.
     #[test]
     fn an_ended_agent_is_a_faint_row_without_a_count() {
@@ -3014,7 +3010,7 @@ mod tests {
                     true,
                     &[
                         of(1, "zsh", r#""done""#, w("ended", "ended")),
-                        of(2, "vi", r#""blocked""#, w("ended", "not_in_front")),
+                        of(2, "vi", r#""blocked""#, w("unconfirmed", "not_in_front")),
                         of(3, "claude", "null", w("no_state", "no_state")),
                         of(4, "sh", r#""working""#, w("unconfirmed", "wrapper")),
                     ]
@@ -3023,16 +3019,15 @@ mod tests {
         };
         let mut p = with(&answer(true));
         let t = text(&mut p, 100, 20);
-        for want in [
-            "agent ended · last said done",
-            "agent not in front · last said asks",
-            "agent · no state",
-        ] {
+        for want in ["agent ended · last said done", "agent · no state"] {
             assert!(t.contains(want), "{want}:\n{t}");
         }
-        // one working, the no-state agent idle; nothing done, nothing asks
-        assert!(t.contains("⧗1") && t.contains("·1"), "{t}");
-        assert!(!t.contains("✓1") && !t.contains("!1"), "{t}");
+        // one working, one asks (vi in front: unconfirmed, still counted), the no-state agent idle; the ended done is no count
+        assert!(
+            t.contains("⧗1") && t.contains("·1") && t.contains("!1"),
+            "{t}"
+        );
+        assert!(!t.contains("✓1"), "{t}");
         let mut old = with(&answer(false));
         let t = text(&mut old, 100, 20);
         assert!(
