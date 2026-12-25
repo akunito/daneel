@@ -100,7 +100,7 @@ pub(crate) fn line(hosts: &[HostStatus]) -> String {
 }
 
 /// The two parts of the bar as docs/img/main.png has it, in tmux's own markup.
-#[derive(PartialEq)]
+#[derive(PartialEq, Default)]
 pub(crate) struct Bar {
     /// `COUNTS_WIDTH` columns, so that what comes after it never moves; with `bar.counts_fixed` false, as wide as its text.
     pub counts: String,
@@ -114,6 +114,8 @@ pub(crate) struct Bar {
     pub ticking: bool,
     /// hosts.<n>.alias for the view tabs (DANEEL_ALIASES), filled in by the service.
     pub aliases: String,
+    /// What `fit` cut of it.
+    pub cut: Cut,
 }
 
 /// Columns of the counts: the two ends of the pill, and `INNER` between them.
@@ -161,17 +163,34 @@ pub(crate) fn bar_marked(
     fixed: bool,
     orders: usize,
 ) -> Bar {
-    let b = bar_of(hosts, own, fixed, orders, false);
-    if b.hosts.len() <= HOSTS_MAX {
-        return b;
-    }
-    // Too many hosts for the wide chips: name and glyph at every width (the pill has the counts) rather than a line that tmux refuses,
-    // which would leave the old one on the bar for good.
-    bar_of(hosts, own, fixed, orders, true)
+    bar_of(hosts, own, fixed, orders, false, usize::MAX).0
 }
 
-fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, orders: usize, lean: bool) -> Bar {
+/// The chips as name and glyph at every width (the pill has the counts), for `fit`: at most `max` bytes, the chips that do not fit left out
+/// from the last and counted after the others (`+N`); and how many were.
+pub(crate) fn lean(
+    hosts: &[HostStatus],
+    own: Option<&str>,
+    orders: usize,
+    max: usize,
+) -> (String, usize) {
+    let (b, dropped) = bar_of(hosts, own, true, orders, true, max);
+    (b.hosts, dropped)
+}
+
+/// What the `+N` after the chips that fit takes at most, with the line's end.
+const MORE: usize = 32;
+
+fn bar_of(
+    hosts: &[HostStatus],
+    own: Option<&str>,
+    fixed: bool,
+    orders: usize,
+    lean: bool,
+    max: usize,
+) -> (Bar, usize) {
     let mut total = Counts::default();
+    let mut dropped = 0;
     let mut chips = format!(
         "{}{}",
         ink(theme::dim(), theme::status()),
@@ -185,6 +204,11 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, orders: usize, l
         ) {
             total.add(c);
         }
+        if dropped > 0 {
+            dropped += 1;
+            continue;
+        }
+        let mark = chips.len();
         chips.push_str(&ink(theme::text(), theme::status()));
         // Board 27: a click on a chip is for its host (bar.nix: left, its panel; right, its menu). A range's name has room for a few
         // bytes, so the host's place in the bar (`daneel menu host @N`); written before the blank, as the counts' (tmux 3.7b's border
@@ -235,15 +259,131 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, orders: usize, l
                 escaped(&head),
             );
         }
+        if chips.len() + MORE > max {
+            chips.truncate(mark);
+            dropped = 1;
+        }
+    }
+    if dropped > 0 {
+        let _ = write!(chips, "{} +{dropped}", fg(theme::dim()));
     }
     chips.push_str("#[default]");
-    Bar {
+    let bar = Bar {
         counts: counts(total, fixed, [false; 4]),
         hosts: chips,
         snoozed: String::new(),
         total: [total.blocked, total.error, total.done, total.working],
         ticking: hosts.iter().any(ticks),
         aliases: String::new(),
+        cut: Cut::default(),
+    };
+    (bar, dropped)
+}
+
+/// What `fit` cut, for the log: the plain line, the chips' words, and how many aliases, snoozes and chips.
+#[derive(PartialEq, Eq, Clone, Copy, Default, Debug)]
+pub(crate) struct Cut {
+    pub status: bool,
+    pub lean: bool,
+    pub aliases: usize,
+    pub snoozed: usize,
+    pub hosts: usize,
+}
+
+impl Cut {
+    pub(crate) fn any(self) -> bool {
+        self != Cut::default()
+    }
+}
+
+/// What board 24's count that goes up adds to the counts at most, drawn after `fit`.
+pub(crate) const BOLD: usize = 4 * "#[bold]#[nobold]".len();
+
+/// Of the plain line this much is kept before anything else is cut: tmux shows it at most half as wide as a client (`bar::FORMAT`), and 512
+/// bytes are 170 columns of 3-byte marks (estimated: no client that wide was measured).
+const STATUS_KEEP: usize = 512;
+
+/// tmux refuses the whole of `bar::show`'s list past `bar::ARGV_MAX` (measured there), and the bar would keep its old line: past `room`
+/// bytes (`bar::room`) the values are cut, what a person loses least first. (1) The plain line past STATUS_KEEP (the nix bar does not draw
+/// it, a status-right shows half a client of it); (2) the chips' words, name and glyph left (the pill has the counts); (3) the view tabs'
+/// aliases from the last (the machine's name shows); (4) the snoozes from the last (that tab shows its ask again: louder, nothing hidden);
+/// (5) the chips from the last, `+N` after the others; (6) the rest of the plain line. Where a value has room it says it is cut: the line
+/// ends in `…`, the chips in `+N`; a tab has none. `lean`: the chips as `lean` makes them, in at most so many bytes.
+pub(crate) fn fit(
+    room: usize,
+    line: &mut String,
+    bar: &mut Bar,
+    lean: impl Fn(usize) -> (String, usize),
+) {
+    let size = |line: &String, bar: &Bar| {
+        line.trim_end().len()
+            + bar.counts.len()
+            + BOLD
+            + bar.hosts.len()
+            + bar.aliases.len()
+            + bar.snoozed.len()
+    };
+    let over = |line: &String, bar: &Bar| size(line, bar).saturating_sub(room);
+    let o = over(line, bar);
+    if o == 0 {
+        return;
+    }
+    let len = line.trim_end().len();
+    if len > STATUS_KEEP {
+        ellipsis(line, len.saturating_sub(o).max(STATUS_KEEP));
+        bar.cut.status = true;
+    }
+    if over(line, bar) > 0 {
+        bar.hosts = lean(usize::MAX).0;
+        bar.cut.lean = true;
+    }
+    while over(line, bar) > 0 && drop_last(&mut bar.aliases, '␞') {
+        bar.cut.aliases += 1;
+    }
+    while over(line, bar) > 0 && drop_last(&mut bar.snoozed, ' ') {
+        bar.cut.snoozed += 1;
+    }
+    let o = over(line, bar);
+    if o > 0 {
+        let (hosts, dropped) = lean(bar.hosts.len().saturating_sub(o));
+        bar.hosts = hosts;
+        bar.cut.hosts = dropped;
+    }
+    let o = over(line, bar);
+    if o > 0 {
+        let len = line.trim_end().len();
+        ellipsis(line, len.saturating_sub(o));
+        bar.cut.status = true;
+    }
+}
+
+/// `line` in at most `max` bytes, ending in `…` when it is cut; on a character's boundary.
+fn ellipsis(line: &mut String, max: usize) {
+    let text = line.trim_end();
+    if text.len() <= max {
+        return;
+    }
+    let mut at = max.saturating_sub('…'.len_utf8());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    line.truncate(at);
+    if max >= '…'.len_utf8() {
+        line.push('…');
+    }
+}
+
+/// The last record of `s` (`SEP`-ended, after a first `SEP`) left out; false when there is none.
+fn drop_last(s: &mut String, sep: char) -> bool {
+    let Some(rest) = s.strip_suffix(sep) else {
+        return false;
+    };
+    match rest.rfind(sep) {
+        Some(i) => {
+            s.truncate(i + sep.len_utf8());
+            true
+        }
+        None => false,
     }
 }
 
@@ -362,10 +502,6 @@ pub(crate) const NARROW: usize = 80;
 
 /// From this many columns a calm host's chip says `· nothing running`.
 pub(crate) const ROOMY: usize = 120;
-
-/// tmux refuses a command over 16 KB and `bar::show` sends the hosts line with the other variables in one: over this many bytes the chips
-/// are the short ones only. Measured: 20 busy hosts with 25-character aliases take 9.6 KB.
-const HOSTS_MAX: usize = 12_000;
 
 /// A text inside a tmux conditional's branch: what tmux reads there (`,` and `}`) is escaped.
 fn escaped(s: &str) -> String {
@@ -791,9 +927,36 @@ pub(crate) mod tests {
                 asleep: None,
             })
             .collect();
-        let b = bar(&rows, Some("host-0"), true);
-        assert!(b.hosts.len() <= HOSTS_MAX, "{}", b.hosts.len());
+        // past the room `bar::show`'s list leaves: the short chips only, all of them, none of the words
+        let (mut line, mut b) = (line(&rows), bar(&rows, Some("host-0"), true));
+        let wide = b.hosts.len();
+        fit(12_000, &mut line, &mut b, |max| {
+            lean(&rows, Some("host-0"), 0, max)
+        });
+        assert!(
+            wide > 12_000 && b.hosts.len() < 12_000,
+            "{wide} {}",
+            b.hosts.len()
+        );
         assert!(!b.hosts.contains("working") && b.hosts.contains("host-39"));
+        assert_eq!(
+            b.cut,
+            Cut {
+                lean: true,
+                ..Cut::default()
+            }
+        );
+        // and in fewer bytes than all of them take, the last are left out and counted
+        let all = b.hosts.len();
+        let (some, dropped) = lean(&rows, Some("host-0"), 0, all / 2);
+        assert!(some.len() <= all / 2, "{} {all}", some.len());
+        assert!(some.contains("host-0") && !some.contains("host-39"));
+        assert!((15..25).contains(&dropped), "{dropped}");
+        assert!(
+            plain(&some).ends_with(&format!(" +{dropped}")),
+            "{}",
+            plain(&some)
+        );
     }
 
     /// Board 48: under 80 columns a chip is the name and a glyph; board 43: a calm host says so from ROOMY columns. One line, three clients.

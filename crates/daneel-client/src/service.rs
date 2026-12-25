@@ -1013,6 +1013,9 @@ fn keep_bar(
     // when tmux was last asked who looks at which view tab (see_views)
     let mut looked: Option<Instant> = None;
     let mut order_toasts = crate::inbox::OrderToasts::default();
+    // what of tmux's one list the bar's values may take (bar::ARGV_MAX), and what was last cut to fit it
+    let room = bar::room(config);
+    let mut cut = status::Cut::default();
     loop {
         let news = std::mem::take(&mut *lock(&toasting.news));
         let fetched = if news.is_empty() {
@@ -1054,7 +1057,27 @@ fn keep_bar(
                 q.0.pending() && q.1.iter().any(|c| c.held && c.shows),
             )
         };
-        let mut now = status_now(config, hosts, states, orders.len());
+        let mut now = status_now(config, hosts, states, orders.len(), Some(room));
+        if now.1.cut != cut {
+            cut = now.1.cut;
+            let n = |n: usize| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
+            let (level, ev) = if cut.any() {
+                (Level::Warn, "bar.cut")
+            } else {
+                (Level::Info, "bar.whole")
+            };
+            lock(log).event(
+                level,
+                ev,
+                &[
+                    ("status", Value::Bool(cut.status)),
+                    ("lean", Value::Bool(cut.lean)),
+                    ("aliases", n(cut.aliases)),
+                    ("snoozed", n(cut.snoozed)),
+                    ("hosts", n(cut.hosts)),
+                ],
+            );
+        }
         let ticking = now.1.ticking;
         let at = Instant::now();
         if config.bar.motion != daneel_core::config::Motion::Off {
@@ -1079,7 +1102,7 @@ fn keep_bar(
                 bar::show(config, now.0.trim_end(), &now.1, &toasts)
             });
             let ok = clients.is_some();
-            if let Some((c, now_in)) = clients {
+            if let Some((c, now_in, sent)) = clients {
                 if now_in != theme {
                     theme = now_in;
                     crate::install_theme(&config.theme.preset(theme));
@@ -1087,7 +1110,10 @@ fn keep_bar(
                     continue;
                 }
                 lock(&toasting.queue).1 = c;
-                toasted.clone_from(&toasts);
+                // else they go alone, below
+                if sent {
+                    toasted.clone_from(&toasts);
+                }
             }
             shown = ok.then_some(now);
             if up != Some(ok) {
@@ -2066,12 +2092,13 @@ fn bold_at(until: &[Option<Instant>; 4], at: Instant) -> [bool; 4] {
     until.map(|u| u.is_some_and(|u| at < u))
 }
 
-/// The plain line, and the bar; `orders`: the inbox's that the bar marks.
+/// The plain line, and the bar; `orders`: the inbox's that the bar marks. `room`: for the bar, cut to `bar::room` (status::fit).
 fn status_now(
     config: &Config,
     hosts: &[&Host],
     states: &[Mutex<State>],
     orders: usize,
+    room: Option<usize>,
 ) -> (String, status::Bar) {
     let (now, limit) = (since_boot(), age_limit(config));
     let held: Vec<_> = states.iter().map(lock).collect();
@@ -2137,7 +2164,13 @@ fn status_now(
             };
         }
     }
-    (status::line(&rows), bar)
+    let mut line = status::line(&rows);
+    if let Some(room) = room {
+        status::fit(room, &mut line, &mut bar, |max| {
+            status::lean(&rows, own, orders, max)
+        });
+    }
+    (line, bar)
 }
 
 fn socket_path(runtime: &Path) -> PathBuf {
@@ -2187,7 +2220,7 @@ fn answer(
     match got {
         g if g == request("ls", config) => {}
         g if g == request("status", config) => {
-            return peer.write_all(status_now(config, hosts, states, 0).0.as_bytes());
+            return peer.write_all(status_now(config, hosts, states, 0, None).0.as_bytes());
         }
         g if g == request("panel", config) => {
             let text = panel_text(config, hosts, states, toasting);
@@ -4134,7 +4167,7 @@ mod tests {
                 last: Some((r, since_boot())),
                 ..State::default()
             })];
-            status_now(&config, &[&host], &states, 0).1.hosts
+            status_now(&config, &[&host], &states, 0, None).1.hosts
         };
         let shells = said(reply(42, 99, ""));
         assert!(
@@ -4183,7 +4216,7 @@ mod tests {
                 ..State::default()
             })];
             // what tmux draws of it for a client of 100 columns: the width branches taken, the styles out
-            let hosts = status_now(config, &[&host], &states, 0).1.hosts;
+            let hosts = status_now(config, &[&host], &states, 0, None).1.hosts;
             if back.is_some() {
                 return hosts;
             }

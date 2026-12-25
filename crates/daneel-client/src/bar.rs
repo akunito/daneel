@@ -450,44 +450,92 @@ pub(crate) fn theme(config: &Config) -> &'static str {
     theme_of(config, local_tmux(config, &THEME, DEADLINE).as_deref())
 }
 
-/// And the theme the bar is in, as `theme`.
-pub(crate) fn show(
-    config: &Config,
-    line: &str,
-    bar: &Bar,
-    toasts: &str,
-) -> Option<(Vec<Client>, &'static str)> {
-    let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-        return None;
+/// What tmux takes of one call from outside: the words after its own options (`-N -u -S PATH` do not count), each with its NUL, at most this
+/// many bytes, for one command and for a list alike (client.c packs them into one message of at most 16384 bytes, less its 16-byte header and
+/// the 4-byte argc). Measured on 3.8a in a lab, `set-environment -gh V` and n bytes: n = 16341 (16364 bytes of words) is set; 16342 to
+/// 16357 exit 1 with "failed to send command", from 16358 "command too long", and nothing of it is set. A list of two such commands at 16364
+/// bytes is set, at 16365 neither is: the whole list is refused and every old value stays. Bytes, not characters (5450 `␞`, 16350 bytes, is
+/// refused). To the service a refusal is `show` returning None (stderr is not read): `bar.down` is logged, it tries again on every pass,
+/// and the bar keeps its old line until DANEEL_UNTIL runs out, then says that daneel is not running.
+pub(crate) const ARGV_MAX: usize = 16_364;
+/// And at most this many words, whatever their bytes: 1001 are "command too long" in the client (measured on 3.8a, a list of 1003 and one
+/// command of 1001). `show` sends a fixed number of them, held under it by a test.
+#[cfg(test)]
+const ARGV_WORDS: usize = 1_000;
+
+/// What a list of words costs of `ARGV_MAX`.
+pub(crate) fn cost(words: &[&str]) -> usize {
+    words.iter().map(|w| w.len() + 1).sum()
+}
+
+/// The numbers `show` sets, written once per call.
+struct Small {
+    until: String,
+    snooze: String,
+    ctx_warn: String,
+    away: String,
+    cells: String,
+    edge: String,
+    dwell: String,
+    flash: String,
+    pw: String,
+    ph: String,
+    rows: String,
+    cell_min: String,
+}
+
+impl Small {
+    fn of(config: &Config, until: u64) -> Small {
+        let b = &config.bar;
+        Small {
+            until: until.to_string(),
+            snooze: config.snooze_minutes.to_string(),
+            ctx_warn: b.ctx_warn.to_string(),
+            away: b.away_show.to_string(),
+            cells: b.drag_cells.to_string(),
+            edge: b.drag_edge.to_string(),
+            dwell: b.drag_dwell.to_string(),
+            flash: b.drop_flash.to_string(),
+            pw: b.panel_size.0.to_string(),
+            ph: b.panel_size.1.to_string(),
+            rows: b.rows_max.to_string(),
+            cell_min: b.cell_min.to_string(),
+        }
+    }
+}
+
+fn flag(on: bool) -> &'static str {
+    if on { "1" } else { "0" }
+}
+
+/// The one list `show` sends; without the toasts, those go alone (`toast`).
+fn words<'a>(
+    config: &'a Config,
+    s: &'a Small,
+    line: &'a str,
+    bar: &'a Bar,
+    toasts: Option<&'a str>,
+    lang: &'a str,
+) -> Vec<&'a str> {
+    let one;
+    let toast: &[&str] = match toasts {
+        Some(t) => {
+            one = ["set-environment", "-gh", "DANEEL_TOAST", t, ";"];
+            &one
+        }
+        None => &[],
     };
-    let until = (now + VALID).as_secs().to_string();
-    let own = config.self_name.as_deref().unwrap_or_default();
-    let snooze = config.snooze_minutes.to_string();
-    let (ctx_show, ctx_warn) = (
-        if config.bar.ctx_show { "1" } else { "0" },
-        config.bar.ctx_warn.to_string(),
-    );
-    let away = config.bar.away_show.to_string();
-    let (cells, edge) = (
-        config.bar.drag_cells.to_string(),
-        config.bar.drag_edge.to_string(),
-    );
-    let (dwell, flash) = (
-        config.bar.drag_dwell.to_string(),
-        config.bar.drop_flash.to_string(),
-    );
-    let (pw, ph) = (
-        config.bar.panel_size.0.to_string(),
-        config.bar.panel_size.1.to_string(),
-    );
-    let flag = |on: bool| if on { "1" } else { "0" };
-    let rows = config.bar.rows_max.to_string();
-    let cell_min = config.bar.cell_min.to_string();
-    let clients = [
+    [
         &["set-environment", "-gh", "DANEEL_STATUS", line, ";"][..],
         &["set-environment", "-gh", "DANEEL_COUNTS", &bar.counts, ";"],
         &["set-environment", "-gh", "DANEEL_HOSTS", &bar.hosts, ";"],
-        &["set-environment", "-gh", "DANEEL_SELF", own, ";"],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_SELF",
+            config.self_name.as_deref().unwrap_or_default(),
+            ";",
+        ],
         &[
             "set-environment",
             "-gh",
@@ -502,12 +550,24 @@ pub(crate) fn show(
             &bar.snoozed,
             ";",
         ],
-        &["set-environment", "-gh", "DANEEL_UNTIL", &until, ";"],
+        &["set-environment", "-gh", "DANEEL_UNTIL", &s.until, ";"],
         // What the tab menu says (snooze.minutes); the bar falls back to nix/settings-defaults.json until it is there.
-        &["set-environment", "-gh", "DANEEL_SNOOZE_M", &snooze, ";"],
-        &["set-environment", "-gh", "DANEEL_CTX_SHOW", ctx_show, ";"],
-        &["set-environment", "-gh", "DANEEL_CTX_WARN", &ctx_warn, ";"],
-        &["set-environment", "-gh", "DANEEL_AWAY_S", &away, ";"],
+        &["set-environment", "-gh", "DANEEL_SNOOZE_M", &s.snooze, ";"],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_CTX_SHOW",
+            flag(config.bar.ctx_show),
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_CTX_WARN",
+            &s.ctx_warn,
+            ";",
+        ],
+        &["set-environment", "-gh", "DANEEL_AWAY_S", &s.away, ";"],
         &[
             "set-environment",
             "-gh",
@@ -522,12 +582,12 @@ pub(crate) fn show(
             flag(config.bar.key_strip),
             ";",
         ],
-        &["set-environment", "-gh", "DANEEL_DRAG_CELLS", &cells, ";"],
-        &["set-environment", "-gh", "DANEEL_DRAG_EDGE", &edge, ";"],
-        &["set-environment", "-gh", "DANEEL_DRAG_DWELL", &dwell, ";"],
-        &["set-environment", "-gh", "DANEEL_DROP_FLASH", &flash, ";"],
-        &["set-environment", "-gh", "DANEEL_PANEL_W", &pw, ";"],
-        &["set-environment", "-gh", "DANEEL_PANEL_H", &ph, ";"],
+        &["set-environment", "-gh", "DANEEL_DRAG_CELLS", &s.cells, ";"],
+        &["set-environment", "-gh", "DANEEL_DRAG_EDGE", &s.edge, ";"],
+        &["set-environment", "-gh", "DANEEL_DRAG_DWELL", &s.dwell, ";"],
+        &["set-environment", "-gh", "DANEEL_DROP_FLASH", &s.flash, ";"],
+        &["set-environment", "-gh", "DANEEL_PANEL_W", &s.pw, ";"],
+        &["set-environment", "-gh", "DANEEL_PANEL_H", &s.ph, ";"],
         &[
             "set-environment",
             "-gh",
@@ -570,7 +630,7 @@ pub(crate) fn show(
             flag(config.bar.away_on),
             ";",
         ],
-        &["set-environment", "-gh", "DANEEL_ROWS_MAX", &rows, ";"],
+        &["set-environment", "-gh", "DANEEL_ROWS_MAX", &s.rows, ";"],
         &[
             "set-environment",
             "-gh",
@@ -578,7 +638,13 @@ pub(crate) fn show(
             config.bar.groups,
             ";",
         ],
-        &["set-environment", "-gh", "DANEEL_CELL_MIN", &cell_min, ";"],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_CELL_MIN",
+            &s.cell_min,
+            ";",
+        ],
         &[
             "set-environment",
             "-gh",
@@ -607,13 +673,7 @@ pub(crate) fn show(
             config.bar.motion.word(),
             ";",
         ],
-        &[
-            "set-environment",
-            "-gh",
-            "DANEEL_LANG",
-            crate::lang::service(config).code(),
-            ";",
-        ],
+        &["set-environment", "-gh", "DANEEL_LANG", lang, ";"],
         // bar.rows_max, bar.cell_min, bar.groups: line 0's #() runs the layout at the next status-interval anyway; this runs it now, when the one
         // there is for other values.
         // A configuration without @daneel_rows (older) runs nothing. Measured on 3.7b and 3.8a: runs when they differ, not when equal or without it.
@@ -624,18 +684,50 @@ pub(crate) fn show(
             "run-shell -b \"#{@daneel_rows}\"",
             ";",
         ],
-        &["set-environment", "-gh", "DANEEL_TOAST", toasts, ";"],
+        toast,
         // a toast frame's gate, left set by a service that ended between its two calls: this frame runs the layout
         &["set-environment", "-gu", "DANEEL_FRAME", ";"],
         // before the clients, so that it is the first line, with or without them
         &THEME,
         &[";", "list-clients", "-F", LISTING],
     ]
-    .concat();
-    let said = local_tmux(config, &clients, DEADLINE)?;
+    .concat()
+}
+
+fn until_now() -> Option<u64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    Some((now + VALID).as_secs())
+}
+
+/// The bytes of `ARGV_MAX` that the bar's own values may take together (DANEEL_STATUS, _COUNTS, _HOSTS, _ALIASES and _SNOOZED, without their
+/// NULs): what the rest of `show`'s list leaves, without the toasts. The same for as long as the service runs (DANEEL_UNTIL has 10 digits
+/// until 2286, DANEEL_LANG 2 letters).
+pub(crate) fn room(config: &Config) -> usize {
+    let s = Small::of(config, until_now().unwrap_or(9_999_999_999));
+    let none = Bar::default();
+    // every language's code has two letters (a test holds them): no need to ask tmux which it is
+    ARGV_MAX.saturating_sub(cost(&words(config, &s, "", &none, None, "en")))
+}
+
+/// And the theme the bar is in, as `theme`, and whether the toasts went too: when they do not fit beside the rest (`status::fit` leaves
+/// them no room of their own), the caller sends them alone.
+pub(crate) fn show(
+    config: &Config,
+    line: &str,
+    bar: &Bar,
+    toasts: &str,
+) -> Option<(Vec<Client>, &'static str, bool)> {
+    let s = Small::of(config, until_now()?);
+    let lang = crate::lang::service(config).code();
+    let mut list = words(config, &s, line, bar, Some(toasts), lang);
+    let toasted = cost(&list) <= ARGV_MAX;
+    if !toasted {
+        list = words(config, &s, line, bar, None, lang);
+    }
+    let said = local_tmux(config, &list, DEADLINE)?;
     let (theme, clients) = said.split_once('\n').unwrap_or((&said, ""));
     let (theme, clients) = (theme_of(config, Some(theme)), clients_of(clients));
-    redraw(config, &clients).then_some((clients, theme))
+    redraw(config, &clients).then_some((clients, theme, toasted))
 }
 
 /// How long the line of a service that was told to stop is still believed: a restart (a reload, Apply) is over in that time, and shows no gap.
@@ -684,6 +776,274 @@ pub(crate) fn leave(config: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::{self, BOLD, Cut};
+    use daneel_core::state::Counts;
+    use std::fmt::Write as _;
+
+    fn config() -> Config {
+        daneel_core::config::from_value(daneel_json::parse("{}").expect("JSON")).expect("config")
+    }
+
+    /// Counts with every number up and in bold: the most bytes `status::fit` keeps for them.
+    fn counts(bold: bool) -> String {
+        let c = Counts {
+            blocked: 1,
+            error: 2,
+            done: 3,
+            working: 4,
+            idle: 0,
+        };
+        status::counts(c, true, [bold; 4])
+    }
+
+    /// A bar whose values take `size` bytes with the counts' bold: `hosts` bytes of chips, aliases, then snoozes of 9 bytes and the line's
+    /// rest.
+    fn sized(size: usize, hosts: usize) -> (String, Bar) {
+        let mut b = Bar {
+            counts: counts(false),
+            hosts: "h".repeat(hosts),
+            aliases: "␞host-a␟desk␞host-b␟lap␞".to_owned(),
+            snoozed: " ".to_owned(),
+            ..Bar::default()
+        };
+        let mut line = "! 1 asks".to_owned();
+        let base = line.len() + b.counts.len() + BOLD + b.hosts.len() + b.aliases.len() + 1;
+        let mut i = 0;
+        while base + b.snoozed.len() - 1 + 9 <= size {
+            let _ = write!(b.snoozed, "%{i:07} ");
+            i += 1;
+        }
+        let rest = size - (base + b.snoozed.len() - 1);
+        line.push_str(&"x".repeat(rest));
+        line.push('\n');
+        (line, b)
+    }
+
+    /// What `show` would send of it: the counts in bold, as they may be after the fit.
+    fn sent(config: &Config, line: &str, b: &Bar) -> usize {
+        let s = Small::of(config, 9_999_999_999);
+        let mut b2 = Bar {
+            counts: counts(true),
+            hosts: b.hosts.clone(),
+            aliases: b.aliases.clone(),
+            snoozed: b.snoozed.clone(),
+            ..Bar::default()
+        };
+        b2.cut = b.cut;
+        cost(&words(config, &s, line.trim_end(), &b2, None, "en"))
+    }
+
+    /// tmux takes `show`'s list up to ARGV_MAX bytes and refuses all of it past that (measured there): values that take the room to the byte
+    /// go whole and fill the list to the byte; one byte more and the first cut is made, the list under the limit again.
+    #[test]
+    fn the_list_fits_tmux_to_the_byte() {
+        let config = config();
+        let room = room(&config);
+        assert!((14_000..16_000).contains(&room), "{room}");
+        let lean = |max: usize| ("l".repeat(max.min(2_000)), 0);
+        let (mut line, mut b) = sized(room, 9_000);
+        let before = (line.clone(), b.snoozed.clone());
+        status::fit(room, &mut line, &mut b, lean);
+        assert_eq!(b.cut, Cut::default());
+        assert_eq!((line.clone(), b.snoozed.clone()), before);
+        assert_eq!(sent(&config, &line, &b), ARGV_MAX);
+        let s = Small::of(&config, 9_999_999_999);
+        let n = words(&config, &s, "", &b, Some(""), "en").len();
+        assert!(n <= ARGV_WORDS, "{n} words");
+        // what `room` takes for DANEEL_LANG
+        for l in daneel_i18n::Lang::ALL {
+            assert_eq!(l.code().len(), 2, "{l:?}");
+        }
+        // one byte over: the chips' words go first, the rest is whole
+        let (mut line, mut b) = sized(room + 1, 9_000);
+        assert_eq!(sent(&config, &line, &b), ARGV_MAX + 1);
+        status::fit(room, &mut line, &mut b, lean);
+        assert_eq!(
+            b.cut,
+            Cut {
+                lean: true,
+                ..Cut::default()
+            }
+        );
+        assert!(sent(&config, &line, &b) <= ARGV_MAX);
+        assert!(b.hosts.starts_with('l') && b.snoozed.len() > 1_000);
+    }
+
+    /// Past the room, what a person loses least goes first: the plain line down to what a client shows of it, the chips' words, the aliases
+    /// and the snoozes from the last, the chips from the last (`+N`), the rest of the plain line (`…`).
+    #[test]
+    fn cuts_go_in_order_of_what_a_person_loses_least() {
+        // chips that cost as much short as wide, so that every step is reached; 60 of 100 bytes, ` +N` after those that fit
+        let lean = |max: usize| {
+            let n = if max >= 6_000 {
+                60
+            } else {
+                max.saturating_sub(3) / 100
+            };
+            let more = if n < 60 { " +N" } else { "" };
+            ("c".repeat(n * 100) + more, 60 - n)
+        };
+        let size = |line: &String, b: &Bar| {
+            line.trim_end().len()
+                + b.counts.len()
+                + BOLD
+                + b.hosts.len()
+                + b.aliases.len()
+                + b.snoozed.len()
+        };
+        let mut aliases = "␞host-a␟desk␞".to_owned();
+        aliases.push_str(&"host-c␟a-long-alias␞".repeat(10));
+        let mut snoozed = " ".to_owned();
+        for i in 0..400 {
+            let _ = write!(snoozed, "%{i:07} ");
+        }
+        let whole = Bar {
+            counts: counts(false),
+            hosts: "w".repeat(6_000),
+            aliases,
+            snoozed,
+            ..Bar::default()
+        };
+        let all = size(&format!("{}\n", "s".repeat(1_000)), &whole);
+        let step = |over: usize| {
+            let mut line = format!("{}\n", "s".repeat(1_000));
+            let mut b = Bar {
+                counts: whole.counts.clone(),
+                hosts: whole.hosts.clone(),
+                aliases: whole.aliases.clone(),
+                snoozed: whole.snoozed.clone(),
+                ..Bar::default()
+            };
+            status::fit(all - over, &mut line, &mut b, lean);
+            assert!(size(&line, &b) <= all - over, "{over}");
+            (line, b)
+        };
+        assert_eq!(step(0).1.cut, Cut::default());
+        // the plain line first, as far as 512 bytes, and says so
+        let (line, b) = step(300);
+        assert_eq!(
+            b.cut,
+            Cut {
+                status: true,
+                ..Cut::default()
+            }
+        );
+        assert!(line.len() == 700 && line.ends_with('…'), "{}", line.len());
+        // then the chips' words, then the aliases from the last
+        let (line, b) = step(600);
+        assert_eq!(
+            b.cut,
+            Cut {
+                status: true,
+                lean: true,
+                aliases: 5,
+                ..Cut::default()
+            }
+        );
+        assert_eq!(line.len(), 512);
+        assert!(
+            b.aliases.starts_with("␞host-a␟desk␞host-c"),
+            "{}",
+            b.aliases
+        );
+        // the snoozes only when no alias is left, from the last: the first stay
+        let (_, b) = step(1_000);
+        assert_eq!((b.cut.aliases, b.cut.snoozed, b.cut.hosts), (11, 29, 0));
+        assert_eq!(b.aliases, "␞");
+        assert!(b.snoozed.starts_with(" %0000000 %0000001 ") && b.snoozed.ends_with("%0000370 "));
+        // then the chips from the last, said after the others
+        let (line, b) = step(488 + 256 + 3_600 + 1_000);
+        assert_eq!((b.cut.snoozed, b.cut.hosts), (400, 11));
+        assert!(b.hosts.ends_with(" +N") && b.snoozed == " " && line.len() == 512);
+        // and last the rest of the plain line
+        let (line, b) = step(488 + 256 + 3_600 + 6_000 + 200);
+        assert_eq!((b.cut.hosts, b.hosts.as_str()), (60, " +N"));
+        assert!(
+            line.len() <= 512 - 200 + 3 && line.ends_with('…'),
+            "{}",
+            line.len()
+        );
+    }
+
+    /// The measurement behind ARGV_MAX, on the installed tmux, and `show` on it: a list one byte over is refused whole and the old values
+    /// stay; a bar that would be refused so (a full hosts line, 150 snoozes of another machine) arrives once fitted, and toasts that do not
+    /// fit beside it are said to go alone.
+    #[test]
+    fn a_list_tmux_would_refuse_arrives_fitted() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("cmdb");
+        let get = |v: &str| {
+            // -u: without a UTF-8 locale (the gate's) tmux writes each character that is not ASCII as `_` (measured on 3.8a)
+            t.ok(&["-u", "display-message", "-p", &format!("#{{{v}}}")])
+        };
+        let set = |words: &[&str]| t.tmux(words).status.success();
+        for (n, taken) in [(ARGV_MAX - 23, true), (ARGV_MAX - 22, false)] {
+            let v = "x".repeat(n);
+            let words = ["set-environment", "-gh", "V", &v];
+            assert_eq!(cost(&words), if taken { ARGV_MAX } else { ARGV_MAX + 1 });
+            assert_eq!(set(&words), taken, "{n}");
+        }
+        // two commands: the list counts as a whole
+        let two = |a: &str, b: &str| {
+            let words = [
+                "set-environment",
+                "-gh",
+                "A",
+                a,
+                ";",
+                "set-environment",
+                "-gh",
+                "B",
+                b,
+            ];
+            (cost(&words), set(&words))
+        };
+        assert!(two("old", "old").1);
+        let (a, b) = ("y".repeat(8_158), "y".repeat(8_159));
+        assert_eq!(two(&a, &b), (ARGV_MAX + 1, false), "one byte over");
+        assert_eq!(
+            (get("A"), get("B")),
+            ("old".to_owned(), "old".to_owned()),
+            "the whole list refused"
+        );
+        assert_eq!(two(&a, &a), (ARGV_MAX, true));
+        assert_eq!(get("B"), a);
+
+        let mut config = config();
+        config.tmux_socket = Some(t.sock().to_owned());
+        // the hosts line as long as the old cap let it be, and 150 snoozes of another machine
+        let mut b = Bar {
+            counts: counts(false),
+            hosts: "#[fg=#cdd6f4]".repeat(12_000 / 13),
+            aliases: "␞host-b␟lap top␞".to_owned(),
+            snoozed: " ".to_owned(),
+            ..Bar::default()
+        };
+        for i in 0..150 {
+            let _ = write!(b.snoozed, "host-b/123456-1700000000/{i} ");
+        }
+        let mut line = "! 3 asks · ⧗2 working\n".to_owned();
+        assert!(
+            show(&config, line.trim_end(), &b, "").is_none(),
+            "refused as it is"
+        );
+        let snoozed = b.snoozed.clone();
+        status::fit(room(&config), &mut line, &mut b, |max| {
+            ("#[fg=#cdd6f4]h ".repeat(200).chars().take(max).collect(), 0)
+        });
+        assert!(b.cut.lean && b.cut.snoozed == 0, "{:?}", b.cut);
+        let toast = format!("␞1␟{}␞", "t".repeat(16_000));
+        let (_, _, toasted) = show(&config, line.trim_end(), &b, &toast).expect("arrives");
+        assert!(!toasted, "the toasts go alone");
+        assert_eq!(get("DANEEL_SNOOZED"), snoozed);
+        assert_eq!(get("DANEEL_HOSTS"), b.hosts);
+        assert_eq!(get("DANEEL_TOAST"), "");
+        let (_, _, toasted) = show(&config, line.trim_end(), &b, "␞1␟saved␞").expect("arrives");
+        assert!(toasted);
+        assert_eq!(get("DANEEL_TOAST"), "␞1␟saved␞");
+    }
 
     /// What the toasts of asks read (ANSWER d5e (2)): a client's window and a view tab's target.
     #[test]
