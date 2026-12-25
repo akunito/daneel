@@ -70,7 +70,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   client run              watch the hosts, so that ls answers at once
   client reload           the service reads the configuration again (today: systemctl --user restart daneel)
   doctor [--host NAME]    check the configuration and every host, or that one (off or not)
-  keys check              the panel's keys: none on two actions, none left without, the letter table (board 38)
+  keys check              the panel's keys: none on two actions, none left without, the letter table (board 38); the prefix keys against tmux's
+  keys apply [--load]     bind keys.prefix.* in tmux's prefix table, keeping what was on each key to give back; --load: the bar's own line
   theme check             every ink is 4.5 or more on its grounds, in the theme in use (board 39)
   init --detect           propose a configuration
   init --detect --write   write it, every host off; never over a configuration that is there
@@ -150,6 +151,8 @@ struct Args {
     missed: bool,
     /// `open --read-only`: View only, board 45.
     read_only: bool,
+    /// `keys apply --load`: the bar's lines ran (every key), in the server `$TMUX` names.
+    load: bool,
     /// `terminal check --timeout SECONDS`.
     timeout: Option<u64>,
     /// `terminal check --inner FILE`: the popup's own program, which answers into FILE (not in the help).
@@ -272,6 +275,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         keys: false,
         missed: false,
         read_only: false,
+        load: false,
         scope: None,
         timeout: None,
         inner: None,
@@ -392,6 +396,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             a.missed = true;
         } else if arg == "--read-only" {
             a.read_only = true;
+        } else if arg == "--load" {
+            a.load = true;
         } else if arg == "--copy" {
             if std::mem::replace(&mut a.copy, true) {
                 return Err(usage("--copy is given twice"));
@@ -479,6 +485,9 @@ fn run(a: &Args) -> Result<Output, Error> {
     }
     if (a.timeout.is_some() || a.inner.is_some()) && words.as_slice() != ["terminal", "check"] {
         return Err(usage("--timeout and --inner go with terminal check"));
+    }
+    if a.load && words.as_slice() != ["keys", "apply"] {
+        return Err(usage("--load goes with keys apply"));
     }
     if a.read_only && !matches!(words.as_slice(), ["open", _, _, _]) {
         return Err(usage("--read-only goes with open"));
@@ -570,6 +579,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         #[cfg(feature = "client")]
         ["keys", "check"] => Ok(daneel_client::keys_check(&load(a)?).into()),
+        #[cfg(feature = "client")]
+        ["keys", "apply"] => keys_apply(a),
         #[cfg(feature = "client")]
         ["theme", "check"] => Ok(daneel_client::theme_check(&load(a)?).into()),
         #[cfg(feature = "client")]
@@ -1333,6 +1344,32 @@ fn run(a: &Args) -> Result<Output, Error> {
             format!("unknown command {w:?}; try `daneel help`"),
         )),
     }
+}
+
+/// `daneel keys apply [--load]`. A configuration that does not load changes nothing bound, but a new server gets the default keys, so that
+/// prefix g opens the panel that says what is wrong; the error is the command's all the same.
+#[cfg(feature = "client")]
+fn keys_apply(a: &Args) -> Result<Output, Error> {
+    use daneel_client::prefix_keys;
+    // no file at all is every default
+    let c = match loaded(a) {
+        Err(e) if e.code == Code::ConfigMissing => bare(),
+        c => c,
+    };
+    let bare = bare()?;
+    let socket = prefix_keys::server(c.as_ref().unwrap_or(&bare), a.load)
+        .ok_or_else(|| Error::new(Code::TmuxDown, "no tmux server is running here"))?;
+    // the bar's line runs in if-shell, which holds the configuration's load until it ends (nix/tmux/bar.nix bounds it at 1 s as well)
+    let deadline = std::time::Duration::from_millis(if a.load { 900 } else { 5000 });
+    let done = prefix_keys::apply(
+        c.as_ref().ok(),
+        &socket,
+        runtime().as_deref(),
+        a.load,
+        deadline,
+    )?;
+    c?;
+    Ok(Output::ok(done.text, done.json))
 }
 
 #[cfg(feature = "client")]
@@ -2117,6 +2154,7 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::Words(words) => format!("a list of {} · ", words.join(", ")),
         Kind::Hours => "HH:MM-HH:MM, or empty · ".to_owned(),
         Kind::Colour => "#rrggbb · ".to_owned(),
+        Kind::PrefixKey => "a key or none · ".to_owned(),
         _ => String::new(),
     }
 }
@@ -2404,7 +2442,11 @@ fn config_diff(a: &Args) -> Result<Output, Error> {
     let mut rows = Vec::new();
     for key in keys {
         let Some(k) = meta(key) else { continue };
-        if k.apply == config::keys::Apply::Open {
+        // what the service does not read: the popups' and tmux's own
+        if matches!(
+            k.apply,
+            config::keys::Apply::Open | config::keys::Apply::Tmux
+        ) {
             continue;
         }
         let e = now.iter().find(|e| e.key == key);
@@ -2821,7 +2863,7 @@ fn change(
             Some(w) => {
                 format!("{file} changed · {w} goes before it: nothing changes on this machine\n")
             }
-            None => format!("{file} changed · {}\n", when_it_shows(key)),
+            None => format!("{file} changed · {}\n", applied_now(a, key)),
         }
     };
     let mut data: Vec<(String, Value)> = [
@@ -2842,11 +2884,36 @@ fn change(
     Ok(Output::ok(text, Value::Object(data)))
 }
 
+/// After a change that was written: a key that tmux has (keys.prefix.*) is bound at once, as the settings' Apply does; any other, as
+/// `when_it_shows` says.
+fn applied_now(a: &Args, key: &str) -> String {
+    #[cfg(feature = "client")]
+    if meta(key).is_some_and(|k| k.apply == config::keys::Apply::Tmux) {
+        use daneel_client::prefix_keys;
+        let c = match loaded(a) {
+            Ok(c) => c,
+            Err(e) => return format!("tmux keeps its keys: the configuration does not load: {e}"),
+        };
+        let Some(socket) = prefix_keys::server(&c, false) else {
+            return "no tmux server runs here: the bar binds it when it loads".to_owned();
+        };
+        let deadline = std::time::Duration::from_secs(5);
+        return match prefix_keys::apply(Some(&c), &socket, runtime().as_deref(), false, deadline) {
+            Ok(_) => "tmux has it now".to_owned(),
+            Err(e) => format!("tmux did not take it: {e}"),
+        };
+    }
+    #[cfg(not(feature = "client"))]
+    let _ = a;
+    when_it_shows(key)
+}
+
 /// After a change (board 41): when a popup reads it, at its next open; else what the service runs until it reads the files again.
 fn when_it_shows(key: &str) -> String {
     let reload = "daneel client reload";
     match meta(key).map(|k| k.apply) {
         Some(config::keys::Apply::Open) => "it shows at the next open".to_owned(),
+        Some(config::keys::Apply::Tmux) => "tmux has it at once (daneel keys apply)".to_owned(),
         #[cfg(feature = "client")]
         _ => {
             let running = runtime().map(|r| daneel_client::running(&r));

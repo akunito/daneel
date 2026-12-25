@@ -16,6 +16,12 @@ crate::texts! {
     STEP_CHECK = "check them", "comprobar", "sprawdzenie";
     STEP_PRESET = "keys preset", "preajuste", "preset";
     STEP_WRITE = "write", "guardar", "zapis";
+    /// step 4, under the presets: {0} each prefix key and its action (`g panel · a next`), as the configuration has them
+    PREFIX_KEYS_LINE = "prefix keys: {0}";
+    /// step 4, after the prefix keys when nothing clashes
+    OTHER_KEYS = "other keys: daneel settings keys";
+    /// step 4, after the clash lines
+    CLASH_THEN = "the undo gives it back · another key: daneel settings keys";
     /// step 1's line, after the title, the name and where it comes from
     R_CHANGES_IT = "r changes it", "r lo cambia", "r zmienia";
     /// step 2's line, after its title; {0}: seconds

@@ -42,6 +42,8 @@ pub struct Config {
     pub keys: Keymap,
     /// panel.preset: what the keys start from (board 31's title says it).
     pub keys_preset: keymap::Preset,
+    /// `keys.prefix.*`: what the bar binds in tmux's prefix table.
+    pub prefix_keys: keymap::PrefixKeys,
     /// `stale.after_s`: a host silent for this long is off; until then what it said holds.
     pub stale_after: Duration,
     /// `counts.stale_hosts`: what a host that is stale last said is in the counts.
@@ -570,6 +572,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
     }
 
     let (keys, keys_preset) = keys(&t.table("panel")?)?;
+    let prefix_keys = prefix_keys(&t.table("keys")?)?;
 
     let st = t.table("stale")?;
     st.only(&keys::under("stale"))?;
@@ -887,6 +890,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         tmux_push,
         keys,
         keys_preset,
+        prefix_keys,
         stale_after: Duration::from_secs(stale_after),
         count_stale,
         snooze_minutes: snooze_minutes as i64,
@@ -943,6 +947,36 @@ fn keys(p: &Table) -> Result<(Keymap, keymap::Preset), Error> {
         map.set(name, list);
     }
     Ok((map, keymap::Preset(named)))
+}
+
+fn prefix_keys(k: &Table) -> Result<keymap::PrefixKeys, Error> {
+    k.only(&keys::under("keys"))?;
+    let p = k.table("prefix")?;
+    p.only(&keys::under("keys.prefix"))?;
+    let mut given: [Option<Option<String>>; 5] = Default::default();
+    for (name, v) in p.entries {
+        let path = p.at(name);
+        let key = v.as_str().ok_or_else(|| wrong(&path, "a key or none", v))?;
+        let word = if key == "none" {
+            None
+        } else {
+            let word =
+                keymap::tmux_key(key).map_err(|why| invalid(&path, &format!("{key:?}: {why}")))?;
+            // compared as tmux writes them: C-M-x and M-C-x are one key
+            if let Some(i) = given
+                .iter()
+                .position(|g| g.as_ref().is_some_and(|g| g.as_ref() == Some(&word)))
+            {
+                let m = format!("{key} is also the key of {}", p.at(keymap::PREFIX[i].0));
+                return Err(invalid(&path, &m));
+            }
+            Some(word)
+        };
+        if let Some(i) = keymap::PREFIX.iter().position(|(n, _)| n == name) {
+            given[i] = Some(word);
+        }
+    }
+    Ok(keymap::PrefixKeys::new(given))
 }
 
 fn invalid(path: &str, message: &str) -> Error {

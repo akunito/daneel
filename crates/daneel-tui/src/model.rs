@@ -248,6 +248,8 @@ pub struct Panel {
     pub hidden: Vec<String>,
     /// panel.preset, for the help's title (board 31).
     pub keys_preset: &'static str,
+    /// keys.prefix.*: the help's prefix keys where tmux does not say which they are (board 31).
+    pub prefix_keys: daneel_core::keymap::PrefixKeys,
     /// Unix time of what is shown.
     pub(crate) now: i64,
     /// What the pane looked at shows.
@@ -363,6 +365,7 @@ impl Panel {
             labels: Vec::new(),
             hidden: Vec::new(),
             keys_preset: "default",
+            prefix_keys: daneel_core::keymap::PrefixKeys::new(Default::default()),
             now: 0,
             preview: None,
             only: None,

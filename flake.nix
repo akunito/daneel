@@ -96,6 +96,10 @@
           ./nix/seen-hooks.conf
           # The options the bar's layout writes, for bar.nix's undo (crates/daneel-client/src/bar_layout.rs keeps it in step).
           ./nix/layout-options.conf
+          # tmux's own prefix table, for the prefix keys' clash check and their first load (crates/daneel-client/src/prefix_keys.rs)
+          ./nix/tmux/prefix-stock.conf
+          # the prefix keys' undo, which tests/prefix_keys.rs runs
+          ./nix/tmux/keys-undo.sh
           # The supported tmux, by name (tmux), for daneel doctor and daneel-lab doctor (which wants tmux-next too).
           ./nix/versions.txt
           # The .#measure outputs, by name, for tests/guards.rs (each has a runner in tests/runners.txt).
@@ -161,7 +165,7 @@
               ++ own;
             }).config;
           bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
-          linesOf = b: b.lines ++ [ b.bind b.next b.back b.palette b.menu b.tabMenu b.doubleClick b.scrollHook ] ++ b.drag ++ b.awayLines ++ b.paneLines;
+          linesOf = b: b.lines ++ b.prefixKeys ++ [ b.menu b.doubleClick b.scrollHook ] ++ b.drag ++ b.awayLines ++ b.paneLines;
           textOf = b: lib.concatLines (linesOf b);
           # What a deploy sources into a running server (nix/tmux/live.nix): this generation, one from before the selection (its lines and
           # its undo without it, with the record as any generation has it), and what takes Daneel out, with the record run first or, from
@@ -293,7 +297,7 @@
           barConfTest = barConfOf pkgs (stubDaneel pkgs);
           # what the tmux configuration of a user reads of the bar (it was written for one in another repository): checks.tmux-bar asks for
           # each, checks.one-tmux reads each, the off lines' included
-          barRead = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "live" "menu" "next" "offEpilogue" "offPrologue" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
+          barRead = [ "awayLines" "borderless" "doubleClick" "drag" "line" "lines" "live" "menu" "offEpilogue" "offPrologue" "paneLines" "prefixKeys" "rows" "scrollHook" "stockMenu" "unaway" "undrag" "unpane" ];
           # checks.tmux-bar on the given tmux binaries (the gate's, or the candidate's: tmux-bar-next)
           tmuxBarOn =
             name: tmuxes:
@@ -309,6 +313,8 @@
               foreign = theme: text: lib.subtractLists (lib.filter lib.isString (lib.flatten (lib.attrValues palettes.${theme}))) (lib.unique (map builtins.head (builtins.filter builtins.isList (builtins.split "(#[0-9a-f]{6})" text))));
               onLightLow = pkgs.writeText "on-light-low.conf" (lib.replaceStrings [ lightPalette.text ] [ lightPalette.status ] barConf.onLightText);
               read = barRead;
+              # the hand-made prefix keys of before keys.prefix.* are gone on purpose: a configuration that still reads one fails to build
+              gone = [ "back" "bind" "next" "palette" "tabMenu" ];
               missing = names: builtins.filter (k: !(bar ? ${k})) names;
               # every DND_ variable the bar sets or reads (and the service's client list) is one the undo removes (audit D3 L8)
               dnd = text: lib.unique (map builtins.head (builtins.filter builtins.isList (builtins.split "DND_([A-Z]+)" text)));
@@ -348,7 +354,7 @@
               menuStock = ./nix/tmux/menu-stock.conf;
               awayScript = builtins.head (matches "run-shell -b '(/nix/store/[^ ']*-daneel-away) out" (lib.concatLines bar.awayLines));
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
-              tabMenu = pkgs.writeText "tab-menu" bar.tabMenu;
+              tabMenu = pkgs.writeText "tab-menu" bar.keyCommands.tab_menu;
               strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";
               noSave = pkgs.writeText "no-save.conf" (lib.concatLines (hm.programs.daneel.tmux.bar { }).drag);
               # the pane module by itself, as a configuration may take it (docs/configuration.md)
@@ -377,6 +383,7 @@
             assert records ownFile live.on && !(records (undoOf (own // { lines = [ ]; })) live.on);
             assert renamed { lines = own.lines ++ [ "set -g @daneel_qq 1" ]; } && renamed { undo = own.undo ++ [ "set -gu @daneel_qq" ]; } && !(renamed { });
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
+            assert missing gone == gone;
             assert notUndone used == [ ] && notUndone (used + " DND_QQ ") == [ "QQ" ];
             assert kept onText == [ ] && kept "${onText} set-environment -gh DANEEL_QQ 1" == [ "DANEEL_QQ" ];
             assert builtins.length (lib.unique (builtins.elemAt set 0)) >= 25 && builtins.length (lib.unique (builtins.elemAt set 1)) >= 4 && !(undone "DANEEL_COUNT");
@@ -395,8 +402,8 @@
                 STATUS_LINES=${lib.escapeShellArg bar.statusLines} \
                 LIVE_ON=${liveFiles.on} LIVE_NEXT=${liveFiles.next} LIVE_WHOLE=${liveFiles.whole} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} LIVE_OFF_OLD=${liveFiles.offOld} LIVE_NOPANES=${liveFiles.noPanes} OFF_BEFORE=${liveFiles.offBefore} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \
-                TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
-                PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} STATUS_STOCK=${./nix/tmux/status-stock.conf} SAFE_MENUS=${pkgs.writeText "safe-menus.conf" (lib.concatLines bar.safeMenus)} AWAY_SCRIPT=${awayScript} \
+                TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${lib.escapeShellArg bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
+                PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} PREFIX_STOCK=${./nix/tmux/prefix-stock.conf} STATUS_STOCK=${./nix/tmux/status-stock.conf} SAFE_MENUS=${pkgs.writeText "safe-menus.conf" (lib.concatLines bar.safeMenus)} AWAY_SCRIPT=${awayScript} \
                 DARK_COLOURS="${ownColours "dark"}" LIGHT_COLOURS="${ownColours "light"}" \
                 bash ${./nix/tmux/bar-check.sh}
             '');

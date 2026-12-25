@@ -1,6 +1,6 @@
 //! The words the client service puts in the tmux bar and in its toasts: the host chips and their counts, the calm words, and the toasts on
 //! the hosts line, all drawn by tmux from the client service. Spanish: Spain, tú, the words of README.es.md; Polish: a draft, chosen only by
-//! ui.lang = "pl" until a speaker reviews it. `daneel doctor`, `prefix a` and the agent's block words stay as they are typed.
+//! ui.lang = "pl" until a speaker reviews it. `daneel doctor`, `prefix` with its key and the agent's block words stay as they are typed.
 
 crate::texts! {
     CLIENT = "the bar's chips and the service's toasts (drawn by tmux from the client service)";
@@ -15,8 +15,11 @@ crate::texts! {
     NEEDS_PERSON [same] = "{0} · {1} · daneel doctor", "{0} · {1} · daneel doctor", "{0} · {1} · daneel doctor";
     /// toast (Host, ◐): a host dropped and is retried; {0}: the host
     LOST_RETRYING = "{0} lost · retrying", "{0} perdido · reintentando", "{0} utracony · ponawianie";
-    /// toast (Host, !): an agent's news; {0}: the host label, {1}: window index, {2}: window name, {3}: its state's words (error or asks)
-    PREFIX_A_GOES = "{0} {1} {2} {3} · prefix a goes there", "{0} {1} {2} {3} · prefix a va allí", "{0} {1} {2} {3} · prefix a tam trafia";
+    /// toast (Host, !): an agent's news; {0}: the host label, {1}: window index, {2}: window name, {3}: its state's words (error or asks),
+    /// {4}: keys.prefix.next's key as tmux writes it (NEWS where it has none)
+    PREFIX_GOES_THERE = "{0} {1} {2} {3} · prefix {4} goes there", "{0} {1} {2} {3} · prefix {4} va allí", "{0} {1} {2} {3} · prefix {4} tam trafia";
+    /// toast (Host, !): PREFIX_GOES_THERE where keys.prefix.next is none
+    NEWS [same] = "{0} {1} {2} {3}", "{0} {1} {2} {3}", "{0} {1} {2} {3}";
 
     /// toast (Host, ✉): an order of high notify waits for a key; {0}: the act, {1}: where (a window, `new in …` or a session)
     ORDER_WAITS = "an order waits: {0} {1}";

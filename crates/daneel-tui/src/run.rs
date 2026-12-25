@@ -46,6 +46,7 @@ fn unix_now() -> i64 {
 fn configure(panel: &mut Panel, config: &Config) {
     panel.keys = config.keys.clone();
     panel.keys_preset = config.keys_preset.0;
+    panel.prefix_keys = config.prefix_keys.clone();
     panel.labels = config
         .hosts
         .iter()
@@ -357,7 +358,7 @@ pub fn run(
         loop {
             // board 31: tmux's prefix table, read once when the help opens
             if panel.help && !panel.help_state.looked {
-                panel.help_state.prefix = own::prefix(&mine);
+                panel.help_state.prefix = daneel_client::prefix_keys::local(&mine);
                 panel.help_state.looked = true;
             }
             // the menu has just opened: which views are here, once (Close view is dim on a pane that has none)

@@ -130,9 +130,6 @@ crate::texts! {
     SOURCE_HEAD = "source", "fuente", "źródło";
     /// column head
     SCOPE_HEAD = "scope", "ámbito", "zakres";
-    /// prefix note line (Nix writes the panel's keys)
-    PREFIX_NOTE = "prefix keys · set in the Nix module", "teclas de prefijo · se definen en el módulo de Nix", "klawisze prefiksu · ustawiane w module Nix";
-
     /// note under a row; {0}: the key's doc, {1}: the default, {2}: the apply word
     ROW_NOTE = "{0} · default {1} · apply: {2}", "{0} · por defecto {1} · aplicar: {2}", "{0} · domyślnie {1} · zastosuj: {2}";
     /// capture note; {0}: the action's name, {1}: the keys kept
@@ -285,8 +282,8 @@ crate::texts! {
     HINT_TOGGLE = "space toggle", "space alternar", "space przełącz";
     /// footer hint (/ searches every key)
     HINT_SEARCH = "/ search all keys", "/ buscar en todas las claves", "/ szukaj we wszystkich kluczach";
-    /// footer hint (hosts table: wake and colour are not built)
-    HINT_WAKE_COLOUR = "wake, colour: not built yet", "despertar, color: aún no disponible", "obudź, kolor: jeszcze niedostępne";
+    /// footer hint (hosts table: waking a machine is not part of the design, README; colour is not built)
+    HINT_WAKE_COLOUR = "wake: not planned, colour: not built yet";
 
     /// footer (esc closes)
     FOOT_ESC_CLOSE = "esc close", "esc cerrar", "esc zamknij";
@@ -407,6 +404,22 @@ crate::texts! {
     APPLIED_RELOAD = "applied {0} · R reloads the service now (about 2 s)", "aplicado {0} · R recarga el servicio ahora (unos 2 s)", "zastosowano {0} · R przeładowuje usługę teraz (ok. 2 s)";
     /// the reload message's fallback word
     APPLIED = "applied", "aplicado", "zastosowano";
+    /// the clash check (settings' capture, setup; daneel-client own.rs `clashes`): {0} the key, {1} the action, {2} the command tmux has there
+    CLASH_TMUX = "prefix {0} ({1}) shadows tmux's own: {2}";
+    /// the clash check: {0} the key, {1} the action, {2} the user's command there
+    CLASH_YOURS = "prefix {0} ({1}) shadows yours: {2}";
+    /// the clash check: {0} the key, {1} the action
+    CLASH_PREFIX_KEY = "prefix {0} ({1}) is your prefix key too: pressing it twice no longer sends it";
+    /// settings, after an Apply of keys.prefix.*: {0} what Apply said (`applied 1`)
+    KEYS_BOUND = "{0}: bound in tmux at once";
+    /// settings, after an Apply of keys.prefix.* that `daneel keys apply` did not bind: {0} what Apply said, {1} why
+    KEYS_NOT_BOUND = "{0} · not bound in tmux: {1} · daneel keys apply";
+    /// settings, a row's apply word: keys.prefix.*, which `daneel keys apply` binds when Apply has written them
+    APPLY_AT_ONCE = "at once";
+    /// settings, a prefix key's capture: {0} ✓, {1} the key
+    NO_OTHER_PREFIX = "{0} no other prefix action has {1}";
+    /// settings, the footer while a prefix key waits for ⏎: one key, no list
+    FOOT_TAKE_ONE = "⏎ take it  ⌫ none  esc keep";
     /// said (copy as Nix); {0}: the line
     COPIED = "copied: {0}", "copiado: {0}", "skopiowano: {0}";
     /// said (leaving, a doctor still runs); {0}: the hosts, joined

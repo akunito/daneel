@@ -715,6 +715,185 @@ fn the_keys_of_the_panel() {
     }
 }
 
+fn with_prefix(prefix: &str) -> Result<daneel_core::config::Config, daneel_core::Error> {
+    let tree = format!(r#"{{"keys":{{"prefix":{prefix}}}}}"#);
+    daneel_core::config::from_value(daneel_json::parse(&tree).expect("JSON"))
+}
+
+/// The five prefix keys: each form that is allowed, with the word tmux gets (tests/tmux_facts.rs holds those words against tmux).
+#[test]
+fn the_prefix_keys() {
+    use daneel_core::keymap::tmux_key;
+    let of = |c: &daneel_core::config::Config| -> Vec<(&str, Option<String>)> {
+        c.prefix_keys
+            .all()
+            .map(|(n, k)| (n, k.map(str::to_owned)))
+            .collect()
+    };
+    let want = |k: [Option<&str>; 5]| -> Vec<(&str, Option<String>)> {
+        ["panel", "next", "back", "tab_menu", "palette"]
+            .into_iter()
+            .zip(k.map(|k| k.map(str::to_owned)))
+            .collect()
+    };
+    let c = with_prefix("{}").expect("valid");
+    assert_eq!(
+        of(&c),
+        want([Some("g"), Some("a"), Some("b"), Some("u"), Some("v")])
+    );
+    assert_eq!(c.prefix_keys.keyless().count(), 0);
+    let allowed = [
+        "a",
+        "Z",
+        "é",
+        "Ω",
+        "中",
+        "7",
+        "Enter",
+        "Tab",
+        "BackTab",
+        "Backspace",
+        "Esc",
+        "Up",
+        "Down",
+        "Left",
+        "Right",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "Space",
+        "Insert",
+        "Delete",
+        "F1",
+        "F12",
+        "C-a",
+        "M-a",
+        "C-M-a",
+        "M-C-a",
+        "C-Up",
+        "S-Up",
+        "C-M-S-F12",
+        "S-C-M-Home",
+        "C--",
+        "M--",
+        "C-!",
+        "M-[",
+        "C-]",
+        "C-BackTab",
+    ];
+    for k in allowed {
+        let c =
+            with_prefix(&format!(r#"{{"panel":{k:?}}}"#)).unwrap_or_else(|e| panic!("{k}: {e}"));
+        assert_eq!(
+            of(&c)[0].1.as_deref(),
+            Some(tmux_key(k).expect(k).as_str()),
+            "{k}"
+        );
+    }
+    for sign in "!&()*+-./:<=>?@[]_|".chars() {
+        assert_eq!(tmux_key(&sign.to_string()), Ok(sign.to_string()), "{sign}");
+    }
+    for (k, word) in [
+        ("BackTab", "BTab"),
+        ("Esc", "Escape"),
+        ("Backspace", "BSpace"),
+        ("PageUp", "PPage"),
+        ("PageDown", "NPage"),
+        ("Insert", "IC"),
+        ("Delete", "DC"),
+        ("M-C-a", "C-M-a"),
+        ("S-M-C-F1", "C-M-S-F1"),
+        ("S-C-Up", "C-S-Up"),
+    ] {
+        assert_eq!(tmux_key(k).as_deref(), Ok(word), "{k}");
+    }
+    let c = with_prefix(r#"{"panel":"none","next":"none","back":"F5"}"#).expect("valid");
+    assert_eq!(of(&c), want([None, None, Some("F5"), Some("u"), Some("v")]));
+    assert_eq!(
+        c.prefix_keys.keyless().collect::<Vec<_>>(),
+        ["panel", "next"]
+    );
+    // Another action's default is taken from it; one that is set anew frees its default.
+    let c = with_prefix(r#"{"panel":"a"}"#).expect("valid");
+    assert_eq!(
+        of(&c),
+        want([Some("a"), None, Some("b"), Some("u"), Some("v")])
+    );
+    assert_eq!(c.prefix_keys.keyless().collect::<Vec<_>>(), ["next"]);
+    let k = daneel_core::keymap::Keymap::preset("default").expect("default");
+    assert!(
+        k.check("default", &c.prefix_keys)
+            .contains(&(false, "no key: next".to_owned()))
+    );
+    let c = with_prefix(r#"{"panel":"a","next":"g"}"#).expect("a swap");
+    assert_eq!(
+        of(&c),
+        want([Some("a"), Some("g"), Some("b"), Some("u"), Some("v")])
+    );
+}
+
+#[test]
+fn prefix_keys_that_are_refused() {
+    const SIGN: &str = "tmux gives this sign a meaning of its own; take another key";
+    let mut cases: Vec<(&str, &str)> = [
+        "#", "%", "$", ";", ",", "{", "}", "\"", "\\", "~", "^", "'", "`", "C-#", "M-;",
+    ]
+    .into_iter()
+    .map(|k| (k, SIGN))
+    .collect();
+    for k in [
+        "Foo", "xy", "", " ", "\n", "S-g", "S-!", "F13", "F0", "C-", "C-C-a", "C-Foo", "None",
+        "User0", "0x41", "BTab", "Escape", "€",
+    ] {
+        cases.push((k, "not a key"));
+    }
+    cases.push(("C-i", "Tab"));
+    cases.push(("C-h", "Backspace"));
+    cases.push(("C-m", "Enter"));
+    cases.push(("C-[", "a terminal sends that as Esc"));
+    // in either case and with Alt, which a terminal sends as Esc before the same byte
+    for k in ["C-H", "C-I", "C-M", "C-M-h", "C-M-H", "M-C-h"] {
+        cases.push((k, "a terminal sends that as Backspace, Tab or Enter"));
+    }
+    for k in ["C-M-i", "C-M-I", "C-M-m", "C-M-M"] {
+        cases.push((k, "a terminal sends that as Backspace, Tab or Enter"));
+    }
+    cases.push(("C-M-[", "a terminal sends that as Esc"));
+    for (key, why) in cases {
+        let quoted = daneel_json::Value::from(key).to_string();
+        let e = with_prefix(&format!(r#"{{"back":{quoted}}}"#)).expect_err(key);
+        assert_eq!(e.path.as_deref(), Some("keys.prefix.back"), "{key:?}");
+        assert!(e.message.contains(why), "{key:?}: {e}");
+        assert!(e.message.starts_with(&format!("{key:?}: ")), "{key:?}: {e}");
+    }
+    for (prefix, path, why) in [
+        (
+            r#"{"next":"x","back":"x"}"#,
+            "keys.prefix.back",
+            "x is also the key of keys.prefix.next",
+        ),
+        (
+            r#"{"next":"a","panel":"a"}"#,
+            "keys.prefix.panel",
+            "a is also the key of keys.prefix.next",
+        ),
+        // one key, written two ways
+        (
+            r#"{"next":"C-M-x","back":"M-C-x"}"#,
+            "keys.prefix.back",
+            "M-C-x is also the key of keys.prefix.next",
+        ),
+        (r#"{"next":1}"#, "keys.prefix.next", "a key or none"),
+        (r#"{"next":["a"]}"#, "keys.prefix.next", "a key or none"),
+        (r#"{"nothing":"x"}"#, "keys.prefix.nothing", "unknown key"),
+    ] {
+        let e = with_prefix(prefix).expect_err(prefix);
+        assert_eq!(e.path.as_deref(), Some(path), "{prefix}");
+        assert!(e.message.contains(why), "{prefix}: {e}");
+    }
+}
+
 /// ANSWER panel-shells (b): the panel lists agents only unless panel.show_shells.
 #[test]
 fn shells_in_the_panel_are_a_setting() {
@@ -813,6 +992,7 @@ fn the_hash_holds_what_the_service_reads_and_nothing_else() {
             // ssh.program and hosts.<name>.agent (DeepSeek audit)
             Kind::Program => "\"other-program\"".to_owned(),
             Kind::Size(..) => "\"50%x50%\"".to_owned(),
+            Kind::PrefixKey => "\"F5\"".to_owned(),
             _ => continue,
         };
         let (table, leaf) = k.name.rsplit_once('.').expect("dotted");
@@ -837,7 +1017,7 @@ fn the_hash_holds_what_the_service_reads_and_nothing_else() {
         let same = hash(&c) == hash(&base);
         assert_eq!(
             same,
-            k.apply == Apply::Open,
+            matches!(k.apply, Apply::Open | Apply::Tmux),
             "{} (apply {}): in the hash: {}",
             k.name,
             k.apply.name(),

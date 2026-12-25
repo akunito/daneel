@@ -266,7 +266,8 @@ pub fn typed(key: &str, text: &str) -> Value {
             | Kind::Url
             | Kind::Hours
             | Kind::Colour
-            | Kind::Size(..),
+            | Kind::Size(..)
+            | Kind::PrefixKey,
         ) => as_text(),
         Some(Kind::Keys) if !text.trim_start().starts_with('[') => as_text(),
         // a list typed bare (audit D6a 7): words by commas or spaces, folders by commas only (a folder may have a space in its name)
@@ -438,6 +439,7 @@ pub fn export(layers: &Layers, section: Option<&str>) -> Result<(String, Json), 
         Some("keys") => {
             let mut all = layers.explain(Some("panel.preset"))?;
             all.extend(layers.explain(Some("panel.keys"))?);
+            all.extend(layers.explain(Some("keys"))?);
             all
         }
         s => layers.explain(s)?,

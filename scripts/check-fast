@@ -15,4 +15,6 @@ done
 shellcheck -s sh -x -P SCRIPTDIR agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*
 # the gate gives its own copy (its source has no nix/); a clone has the file
 shellcheck "${DANEEL_BAR_CHECK:-nix/tmux/bar-check.sh}"
+# the prefix keys' undo (the gate's source has it: tests/prefix_keys.rs runs it)
+shellcheck nix/tmux/keys-undo.sh
 cargo test --offline --locked -p daneel-lab --test guards --quiet

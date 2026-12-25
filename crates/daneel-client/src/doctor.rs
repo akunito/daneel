@@ -75,9 +75,16 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
     let mut r = match doctor_of(config, config, runtime) {
         Ok(r) => r,
         // no host to check is still a failure, and the terminal's line, which needs no host, is still said (24 Dec: it never was)
+        // and the prefix keys' clash lines, which are of the tmux server here, not of a host: `keys check` says them either way
         Err(e) if e.code == Code::NoHosts => {
-            let text = format!("{}\n", e.message);
-            Report::new(text, Value::Object(Vec::new()), Some((&e, e.code.exit())))
+            let mut text = format!("{}\n", e.message);
+            let (clash, prefix_keys) = crate::prefix_keys::check(config);
+            for l in &clash {
+                text.push_str(l);
+                text.push('\n');
+            }
+            let data = Value::object([("prefix_keys", prefix_keys)]);
+            Report::new(text, data, Some((&e, e.code.exit())))
         }
         Err(e) => return Err(e),
     };
@@ -248,10 +255,14 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         let _ = writeln!(text, "warn  ssh: {}: {what}", host.name);
     }
     // board 38: the keys check is doctor's too. A warning, not a failure: the panel works, that action is only out of reach of a key.
-    let keyless: Vec<&str> = config.keys.keyless().collect();
+    let keyless: Vec<&str> = config
+        .keys
+        .keyless()
+        .chain(config.prefix_keys.keyless())
+        .collect();
     for (_, t) in config
         .keys
-        .check(config.keys_preset.0)
+        .check(config.keys_preset.0, &config.prefix_keys)
         .into_iter()
         .filter(|(ok, _)| !ok)
     {
@@ -259,6 +270,12 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
             text,
             "warn  keys: {t} (daneel keys check, daneel settings keys)"
         );
+    }
+    // the prefix keys against the server's table (prefix_keys.rs): lines that leave doctor green
+    let (clash, prefix_keys) = crate::prefix_keys::check(config);
+    for l in &clash {
+        text.push_str(l);
+        text.push('\n');
     }
     // board 39: a token under the floor is a warning unless theme.contrast is off
     if config.theme.contrast != Contrast::Off {
@@ -296,6 +313,7 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
             "keyless",
             Value::Array(keyless.iter().map(|n| Value::from(*n)).collect()),
         ),
+        ("prefix_keys", prefix_keys),
     ]);
     let mut r = Report::new(
         text,
@@ -327,7 +345,7 @@ fn other_keys<'h>(config: &Config, answers: &Answers<'h>) -> Vec<(&'h Host, Opti
 
 /// `daneel keys check` (board 38): the panel's keys against their preset. Its warnings leave it green, as doctor's do: the panel works.
 pub fn keys_check(config: &Config) -> Report {
-    let checks = config.keys.check(config.keys_preset.0);
+    let checks = config.keys.check(config.keys_preset.0, &config.prefix_keys);
     let mut text = String::new();
     for (ok, t) in &checks {
         let _ = writeln!(text, "{} {t}", if *ok { "✓" } else { "⚠" });
@@ -336,9 +354,16 @@ pub fn keys_check(config: &Config) -> Report {
         .iter()
         .map(|(ok, t)| Value::object([("ok", Value::Bool(*ok)), ("text", Value::from(t.as_str()))]))
         .collect();
+    // and the prefix keys against the server's table, as doctor says them
+    let (clash, prefix_keys) = crate::prefix_keys::check(config);
+    for l in &clash {
+        text.push_str(l);
+        text.push('\n');
+    }
     let data = Value::object([
         ("preset", Value::from(config.keys_preset.0)),
         ("checks", Value::Array(rows)),
+        ("prefix_keys", prefix_keys),
     ]);
     Report::new(text, data, None)
 }
@@ -442,8 +467,12 @@ mod tests {
     #[test]
     fn no_enabled_host_still_says_the_terminals_line() {
         let json = br#"{"hosts":{"host-a":{"enabled":false}}}"#;
-        let config = daneel_core::config::from_value(daneel_json::parse_bytes(json).expect("JSON"))
-            .expect("valid");
+        let mut config =
+            daneel_core::config::from_value(daneel_json::parse_bytes(json).expect("JSON"))
+                .expect("valid");
+        // no tmux server there: the clash check reads none, and never the developer's own server
+        let none = std::env::temp_dir().join(format!("daneel-docnone-{}", std::process::id()));
+        config.tmux_socket = Some(none.join("no-server").display().to_string());
         let r = doctor(&config, None).expect("a report, not a bare error");
         assert!(
             r.text
@@ -456,6 +485,58 @@ mod tests {
             r.json
                 .get("data")
                 .is_some_and(|d| d.get("shift_click").is_some())
+        );
+    }
+
+    /// Doctor with no enabled host still says the prefix keys' clash lines, as `keys check` does: a binding of the person's on next's key
+    /// before the real `daneel keys apply` is said; on a server without it, no such line (the check can fail).
+    #[test]
+    fn no_enabled_host_still_says_the_prefix_key_clashes() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let doctor_on = |name: &str, plant: bool| {
+            let t = daneel_lab::Server::start(name);
+            for a in ["panel", "next", "back", "tab_menu", "palette"] {
+                t.ok(&[
+                    "set-option",
+                    "-g",
+                    &format!("@daneel_key_{a}_cmd"),
+                    &format!("display-message 'daneel {a}'"),
+                ]);
+            }
+            if plant {
+                t.ok(&["bind-key", "-T", "prefix", "a", "display-message", "mine"]);
+            }
+            let json = br#"{"hosts":{"host-a":{"enabled":false}}}"#;
+            let mut config =
+                daneel_core::config::from_value(daneel_json::parse_bytes(json).expect("JSON"))
+                    .expect("valid");
+            config.tmux_socket = Some(t.sock().to_owned());
+            let sock = std::path::PathBuf::from(t.sock());
+            crate::prefix_keys::apply(Some(&config), &sock, None, false, Duration::from_secs(5))
+                .expect("keys apply");
+            let r = doctor(&config, None).expect("a report");
+            assert_eq!(r.exit, Code::NoHosts.exit());
+            let data = r.json.get("data").expect("data");
+            assert!(
+                data.get("prefix_keys")
+                    .is_some_and(|k| matches!(k, Value::Array(a) if a.len() == 5)),
+                "{data:?}"
+            );
+            r.text
+        };
+        let planted = doctor_on("docpfx", true);
+        assert!(
+            planted
+                .lines()
+                .any(|l| l == "warn  keys: prefix a (next) shadows yours: display-message mine"),
+            "{planted}"
+        );
+        let clean = doctor_on("docpfx0", false);
+        assert!(
+            !clean.contains("(next) shadows"),
+            "a line without the binding: {clean}"
         );
     }
 

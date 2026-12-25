@@ -34,7 +34,8 @@ pub struct Pub {
     pub id: &'static str,
     pub t: &'static T,
     pub slots: Slots,
-    /// Key names every language keeps as typed.
+    /// Key names every language keeps as typed; a key the configuration chooses (keys.prefix.*) is a slot, kept with its word:
+    /// `prefix {0}`.
     pub keys: &'static [&'static str],
 }
 
@@ -507,6 +508,17 @@ mod tests {
             ["prefix a"]
         );
         assert!(lost_keys("prefix g daneel · prefix a siguiente", keys).is_empty());
+        // keys.prefix.*: the key is a slot, and a translation keeps the slot with its word, or it fails
+        let slotted = &["prefix {0}", "prefix {1}"];
+        assert!(lost_keys("prefix {0} daneel · prefix {1} siguiente", slotted).is_empty());
+        assert_eq!(
+            lost_keys("prefix {0} daneel · prefijo siguiente", slotted),
+            ["prefix {1}"]
+        );
+        assert_eq!(
+            lost_keys("prefix g daneel · prefix {1} siguiente", slotted),
+            ["prefix {0}"]
+        );
     }
 
     /// The widest a slot is taken to be, the same for every language.

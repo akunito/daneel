@@ -13,7 +13,8 @@
 #   BAR_NO_SAVE         the drag's lines without a command to save with
 #   PANES_ON, PANES_OFF   the pane titles' lines alone, without the bar's, and what takes them out
 #   SAFE_MENUS          the right presses that an undo binds to safe copies of tmux's menus, as lines
-#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, MENU_STOCK, STATUS_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix)
+#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, MENU_STOCK, STATUS_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix); STRIP_COLS is a format
+#   PREFIX_STOCK        tmux's own prefix table (nix/tmux/prefix-stock.conf)
 #   DARK_COLOURS, LIGHT_COLOURS         each theme's, as an SGR writes them
 # Only from the flake: it needs TMPDIR to be its own and ends its servers with it. Every tmux command has -S (CLAUDE.md).
 # Pairs of numbers ("X Y", a pane's place) are split on purpose: set -- $(tcell "$p").
@@ -27,6 +28,12 @@ shopt -s inherit_errexit nullglob
 keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{}]+) \{' "$TAB_MENU" | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
 [ "$keys" = "Enter v i Space r p o x z e Y < > t n @ R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
 # snooze.minutes reaches the menu: what the service pushed, else the registry's default (nix/settings-defaults.json)
+# The tab menu's command goes into tmux through `source-file -` only (crates/daneel-client/src/prefix_keys.rs): as an argument one of about
+# 16 KB or more is refused (measured on 3.8a). Bounded all the same, with room, so that its growth is seen; and the bound can fail.
+small() { [ "$(wc -c <"$1")" -lt 24000 ]; }
+small "$TAB_MENU" || { echo "the tab menu's command is $(wc -c <"$TAB_MENU") bytes, 24000 at most" >&2; exit 1; }
+{ cat "$TAB_MENU" "$TAB_MENU"; } >"$TMPDIR/menu-twice"
+if small "$TMPDIR/menu-twice"; then echo "a tab menu twice as long passed the size bound" >&2; exit 1; fi
 grep -qF 'Snooze #{?#{!=:#{DANEEL_SNOOZE_M},},#{DANEEL_SNOOZE_M},15} m' "$TAB_MENU" || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
 # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
 grep -qF "run-shell -b '/bin/daneel-save-probe'" "$BAR_ON"
@@ -89,9 +96,12 @@ for t in $TMUXES; do
   [ "$(tm show -pqv -t main:9 @claude)" = 'done' ] || { echo "$t: a window that no client looks at was marked seen" >&2; exit 1; }
   tm select-window -t main:0; tm kill-window -t main:9
   tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
-  # board 31: Daneel's prefix keys are the strip's (g a b u v); prefix y stays tmux-yank's (the owner's answer, 2026-12-12), and
-  # no other key of the prefix runs Daneel. Its negative: a stray bind y that runs it.
-  ownKeys() { tm list-keys -T prefix | grep -i 'daneel' | sed -E 's/^bind-key +(-r +)?-T prefix +([^ ]+) .*/\2/' | grep -vxE '[gabuv]' && return 1 || return 0; }
+  # board 31: Daneel's prefix keys are where `keys apply` put them (@daneel_key_<action>_at; with no configuration the defaults g a b u v);
+  # prefix y stays tmux-yank's (the owner's answer, 2026-12-12), and no other key of the prefix runs Daneel. Its negative: a stray bind y
+  # that runs it.
+  ats() { for a in panel next back tab_menu palette; do tm show -gqv "@daneel_key_${a}_at"; done; }
+  [ "$(ats | tr '\n' ' ')" = "g a b u v " ] || { echo "$t: the prefix keys are not the defaults: $(ats | tr '\n' ' ')" >&2; exit 1; }
+  ownKeys() { tm list-keys -T prefix | grep -i 'daneel' | sed -E 's/^bind-key +(-r +)?-T prefix +([^ ]+) .*/\2/' | grep -vxF -f <(ats) && return 1 || return 0; }
   ownKeys || { echo "$t: a prefix key that is not the strip's runs Daneel" >&2; exit 1; }
   tm bind y run-shell -b "daneel panel"
   if ownKeys >/dev/null; then echo "$t: prefix y runs Daneel and the check passed" >&2; exit 1; fi
@@ -214,8 +224,22 @@ for t in $TMUXES; do
   ! grep -q 'sleep 8' "$awayScript" || { echo "$t: the away script still waits 8 s" >&2; exit 1; }
   # The key strip is as wide as the layout counts it (it shows only where that fits): tmux's #{w:} skips styles (measured)
   tm source-file "$STRIP_CONF"
-  [ "$(tm display -p '#{w:@daneel_strip}')" = "$STRIP_COLS" ] || { echo "$t: the key strip is $(tm display -p '#{w:@daneel_strip}') columns, not $STRIP_COLS" >&2; exit 1; }
+  # with each prefix key as `keys apply` put it, a wider one, and one action without: the strip names only the keys there are
+  stripFits() { [ "$(tm display -p '#{w:#{E:@daneel_strip}}')" = "$(tm display -p "$STRIP_COLS")" ]; }
+  stripFits || { echo "$t: the key strip is $(tm display -p '#{w:#{E:@daneel_strip}}') columns, not $(tm display -p "$STRIP_COLS")" >&2; exit 1; }
+  tm set -g @daneel_key_back_at C-M-F12; tm set -gu @daneel_key_panel_at
+  { stripFits && [ "$(tm display -p '#{w:#{E:@daneel_strip}}')" = 52 ]; } || { echo "$t: the key strip without panel and with C-M-F12 is $(tm display -p '#{w:#{E:@daneel_strip}}') columns, not $(tm display -p "$STRIP_COLS")" >&2; exit 1; }
+  { tm display -p '#{E:@daneel_strip}' | grep -qF 'C-M-F12' && ! tm display -p '#{E:@daneel_strip}' | grep -qE 'panel|keys'; } || { echo "$t: the key strip says a key that is not there: $(tm display -p '#{E:@daneel_strip}')" >&2; exit 1; }
+  tm set -g @daneel_key_back_at b; tm set -g @daneel_key_panel_at g
   tm set -gu @daneel_strip # this check's own, not the bar's
+  # tmux's own prefix table is PREFIX_STOCK's (the prefix keys' first load and clash check read it): a server that never had Daneel; and
+  # its negative, the file with one line changed
+  "$t" -S "$TMPDIR/p" -f /dev/null new-session -d /bin/sh
+  "$t" -u -S "$TMPDIR/p" list-keys -T prefix -F "$(printf '#{key_string}\t#{key_repeat}\t#{key_note}\t#{key_command}')" >"$TMPDIR/prefix-own"
+  "$t" -S "$TMPDIR/p" kill-server
+  cmp -s "$TMPDIR/prefix-own" "$PREFIX_STOCK" || { echo "$t: $PREFIX_STOCK is not tmux's own prefix table" >&2; diff "$TMPDIR/prefix-own" "$PREFIX_STOCK" >&2; exit 1; }
+  sed '1s/$/ x/' "$PREFIX_STOCK" >"$TMPDIR/prefix-changed"
+  if cmp -s "$TMPDIR/prefix-own" "$TMPDIR/prefix-changed"; then echo "$t: a changed line of the prefix table passed the stock check" >&2; exit 1; fi
   # board 28 (D4a): a right-click is for what is under it: a pill, its tab menu; the counts, a chip (hN), the rest of the bar,
   # `daneel menu`; a left click on a chip, the panel for that host; the menus have the popups they open
   r3=$(tm list-keys -T root | grep ' MouseDown3Status ') # 3.7b: list-keys -T TABLE KEY prints nothing
@@ -1531,9 +1555,12 @@ for t in $TMUXES; do
   tq set-environment -gh DANEEL_UNTIL 99999999999
   tab "$w1" | grep -qF '#4d3421' || { echo "$t: the pulsed tab is not on the asks tint: $(tab "$w1")" >&2; exit 1; }
   # A format with a % in it goes through strftime into 8192 bytes, and one longer is drawn empty ("format is too long", format.c, measured
-  # on 3.8a: the pulsed tab at 8632 bytes drew nothing). Every option and format of the bar under that, and the guard can fail.
+  # on 3.8a: the pulsed tab at 8632 bytes drew nothing). Every option and format of the bar under that, and the guard can fail. Not the prefix
+  # keys' records of a command (@daneel_key_<action>_cmd, _ours, _was): commands and list-keys' print of them, which `daneel keys apply`
+  # reads as values (`#{@…}` inserts a value unexpanded) and binds through source-file, never drawn (the tab menu's is about 18 KB; prefix u
+  # opens it below). The key itself (_at) is drawn by the hint and the strip, and is measured.
   longs() {
-    { tq show -g | sed -n 's/^\(@daneel_[a-z0-9_]*\|status-format\[[0-9]*\]\) .*/\1/p' | while read -r o; do echo "$(tq show -gv "$o" | wc -c) $o"; done
+    { tq show -g | sed -n 's/^\(@daneel_[a-z0-9_]*\|status-format\[[0-9]*\]\) .*/\1/p' | grep -vE '^@daneel_key_[a-z_]+_(cmd|ours|was)$' | while read -r o; do echo "$(tq show -gv "$o" | wc -c) $o"; done
       tq show -gw | sed -n 's/^\(@daneel_[a-z0-9_]*\|window-status[a-z-]*format\) .*/\1/p' | while read -r o; do echo "$(tq show -gwv "$o" | wc -c) $o"; done
     } | awk '$1 >= 8192'
   }
@@ -1541,6 +1568,11 @@ for t in $TMUXES; do
   tq set -g @daneel_too_long "$(head -c 8200 /dev/zero | tr '\0' x)"
   longs | grep -q ' @daneel_too_long$' || { echo "$t: the guard of 8192 bytes misses one of 8200" >&2; exit 1; }
   tq set -gu @daneel_too_long
+  # and the records' exception is theirs alone: a key the hint draws, as long, is seen
+  nextAt=$(tq show -gv @daneel_key_next_at)
+  tq set -g @daneel_key_next_at "$(head -c 8200 /dev/zero | tr '\0' x)"
+  longs | grep -q ' @daneel_key_next_at$' || { echo "$t: the guard of 8192 bytes misses a drawn prefix key of 8200" >&2; exit 1; }
+  tq set -g @daneel_key_next_at "$nextAt"
   ! tab "$w2" | grep -qF '#4d3421' || { echo "$t: another tab is on the asks tint" >&2; exit 1; }
   tq set-environment -gh DANEEL_PULSE ""
   ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: an empty DANEEL_PULSE tints a tab" >&2; exit 1; }

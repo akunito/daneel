@@ -373,7 +373,7 @@ pub static ACTIONS: &[Action] = &[
         id: "panel.wake",
         args: &[],
         risk: Risk::None,
-        summary: "wake the pane's host (not built yet)",
+        summary: "wake the pane's host (not planned)",
         panel: true,
     },
     Action {

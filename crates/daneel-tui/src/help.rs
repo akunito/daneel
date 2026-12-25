@@ -16,17 +16,40 @@ pub(crate) enum K {
     Do(Do),
     Two(Do, Do),
     Text(&'static str),
+    /// A text, and words that name the prefix key of `keymap::PREFIX`'s action at that place (the words' `{0}`); without the key when it
+    /// has none: these words.
+    Prefixed(&'static str, usize, &'static daneel_i18n::T),
 }
 
 pub(crate) struct Entry {
     pub(crate) keys: K,
     pub(crate) words: &'static daneel_i18n::T,
     pub(crate) built: bool,
+    /// What ⏎ on it says while it is not built.
+    pub(crate) why: &'static daneel_i18n::T,
 }
 
 const fn e(keys: K, words: &'static daneel_i18n::T, built: bool) -> Entry {
-    Entry { keys, words, built }
+    Entry {
+        keys,
+        words,
+        built,
+        why: &t::NOT_BUILT_YET,
+    }
 }
+
+/// An entry that is dim because it is not planned (waking a machine, README), not because it is not built yet.
+const fn not_planned(keys: K, words: &'static daneel_i18n::T) -> Entry {
+    Entry {
+        keys,
+        words,
+        built: false,
+        why: &t::NOT_PLANNED,
+    }
+}
+
+/// A dim row and what ⏎ on it says; `None`: not dim.
+type Dim = Option<&'static daneel_i18n::T>;
 
 use K::{Do as D, Text as T, Two};
 
@@ -51,8 +74,16 @@ pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
         &t::FIND,
         &[
             e(D(Do::State), &t::STATES_ORDER, true),
-            e(T("a"), &t::NEXT_NEEDS_PREFIX, false),
-            e(T("b"), &t::BACK_WHERE_BEGAN, false),
+            e(
+                K::Prefixed("a", 1, &t::NEXT_NEEDS),
+                &t::NEXT_NEEDS_PREFIX,
+                false,
+            ),
+            e(
+                K::Prefixed("b", 2, &t::BACK_WHERE_BEGAN_BARE),
+                &t::BACK_WHERE_BEGAN,
+                false,
+            ),
             e(D(Do::Missed), &t::MISSED_NOTIFICATIONS, true),
             e(D(Do::Ended), &t::ENDED_SESSIONS, true),
             e(D(Do::Undo), &t::UNDO_LAST, true),
@@ -88,7 +119,7 @@ pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
         &[
             e(D(Do::Host), &t::HOST_HELP, true),
             e(D(Do::New), &t::NEW_SESSION_ON_HELP, true),
-            e(D(Do::Wake), &t::WAKE_HELP, false),
+            not_planned(D(Do::Wake), &t::WAKE_NOT_PLANNED),
             e(T("C"), &t::RETRY_NOW_HELP, true),
             e(T("D"), &t::DOCTOR_HELP, true),
             e(T("H"), &t::HIDE_FROM_BAR_SHOW, false),
@@ -115,13 +146,13 @@ pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
     ),
 ];
 
-/// Daneel's prefix keys and what the strip says of them.
-pub(crate) const DANEEL_PREFIX: [(&str, &daneel_i18n::T); 5] = [
-    ("g", &t::DANEEL_PANEL),
-    ("a", &t::NEXT_NEEDS),
-    ("b", &t::BACK),
-    ("u", &t::MENU_OF_THIS_TAB),
-    ("v", &t::COMMAND_PALETTE),
+/// What the strip says of Daneel's prefix keys, in `keymap::PREFIX`'s order; the keys are the configuration's and tmux's (`prefix_keys::key_in_use`).
+pub(crate) const DANEEL_PREFIX: [&daneel_i18n::T; 5] = [
+    &t::DANEEL_PANEL,
+    &t::NEXT_NEEDS,
+    &t::BACK,
+    &t::MENU_OF_THIS_TAB,
+    &t::COMMAND_PALETTE,
 ];
 
 const fn style(fg: u32, attrs: u8) -> Style {
@@ -157,7 +188,7 @@ pub(crate) enum Row {
     Entry {
         keys: String,
         words: String,
-        dim: bool,
+        dim: Dim,
         does: Option<Do>,
     },
     Blank,
@@ -172,7 +203,7 @@ pub(crate) struct Help {
     pub(crate) cur: Cursor<(String, Option<Do>)>,
     pub(crate) top: usize,
     /// Read from tmux when the help opens (`None`: not yet, or tmux did not answer).
-    pub(crate) prefix: Option<daneel_client::own::Prefix>,
+    pub(crate) prefix: Option<daneel_client::prefix_keys::Server>,
     pub(crate) looked: bool,
     /// Rows of entries it had room for when last drawn: a page (PgUp, PgDn).
     pub(crate) room: usize,
@@ -258,6 +289,15 @@ fn glyph(k: &str) -> &str {
 }
 
 impl Panel {
+    /// The key of `keymap::PREFIX`'s action `i` as tmux has it (once `daneel keys apply` has run), else the configuration's; `None`: none.
+    pub(crate) fn prefix_key(&self, i: usize) -> Option<&str> {
+        daneel_client::prefix_keys::key_in_use(
+            self.help_state.prefix.as_ref(),
+            i,
+            &self.prefix_keys,
+        )
+    }
+
     fn keys(&self, d: Do) -> &[String] {
         let name = daneel_core::keymap::name(d);
         self.keys
@@ -299,7 +339,7 @@ impl Panel {
         let find = self.help_state.find.to_lowercase();
         let mut rows = Vec::with_capacity(96);
         let section =
-            |title: &str, entries: Vec<(String, String, bool, Option<Do>)>, rows: &mut Vec<Row>| {
+            |title: &str, entries: Vec<(String, String, Dim, Option<Do>)>, rows: &mut Vec<Row>| {
                 let entries: Vec<_> = entries
                     .into_iter()
                     .filter(|(k, w, ..)| {
@@ -335,7 +375,7 @@ impl Panel {
                         }
                         K::Do(d) => (self.keys_of(d), Some(d)),
                         K::Two(a, b) => (self.pair(a, b), None),
-                        K::Text(t) => (t.to_owned(), None),
+                        K::Text(t) | K::Prefixed(t, ..) => (t.to_owned(), None),
                     };
                     let words = if en.keys.is(Do::Close)
                         && self.keys(Do::Close).iter().any(|k| k == "Esc")
@@ -353,10 +393,20 @@ impl Panel {
                         }
                     } else if en.keys.is(Do::Snooze) {
                         t::SNOOZE_M.fill(&[&self.snooze_minutes]).to_string()
+                    } else if let K::Prefixed(_, i, bare) = en.keys {
+                        match self.prefix_key(i) {
+                            Some(k) => en.words.fill(&[&k]).to_string(),
+                            None => bare.get().to_owned(),
+                        }
                     } else {
                         en.words.get().to_owned()
                     };
-                    (keys, words, !en.built, does.filter(|_| en.built))
+                    (
+                        keys,
+                        words,
+                        (!en.built).then_some(en.why),
+                        does.filter(|_| en.built),
+                    )
                 })
                 .collect();
             section(title.get(), v, &mut rows);
@@ -365,42 +415,52 @@ impl Panel {
         let p = self.help_state.prefix.as_ref();
         let title = p.map_or_else(
             || t::PREFIX_ANYWHERE.get().to_owned(),
-            |p| t::PREFIX_KEY.fill(&[&p.key]).to_string(),
+            |p| t::PREFIX_KEY.fill(&[&p.prefix]).to_string(),
         );
-        let bound = |k: &str| {
-            p.and_then(|p| p.keys.iter().find(|(key, _)| key == k))
-                .map(|(_, c)| c.as_str())
-        };
-        let mut daneel: Vec<(String, String, bool, Option<Do>)> = DANEEL_PREFIX
+        // an action with no key has no line
+        let mut daneel: Vec<(String, String, Dim, Option<Do>)> = DANEEL_PREFIX
             .iter()
-            .map(|(k, w)| {
+            .enumerate()
+            .filter_map(|(i, w)| {
+                let k = self.prefix_key(i)?;
                 let w = w.get();
                 // another binding took it, or nothing is bound there: dim, and says which
-                let (dim, words) = match (p, bound(k)) {
-                    (None, _) => (false, w.to_owned()),
-                    (Some(_), None) => (true, t::PREFIX_NOT_BOUND.fill(&[&w]).to_string()),
-                    (Some(_), Some(c)) if !c.contains("daneel") => {
-                        (true, t::PREFIX_TAKEN.fill(&[&w]).to_string())
-                    }
-                    _ => (false, w.to_owned()),
+                let (dim, words) = match p.map(|p| (p, p.bound(k))) {
+                    None => (None, w.to_owned()),
+                    Some((_, None)) => (
+                        Some(&t::NOT_BUILT_YET),
+                        t::PREFIX_NOT_BOUND.fill(&[&w]).to_string(),
+                    ),
+                    Some((p, Some(_))) if !p.is_ours(i, k) => (
+                        Some(&t::NOT_BUILT_YET),
+                        t::PREFIX_TAKEN.fill(&[&w]).to_string(),
+                    ),
+                    _ => (None, w.to_owned()),
                 };
-                ((*k).to_owned(), words, dim, None)
+                Some((unescaped(k).to_owned(), words, dim, None))
             })
             .collect();
-        daneel.push((
-            "g?".to_owned(),
-            t::THIS_SCREEN.get().to_owned(),
-            false,
-            None,
-        ));
+        if let Some(k) = self.prefix_key(0) {
+            let k = unescaped(k);
+            let keys = if k.chars().count() == 1 {
+                format!("{k}?")
+            } else {
+                format!("{k} ?")
+            };
+            daneel.push((keys, t::THIS_SCREEN.get().to_owned(), None, None));
+        }
         section(&title, daneel, &mut rows);
         if let Some(p) = p {
             // board 31: one line a meaning, its keys together (`er split`, `yY tmux-yank`); tmux's own [ ] ? as the board has them, the
             // rest of tmux's own left out (hand check D4: raw commands, one key a line)
             let mut groups: Vec<(Vec<&str>, String)> = Vec::new();
-            for (k, c) in &p.keys {
+            for daneel_client::prefix_keys::Bound {
+                key: k, command: c, ..
+            } in &p.table
+            {
                 let shown = ["[", "]", "?"].contains(&k.as_str());
-                if DANEEL_PREFIX.iter().any(|d| d.0 == k)
+                if (0..5).any(|i| self.prefix_key(i) == Some(k.as_str()))
+                    || p.daneel_on(k)
                     || (daneel_client::own::tmux_default(k, c) && !shown)
                 {
                     continue;
@@ -420,7 +480,7 @@ impl Panel {
                     } else {
                         " "
                     };
-                    (keys.join(sep), what, false, None)
+                    (keys.join(sep), what, None, None)
                 })
                 .collect();
             section(t::YOURS.get(), yours, &mut rows);
@@ -435,7 +495,7 @@ impl Panel {
         let find = self.help_state.find.to_lowercase();
         let found = Self::found(&rows);
         let entry = |i: &usize| match &rows[*i] {
-            Row::Entry { words, dim, .. } => Some((words.to_lowercase(), *dim)),
+            Row::Entry { words, dim, .. } => Some((words.to_lowercase(), dim.is_some())),
             _ => None,
         };
         let lit = |want_start: bool| {
@@ -586,9 +646,13 @@ impl Panel {
                         _ => None,
                     });
                 let found = !Self::found(&rows).is_empty();
-                let dim = Self::found(&rows)
-                    .get(self.help_state.cur.at())
-                    .is_some_and(|&i| matches!(&rows[i], Row::Entry { dim: true, .. }));
+                let dim =
+                    Self::found(&rows)
+                        .get(self.help_state.cur.at())
+                        .and_then(|&i| match &rows[i] {
+                            Row::Entry { dim, .. } => *dim,
+                            _ => None,
+                        });
                 match does {
                     // the selected pane is out of sight (`beyond`): the list's first key brings it back and does nothing else, so from here
                     // too, and it says so (audit D4d: it was silent)
@@ -618,8 +682,8 @@ impl Panel {
                     None => {
                         let why = if !found {
                             t::NOTHING_FOUND.get()
-                        } else if dim {
-                            t::NOT_BUILT_YET.get()
+                        } else if let Some(why) = dim {
+                            why.get()
                         } else {
                             t::KEY_TO_PRESS.get()
                         };
@@ -700,7 +764,7 @@ impl Panel {
             } => {
                 let (ks, ws) = if chosen {
                     (found_style(), found_style())
-                } else if *dim {
+                } else if dim.is_some() {
                     (dim_style(), dim_style())
                 } else {
                     (key_style(), words_style())
@@ -794,14 +858,7 @@ impl Panel {
         let ca: [&dyn std::fmt::Display; 1] = [&conflicts];
         let c = t::CONFLICTS.fill(conflicts as u64, &ca).to_string();
         let n = self.help_state.prefix.as_ref().map(|p| {
-            let taken = DANEEL_PREFIX
-                .iter()
-                .filter(|(k, _)| {
-                    p.keys
-                        .iter()
-                        .any(|(key, c)| key == k && !c.contains("daneel"))
-                })
-                .count();
+            let taken = (0..5).filter(|&i| p.taken(i, &self.prefix_keys)).count();
             let na: [&dyn std::fmt::Display; 1] = [&taken];
             t::TAKEN.fill(taken as u64, &na).to_string()
         });
@@ -838,8 +895,8 @@ impl K {
 mod tests {
     use super::*;
     use crate::model::Own;
-    use daneel_client::own::Prefix;
     use daneel_client::panel::from_wire;
+    use daneel_client::prefix_keys::{Bound, Server};
     use daneel_core::keymap::Keymap;
 
     const ANSWER: &str = r#"{"hosts":[
@@ -946,10 +1003,120 @@ mod tests {
             .filter_map(|r| match r {
                 Row::Entry {
                     keys, words, dim, ..
-                } => Some((keys, words, dim)),
+                } => Some((keys, words, dim.is_some())),
                 _ => None,
             })
             .collect()
+    }
+
+    fn drawn(p: &mut Panel, w: usize, h: usize) -> String {
+        let f = p.render(w, h);
+        daneel_lab::frame_text((0..f.height()).map(|y| f.row(y)))
+    }
+
+    /// keys.prefix.panel = "C-g" and next = "none", applied by `daneel keys apply` in a private tmux: the help names C-g,
+    /// says nothing of prefix a or g, and gives next's and back's words without the key that next has not. A default key the test plants
+    /// is found by the same search (the search can fail).
+    #[test]
+    fn the_help_names_the_prefix_keys_in_use() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("helppfx");
+        // the commands as the bar's lines set them, and the real `daneel keys apply`: each action on its key, next on none
+        for a in ["panel", "next", "back", "tab_menu", "palette"] {
+            t.ok(&[
+                "set-option",
+                "-g",
+                &format!("@daneel_key_{a}_cmd"),
+                &format!("run-shell -b \"daneel {a}\""),
+            ]);
+        }
+        // a binding of the user's with the word daneel in it, on the key next had by default
+        t.ok(&[
+            "bind-key",
+            "-T",
+            "prefix",
+            "a",
+            "run-shell",
+            "my-daneel-notes",
+        ]);
+        let mut config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"keys":{"prefix":{"panel":"C-g","next":"none"}}}"#)
+                .expect("JSON"),
+        )
+        .expect("config");
+        config.tmux_socket = Some(t.sock().to_owned());
+        let sock = std::path::PathBuf::from(t.sock());
+        daneel_client::prefix_keys::apply(
+            Some(&config),
+            &sock,
+            None,
+            false,
+            std::time::Duration::from_secs(5),
+        )
+        .expect("keys apply");
+        let mut p = panel();
+        p.prefix_keys = config.prefix_keys.clone();
+        p.help_state.prefix = daneel_client::prefix_keys::local(&config);
+        assert!(p.help_state.prefix.is_some(), "tmux answers");
+        p.help = true;
+        let e = entries(&p);
+        assert!(
+            e.iter()
+                .any(|(k, w, dim)| k == "C-g" && w == "daneel panel" && !dim),
+            "{e:?}"
+        );
+        assert!(
+            e.iter().any(|(k, w, _)| k == "C-g ?" && w == "this screen"),
+            "{e:?}"
+        );
+        assert!(
+            e.iter()
+                .any(|(k, w, _)| k == "a" && w == "next that needs you"),
+            "{e:?}"
+        );
+        assert!(
+            e.iter()
+                .any(|(k, w, _)| k == "b" && w == "back where it began (prefix b)"),
+            "{e:?}"
+        );
+        // the user's a is listed as theirs, and nothing is taken: next has no key to be taken from
+        assert_eq!(
+            p.help_title(usize::MAX),
+            "keys · preset default · keys check: 0 conflicts, 0 taken"
+        );
+        for (w, h) in [(200, 60), (150, 40), (64, 24)] {
+            let text = drawn(&mut p, w, h);
+            for key in ["g", "a"] {
+                assert!(
+                    !daneel_lab::names_prefix_key(&text, key),
+                    "{w}x{h} prefix {key}:\n{text}"
+                );
+            }
+            if w == 200 {
+                assert!(text.contains("C-g"), "{text}");
+                let planted = format!("{text}\nnext that needs you (prefix a)");
+                assert!(
+                    daneel_lab::names_prefix_key(&planted, "a"),
+                    "the search finds a planted one"
+                );
+            }
+        }
+        // the configuration's keys where tmux did not answer: the defaults as they always were
+        let mut d = panel();
+        d.help = true;
+        let e = entries(&d);
+        assert!(
+            e.iter()
+                .any(|(k, w, _)| k == "a" && w == "next that needs you (prefix a)")
+        );
+        assert!(e.iter().any(|(k, w, _)| k == "g?" && w == "this screen"));
+        assert!(daneel_lab::names_prefix_key(&drawn(&mut d, 200, 60), "a"));
+        assert!(!daneel_lab::names_prefix_key(
+            "prefix ab prefix C-a xprefix a",
+            "a"
+        ));
     }
 
     /// The host menu says "Retry now" (menu.rs, rowmenu.rs): the help says the same, not "connect now".
@@ -1052,6 +1219,25 @@ mod tests {
         assert_eq!(p.message.as_deref(), Some("not built yet"));
     }
 
+    /// The wake row is dim because waking a machine is not planned, not because it is not built yet: ⏎ on it says what the row says.
+    #[test]
+    fn the_wake_row_says_not_planned() {
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        typed(&mut p, "/wake: not");
+        p.key(Key::Enter);
+        assert!(matches!(p.key(Key::Enter), Then::Stay));
+        assert!(p.help, "still the help");
+        assert_eq!(p.message.as_deref(), Some("not planned"));
+        // another dim row still says not built yet
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        typed(&mut p, "/swap with");
+        p.key(Key::Enter);
+        p.key(Key::Enter);
+        assert_eq!(p.message.as_deref(), Some("not built yet"));
+    }
+
     #[test]
     fn a_paste_in_the_help() {
         // typing the find: it goes there
@@ -1135,9 +1321,9 @@ mod tests {
         );
         assert!(!daneel_client::own::tmux_default("e", "split-window"));
         let mut p = panel();
-        p.help_state.prefix = Some(Prefix {
-            key: "C-o".to_owned(),
-            keys: [
+        p.help_state.prefix = Some(Server {
+            prefix: "C-o".to_owned(),
+            table: [
                 ("g", "run-shell -b \"daneel panel\""),
                 ("b", "run-shell -b \"daneel back\""),
                 ("u", "run-shell -b \"daneel menu\""),
@@ -1159,8 +1345,14 @@ mod tests {
                 ("?", "list-keys -N"),
             ]
             .iter()
-            .map(|(k, c)| ((*k).to_owned(), (*c).to_owned()))
+            .map(|(k, c)| Bound {
+                key: (*k).to_owned(),
+                repeat: false,
+                note: String::new(),
+                command: (*c).to_owned(),
+            })
             .collect(),
+            ..Server::default()
         });
         let rows = p.help_rows();
         let titles: Vec<String> = rows

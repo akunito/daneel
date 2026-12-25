@@ -7,7 +7,7 @@ pub use crate::settings_draw::broken_frame;
 use daneel_core::Error;
 use daneel_core::config::keys::{self, Kind, Scope};
 use daneel_core::config::{Explained, edit};
-use daneel_core::keymap::{Claim, Keymap, key_list};
+use daneel_core::keymap::{self, Claim, Keymap, PrefixKeys, key_list};
 use daneel_i18n::errors;
 use daneel_i18n::settings as t;
 use daneel_json::Value as Json;
@@ -108,7 +108,7 @@ impl Section {
     pub fn of(key: &str) -> Section {
         let mut parts = key.split('.');
         match (parts.next().unwrap_or(""), parts.next().unwrap_or("")) {
-            ("panel", "keys" | "preset") => Section::Keys,
+            ("panel", "keys" | "preset") | ("keys", _) => Section::Keys,
             ("ui", "motion") | ("motion", _) => Section::Motion,
             ("self" | "ui" | "log" | "next" | "snooze" | "stale" | "panel" | "window", _) => {
                 Section::General
@@ -405,6 +405,8 @@ pub struct OwnToken {
 }
 
 const KEYS_PREFIX: &str = "panel.keys.";
+/// `keys.prefix.*`: one key each, or none, bound in tmux at once by `daneel keys apply` (no reload of the service).
+pub(crate) const PREFIX_KEYS: &str = "keys.prefix.";
 const HOSTS_PREFIX: &str = "hosts.";
 pub(crate) const TOKEN_PREFIX: &str = "theme.tokens.";
 /// The keys every host shares, in board 40's order.
@@ -471,8 +473,10 @@ pub struct Settings {
     pub keys_check: bool,
     /// Where the edit being typed goes when its field's file is locked (local.toml).
     edit_scope: Option<Scope>,
-    /// ⏎ on a `panel.keys.*` row: the next key is the new one (board 38).
+    /// ⏎ on a `panel.keys.*` or `keys.prefix.*` row: the next key is the new one (board 38).
     pub capture: Option<Capture>,
+    /// tmux's prefix table and what `daneel keys apply` keeps there, for the clash lines of a captured prefix key; `None`: tmux did not answer.
+    pub tmux: Option<daneel_client::prefix_keys::Server>,
     /// `/`: the search; while there is one, every section's keys that match are shown.
     pub search: Option<String>,
     /// The search is being typed: letters go to it. ⏎ or ↓ ends the typing and keeps it, so the keys act on what it found.
@@ -555,6 +559,7 @@ impl Settings {
             keys_check: false,
             edit_scope: None,
             capture: None,
+            tmux: None,
             search: None,
             typing: false,
             locked,
@@ -1186,6 +1191,27 @@ impl Settings {
             .unwrap_or_else(|| "default".to_owned())
     }
 
+    /// The prefix keys, pending included. A text that is no key counts as unset here: Apply's check says what is wrong with it.
+    pub fn prefix_keys(&self) -> PrefixKeys {
+        let mut given: [Option<Option<String>>; 5] = Default::default();
+        for f in &self.fields {
+            let Some(name) = f.key.strip_prefix("keys.prefix.") else {
+                continue;
+            };
+            let text = match self.pending_of(&f.key) {
+                Some(p) => p.to.as_deref(),
+                None => f.value.as_deref(),
+            };
+            if let (Some(i), Some(t)) = (keymap::PREFIX.iter().position(|p| p.0 == name), text) {
+                given[i] = match t {
+                    "none" => Some(None),
+                    t => keymap::tmux_key(t).ok().map(Some),
+                };
+            }
+        }
+        PrefixKeys::new(given)
+    }
+
     /// How many `panel.keys.*` have a value of their own, pending included.
     pub fn own_key_count(&self) -> usize {
         self.fields
@@ -1236,7 +1262,134 @@ impl Settings {
         after.keyless().filter(|n| *n != name && had(n)).collect()
     }
 
+    /// The action of `keymap::PREFIX` that a `keys.prefix.*` field is of.
+    fn prefix_index(field: &str) -> Option<usize> {
+        let name = field.strip_prefix(PREFIX_KEYS)?;
+        keymap::PREFIX.iter().position(|p| p.0 == name)
+    }
+
+    /// What the captured prefix key would do: unfit, already this action's, taken from another (which is then left with none), or free; and
+    /// the key as tmux writes it. `None`: no prefix key is captured yet.
+    pub fn prefix_claim(&self) -> Option<(Claim, Option<String>)> {
+        let c = self.capture.as_ref()?;
+        let i = Self::prefix_index(&c.field)?;
+        let k = c.last.as_deref()?;
+        let word = match keymap::tmux_key(k) {
+            Ok(w) => w,
+            Err(why) => return Some((Claim::Unfit(why), None)),
+        };
+        let now = self.prefix_keys();
+        let claim = match now.all().position(|(_, key)| key == Some(word.as_str())) {
+            None => Claim::Free,
+            Some(j) if j == i => Claim::Already,
+            Some(j) => Claim::Takes(keymap::PREFIX[j].0),
+        };
+        Some((claim, Some(word)))
+    }
+
+    /// The clash check's lines of the captured prefix key: what it would hide in tmux, before anything is written.
+    pub fn prefix_clashes(&self) -> Vec<String> {
+        let (Some(c), Some(p)) = (self.capture.as_ref(), self.tmux.as_ref()) else {
+            return Vec::new();
+        };
+        match (Self::prefix_index(&c.field), self.prefix_claim()) {
+            (Some(i), Some((_, Some(word)))) => daneel_client::prefix_keys::shadows(p, i, &word),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A capture of a prefix key: one key, no list. ⏎ takes it (and takes it from the action that has it as its own: that one gets none), ⌫
+    /// is none, esc and C-c leave everything as it was.
+    fn capturing_prefix(&mut self, k: Key) -> Option<Ask> {
+        let c = self.capture.as_mut()?;
+        let Some(last) = c.last.clone() else {
+            if k == Key::Ctrl('c') {
+                self.capture = None;
+            } else {
+                c.last = Some(key_name(k));
+            }
+            return None;
+        };
+        match k {
+            Key::Enter => {
+                let (claim, _) = self.prefix_claim()?;
+                let Capture { field, scope, .. } = self.capture.clone()?;
+                if let Claim::Unfit(why) = claim {
+                    let kept = self.prefix_shown(&field);
+                    let name = field.strip_prefix(PREFIX_KEYS).unwrap_or(&field);
+                    self.said = Some(
+                        t::CAPTURE_REFUSED
+                            .fill(&[&name, &last, &daneel_core::theme::glyph("✗"), &why, &kept])
+                            .to_string(),
+                    );
+                    return None;
+                }
+                // the other action's own value goes to none (two actions on one key do not load); a default only is taken by itself
+                let other = match claim {
+                    Claim::Takes(o) => self
+                        .fields
+                        .iter()
+                        .find(|f| f.key.strip_prefix(PREFIX_KEYS) == Some(o))
+                        .filter(|f| self.pending_of(&f.key).is_some() || f.value.is_some())
+                        .map(|f| f.key.clone()),
+                    _ => None,
+                };
+                if let Some(o) = &other
+                    && let Some(f) = self.fields.iter().find(|f| f.key == *o)
+                    && let Some(why) = self.why_not(f, scope.unwrap_or_else(|| self.target(f)))
+                {
+                    let kept = self.prefix_shown(&field);
+                    let name = field.strip_prefix(PREFIX_KEYS).unwrap_or(&field);
+                    self.said = Some(
+                        t::CAPTURE_REFUSED
+                            .fill(&[&name, &last, &daneel_core::theme::glyph("✗"), &why, &kept])
+                            .to_string(),
+                    );
+                    return None;
+                }
+                self.capture = None;
+                let mut ask = self.change_key(&field, Some(last), scope);
+                if let Some(o) = other {
+                    let into = scope.filter(|_| {
+                        self.fields
+                            .iter()
+                            .find(|f| f.key == o)
+                            .is_some_and(|f| self.locked(self.target(f)).is_some())
+                    });
+                    ask = self.change_key(&o, Some("none".to_owned()), into).or(ask);
+                }
+                ask
+            }
+            Key::Backspace => {
+                let Capture { field, scope, .. } = self.capture.take()?;
+                self.change_key(&field, Some("none".to_owned()), scope)
+            }
+            Key::Esc | Key::Ctrl('c') => {
+                self.capture = None;
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// A prefix key's value as it would be after Apply, as the capture's refusal names what is kept.
+    fn prefix_shown(&self, field: &str) -> String {
+        let i = Self::prefix_index(field).unwrap_or(0);
+        self.prefix_keys()
+            .all()
+            .nth(i)
+            .and_then(|(_, k)| k.map(str::to_owned))
+            .unwrap_or_else(|| t::NONE.get().to_owned())
+    }
+
     fn capturing(&mut self, k: Key) -> Option<Ask> {
+        if self
+            .capture
+            .as_ref()
+            .is_some_and(|c| c.field.starts_with(PREFIX_KEYS))
+        {
+            return self.capturing_prefix(k);
+        }
         let c = self.capture.as_mut()?;
         let Some(last) = c.last.clone() else {
             if k == Key::Ctrl('c') {
@@ -1371,7 +1524,7 @@ impl Settings {
             return None;
         }
         let into = (scope != own).then_some(scope);
-        if f.key.starts_with(KEYS_PREFIX) {
+        if f.key.starts_with(KEYS_PREFIX) || f.key.starts_with(PREFIX_KEYS) {
             self.capture = Some(Capture {
                 field: f.key.clone(),
                 scope: into,
@@ -2166,7 +2319,9 @@ impl Settings {
         self.pending = kept;
         let written = !done.is_empty();
         for p in &done {
-            let needs = keys::find(&p.key).is_some_and(|k| k.apply != keys::Apply::Open);
+            // not `!= Open`: what is bound in tmux at once (keys.prefix.*) needs no reload, which would forget the snoozes
+            let needs = keys::find(&p.key)
+                .is_some_and(|k| matches!(k.apply, keys::Apply::Reload | keys::Apply::Restart));
             if needs && !self.reload.contains(&p.key) {
                 self.reload.push(p.key.clone());
             }
@@ -2184,6 +2339,7 @@ impl Settings {
             fresh.reload = std::mem::take(&mut self.reload);
             fresh.me = std::mem::take(&mut self.me);
             fresh.keys_check = self.keys_check;
+            fresh.tmux = self.tmux.take();
             fresh.cur = std::mem::take(&mut self.cur);
             fresh.cell = self.cell;
             fresh.search = keep.1;
@@ -2245,14 +2401,30 @@ fn leaves(v: &Json) -> usize {
     }
 }
 
-/// What an import takes of a file's tree: `(key, text as typed)` for `panel.preset` and each known `panel.keys.*` with a word or a list of
-/// words, and how many values it leaves out.
+/// What an import takes of a file's tree: `(key, text as typed)` for `panel.preset`, each known `panel.keys.*` with a word or a list of
+/// words and each `keys.prefix.*` with a word, and how many values it leaves out.
 pub fn import_changes(tree: &Json) -> (Vec<(String, String)>, usize) {
     let (mut out, mut left) = (Vec::new(), 0);
     let Json::Object(top) = tree else {
         return (out, leaves(tree));
     };
     for (k, v) in top {
+        if let (Json::Object(o), "keys") = (v, k.as_str()) {
+            for (part, pv) in o {
+                let (Json::Object(prefix), "prefix") = (pv, part.as_str()) else {
+                    left += leaves(pv);
+                    continue;
+                };
+                for (name, kv) in prefix {
+                    let key = format!("keys.prefix.{name}");
+                    match kv {
+                        Json::Str(w) if keys::find(&key).is_some() => out.push((key, w.clone())),
+                        _ => left += leaves(kv),
+                    }
+                }
+            }
+            continue;
+        }
         let (Json::Object(panel), "panel") = (v, k.as_str()) else {
             left += leaves(v);
             continue;
@@ -2441,6 +2613,7 @@ pub fn popup(
     let mut s = Settings::new(rows, locked(dir), section);
     s.shared = shared_file(dir);
     s.me = name(dir);
+    s.tmux = tmux_prefix(dir);
     s.shift_click = shift_click();
     s.offers = offers;
     s.offers_unread = offers_unread;
@@ -2505,6 +2678,10 @@ pub fn popup(
                 }
                 Some(Ask::Apply) => {
                     let (written, failed) = apply(dir, &s.plan());
+                    let at_once = s.pending.iter().any(|p| {
+                        written.contains(&p.scope)
+                            && keys::find(&p.key).is_some_and(|k| k.apply == keys::Apply::Tmux)
+                    });
                     // re-review 1: an Apply may name this machine (or lock a file): what is writable, and the name, are read again
                     s.locked = locked(dir);
                     s.shared = shared_file(dir);
@@ -2512,6 +2689,22 @@ pub fn popup(
                     // what the files say now; a configuration that no longer loads keeps its rows, and what was written leaves the pending list
                     s.applied(&written, failed.as_ref(), explain().ok());
                     s.set_order(host_order(dir));
+                    if at_once {
+                        // bound in tmux now, the service left alone (its snoozes and missed list are in its memory); what was written of
+                        // them is bound even when another file failed
+                        let bound = keys_apply(dir, runtime);
+                        let said = s.said.take().unwrap_or_default();
+                        let done = said.split([':', '·']).next().unwrap_or_default().trim();
+                        s.said = Some(match (&failed, bound) {
+                            (None, Ok(())) => t::KEYS_BOUND.fill(&[&done]).to_string(),
+                            (None, Err(why)) => t::KEYS_NOT_BOUND.fill(&[&done, &why]).to_string(),
+                            (Some(_), Ok(())) => said,
+                            (Some(_), Err(why)) => {
+                                t::KEYS_NOT_BOUND.fill(&[&said, &why]).to_string()
+                            }
+                        });
+                        s.tmux = tmux_prefix(dir);
+                    }
                     // until the service reads it, it answers nobody who did (hand check b5b1d7c N6: an empty panel): not left to R
                     if failed.is_none() && !s.reload.is_empty() {
                         let n = s.said.as_deref().and_then(|t| t.split(" · ").next());
@@ -2865,6 +3058,23 @@ impl Reloads<'_> {
         s.closing = false;
         wrong.map(|e| errors::SERVICE_NOT_RELOADED.fill(&[&e]).to_string())
     }
+}
+
+/// tmux's prefix table and what `daneel keys apply` keeps there, for the clash lines; `None` without a configuration that loads or a tmux.
+fn tmux_prefix(dir: &Path) -> Option<daneel_client::prefix_keys::Server> {
+    let c = daneel_core::config::Layers::load(dir)
+        .and_then(|l| l.config())
+        .ok()?;
+    daneel_client::prefix_keys::local(&c)
+}
+
+/// `daneel keys apply` in this process (prefix_keys.rs, the same binary): it binds the prefix keys whose configuration is not what tmux has,
+/// and leaves the others (a key the user took back stays theirs). Without `--load`, which is the tmux configuration's. No service restart.
+fn keys_apply(dir: &Path, runtime: Option<&Path>) -> Result<(), String> {
+    let c = daneel_core::config::Layers::load(dir)
+        .and_then(|l| l.config())
+        .map_err(|e| e.said_bare().to_string())?;
+    daneel_client::prefix_keys::apply_configured(&c, runtime)
 }
 
 /// `daneel client reload`, this daneel's own, or why it did not.
@@ -3636,10 +3846,21 @@ pub(crate) mod tests {
                 ),
                 ex("panel.keys.up", None, &[]),
                 ex("panel.keys.seen", None, &[]),
+                ex("keys.prefix.panel", None, &[]),
+                ex("keys.prefix.next", None, &[]),
             ],
             Vec::new(),
             Section::Keys,
         )
+    }
+
+    /// K's keys check is of what Apply would give: a pending prefix key that takes another's default says so.
+    #[test]
+    fn a_pending_prefix_key_is_in_the_keys_check() {
+        let mut s = keyed();
+        assert_eq!(s.prefix_keys().keyless().count(), 0);
+        s.import(&daneel_json::parse(r#"{"keys":{"prefix":{"panel":"a"}}}"#).expect("JSON"));
+        assert_eq!(s.prefix_keys().keyless().collect::<Vec<_>>(), ["next"]);
     }
 
     fn capture_on(s: &mut Settings, key: &str) {
@@ -3651,6 +3872,171 @@ pub(crate) mod tests {
 
     fn pend<'a>(s: &'a Settings, key: &str) -> Option<&'a str> {
         s.pending_of(key).and_then(|p| p.to.as_deref())
+    }
+
+    /// The Keys section with the five prefix keys, next given `x` in a file.
+    fn prefixed() -> Settings {
+        let mut rows: Vec<Explained> = ["panel", "back", "tab_menu", "palette"]
+            .iter()
+            .map(|a| ex(&format!("keys.prefix.{a}"), None, &[]))
+            .collect();
+        rows.push(ex(
+            "keys.prefix.next",
+            Some(Json::Str("x".into())),
+            &["local.toml"],
+        ));
+        rows.push(ex("panel.keys.open", None, &[]));
+        Settings::new(rows, Vec::new(), Section::Keys)
+    }
+
+    /// A prefix key is captured as the panel's are, one key: ⏎ takes it, written as typed; the five are what Apply would bind.
+    #[test]
+    fn a_prefix_key_is_captured() {
+        let mut s = prefixed();
+        capture_on(&mut s, "keys.prefix.panel");
+        s.key(Key::Ctrl('g'));
+        assert_eq!(
+            s.prefix_claim(),
+            Some((Claim::Free, Some("C-g".to_owned())))
+        );
+        let text = frame_rows(&s.render(120, 30));
+        assert!(
+            text.contains("panel  C-g") && text.contains("no other prefix action has C-g"),
+            "{text}"
+        );
+        assert!(text.contains("⏎ take it  ⌫ none  esc keep"), "{text}");
+        // one key: tab adds none
+        s.key(Key::Tab);
+        assert_eq!(s.capture.as_ref().map(|c| c.got.len()), Some(0));
+        assert_eq!(s.key(Key::Enter), Some(Ask::Check));
+        assert!(s.capture.is_none());
+        assert_eq!(pend(&s, "keys.prefix.panel"), Some("C-g"));
+        assert_eq!(s.prefix_keys().all().next(), Some(("panel", Some("C-g"))));
+        // ⌫ is none
+        capture_on(&mut s, "keys.prefix.back");
+        s.key(Key::Char('q'));
+        s.key(Key::Backspace);
+        assert_eq!(pend(&s, "keys.prefix.back"), Some("none"));
+        assert_eq!(s.prefix_keys().keyless().collect::<Vec<_>>(), ["back"]);
+    }
+
+    /// esc after the key, or C-c before one, leaves everything as it was; a key that cannot be one is refused, and nothing is pending.
+    #[test]
+    fn esc_in_a_prefix_capture_changes_nothing() {
+        let mut s = prefixed();
+        let before = s.prefix_keys();
+        capture_on(&mut s, "keys.prefix.panel");
+        s.key(Key::Char('G'));
+        s.key(Key::Esc);
+        assert!(s.capture.is_none() && s.pending.is_empty());
+        capture_on(&mut s, "keys.prefix.panel");
+        s.key(Key::Ctrl('c'));
+        assert!(s.capture.is_none() && s.pending.is_empty());
+        capture_on(&mut s, "keys.prefix.panel");
+        s.key(Key::Char('#'));
+        assert!(matches!(s.prefix_claim(), Some((Claim::Unfit(_), None))));
+        s.key(Key::Enter);
+        assert!(s.pending.is_empty(), "{:?}", s.pending);
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|w| w.contains("tried # · ✗ tmux gives this sign")),
+            "{:?}",
+            s.said
+        );
+        assert_eq!(s.prefix_keys(), before);
+    }
+
+    /// next's own x, taken by the panel: next gets none, written (two actions on one key would not load); a default taken needs nothing
+    /// written, the other is left without one by the configuration's rule.
+    #[test]
+    fn a_prefix_key_taken_from_another() {
+        let mut s = prefixed();
+        capture_on(&mut s, "keys.prefix.panel");
+        s.key(Key::Char('x'));
+        assert_eq!(
+            s.prefix_claim(),
+            Some((Claim::Takes("next"), Some("x".to_owned())))
+        );
+        let text = frame_rows(&s.render(120, 30));
+        assert!(
+            text.contains("takes it from next") && text.contains("next is left with no key"),
+            "{text}"
+        );
+        s.key(Key::Enter);
+        assert_eq!(pend(&s, "keys.prefix.panel"), Some("x"));
+        assert_eq!(pend(&s, "keys.prefix.next"), Some("none"));
+        capture_on(&mut s, "keys.prefix.back");
+        s.key(Key::Char('u'));
+        assert_eq!(
+            s.prefix_claim(),
+            Some((Claim::Takes("tab_menu"), Some("u".to_owned())))
+        );
+        s.key(Key::Enter);
+        assert_eq!(pend(&s, "keys.prefix.tab_menu"), None);
+        assert_eq!(
+            s.prefix_keys().keyless().collect::<Vec<_>>(),
+            ["next", "tab_menu"]
+        );
+    }
+
+    /// The clash check's lines, before anything is written: what the key hides in tmux now.
+    #[test]
+    fn a_prefix_capture_shows_the_clash_lines() {
+        let mut s = prefixed();
+        let bound = |key: &str, command: &str| daneel_client::prefix_keys::Bound {
+            key: key.into(),
+            repeat: false,
+            note: String::new(),
+            command: command.into(),
+        };
+        s.tmux = Some(daneel_client::prefix_keys::Server {
+            prefix: "C-b".into(),
+            table: vec![bound("m", "select-pane -m"), bound("y", "resize-pane -L")],
+            ..Default::default()
+        });
+        capture_on(&mut s, "keys.prefix.panel");
+        s.key(Key::Char('y'));
+        let text = frame_rows(&s.render(140, 30));
+        assert!(
+            text.contains("⚠ prefix y (panel) shadows yours: resize-pane -L"),
+            "{text}"
+        );
+        assert!(s.pending.is_empty(), "shown before anything is pending");
+        s.key(Key::Esc);
+        capture_on(&mut s, "keys.prefix.panel");
+        s.key(Key::Char('m'));
+        assert_eq!(
+            s.prefix_clashes(),
+            ["prefix m (panel) shadows tmux's own: select-pane -m"]
+        );
+        s.key(Key::Esc);
+        capture_on(&mut s, "keys.prefix.panel");
+        s.key(Key::Ctrl('b'));
+        assert_eq!(
+            s.prefix_clashes(),
+            ["prefix C-b (panel) is your prefix key too: pressing it twice no longer sends it"]
+        );
+    }
+
+    /// The five rows take the place of the note that they were Nix's; their apply word is at once, and an Apply of them asks no reload.
+    #[test]
+    fn the_prefix_rows_apply_at_once_and_no_reload() {
+        let mut s = prefixed();
+        select(&mut s, "keys.prefix.panel");
+        let text = frame_rows(&s.render(220, 30));
+        assert!(!text.contains("set in the Nix module"), "{text}");
+        assert!(
+            text.contains("keys.prefix.panel") && text.contains("apply: at once"),
+            "{text}"
+        );
+        capture_on(&mut s, "keys.prefix.panel");
+        s.key(Key::Char('G'));
+        s.key(Key::Enter);
+        let scope = s.pending[0].scope;
+        s.applied(&[scope], None, None);
+        assert!(s.reload.is_empty(), "{:?}", s.reload);
+        assert!(s.pending.is_empty());
     }
 
     #[test]
@@ -3900,10 +4286,7 @@ pub(crate) mod tests {
         assert_eq!(s.preset_name(), "vim");
         let text = frame_rows(&s.render(120, 30));
         assert!(text.contains("preset vim + 2 own keys"), "{text}");
-        assert!(
-            text.contains("prefix keys · set in the Nix module"),
-            "{text}"
-        );
+        assert!(!text.contains("set in the Nix module"), "{text}");
     }
 
     #[test]
@@ -4207,7 +4590,7 @@ pub(crate) mod tests {
     #[test]
     fn an_import_takes_the_preset_and_the_keys_and_counts_the_rest() {
         let tree = daneel_json::parse(
-            r#"{"panel":{"preset":"vim","keys":{"open":"o","down":["n","["],"nope":"z","up":[1]},"size":"big"},"log":{"level":"warn","x":{"y":1}},"hosts":{"h":{}}}"#,
+            r#"{"panel":{"preset":"vim","keys":{"open":"o","down":["n","["],"nope":"z","up":[1]},"size":"big"},"keys":{"prefix":{"next":"F5","back":["x"],"nope":"y"}},"log":{"level":"warn","x":{"y":1}},"hosts":{"h":{}}}"#,
         )
         .expect("JSON");
         let (changes, left) = import_changes(&tree);
@@ -4217,10 +4600,11 @@ pub(crate) mod tests {
                 ("panel.preset".to_owned(), "vim".to_owned()),
                 ("panel.keys.open".to_owned(), "o".to_owned()),
                 ("panel.keys.down".to_owned(), "[\"n\", \"[\"]".to_owned()),
+                ("keys.prefix.next".to_owned(), "F5".to_owned()),
             ]
         );
-        // nope (not a key), up (not words), size, log.level, log.x.y
-        assert_eq!(left, 5);
+        // nope (not a key), up (not words), size, back (not a word), prefix.nope, log.level, log.x.y
+        assert_eq!(left, 7);
         let mut s = keyed();
         s.import(&tree);
         assert_eq!(pend(&s, "panel.preset"), Some("vim"));
@@ -4228,7 +4612,7 @@ pub(crate) mod tests {
         assert_eq!(pend(&s, "panel.keys.down"), Some("[\"n\", \"[\"]"));
         assert_eq!(
             s.said.as_deref(),
-            Some("imported 3 keys · 5 other settings left out (config import takes those)")
+            Some("imported 4 keys · 7 other settings left out (config import takes those)")
         );
         assert_eq!(import_changes(&Json::Int(1)), (Vec::new(), 1));
     }
@@ -4644,7 +5028,10 @@ pub(crate) mod tests {
                     .iter()
                     .find(|x| x.id.strip_prefix("panel.") == Some(name));
                 if let Some(x) = said {
-                    assert_eq!(!x.summary.contains("not built yet"), e.built, "{}", x.id);
+                    // wake is not planned (README): not built either
+                    let not =
+                        x.summary.contains("not built yet") || x.summary.contains("not planned");
+                    assert_eq!(!not, e.built, "{}", x.id);
                 }
                 let key = format!("panel.keys.{name}");
                 assert_eq!(

@@ -42,6 +42,16 @@ crate::texts! {
     PANEL_SHOW_SHELLS = "the panel lists panes with no agent in them too; off, it lists agents only", "el tablero lista también paneles sin agente; off, lista solo agentes", "tablica pokazuje też panele bez agenta; off, pokazuje tylko agentów";
     /// settings, panel: a key of the panel, or a list of them
     PANEL_KEY = "a key of the panel, or a list of them", "una tecla del tablero, o una lista de ellas", "klawisz tablicy lub ich lista";
+    /// settings, keys: keys.prefix.panel
+    KEYS_PREFIX_PANEL = "the key after tmux's prefix that opens the panel, or none";
+    /// settings, keys: keys.prefix.next
+    KEYS_PREFIX_NEXT = "the key after tmux's prefix that goes to the next pane that asks for somebody, or none";
+    /// settings, keys: keys.prefix.back
+    KEYS_PREFIX_BACK = "the key after tmux's prefix that goes back to where next began, or none";
+    /// settings, keys: keys.prefix.tab_menu
+    KEYS_PREFIX_TAB_MENU = "the key after tmux's prefix that opens the tab menu, or none";
+    /// settings, keys: keys.prefix.palette
+    KEYS_PREFIX_PALETTE = "the key after tmux's prefix that opens the palette, or none";
     /// settings: what an unset panel.keys.open amounts to
     PANEL_KEYS_OPEN_UNSET = "the preset's", "las del preajuste", "z presetu";
     /// settings: what an unset panel.keys.down amounts to
@@ -141,8 +151,8 @@ crate::texts! {
     COUNTS_STALE_HOSTS = "what a stale host last said is in the counts", "lo último que dijo un equipo obsoleto está en los recuentos", "liczniki mają ostatnie dane komputera, nawet gdy są stare";
     /// settings, snooze: how long snooze takes an ask off the queue (the panel's z, the tab menu)
     SNOOZE_MINUTES = "how long snooze takes an ask off the queue (the panel's z, the tab menu)", "cuánto tiempo posponer quita una petición de la cola (la z del tablero, el menú de la pestaña)", "jak długo odłożenie zdejmuje prośbę z kolejki (z tablicy, menu karty)";
-    /// settings, next: how long after the last next (prefix a) another one goes on with its chain, and back returns to where it began
-    NEXT_CHAIN_S = "how long after the last next (prefix a) another one goes on with its chain, and back returns to where it began", "cuánto tiempo después de la última siguiente (prefijo a) sigue otra con su cadena, y volver vuelve a donde empezó", "jak długo po ostatniej następnej (prefiks a) kolejna idzie dalej w swoim łańcuchu, a wróć wraca do początku";
+    /// settings, next: how long after the last `daneel next` another one goes on with its chain (whatever key it is on, or none)
+    NEXT_CHAIN_S = "how long after the last daneel next another one goes on with its chain, and back returns to where it began";
     /// settings, reconnect: a host that does not answer is tried again after this, then twice as long each time
     RECONNECT_MIN_S = "a host that does not answer is tried again after this, then twice as long each time", "un equipo que no responde se reintenta pasado este tiempo, y luego el doble de tiempo cada vez", "komputer, który nie odpowiada, jest ponawiany po tym czasie, potem za każdym razem dwa razy dłużej";
     /// settings, reconnect: the longest wait before a host that does not answer is tried again
@@ -175,8 +185,9 @@ crate::texts! {
     BAR_GROUP_BORDER = "a contour around each group, where the bar has pictures; text has none", "un contorno en torno a cada grupo, donde la barra tenga imágenes; el texto no lo tiene", "obwódka wokół każdej grupy, gdy pasek ma obrazki; w tekście jej nie ma";
     /// settings, bar: the counts take their 15 columns always, so nothing after them moves; false: as wide as their text (the lines are laid out for 15 either way)
     BAR_COUNTS_FIXED = "the counts take their 15 columns always, so nothing after them moves; false: as wide as their text (the lines are laid out for 15 either way)", "los recuentos ocupan siempre sus 15 columnas, para que nada detrás se mueva; false: tan anchos como su texto (las líneas se maquetan para 15 de todas formas)", "liczniki zawsze zajmują swoje 15 kolumn, by nic za nimi się nie przesuwało; false: tak szerokie jak ich tekst (linie i tak są rozplanowane na 15)";
-    /// settings, bar: while prefix is held the first line of the bar says what comes next
-    BAR_KEY_STRIP = "while prefix is held the first line of the bar says what comes next", "mientras se mantiene el prefijo, la primera línea de la barra dice qué viene después", "gdy prefiks jest przytrzymany, pierwsza linia paska pokazuje, co będzie dalej";
+    /// settings, bar: the key strip (nix/tmux/bar.nix: in the hosts line's lead, only while the client is in the prefix table, so not while a
+    /// press on a tab is held, which is in the drag's table)
+    BAR_KEY_STRIP = "after the prefix key, until the next one, the hosts line says what comes next; not while a tab is held";
     /// settings, bar: the hosts line ends with this machine's name and the time
     BAR_CLOCK = "the hosts line ends with this machine's name and the time", "la línea de equipos termina con el nombre de este equipo y la hora", "linia komputerów kończy się nazwą tego komputera i godziną";
     /// settings, bar: the current tab shows how much context its agent has used

@@ -65,7 +65,7 @@ crate::texts! {
     PANEL_UP = "the pane before", "el panel anterior", "poprzedni panel";
     /// view only: i types into it
     PANEL_VIEW = "a view of the pane whose keys reach nothing there (i types into it)", "una vista del panel donde tus teclas no llegan (con i escribes en él)", "widok panelu: klawisze do niego nie docierają (klawisz i: pisanie w nim)";
-    PANEL_WAKE = "wake the pane's host (not built yet)", "despertar el equipo del panel (aún no disponible)", "obudź komputer panelu (jeszcze niedostępne)";
+    PANEL_WAKE = "wake the pane's host (not planned)";
     SESSION_LIST = "list the tmux panes of every host", "listar los paneles de tmux de cada equipo", "wypisz panele tmux każdego komputera";
     /// the New session dialog
     /// drawn: under the palette's list, when this action is selected

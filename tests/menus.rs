@@ -994,10 +994,16 @@ fn every_run_shell_of_the_configuration_is_quiet() {
         "if-shell \\\"x=\\\\\\\"1\\\\\\\" PROGRAM seen\\\" ''",
         "if \"PROGRAM seen\" { }",
         "run \"PROGRAM next\"",
+        // the quiet end in a branch, not in the if-shell's own command
+        "if-shell \"PROGRAM seen\" { run-shell \"true >/dev/null 2>&1 || :\" }",
     ] {
         let conf = format!("{conf}\nbind x {}\n", loud.replace("PROGRAM", program));
         assert_eq!(run_shells(&conf, program).1.len(), 1, "{loud}");
     }
+    // and an if-shell whose own command ends quietly is quiet
+    let (before, _) = run_shells(&conf, program);
+    let more = format!("{conf}\nif-shell \"{program} seen >/dev/null 2>&1 || :\" \"\"\n");
+    assert_eq!(run_shells(&more, program), (before + 1, Vec::new()));
 }
 
 /// How many shell lines with the program in them end quietly, and the ones that do not. `-C` is a tmux command, `if-shell -F` a format.
@@ -1059,7 +1065,9 @@ fn run_shells(conf: &str, program: &str) -> (usize, Vec<String>) {
             let Some(at) = call.find(program) else {
                 continue;
             };
-            if run && call[at..].contains(">/dev/null 2>&1 || :") {
+            // An if-shell's too when its command ends so (the prefix keys' apply, bar.nix: an if-shell keeps a load's exit code): what it
+            // prints goes nowhere and its status is always 0, so the branch it takes is fixed. Only its first argument counts.
+            if call[at..].contains(">/dev/null 2>&1 || :") {
                 quiet += 1;
             } else {
                 loud.push(call[at..].chars().take(120).collect::<String>());

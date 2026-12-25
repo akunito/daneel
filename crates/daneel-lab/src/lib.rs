@@ -27,6 +27,17 @@ use std::time::Duration;
 pub use hostile::{acts, hostile};
 pub use wait::{try_until, until};
 
+/// Where `text` names that prefix key, as the help, the toasts and the settings write it: `prefix KEY` with neither a letter, a digit nor `-`
+/// on either side (`prefix a` is not in `prefix ab` nor in `prefix C-a`). For the tests that look for a default key in what is drawn with
+/// other keys.
+pub fn names_prefix_key(text: &str, key: &str) -> bool {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-');
+    let want = format!("prefix {key}");
+    text.match_indices(&want).any(|(at, _)| {
+        !word(text[..at].chars().next_back()) && !word(text[at + want.len()..].chars().next())
+    })
+}
+
 /// A program for a test to run, written and made executable by another process: a file this process held open for writing was "Text file
 /// busy" (ETXTBSY) to an exec while another test thread's fork still had a copy of that descriptor, until that child's own exec (Linux; the
 /// gate, 1 of 1: ssh.rs view_only_asks_for_look_and_hears_its_endings found its fake ssh never ran; inferred, not caught in the act).

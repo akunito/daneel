@@ -2,6 +2,7 @@
 
 use crate::line::{Popup, ShellLine, TmuxLine, drawn};
 use crate::panel::{HostPanes, PaneRow, ServerId, order, queued};
+use crate::prefix_keys::{Bound, Server};
 use daneel_core::config::{Config, Host};
 use daneel_core::{Code, Error};
 use daneel_proto::{MIRROR_OPTION, Pasted, SessionId};
@@ -387,69 +388,11 @@ pub fn views(config: &Config) -> Option<Vec<(String, bool)>> {
     )
 }
 
-/// tmux's own prefix table, as `list-keys -T prefix` prints each key with its command's first word: the union of 3.7b's (88) and 3.8a's
-/// (93; it adds Tab, BTab, @, T and g, and the M-/C-arrows run if-shell), measured with `-f /dev/null`. The help shows the user's own
-/// keys apart from these, so that nothing collides.
-const TMUX_PREFIX: &str = concat!(
-    "\\$=command-prompt 0=select-window 1=select-window 2=select-window 3=select-window 4=select-window ",
-    "5=select-window 6=select-window 7=select-window 8=select-window 9=select-window !=break-pane BTab=new-pane ",
-    "C-b=send-prefix C=customize-mode C-Down=resize-pane ==choose-buffer C-Left=if-shell C-Left=resize-pane ",
-    "c=new-window ,=command-prompt .=command-prompt /=command-prompt :=command-prompt \\'=command-prompt ",
-    "&=confirm-before [=copy-mode C-o=rotate-window C-Right=resize-pane C-Up=if-shell C-Up=resize-pane ",
-    "C-z=suspend-client D=choose-client DC=refresh-client d=detach-client -=delete-buffer <=display-menu ",
-    ">=display-menu Down=select-pane E=select-layout f=command-prompt g=switch-client i=display-message @=if-shell ",
-    "\\;=last-pane Left=select-pane \\#=list-buffers ?=list-keys l=last-window L=switch-client M-1=select-layout ",
-    "M-2=select-layout M-3=select-layout M-4=select-layout M-5=select-layout M-6=select-layout M-7=select-layout ",
-    "M-Down=resize-pane M-Left=if-shell M-Left=resize-pane M-n=next-window M-o=rotate-window M-p=previous-window ",
-    "M-Right=resize-pane m=select-pane M=select-pane M-Up=if-shell M-Up=resize-pane *=new-pane n=next-window ",
-    "o=select-pane ]=paste-buffer PPage=copy-mode p=previous-window q=display-panes Right=select-pane ",
-    "r=refresh-client s=choose-tree S-Down=refresh-client \\~=show-messages S-Left=refresh-client Space=next-layout ",
-    "\\\"=split-window \\%=split-window S-Right=refresh-client S-Up=refresh-client \\{=swap-pane \\}=swap-pane ",
-    "(=switch-client )=switch-client Tab=new-pane t=clock-mode T=command-prompt Up=select-pane w=choose-tree ",
-    "x=confirm-before z=resize-pane ",
-);
-
-/// That key runs that command in tmux's own prefix table.
+/// That key runs that command in tmux's own prefix table (nix/tmux/prefix-stock.conf, a fresh 3.8a's): the whole command, so that
+/// `bind n next-window -a` is the person's. The help shows the user's own keys apart from these, so that nothing collides.
 pub fn tmux_default(key: &str, command: &str) -> bool {
-    let word = command.split_whitespace().next().unwrap_or("");
-    TMUX_PREFIX
-        .split_whitespace()
-        .filter_map(|p| p.rsplit_once('='))
-        .any(|(k, w)| k == key && w == word)
-}
-
-/// The prefix key and the prefix table as tmux has them now: each key (as list-keys prints it) and its command.
-pub struct Prefix {
-    pub key: String,
-    pub keys: Vec<(String, String)>,
-}
-
-/// Board 31's prefix lines: `show-options -gv prefix` and `list-keys -T prefix`, read once when the help opens.
-pub fn prefix(config: &Config) -> Option<Prefix> {
-    let got = local_tmux(
-        config,
-        &[
-            "show-options",
-            "-gv",
-            "prefix",
-            ";",
-            "list-keys",
-            "-T",
-            "prefix",
-        ],
-        DEADLINE,
-    )?;
-    let mut lines = got.lines();
-    let key = lines.next()?.trim().to_owned();
-    let keys = lines
-        .filter_map(|l| {
-            // bind-key [-r] [-N note] -T prefix KEY COMMAND…
-            let mut w = l.split_whitespace().skip_while(|w| *w != "-T").skip(2);
-            let k = w.next()?.to_owned();
-            Some((k, w.collect::<Vec<_>>().join(" ")))
-        })
-        .collect();
-    Some(Prefix { key, keys })
+    crate::prefix_keys::stock(key)
+        .is_some_and(|s| crate::prefix_keys::same_words(s.command, command))
 }
 
 /// tmux's arguments for the panel's popup on `client`: the bar's (nix/tmux/bar.nix `popup`, which exists only there) with its colours (the
@@ -1935,14 +1878,36 @@ fn show_as(
     )
 }
 
-/// Which prefix keys of this tmux run which of Daneel's actions, from what is bound (`list-keys -T prefix`): a key is shown only where it is
-/// there. By action id; the first key found for each.
+/// Which prefix keys of this tmux run which of Daneel's actions, by action id: a key is shown only where Daneel's binding is there now. Once
+/// `daneel keys apply` has run, by what it keeps; with an older bar, from what is bound, the first key found for each.
 pub fn keys(config: &Config) -> Vec<(String, &'static str)> {
-    let all = local_tmux(config, &["list-keys", "-T", "prefix"], DEADLINE);
-    bound(&all.unwrap_or_default())
+    crate::prefix_keys::local(config)
+        .map(|s| keys_of(&s))
+        .unwrap_or_default()
 }
 
-fn bound(list: &str) -> Vec<(String, &'static str)> {
+/// The palette's ids of `keymap::PREFIX`'s actions, in its order. The tab menu has no item in the palette yet: its key is here for when it does.
+const PREFIX_IDS: [&str; 5] = [
+    "panel.show",
+    "client.next",
+    "client.back",
+    "tab.menu",
+    "palette.show",
+];
+
+fn keys_of(s: &Server) -> Vec<(String, &'static str)> {
+    if s.before_apply() {
+        return bound(&s.table);
+    }
+    (0..PREFIX_IDS.len())
+        .filter_map(|i| {
+            let k = s.options[i].at.as_str();
+            (!k.is_empty() && s.is_ours(i, k)).then(|| (k.to_owned(), PREFIX_IDS[i]))
+        })
+        .collect()
+}
+
+fn bound(list: &[Bound]) -> Vec<(String, &'static str)> {
     const VERBS: [(&str, &str); 4] = [
         ("next", "client.next"),
         ("back", "client.back"),
@@ -1950,15 +1915,16 @@ fn bound(list: &str) -> Vec<(String, &'static str)> {
         ("palette", "palette.show"),
     ];
     let mut out: Vec<(String, &'static str)> = Vec::new();
-    for l in list.lines() {
-        // bind-key [-r] -T prefix KEY COMMAND…
-        let mut w = l.split_whitespace().filter(|w| *w != "-r");
-        let (Some("bind-key"), Some("-T"), Some("prefix"), Some(key)) =
-            (w.next(), w.next(), w.next(), w.next())
-        else {
+    for Bound { key, command, .. } in list {
+        // the old bar's tab menu: `{ set-environment … DANEEL_TAB … ; display-menu … }`
+        if command.contains("DANEEL_TAB")
+            && command.split_whitespace().any(|w| w == "display-menu")
+            && !out.iter().any(|o| o.1 == "tab.menu")
+        {
+            out.push((key.clone(), "tab.menu"));
             continue;
-        };
-        let words: Vec<&str> = w.collect();
+        }
+        let words: Vec<&str> = command.split_whitespace().collect();
         let clean = |w: &str| w.trim_matches(['"', '\'', '{', '}', ';']).to_owned();
         let at = words.iter().position(|p| {
             let program = clean(p);
@@ -1981,7 +1947,7 @@ fn bound(list: &str) -> Vec<(String, &'static str)> {
         if let Some((_, id)) = verb
             && !out.iter().any(|o| o.1 == *id)
         {
-            out.push((key.to_owned(), id));
+            out.push((key.clone(), id));
         }
     }
     out
@@ -2185,9 +2151,23 @@ mod tests {
     }
 
     use super::{
-        active_of, been, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup,
-        parse_was, turn,
+        active_of, been, bound, hidden_after, hidden_in, in_chain, keys_of, nothing_next,
+        panel_popup, parse_was, turn,
     };
+    use crate::prefix_keys::{Bound, Server, shadows};
+    use daneel_core::keymap::PrefixKeys;
+
+    /// A line of list-keys, `bind-key [-r] -T TABLE KEY COMMAND…`, as the table's read has it: the key and the command's words.
+    fn binding(line: &str) -> Option<Bound> {
+        let mut w = line.split_whitespace().skip_while(|w| *w != "-T").skip(2);
+        let key = w.next()?.to_owned();
+        Some(Bound {
+            key,
+            repeat: false,
+            note: String::new(),
+            command: w.collect::<Vec<_>>().join(" "),
+        })
+    }
 
     /// Item 5, audit: a view's target goes to ssh only as another enabled host, PID-START and a pane number; anything else is refused here,
     /// before a login shell there could read it.
@@ -2609,8 +2589,15 @@ bind-key    -T prefix n       run-shell "notdaneel next"
 bind-key    -T copy-mode a    run-shell "daneel next"
 bind-key    -T prefix s       run-shell "daneel panel asks"
 bind-key    -T prefix h       run-shell "daneel panel --host host-b"
-bind-key    -T prefix v       run-shell "/bin/daneel --config /c/f.json palette""##;
-        let got = bound(list);
+bind-key    -T prefix v       run-shell "/bin/daneel --config /c/f.json palette"
+bind-key    -T prefix u       { set-environment -g DANEEL_TAB "#{window_id}" ; display-menu -O -x W -y W "new tab" n { new-window } }"##;
+        // list-keys -T prefix lists that table only
+        let table: Vec<Bound> = list
+            .lines()
+            .filter(|l| l.contains("-T prefix"))
+            .filter_map(binding)
+            .collect();
+        let got = bound(&table);
         assert_eq!(
             got,
             [
@@ -2618,7 +2605,170 @@ bind-key    -T prefix v       run-shell "/bin/daneel --config /c/f.json palette"
                 ("b".to_owned(), "client.back"),
                 ("g".to_owned(), "panel.show"),
                 ("v".to_owned(), "palette.show"),
+                ("u".to_owned(), "tab.menu"),
             ]
         );
+    }
+
+    /// A server as the read gives it: prefix C-b, `table` bound without -r or a note, and for each action its `_at` and `_ours` (`_cmd` set
+    /// for all, as the bar's lines do, where any is given).
+    fn server(table: &[(&str, &str)], options: &[(usize, &str, &str, &str)]) -> Server {
+        let mut s = Server {
+            prefix: "C-b".to_owned(),
+            table: table
+                .iter()
+                .map(|(k, c)| Bound {
+                    key: (*k).to_owned(),
+                    repeat: false,
+                    note: String::new(),
+                    command: (*c).to_owned(),
+                })
+                .collect(),
+            ..Server::default()
+        };
+        for (i, at, ours, was) in options {
+            s.options[*i].at = (*at).to_owned();
+            s.options[*i].ours = (*ours).to_owned();
+            s.options[*i].was = (*was).to_owned();
+        }
+        if !options.is_empty() {
+            for o in &mut s.options {
+                o.cmd = "run-shell daneel".to_owned();
+            }
+        }
+        s
+    }
+
+    /// The real `daneel keys apply` on a private tmux (panel on C-g, next on none), then the one read that the help, the settings and the
+    /// palette make: what they say of each key.
+    #[test]
+    fn prefix_reads_what_apply_keeps_from_tmux() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("ownpfx");
+        for a in ["panel", "next", "back", "tab_menu", "palette"] {
+            t.ok(&[
+                "set-option",
+                "-g",
+                &format!("@daneel_key_{a}_cmd"),
+                &format!("run-shell -b \"daneel {a}\""),
+            ]);
+        }
+        t.ok(&["bind-key", "-T", "prefix", "a", "display-message", "mine"]);
+        let mut config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"keys":{"prefix":{"panel":"C-g","next":"none"}}}"#)
+                .expect("JSON"),
+        )
+        .expect("config");
+        config.tmux_socket = Some(t.sock().to_owned());
+        let sock = std::path::PathBuf::from(t.sock());
+        crate::prefix_keys::apply(Some(&config), &sock, None, false, Duration::from_secs(5))
+            .expect("keys apply");
+        let p = crate::prefix_keys::local(&config).expect("tmux answers");
+        assert_eq!(p.prefix, "C-b");
+        assert!(!p.before_apply());
+        assert_eq!(p.key_of(0, &config.prefix_keys), Some("C-g"));
+        assert_eq!(p.key_of(1, &config.prefix_keys), None);
+        assert!(!p.taken(0, &config.prefix_keys), "{p:?}");
+        assert!(p.bound("a").is_some() && !p.daneel_on("a"));
+        assert_eq!(
+            keys_of(&p),
+            [
+                ("C-g".to_owned(), "panel.show"),
+                ("b".to_owned(), "client.back"),
+                ("u".to_owned(), "tab.menu"),
+                ("v".to_owned(), "palette.show"),
+            ]
+        );
+        assert_eq!(
+            shadows(&p, 1, "a"),
+            ["prefix a (next) shadows yours: display-message mine"]
+        );
+        // Daneel's own C-g, nothing under it
+        assert!(shadows(&p, 0, "C-g").is_empty());
+    }
+
+    /// Once the bar writes the options, the keys are `_at`'s, and a binding is Daneel's by `_ours` word for word, not by the word daneel in
+    /// it; a bar older than apply, which writes none, goes by the old rule.
+    #[test]
+    fn apply_s_options_say_whose_a_key_is() {
+        let table = [
+            ("C-g", "run-shell -b \"daneel panel\""),
+            ("a", "run-shell \"my-daneel-notes\""),
+            ("v", "run-shell \"daneel palette\""),
+        ];
+        let mut o = vec![
+            (0, "C-g", "0  run-shell -b \"daneel panel\"", ""),
+            // palette: on v, its `_ours` one letter off: the user's now
+            (4, "v", "0  run-shell \"daneel palettE\"", ""),
+        ];
+        let p = server(&table, &o);
+        assert!(!p.before_apply());
+        let config = PrefixKeys::new(Default::default());
+        assert_eq!(p.key_of(0, &config), Some("C-g"));
+        assert_eq!(
+            p.key_of(1, &config),
+            None,
+            "next has no key though the configuration's default is a"
+        );
+        assert!(!p.taken(0, &config));
+        assert!(
+            p.taken(4, &config),
+            "an _ours changed by one letter is not ours"
+        );
+        assert!(!p.daneel_on("a"), "the word daneel in a user's binding");
+        assert_eq!(keys_of(&p), [("C-g".to_owned(), "panel.show")]);
+        // `?`: bound, not read back yet: still Daneel's
+        o[1].2 = "?";
+        assert!(!server(&table, &o).taken(4, &config));
+        // a bar older than apply: the configuration's keys, and the old rule
+        let old = server(&table, &[]);
+        assert!(old.before_apply());
+        assert_eq!(old.key_of(1, &config), Some("a"));
+        assert!(!old.taken(1, &config), "the old rule took the word daneel");
+    }
+
+    /// The clash lines of a key before it is applied: tmux's own, the user's, the prefix key; nothing on a free key or on Daneel's own of
+    /// another action; what Daneel's own binding hid, from `_was`.
+    #[test]
+    fn the_clash_lines() {
+        let table = [
+            ("g", "switch-client -T move"),
+            ("n", "display-message \"mine\""),
+            ("a", "run-shell \"daneel next\""),
+        ];
+        let p = server(
+            &table,
+            &[(
+                1,
+                "a",
+                "0  run-shell \"daneel next\"",
+                "bind-key -r -T prefix a display-message \"was mine\"",
+            )],
+        );
+        assert_eq!(
+            shadows(&p, 0, "g"),
+            ["prefix g (panel) shadows tmux's own: switch-client -T move"]
+        );
+        assert_eq!(
+            shadows(&p, 0, "n"),
+            ["prefix n (panel) shadows yours: display-message \"mine\""]
+        );
+        assert!(shadows(&p, 0, "z").is_empty());
+        assert!(shadows(&p, 0, "a").is_empty(), "next gives it up");
+        assert_eq!(
+            shadows(&p, 1, "a"),
+            ["prefix a (next) shadows yours: display-message \"was mine\""]
+        );
+        assert_eq!(
+            shadows(&p, 2, "C-b"),
+            ["prefix C-b (back) is your prefix key too: pressing it twice no longer sends it"]
+        );
+        let long = format!("display-message \"{}\x07\"", "x".repeat(80));
+        let cut = &shadows(&server(&[("n", &long)], &[]), 0, "n")[0];
+        let shown = cut.rsplit_once(": ").expect("the command").1;
+        assert_eq!(shown.chars().count(), 60);
+        assert!(shown.ends_with('…') && !shown.contains('\x07'));
     }
 }

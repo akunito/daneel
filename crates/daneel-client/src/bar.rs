@@ -486,10 +486,23 @@ fn theme_of(config: &Config, said: Option<&str>) -> &'static str {
     }
 }
 
-const THEME: [&str; 3] = ["display-message", "-p", "#{@daneel_theme}"];
+/// And keys.prefix.next's key as `daneel keys apply` bound it, after 0x1f (display-message -p passes it as it is: measured on 3.8a), for the
+/// toasts that name it.
+pub(crate) const THEME: [&str; 3] = [
+    "display-message",
+    "-p",
+    "#{@daneel_theme}\x1f#{@daneel_key_next_at}",
+];
 
 pub(crate) fn theme(config: &Config) -> &'static str {
-    theme_of(config, local_tmux(config, &THEME, DEADLINE).as_deref())
+    let said = local_tmux(config, &THEME, DEADLINE);
+    theme_of(config, said.as_deref().map(|s| said_of(s).0))
+}
+
+/// THEME's answer: the theme, and the next key (empty: none, or a bar older than apply).
+pub(crate) fn said_of(said: &str) -> (&str, &str) {
+    let (theme, next) = said.split_once('\x1f').unwrap_or((said, ""));
+    (theme, next.trim())
 }
 
 /// What tmux takes of one call from outside: the words after its own options (`-N -u -S PATH` do not count), each with its NUL, at most this
@@ -752,12 +765,13 @@ pub(crate) fn room(config: &Config) -> usize {
 }
 
 /// And the theme the bar is in, as `theme`, and whether the toasts went too: when they do not fit beside the rest (`status::fit` leaves
-/// them no room of their own), the caller sends them alone.
+/// them no room of their own), the caller sends them alone; `next_at` becomes `@daneel_key_next_at`.
 pub(crate) fn show(
     config: &Config,
     line: &str,
     bar: &Bar,
     toasts: &str,
+    next_at: &mut String,
 ) -> Option<(Vec<Client>, &'static str, bool)> {
     let s = Small::of(config, until_now()?);
     let lang = crate::lang::service(config).code();
@@ -768,6 +782,11 @@ pub(crate) fn show(
     }
     let said = local_tmux(config, &list, DEADLINE)?;
     let (theme, clients) = said.split_once('\n').unwrap_or((&said, ""));
+    let (theme, next) = said_of(theme);
+    if next != next_at.as_str() {
+        next_at.clear();
+        next_at.push_str(next);
+    }
     let (theme, clients) = (theme_of(config, Some(theme)), clients_of(clients));
     redraw(config, &clients).then_some((clients, theme, toasted))
 }
@@ -1068,7 +1087,7 @@ mod tests {
         }
         let mut line = "! 3 asks · ⧗2 working\n".to_owned();
         assert!(
-            show(&config, line.trim_end(), &b, "").is_none(),
+            show(&config, line.trim_end(), &b, "", &mut String::new()).is_none(),
             "refused as it is"
         );
         let snoozed = b.snoozed.clone();
@@ -1077,12 +1096,20 @@ mod tests {
         });
         assert!(b.cut.lean && b.cut.snoozed == 0, "{:?}", b.cut);
         let toast = format!("␞1␟{}␞", "t".repeat(16_000));
-        let (_, _, toasted) = show(&config, line.trim_end(), &b, &toast).expect("arrives");
+        let (_, _, toasted) =
+            show(&config, line.trim_end(), &b, &toast, &mut String::new()).expect("arrives");
         assert!(!toasted, "the toasts go alone");
         assert_eq!(get("DANEEL_SNOOZED"), snoozed);
         assert_eq!(get("DANEEL_HOSTS"), b.hosts);
         assert_eq!(get("DANEEL_TOAST"), "");
-        let (_, _, toasted) = show(&config, line.trim_end(), &b, "␞1␟saved␞").expect("arrives");
+        let (_, _, toasted) = show(
+            &config,
+            line.trim_end(),
+            &b,
+            "␞1␟saved␞",
+            &mut String::new(),
+        )
+        .expect("arrives");
         assert!(toasted);
         assert_eq!(get("DANEEL_TOAST"), "␞1␟saved␞");
     }

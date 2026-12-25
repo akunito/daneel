@@ -31,8 +31,12 @@ crate::texts! {
     THIS_SCREEN = "this screen", "esta pantalla", "ten ekran";
 
     STATES_ORDER = "asks → errors → done → working → all", "pregunta → errores → hecho → en curso → todo", "pyta → błędy → zrobione → pracuje → wszystkie";
-    NEXT_NEEDS_PREFIX = "next that needs you (prefix a)", "siguiente pendiente (prefijo a)", "następny do zrobienia (prefiks a)";
-    BACK_WHERE_BEGAN = "back where it began (prefix b)", "volver atrás (prefijo b)", "wróć na start (prefiks b)";
+    /// {0}: keys.prefix.next's key as tmux writes it (NEXT_NEEDS where it has none)
+    NEXT_NEEDS_PREFIX = "next that needs you (prefix {0})", "siguiente pendiente (prefijo {0})", "następny do zrobienia (prefiks {0})";
+    /// {0}: keys.prefix.back's key as tmux writes it (BACK_WHERE_BEGAN_BARE where it has none)
+    BACK_WHERE_BEGAN = "back where it began (prefix {0})", "volver atrás (prefijo {0})", "wróć na start (prefiks {0})";
+    /// BACK_WHERE_BEGAN where keys.prefix.back is none
+    BACK_WHERE_BEGAN_BARE = "back where it began";
     MISSED_NOTIFICATIONS = "missed notifications", "avisos perdidos", "nieodebrane powiadomienia";
     ENDED_SESSIONS = "ended sessions";
     UNDO_LAST = "undo the last snooze, seen, rename", "deshacer lo último: posponer, visto, renombrar", "cofnij ostatnie: odłożenie, widziane, zmianę nazwy";
@@ -61,6 +65,8 @@ crate::texts! {
     HOST_HELP = "host ▸", "equipo ▸", "komputer ▸";
     NEW_SESSION_ON_HELP = "new session on…", "nueva sesión en…", "nowa sesja na…";
     WAKE_HELP = "wake", "despertar", "obudź";
+    /// the help's dim wake row: waking a machine is not part of the design (README), as the settings say (HINT_WAKE_COLOUR)
+    WAKE_NOT_PLANNED = "wake: not planned", "despertar: no previsto", "obudź: nieplanowane";
     RETRY_NOW_HELP = "Retry now", "Reintentar ahora", "Ponów teraz";
     DOCTOR_HELP = "doctor", "diagnóstico", "diagnostyka";
     HIDE_FROM_BAR_SHOW = "hide from bar · show", "ocultar en barra · mostrar", "ukryj na pasku · pokaż";
@@ -116,6 +122,8 @@ crate::texts! {
     BACK_TO_QUEUE = "back to the queue first", "primero vuelve a la cola", "najpierw wróć do kolejki";
     NOTHING_FOUND = "nothing found", "no se ha encontrado nada", "nic nie znaleziono";
     NOT_BUILT_YET = "not built yet", "aún no disponible", "jeszcze niedostępne";
+    /// ⏎ on a dim row that is not planned (the help's wake row, WAKE_NOT_PLANNED)
+    NOT_PLANNED = "not planned", "no previsto", "nieplanowane";
     KEY_TO_PRESS = "a key to press, not a thing to do from here", "una tecla que pulsar, no algo que hacer desde aquí", "klawisz do naciśnięcia, nie coś do zrobienia stąd";
 
     /// the label before the mouse hints, with its space

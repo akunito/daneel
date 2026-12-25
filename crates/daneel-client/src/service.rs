@@ -61,6 +61,9 @@ struct Toasting {
     silent: Mutex<Vec<(usize, String)>>,
     /// What the bar's thread last cut to fit tmux's list (status::fit), for `doctor` and `ls`. A leaf lock.
     cut: Mutex<status::Cut>,
+    /// `@daneel_key_next_at`, which the bar's thread reads with the theme, for the toasts that name it: empty when tmux has none (none, or a
+    /// bar older than `daneel keys apply`), and then keys.prefix.next's. A leaf lock.
+    next_at: Mutex<String>,
 }
 
 impl Toasting {
@@ -890,6 +893,7 @@ pub fn serve(
         started: unix_now(),
         silent: Mutex::new(Vec::new()),
         cut: Mutex::default(),
+        next_at: Mutex::new(String::new()),
     };
     // the notification's, and the bar's
     let (leaving, bar_leaving) = (
@@ -1013,6 +1017,8 @@ fn keep_bar(
     // the theme the bar is in (lib.rs install_bar_theme), which a bar loaded again may change: `show` says it each time
     let mut theme = bar::theme(config);
     crate::install_theme(&config.theme.preset(theme));
+    // what the toasts were told of @daneel_key_next_at, and what the last frame read
+    let (mut next_at, mut told_next) = (String::new(), String::new());
     // when tmux was last asked who looks at which view tab (see_views)
     let mut looked: Option<Instant> = None;
     let mut order_toasts = crate::inbox::OrderToasts::default();
@@ -1108,8 +1114,12 @@ fn keep_bar(
         if shown.as_ref() != Some(&now) || renewed.elapsed() >= bar::RENEW {
             renewed = Instant::now();
             let clients = leaving.unless(None, || {
-                bar::show(config, now.0.trim_end(), &now.1, &toasts)
+                bar::show(config, now.0.trim_end(), &now.1, &toasts, &mut next_at)
             });
+            if next_at != told_next {
+                told_next.clone_from(&next_at);
+                lock(&toasting.next_at).clone_from(&next_at);
+            }
             let ok = clients.is_some();
             if let Some((c, now_in, sent)) = clients {
                 if now_in != theme {
@@ -1747,7 +1757,8 @@ fn watch(
                 let news = if notify.tmux && fresh_before(&held, came_back, resumed) {
                     let label = held.alias.as_deref().unwrap_or(&host.name);
                     let before = held.last.as_ref().map(|(b, _)| b);
-                    agent_news(notify, label, host, before, &r, &snoozed)
+                    let next = next_key(config, &lock(&toasting.next_at));
+                    agent_news(notify, label, host, before, &r, &snoozed, next.as_deref())
                 } else {
                     Vec::new()
                 };
@@ -2407,8 +2418,22 @@ struct News {
     ),
 }
 
-/// ANSWER d5e (2), board 47: "! laptop 4 mobile asks permission · prefix a goes there" for what newly asks or erred; not for a snoozed
-/// pane, nor a kind notify.on leaves out. One subject a host: a burst of them is one toast, the latest (audit: they piled up).
+/// The key `next` is on, for the toast: tmux's (`@daneel_key_next_at`) when it says one, else keys.prefix.next's; `None`: none.
+fn next_key(config: &Config, at: &str) -> Option<String> {
+    if !at.is_empty() {
+        return Some(at.to_owned());
+    }
+    config
+        .prefix_keys
+        .all()
+        .nth(1)
+        .and_then(|(_, k)| k)
+        .map(str::to_owned)
+}
+
+/// ANSWER d5e (2), board 47: "! laptop 4 mobile asks permission · prefix a goes there" for what newly asks or erred, with the key `next`
+/// is on (`next`; without that part when it has none); not for a snoozed pane, nor a kind notify.on leaves out. One subject a host: a burst of
+/// them is one toast, the latest (audit: they piled up).
 fn agent_news(
     notify: daneel_core::config::NotifySettings,
     label: &str,
@@ -2416,6 +2441,7 @@ fn agent_news(
     before: Option<&Reply>,
     now: &Reply,
     snoozed: &[Snooze],
+    next: Option<&str>,
 ) -> Vec<News> {
     use daneel_core::state::AgentState;
     let fresh = newly_waiting(before, now);
@@ -2453,9 +2479,14 @@ fn agent_news(
                 kind: crate::toast::Kind::Host,
                 glyph,
                 subject: format!("{label} ·"),
-                text: daneel_i18n::client::PREFIX_A_GOES
-                    .fill(&[&label, &p.window_index, &p.window_name, &words])
-                    .to_string(),
+                text: match next {
+                    Some(k) => daneel_i18n::client::PREFIX_GOES_THERE
+                        .fill(&[&label, &p.window_index, &p.window_name, &words, &k])
+                        .to_string(),
+                    None => daneel_i18n::client::NEWS
+                        .fill(&[&label, &p.window_index, &p.window_name, &words])
+                        .to_string(),
+                },
             },
             local: host.local,
             window: p.window_id,
@@ -3857,6 +3888,83 @@ mod tests {
         (config, host)
     }
 
+    /// The toast names the key `next` is on: tmux's, read in the bar's call with the theme, else the configuration's; with none, no part
+    /// about a key (a private tmux, the keys bound by the real `daneel keys apply`).
+    #[test]
+    fn the_toast_names_the_next_key_in_use() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("svcnext");
+        let config_of = |json: &str| {
+            let mut c = daneel_core::config::from_value(daneel_json::parse(json).expect("JSON"))
+                .expect("config");
+            c.tmux_socket = Some(t.sock().to_owned());
+            c
+        };
+        let (_, host) = missed_config();
+        let toast = |config: &Config| {
+            let said = daneel_transport::local_tmux(config, &bar::THEME, Duration::from_secs(3))
+                .expect("tmux answers");
+            let next = next_key(config, bar::said_of(said.trim_end()).1);
+            let mut notify = config.notify;
+            notify.on = 3;
+            let news = agent_news(
+                notify,
+                "host-a",
+                &host,
+                Some(&reply(42, 99, "busy")),
+                &reply(42, 99, "blocked:permission"),
+                &[],
+                next.as_deref(),
+            );
+            news[0].toast.text.clone()
+        };
+        // a bar older than apply: nothing in tmux, the configuration's default, the text as it always was
+        let default = config_of(r#"{"hosts":{"host-a":{}}}"#);
+        assert_eq!(
+            toast(&default),
+            "host-a 3 w asks permission · prefix a goes there"
+        );
+        // the commands as the bar's lines set them, and the real `daneel keys apply`
+        for a in ["panel", "next", "back", "tab_menu", "palette"] {
+            t.ok(&[
+                "set-option",
+                "-g",
+                &format!("@daneel_key_{a}_cmd"),
+                &format!("display-message 'daneel {a}'"),
+            ]);
+        }
+        let sock = std::path::PathBuf::from(t.sock());
+        let apply = |c: &Config| {
+            crate::prefix_keys::apply(Some(c), &sock, None, false, Duration::from_secs(5))
+                .expect("keys apply");
+        };
+        // next on none: apply leaves `_at` empty, and the toast says no key
+        let none =
+            config_of(r#"{"hosts":{"host-a":{}},"keys":{"prefix":{"panel":"C-g","next":"none"}}}"#);
+        apply(&none);
+        let text = toast(&none);
+        assert_eq!(text, "host-a 3 w asks permission");
+        assert!(!text.contains("prefix"), "{text}");
+        // what tmux has wins over a configuration not applied yet
+        apply(&config_of(
+            r#"{"hosts":{"host-a":{}},"keys":{"prefix":{"panel":"C-g","next":"C-n"}}}"#,
+        ));
+        assert_eq!(
+            toast(&none),
+            "host-a 3 w asks permission · prefix C-n goes there"
+        );
+        t.ok(&["set-option", "-g", "@daneel_theme", "light"]);
+        let said =
+            daneel_transport::local_tmux(&none, &bar::THEME, Duration::from_secs(3)).expect("tmux");
+        assert_eq!(
+            bar::said_of(said.trim_end()),
+            ("light", "C-n"),
+            "the theme is read as before"
+        );
+    }
+
     /// Board 47 (d5e-missed): a toast that is shown makes an entry, with where the pane is and what it asked then.
     #[test]
     fn a_toast_makes_an_entry() {
@@ -3870,6 +3978,7 @@ mod tests {
             Some(&reply(42, 99, "busy")),
             &reply(42, 99, "blocked:permission"),
             &[],
+            Some("a"),
         );
         let e = entry_of_news(&news[0], 500);
         assert_eq!(
@@ -3899,6 +4008,7 @@ mod tests {
             Some(&reply(42, 99, "busy")),
             &reply(42, 99, "error"),
             &[],
+            Some("a"),
         );
         assert_eq!(
             entry_of_news(&err[0], 1).kind,
@@ -3991,6 +4101,7 @@ mod tests {
             started: 0,
             silent: Mutex::new(Vec::new()),
             cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
         };
         let item = |pane: u32| daneel_infra::notify::Item {
             key: crate::missed::item_key("host-a", (42, 99), pane),
@@ -4066,6 +4177,7 @@ mod tests {
             started: 0,
             silent: Mutex::new(Vec::new()),
             cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
         };
         let states = [Mutex::new(State {
             last: Some((reply(42, 99, "blocked:permission"), since_boot())),

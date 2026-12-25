@@ -210,16 +210,39 @@ let
 
   countsCols = daneel.bar.countsWidth + 3; # and " │ "
   minCols = 44; # of a client that gets the counts
-  hint = "prefix g daneel · prefix a next";
+  # The keys are where `daneel keys apply` bound them (@daneel_key_<action>_at, crates/daneel-client/src/prefix_keys.rs), keys.prefix.*; an
+  # action with none is left out. Set is a width above 0: a key `0` is one (as a condition `0` is false), and `#{w:}` is one lookup where
+  # `#{!=:}` expands both its sides (the frame cost, below).
+  keyAt = a: "#{@daneel_key_${a}_at}";
+  keyOn = a: "#{w:@daneel_key_${a}_at}";
+  # `#{e|+|:}` of a list; `#{||:}` of one
+  sum = l: lib.foldl' (x: y: "#{e|+|:${x},${y}}") (lib.head l) (lib.tail l);
+  any = l: lib.foldl' (x: y: "#{||:${x},${y}}") (lib.head l) (lib.tail l);
+  # "prefix g daneel · prefix a next", each of its forms with its columns: the words, and the keys by `#{w:}` (a key may be wider than a
+  # letter: C-M-F12), and a blank before it
+  hinted = let
+    shown = words: keys: text: "#{?${fitsF "#{e|+|:${toString (words + 1)},${keys}}"}, #[fg=${dim}]${text},}";
+    p = keyAt "panel";
+    n = keyAt "next";
+    wp = "#{w:@daneel_key_panel_at}";
+    wn = "#{w:@daneel_key_next_at}";
+  in
+    "#{?${keyOn "panel"},#{?${keyOn "next"},${shown 29 "#{e|+|:${wp},${wn}}" "prefix ${p} daneel · prefix ${n} next"},${shown 14 wp "prefix ${p} daneel"}},#{?${keyOn "next"},${shown 12 wn "prefix ${n} next"},}}";
   # While prefix is held the right of the first line says what comes next (board Main, key strip): the keys there are, not the planned ones.
-  # The letter table's: Daneel's five prefix keys and where the list of all is (prefix g, then ?).
-  stripKeys = [ [ "g" "panel" ] [ "a" "next" ] [ "b" "back" ] [ "u" "menu" ] [ "v" "palette" ] [ "g?" "keys" ] ];
-  strip = let k = kw: "#[fg=${bright}]#[bold]${lib.head kw}#[nobold]#[fg=${dim}] ${lib.last kw}"; in
-    "#[fg=${ground}]#[bg=${ui}]#[bold] PREFIX #[nobold]#[bg=${status}] ${lib.concatMapStringsSep " · " k stripKeys} ";
-  # Its columns: `#{w:}` of literal text takes it for a variable name and is 0 (measured on 3.7b), so counted here, from the same list
-  # (" PREFIX " and a blank, each "key what", " · " between, a blank; all ASCII but the dots). checks.tmux-bar measures it with tmux.
-  stripCols = 9 + lib.foldl' (n: kw: n + lib.stringLength (lib.head kw) + 1 + lib.stringLength (lib.last kw)) 0 stripKeys
-    + 3 * (lib.length stripKeys - 1) + 1;
+  # The letter table's: Daneel's five prefix keys and where the list of all is (the panel's key, then ?): action, what follows the key, word.
+  stripKeys = [ [ "panel" "" "panel" ] [ "next" "" "next" ] [ "back" "" "back" ] [ "tab_menu" "" "menu" ] [ "palette" "" "palette" ] [ "panel" "?" "keys" ] ];
+  stripOn = e: keyOn (lib.head e);
+  strip = let
+    k = e: "#[fg=${bright}]#[bold]${keyAt (lib.head e)}${lib.elemAt e 1}#[nobold]#[fg=${dim}] ${lib.last e}";
+    # " · " before an entry where one before it is shown
+    one = n: e: "#{?${stripOn e},${lib.optionalString (n > 0) "#{?${any (map stripOn (lib.take n stripKeys))}, · ,}"}${k e},}";
+  in
+    "#[fg=${ground}]#[bg=${ui}]#[bold] PREFIX #[nobold]#[bg=${status}] ${lib.concatStrings (lib.imap0 one stripKeys)} ";
+  # Its columns, from the same list: " PREFIX " and a blank, each "key what" and " · " before all but the first, a blank. `#{w:}` of literal
+  # text takes it for a variable name and is 0 (measured on 3.7b), so the words are counted here and the keys by tmux. checks.tmux-bar
+  # measures the whole with tmux.
+  stripCols = sum ([ "10" "#{?${any (map stripOn stripKeys)},-3,0}" ]
+    ++ map (e: "#{?${stripOn e},#{e|+|:${toString (lib.stringLength (lib.elemAt e 1) + 1 + lib.stringLength (lib.last e) + 3)},#{w:@daneel_key_${lib.head e}_at}},0}") stripKeys);
 
   # The layout (crates/daneel-client/src/bar_layout.rs, the grid of grid.rs): which tab goes on which line, in cells of one width, and how many
   # lines there are. It runs from the module's hooks (relayout, scrollHook) and from line 0's #(), and everything runs it by the option
@@ -299,6 +322,8 @@ let
   chipsCols = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{w:#{E:DANEEL_HOSTS}},${toString (builtins.stringLength "daneel is not running")}}";
   marksCols = "#{?#{@daneel_ghidden_any},#{e|+|:#{w:${marksText}},1},0}";
   fits = n: "#{e|<|:#{e|+|:${chipsCols},#{e|+|:${marksCols},#{e|+|:#{w:#{DANEEL_SELF}},${toString (n + countsCols + 9)}}}},#{client_width}}";
+  # the same for columns that tmux counts: a format
+  fitsF = f: "#{e|<|:#{e|+|:${chipsCols},#{e|+|:${marksCols},#{e|+|:#{w:#{DANEEL_SELF}},#{e|+|:${f},${toString (countsCols + 9)}}}}},#{client_width}}";
   # Where the line has no room for both, tmux cuts its right part from the left, the marks first: they lead the line there, and always on a
   # client under 80 columns. What stands left is in an option (@daneel_gleft), drawn and measured; asked only while lines are hidden. The marks
   # are measured as their digits, without the loops that colour them.
@@ -307,7 +332,11 @@ let
   tight = "#{?#{@daneel_ghidden_any},#{||:#{e|<|:#{client_width},80},#{e|<|:#{client_width},#{e|+|:#{w:#{E:@daneel_gleft}},#{e|+|:#{w:${marksText}},${rightFixed}}}}},0}";
   # The strip is for the prefix table alone: client_prefix is 1 in any table but the client's default one (3.8a format.c), so a held press,
   # which is in the drag's table, showed PREFIX until the drag started.
-  lead = "#{?${drag.hinting}, ${drag.hint},#{?${drag.cancelledHere},#[fg=${dim}] cancelled,#{?#{&&:#{!=:${select.says},0},${fits selectedCols}}, ${select.text select.says},#{?#{&&:#{&&:#{==:#{client_key_table},prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{client_width}}},${strip},#{?${fits (builtins.stringLength hint + 1)}, #[fg=${dim}]${hint},}}}}}#[default]";
+  # The hint, the strip and the strip's columns are options of their own, read with #{E:}: every `#{?}` around a part scans all its text for
+  # the comma, the branch it does not take too, and with the three in line the line's left part (5672 bytes against 3023) made a redraw
+  # 4 million instructions dearer, 8.719 times tmux's own, over checks.tmux-bar's 8.500 (measured on 3.8a: 74.9 million against 71.0
+  # with the left part of before; the strip's 5 records did not count).
+  lead = "#{?${drag.hinting}, ${drag.hint},#{?${drag.cancelledHere},#[fg=${dim}] cancelled,#{?#{&&:#{!=:${select.says},0},${fits selectedCols}}, ${select.text select.says},#{?#{&&:#{&&:#{==:#{client_key_table},prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:#{E:@daneel_kstrip_cols},#{client_width}}},#{E:@daneel_kstrip},#{E:@daneel_khint}}}}}#[default]";
   hostsLeft = "${lead}#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default],}${formats.body}";
   machines = "#{?${drag.on},${drag.line}#{?${drag.hinting},#{?${drag.hintFits},#[align=right]${drag.hint},},},#[align=left]"
     + "#{?#{E:@daneel_gtight}, #{E:@daneel_gmarks},}#{E:@daneel_gleft}${formats.right}}";
@@ -378,8 +407,8 @@ let
     ''bind -n Wheel${to.key}StatusDefault { if -F "#{@daneel_ghidden_any}" { ${to.scroll} } }''
   ]) [ { key = "Up"; scroll = scrollUp; stock = "previous-window"; } { key = "Down"; scroll = scrollDown; stock = "next-window"; } ];
   # tmux's own commands on the keys of the bar's own (list-keys of a fresh 3.8a; checks.tmux-bar compares all of a server after an off with one
-  # that never had Daneel); its menu on a tab as the safe copy
-  stockKeys = { "root:WheelUpStatus" = "previous-window"; "root:WheelDownStatus" = "next-window"; "root:MouseDown3Status" = stockMenuBody; "prefix:g" = "switch-client -T move"; };
+  # that never had Daneel); its menu on a tab as the safe copy. Not the prefix keys: keys-undo.sh gives each back what it had before Daneel.
+  stockKeys = { "root:WheelUpStatus" = "previous-window"; "root:WheelDownStatus" = "next-window"; "root:MouseDown3Status" = stockMenuBody; };
   # a click on a mark, or on a group's name, header or folded entry: ids and numbers only, the name is read by the program
   # A range's name is whatever a drawn text says (`#[range=user|g0';x;']` in a name, cut at 15 characters), so every range that reaches a
   # command is taken by a full match, `#{m/r:^g[0-9]+$,…}`: the glob `g[0-9]*` let `g0';x;'` and `g0'$(x)'` through into shell words, and a
@@ -666,17 +695,35 @@ let
   # a resting tab that is not pulsed
   restingEither = grouped "#{E:@daneel_tab}" "#{E:@daneel_tab_grouped}" "#{E:@daneel_tab_tinted}";
   barLine = n: "#{m:*@daneel_*,#{status-format[${toString n}]}}";
+  # what each prefix key runs (keymap::PREFIX's order): the panel, the next agent that waits for somebody on any machine (board Main; the
+  # client is named, as run-shell's has none), back to where the chain of prefix a began (daneel back), the tab menu of the current tab
+  # from the keyboard (the right-click's twin), the palette
+  actions = [ "panel" "next" "back" "tab_menu" "palette" ];
+  keyCommands = {
+    panel = panelCommand;
+    next = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} next >/dev/null 2>&1 || :"'';
+    back = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} back >/dev/null 2>&1 || :"'';
+    tab_menu = "${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${lib.replaceStrings [ rule ] [ ''""'' ] (menuItems 1)}";
+    palette = paletteCommand;
+  };
+  # For each action, where Daneel's binding is still on its key, what was there before (or nothing), then its four options. In the defined
+  # part of the undo (undo-names.nix): it runs at every change of generation, and the next load records the key again.
+  # By if-shell, as prefixKeys' line, for the load's exit code.
+  keysUndo = ''if-shell "sh ${./keys-undo.sh} ${tmux}/bin/tmux" ""'';
   whole = {
   inherit rows line;
   # board 21: a title row on each pane of a window of two or more, its click and its menu; and what takes them back out
   paneLines = pane.lines ++ drag.paneLines;
   unpane = pane.undo ++ drag.paneUndo ++ [ undoKeys.asked ];
-  bind = "bind g { ${panelCommand} }";
-  # the next agent that waits for somebody, on any machine (board Main); the client is named, as run-shell's has none
-  next = ''bind a { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} next >/dev/null 2>&1 || :" }'';
-  # back to where the chain of prefix a began (daneel back); and the tab menu of the current tab from the keyboard (the right-click's twin)
-  palette = "bind v { ${paletteCommand} }";
-  back = ''bind b { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} back >/dev/null 2>&1 || :" }'';
+  # keys.prefix.*: the bar gives each action's command and `daneel keys apply --load` binds it in the prefix table on the key the
+  # configuration says, keeping what was there to give back (crates/daneel-client/src/prefix_keys.rs); keys-undo.sh gives it back. Its call
+  # is bounded at 1 s: it holds the configuration's load until it ends. By if-shell, not run-shell: measured on 3.8a, `source-file A B` with
+  # a `run-shell "true"` in A and a broken line in B exits 0 (the error is printed all the same), with `if-shell "true" ""` 1, as without
+  # either; a deploy goes by that exit code.
+  # Measured on 3.8a, the release build, at a cold start of a server with the bar's lines (6 starts, half a core, load 2.5, 2026-12-25):
+  # the apply 24 to 75 ms, the whole start 297 to 309 ms against 225 to 298 without the line.
+  prefixKeys = map (a: "set -g @daneel_key_${a}_cmd { ${keyCommands.${a}} }") actions
+    ++ [ ''if-shell "${pkgs.coreutils}/bin/timeout 1 ${program} keys apply --load >/dev/null 2>&1 || :" ""'' ];
   # a double click on a tab renames it (board Rename)
   # mouse.double_click: rename, or off (tmux binds nothing there). A key binding expands no format and command-prompt's command neither:
   # the tab by DANEEL_TAB, as the tab menu has it, and -F expands the prompt's command once as it opens, before what is typed goes in
@@ -728,6 +775,10 @@ let
     ''set -g @daneel_gasked "${asked}"''
     ''set -g @daneel_gpbg "${plateGround}"''
     ''set -g @daneel_gleft "${hostsLeft}"''
+    # the prefix keys' hint and strip, which it reads (lead)
+    ''set -g @daneel_khint "${hinted}"''
+    ''set -g @daneel_kstrip "${strip}"''
+    ''set -g @daneel_kstrip_cols "${stripCols}"''
     # `daneel group`, for the click that folds; by an option, as @daneel_rows
     ''set -g @daneel_group_cmd "${program} group"''
     ''set -g @daneel_barmenu_cmd "${program} bar-menu"''
@@ -756,7 +807,6 @@ let
     + "bind -n MouseDragEnd3Status { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightSlipped} } ; set-environment -gu DANEEL_RDOWN }\n"
     + lib.concatMapStrings (p: "bind -n MouseDragEnd3${p} { set-environment -gu DANEEL_RDOWN }\n") slipElsewhere
     + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
-  tabMenu = "bind u { ${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${lib.replaceStrings [ rule ] [ ''""'' ] (menuItems 1)} }";
   # tmux's own (list-keys of a fresh server, the same on 3.7b and 3.8), made safe: for a configuration that wants it whatever is bound there.
   # The undo (undrag) puts it back by itself, where the binding is Daneel's.
   stockMenu = "bind -n MouseDown3Status ${stockMenuBody}";
@@ -777,10 +827,10 @@ let
   # @daneel_rows at the head: the off's resizes fire their hook long before unpane. @daneel_rows goes first: the layout writes only while it is set, and
   # traces' `run-shell -C` lines let another client's commands in between (measured on 3.8a: 9 among 2000, none among 2000 `set` lines)
   undrag = [ "set -gu @daneel_rows" "set -gu @daneel_panes" select.first undoKeys.ask ] ++ drag.undo ++ select.undo
-    ++ undoKeys.undoOf stockKeys (wheel ++ [ whole.bind whole.next whole.back whole.palette whole.menu whole.tabMenu whole.doubleClick ])
+    ++ undoKeys.undoOf stockKeys (wheel ++ [ whole.menu whole.doubleClick ])
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
-    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" ] ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" ] ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of
@@ -795,12 +845,15 @@ let
       ''if -F "#{m:*@daneel_*,#{window-status-format}}" { set -gu window-status-format }''
       ''if -F "#{m:*@daneel_*,#{window-status-current-format}}" { set -gu window-status-current-format }''
     ]
-    ++ map (o: let was = "@daneel_${lib.replaceStrings [ "-" ] [ "_" ] o}"; in ''if -F "#{&&:#{${was}},#{==:#{${o}},#{${was}}}}" { set -gu ${o} } ; set -gu ${was}'') [ "status-style" "message-style" ];
+    ++ map (o: let was = "@daneel_${lib.replaceStrings [ "-" ] [ "_" ] o}"; in ''if -F "#{&&:#{${was}},#{==:#{${o}},#{${was}}}}" { set -gu ${o} } ; set -gu ${was}'') [ "status-style" "message-style" ]
+    # and the prefix keys, given back where still Daneel's: after @daneel_rows and @daneel_panes, as its shell lets other clients' commands in
+    ++ [ keysUndo ];
   inherit (drag) shadowCommand flashCommand borderless;
   inherit statusLines;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
   keyStripCols = stripCols;
+  inherit keyCommands;
 };
   # In one piece they ask once whose the keys are, at the head, while the bar is still drawn: a second ask in the middle keeps the bar without
   # tabs longer at a change of generation (measured on 3.8a, in turns: a change took 502 ms on average with one ask in the recorded undo, 613 ms

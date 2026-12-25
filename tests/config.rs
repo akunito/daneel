@@ -11,6 +11,7 @@
 
 use daneel_core::config::keys::ALL as KEYS;
 use daneel_json::{Value, parse};
+use daneel_lab::{Server, tmux_present};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::Command;
@@ -951,6 +952,56 @@ fn keys_check_says_what_moved() {
     );
 }
 
+/// keys.prefix.*: `config validate` and `config set` refuse a bad value and name the key; `keys check` names an action whose key was taken.
+#[test]
+fn a_bad_prefix_key_is_refused() {
+    let a = Home::new("prefix-keys");
+    let run = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(args)
+            .env_clear()
+            .env("HOME", &a.0)
+            .env("XDG_CONFIG_HOME", a.0.join("c"))
+            .output()
+            .expect("spawn");
+        let err = String::from_utf8(o.stderr).expect("utf-8");
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).expect("utf-8") + &err,
+        )
+    };
+    a.put("config.toml", "[keys.prefix]\npanel = \"#\"\n");
+    let (rc, text) = run(&["config", "validate"]);
+    assert_eq!(rc, Some(1), "{text}");
+    assert!(
+        text.contains("keys.prefix.panel") && text.contains("\"#\": tmux gives this sign"),
+        "{text}"
+    );
+    a.put("config.toml", "[keys.prefix]\npanel = \"a\"\n");
+    assert_eq!(run(&["config", "validate"]).0, Some(0));
+    let (rc, text) = run(&["keys", "check"]);
+    assert_eq!(rc, Some(0));
+    assert!(text.contains("⚠ no key: next\n"), "{text}");
+    for bad in [";", ",", "`", "Foo", "C-i", "C-[", "S-g", "F13", ""] {
+        let (rc, text) = run(&["config", "set", "keys.prefix.back", bad]);
+        assert_eq!(rc, Some(1), "{bad:?}: {text}");
+        assert!(text.contains("keys.prefix.back"), "{bad:?}: {text}");
+    }
+    let (rc, text) = run(&["config", "set", "keys.prefix.back", "a"]);
+    assert_eq!(rc, Some(1), "{text}");
+    assert!(
+        text.contains("a is also the key of keys.prefix.panel"),
+        "{text}"
+    );
+    // a digit and a bracket stay text
+    for good in ["7", "[", "none", "C-M-F12"] {
+        let (rc, text) = run(&["config", "set", "keys.prefix.back", good]);
+        assert_eq!(rc, Some(0), "{good}: {text}");
+        let (_, got) = run(&["config", "get", "keys.prefix.back"]);
+        assert!(got.contains(good), "{good}: {got}");
+    }
+}
+
 /// Board 39: `daneel theme check` is green on a preset and says how many tokens are own; a low token is a line each, and rc stays 0.
 #[test]
 fn theme_check_says_what_is_low() {
@@ -1677,4 +1728,49 @@ fn an_import_of_keys_says_how_it_was_checked() {
             && out.ends_with("checked like keys pressed in daneel settings › keys\n"),
         "{out}"
     );
+}
+
+/// What `list-keys -T prefix` names after one `bind-key -T prefix WORD`.
+fn listed(s: &Server, word: &str) -> String {
+    s.ok(&["unbind-key", "-a", "-T", "prefix"]);
+    s.ok(&["bind-key", "-T", "prefix", word, "display-message", "x"]);
+    // -u: with no LANG or LC_* (a build sandbox) list-keys prints a key outside ASCII as `_` (3.8a, measured)
+    let line = s.ok(&["-u", "list-keys", "-T", "prefix"]);
+    assert_eq!(line.lines().count(), 1, "{word}: {line}");
+    line.split_whitespace().nth(3).expect("a key").to_owned()
+}
+
+/// keys.prefix.*: the word `tmux_key` gives for every allowed form is the one tmux lists for it, so what is bound can be found again.
+#[test]
+fn prefix_key_words_are_the_ones_tmux_lists() {
+    use daneel_core::keymap::tmux_key;
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("prefix-words");
+    s.ok(&["new-session", "-d", "-s", "p", "cat"]);
+    let mut n = 0;
+    let mut check = |key: &str| {
+        let word = tmux_key(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+        assert_eq!(listed(&s, &word), word, "{key}");
+        n += 1;
+    };
+    let characters = "a Z é Ω ж 中 0 9 ! & ( ) * + - . / : < = > ? @ [ ] _ |";
+    for c in characters.split(' ') {
+        for m in ["", "C-", "M-", "C-M-"] {
+            // C-[ is refused
+            if !(c == "[" && m.contains('C')) {
+                check(&format!("{m}{c}"));
+            }
+        }
+    }
+    let names = "Enter Tab BackTab Backspace Esc Up Down Left Right Home End PageUp PageDown Space Insert Delete F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12";
+    for k in names.split(' ') {
+        for m in ["", "C-", "M-", "C-M-", "S-", "C-S-", "M-S-", "C-M-S-"] {
+            check(&format!("{m}{k}"));
+        }
+    }
+    assert!(n > 300, "{n}");
+    // The comparison can fail: tmux takes a key under another name and lists its own.
+    assert_eq!(listed(&s, "0x41"), "A");
 }

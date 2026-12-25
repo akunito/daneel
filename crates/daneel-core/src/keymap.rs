@@ -1,4 +1,4 @@
-//! The keys of the panel: which there are, what they do, and the two sets to start from.
+//! The keys of the panel: which there are, what they do, and the two sets to start from. And the five keys of tmux's prefix table.
 
 use std::hash::{Hash, Hasher};
 
@@ -185,16 +185,16 @@ impl Keymap {
         }
     }
 
-    /// `daneel keys check` and doctor: what has no key at all, the preset's keys taken by others having left it none.
+    /// The panel's actions with no key at all, the preset's keys taken by others having left them none.
     pub fn keyless(&self) -> impl Iterator<Item = &'static str> {
         self.all().filter(|(_, k)| k.is_empty()).map(|(n, _)| n)
     }
 
     /// Board 38's keys check (`daneel keys check`, doctor, the popup's K), against the preset it started from: each line ok or not and what
     /// it says. Two actions on one key cannot be here: the configuration refuses that when it loads.
-    pub fn check(&self, preset: &str) -> Vec<(bool, String)> {
+    pub fn check(&self, preset: &str, prefix: &PrefixKeys) -> Vec<(bool, String)> {
         let mut out = vec![(true, "no key on two actions".to_owned())];
-        let keyless: Vec<&str> = self.keyless().collect();
+        let keyless: Vec<&str> = self.keyless().chain(prefix.keyless()).collect();
         out.push(match keyless.as_slice() {
             [] => (true, "every action has a key".to_owned()),
             k => (false, format!("no key: {}", k.join(", "))),
@@ -275,6 +275,145 @@ const NAMED: &[&str] = &[
     "Space",
 ];
 
+/// `keys.prefix.*`: each action that has a key in tmux's prefix table, and the key it has when nothing is set.
+pub const PREFIX: [(&str, &str); 5] = [
+    ("panel", "g"),
+    ("next", "a"),
+    ("back", "b"),
+    ("tab_menu", "u"),
+    ("palette", "v"),
+];
+
+/// The names a prefix key may be, each with tmux's word for it. Measured with 3.8a: `list-keys` prints each tmux word as it is here, with any
+/// of `C-`, `M-`, `S-` before it in that order (tests/config.rs, `prefix_key_words_are_the_ones_tmux_lists`). Whoever reads `list-keys` back asks
+/// with `tmux -u`: with no LANG or LC_* a key outside ASCII is printed as `_`.
+const PREFIX_NAMES: &[(&str, &str)] = &[
+    ("Enter", "Enter"),
+    ("Tab", "Tab"),
+    ("BackTab", "BTab"),
+    ("Backspace", "BSpace"),
+    ("Esc", "Escape"),
+    ("Up", "Up"),
+    ("Down", "Down"),
+    ("Left", "Left"),
+    ("Right", "Right"),
+    ("Home", "Home"),
+    ("End", "End"),
+    ("PageUp", "PPage"),
+    ("PageDown", "NPage"),
+    ("Space", "Space"),
+    ("Insert", "IC"),
+    ("Delete", "DC"),
+    ("F1", "F1"),
+    ("F2", "F2"),
+    ("F3", "F3"),
+    ("F4", "F4"),
+    ("F5", "F5"),
+    ("F6", "F6"),
+    ("F7", "F7"),
+    ("F8", "F8"),
+    ("F9", "F9"),
+    ("F10", "F10"),
+    ("F11", "F11"),
+    ("F12", "F12"),
+];
+
+/// The signs that are a prefix key. With the others out, a key can stand in every tmux format, file and sh script as it is.
+const PREFIX_SIGNS: &str = "!&()*+-./:<=>?@[]_|";
+const REFUSED_SIGNS: &str = "#%$;,{}\"'\\~^`";
+
+const NOT_A_PREFIX_KEY: &str = "not a key: a letter, a digit or one of ! & ( ) * + - . / : < = > ? @ [ ] _ |, or Enter, Tab, BackTab, Backspace, Esc, Up, Down, Left, Right, Home, End, PageUp, PageDown, Space, Insert, Delete or F1 to F12, with C- or M- before either and S- before a name; none for no key";
+
+/// A `keys.prefix.*` word as tmux writes the key (`bind-key` takes it, `list-keys` prints it), or why it cannot be one. The list is Daneel's
+/// own and closed: tmux takes far more (`User0`, mouse events, `0x41`, which it lists as `A`). `none` is the caller's.
+pub fn tmux_key(key: &str) -> Result<String, &'static str> {
+    let (mut ctrl, mut meta, mut shift) = (false, false, false);
+    let mut base = key;
+    // `C--` is Ctrl and `-`: a modifier is one only with something after it.
+    while let [m, b'-', _, ..] = base.as_bytes() {
+        let flag = match m {
+            b'C' => &mut ctrl,
+            b'M' => &mut meta,
+            b'S' => &mut shift,
+            _ => break,
+        };
+        if std::mem::replace(flag, true) {
+            return Err(NOT_A_PREFIX_KEY);
+        }
+        base = &base[2..];
+    }
+    let word = match PREFIX_NAMES.iter().find(|(w, _)| *w == base) {
+        Some((_, t)) => t,
+        None => {
+            let mut chars = base.chars();
+            let (Some(c), None) = (chars.next(), chars.next()) else {
+                return Err(NOT_A_PREFIX_KEY);
+            };
+            if REFUSED_SIGNS.contains(c) {
+                return Err("tmux gives this sign a meaning of its own; take another key");
+            }
+            if shift || !(c.is_alphabetic() || c.is_ascii_digit() || PREFIX_SIGNS.contains(c)) {
+                return Err(NOT_A_PREFIX_KEY);
+            }
+            // In either case and with Alt: a terminal sends the same byte, after Esc for Alt. tmux 3.8a folds none of them (measured: `C-h`,
+            // `C-H`, `C-M-h`, `C-M-H`, likewise i, m and `[`, are each listed as written, each a binding of its own beside `BSpace`, `Tab`,
+            // `Enter` and `Escape`), so such a binding would be one that no such key press reaches.
+            if ctrl {
+                match c.to_ascii_lowercase() {
+                    'h' | 'i' | 'm' => return Err(SENT_AS_ANOTHER),
+                    '[' => return Err("a terminal sends that as Esc"),
+                    _ => {}
+                }
+            }
+            base
+        }
+    };
+    let mut out = String::with_capacity(6 + word.len());
+    for (on, m) in [(ctrl, "C-"), (meta, "M-"), (shift, "S-")] {
+        if on {
+            out.push_str(m);
+        }
+    }
+    out.push_str(word);
+    Ok(out)
+}
+
+/// The five prefix keys as tmux writes them, in `PREFIX`'s order; `None`: Daneel binds nothing for that action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrefixKeys([Option<String>; 5]);
+
+/// Not in the configuration's hash, as the panel's keys are not: the service never reads them.
+impl Hash for PrefixKeys {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
+impl PrefixKeys {
+    /// What each action was given, in `PREFIX`'s order (`Some(None)`: none), over the defaults. A default that another action was given is
+    /// taken from its own, which then has no key. Two actions given one key are the caller's to refuse.
+    pub fn new(given: [Option<Option<String>>; 5]) -> Self {
+        let keys = std::array::from_fn(|i| match &given[i] {
+            Some(k) => k.clone(),
+            None => {
+                let d = PREFIX[i].1;
+                let taken = given.iter().flatten().any(|k| k.as_deref() == Some(d));
+                (!taken).then(|| d.to_owned())
+            }
+        });
+        PrefixKeys(keys)
+    }
+
+    /// Each action's name and its key, as tmux writes it.
+    pub fn all(&self) -> impl Iterator<Item = (&'static str, Option<&str>)> {
+        PREFIX.iter().zip(&self.0).map(|(p, k)| (p.0, k.as_deref()))
+    }
+
+    pub fn keyless(&self) -> impl Iterator<Item = &'static str> {
+        self.all().filter(|(_, k)| k.is_none()).map(|(n, _)| n)
+    }
+}
+
+const SENT_AS_ANOTHER: &str = "a terminal sends that as Backspace, Tab or Enter";
+
 /// `None`: fit to be a key. Otherwise why not.
 pub(crate) fn unfit(key: &str) -> Option<&'static str> {
     if NAMED.contains(&key) {
@@ -282,7 +421,7 @@ pub(crate) fn unfit(key: &str) -> Option<&'static str> {
     }
     match key {
         "C-c" => return Some("C-c always closes the panel"),
-        "C-h" | "C-i" | "C-m" => return Some("a terminal sends that as Backspace, Tab or Enter"),
+        "C-h" | "C-i" | "C-m" => return Some(SENT_AS_ANOTHER),
         _ => {}
     }
     let mut c = key.strip_prefix("C-").unwrap_or(key).chars();
@@ -354,14 +493,16 @@ mod tests {
     fn the_keys_check_says_what_moved() {
         let k = Keymap::preset("vim").expect("vim");
         assert!(
-            k.check("vim").iter().all(|(ok, _)| *ok),
+            k.check("vim", &PrefixKeys::new(Default::default()))
+                .iter()
+                .all(|(ok, _)| *ok),
             "{:?}",
-            k.check("vim")
+            k.check("vim", &PrefixKeys::new(Default::default()))
         );
         let mut k = Keymap::preset("default").expect("default");
         k.set("open", vec!["x".into()]);
         let bad: Vec<String> = k
-            .check("default")
+            .check("default", &PrefixKeys::new(Default::default()))
             .into_iter()
             .filter(|(ok, _)| !ok)
             .map(|(_, t)| t)
@@ -377,7 +518,7 @@ mod tests {
         let mut k = Keymap::preset("default").expect("default");
         k.set("open", vec!["Tab".into(), "s".into()]);
         let bad: Vec<String> = k
-            .check("default")
+            .check("default", &PrefixKeys::new(Default::default()))
             .into_iter()
             .filter(|(ok, _)| !ok)
             .map(|(_, t)| t)

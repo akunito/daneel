@@ -497,6 +497,17 @@ mod tests {
                     r#"let paste = format!("paste"#,
                     r#"-buffer -d -p -b {b} -t {id} ; display-message -p PASTED-{k}");"#
                 ),
+                // prefix_keys.rs: `keys apply` sources bind-key lines into the prefix table. A key is one of keymap::tmux_key's words
+                // (escaped_key for tmux's own), a note goes through `quoted`, a command is tmux's own printing of it or the bar's
+                // `@daneel_key_*_cmd`, and `_was` runs from its option by name: no text of a pane or a host in any of them
+                r#"l.push_str("bind-key ");"#,
+                r##"let _ = writeln!(l, "run-shell -C \"#{{{}}}\"", option(a, "was"));"##,
+                r#"let _ = writeln!(l, "bind-key -T prefix {key} {{ {} }}", o.cmd);"#,
+                // prefix_keys.rs: prefixes that the old bar's lines and a `_was` are matched with, which build nothing
+                r#"let mut r = was.strip_prefix("bind-key ")?;"#,
+                r##"let popup = "if-shell -F \"#{e|<|:#{client_width},140}\" { run-shell -C \"display-popup -E -E -b rounded ";"##,
+                r#"if let Some(rest) = command.strip_prefix("run-shell -b \"DANEEL_CLIENT='#{client_name}' ") {"#,
+                r##"let menu = "set-environment -Fgh DANEEL_TAB \"#{window_id}\" \\; display-menu -O ";"##,
             ];
             found.retain(|l| !known.contains(&l.trim()));
             assert!(found.is_empty(), "{}: {found:?}", f.display());

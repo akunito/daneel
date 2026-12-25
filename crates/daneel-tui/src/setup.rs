@@ -81,6 +81,10 @@ pub struct Setup {
     pub every_s: u64,
     /// The configuration directory the popup writes to, as shown (`~/…` under HOME).
     pub dir: String,
+    /// The fourth step's prefix keys, `(action, key)` as the configuration has them (none left out), and the clash check's lines of them.
+    /// Setup asks for no key: `daneel settings keys` does.
+    pub prefix: Vec<(&'static str, String)>,
+    pub clashes: Vec<String>,
 }
 
 const STEPS: [&daneel_i18n::T; 5] = [
@@ -140,6 +144,8 @@ impl Setup {
             error: None,
             every_s: 2,
             dir: "~/.config/daneel".into(),
+            prefix: Vec::new(),
+            clashes: Vec::new(),
         }
     }
 
@@ -457,6 +463,32 @@ impl Setup {
                             }
                         );
                     }
+                    let keys: Vec<String> = self
+                        .prefix
+                        .iter()
+                        .map(|(a, k)| format!("{k} {a}"))
+                        .collect();
+                    line!(
+                        5,
+                        &t::PREFIX_KEYS_LINE.fill(&[&keys.join(" · ")]).to_string(),
+                        dim_style()
+                    );
+                    for c in &self.clashes {
+                        line!(
+                            5,
+                            &format!("{} {c}", daneel_core::theme::glyph("⚠")),
+                            trouble_style()
+                        );
+                    }
+                    line!(
+                        7,
+                        if self.clashes.is_empty() {
+                            t::OTHER_KEYS.get()
+                        } else {
+                            t::CLASH_THEN.get()
+                        },
+                        dim_style()
+                    );
                 }
                 5 => {
                     for p in self.plan.iter().flatten() {
@@ -775,7 +807,32 @@ fn prepared(
         .iter()
         .position(|p| *p == base.keys_preset.0)
         .unwrap_or(0);
+    prefix_lines(
+        &mut s,
+        base,
+        daneel_client::prefix_keys::local(base).as_ref(),
+    );
     s
+}
+
+/// Step 4's prefix keys, from the configuration, and what each would hide in tmux (`None`: no tmux answered: no lines).
+fn prefix_lines(
+    s: &mut Setup,
+    base: &daneel_core::config::Config,
+    tmux: Option<&daneel_client::prefix_keys::Server>,
+) {
+    s.prefix.clear();
+    s.clashes.clear();
+    for (i, (action, key)) in base.prefix_keys.all().enumerate() {
+        let Some(key) = key else {
+            continue;
+        };
+        s.prefix.push((action, key.to_owned()));
+        if let Some(p) = tmux {
+            s.clashes
+                .extend(daneel_client::prefix_keys::shadows(p, i, key));
+        }
+    }
 }
 
 /// Board 42's popup (`daneel setup`, and `daneel panel` where there is no configuration yet): until esc, or until the change is written.
@@ -1033,6 +1090,61 @@ mod tests {
         s
     }
 
+    /// Board 42's step 4 with keys.prefix.*: the keys the configuration gives (none left out), the clash check's lines, and
+    /// `daneel settings keys`; it asks for no key.
+    #[test]
+    fn step_4_shows_the_prefix_keys_and_their_clashes() {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(
+                r#"{"keys":{"prefix":{"panel":"C-g","next":"none","tab_menu":"m"}}}"#,
+            )
+            .expect("JSON"),
+        )
+        .expect("config");
+        let bound = |key: &str, command: &str| daneel_client::prefix_keys::Bound {
+            key: key.into(),
+            repeat: false,
+            note: String::new(),
+            command: command.into(),
+        };
+        let tmux = daneel_client::prefix_keys::Server {
+            prefix: "C-b".into(),
+            table: vec![bound("b", "resize-pane -L"), bound("m", "select-pane -m")],
+            ..Default::default()
+        };
+        let mut s = setup();
+        s.step = 4;
+        prefix_lines(&mut s, &config, Some(&tmux));
+        let shown = text(&s.render(100, 24));
+        assert!(
+            shown.contains("prefix keys: C-g panel · b back · m tab_menu · v palette"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("⚠ prefix b (back) shadows yours: resize-pane -L"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("⚠ prefix m (tab_menu) shadows tmux's own: select-pane -m"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("the undo gives it back · another key: daneel settings keys"),
+            "{shown}"
+        );
+        assert!(
+            !daneel_lab::names_prefix_key(&shown, "a")
+                && !daneel_lab::names_prefix_key(&shown, "g")
+        );
+        // no tmux: the keys and the way to change them, no clash line
+        prefix_lines(&mut s, &config, None);
+        let shown = text(&s.render(100, 24));
+        assert!(
+            shown.contains("other keys: daneel settings keys") && !shown.contains("shadows"),
+            "{shown}"
+        );
+    }
+
     /// Under ascii each step's footer names its keys: no ⏎ or arrow key is drawn.
     #[test]
     fn the_footers_hold_no_key_glyphs_when_ascii_is_installed() {
@@ -1219,8 +1331,10 @@ mod tests {
     /// Board 42: what the first run finds reaches the popup: the names of the included files, how many were not read, and what was left out.
     #[test]
     fn the_first_run_passes_on_what_it_found() {
-        let base = daneel_core::config::from_value(daneel_json::Value::Object(Vec::new()))
+        let mut base = daneel_core::config::from_value(daneel_json::Value::Object(Vec::new()))
             .expect("config");
+        // step 4 reads the prefix keys from tmux: a socket no server is on, never the one $TMUX names (check-lab-hermetic's decoy)
+        base.tmux_socket = Some("/nonexistent/daneel-setup-test".to_owned());
         let found = daneel_core::detect::Found {
             self_name: Some("host-a".to_owned()),
             hosts: vec![("host-b".to_owned(), "host-b".to_owned())],

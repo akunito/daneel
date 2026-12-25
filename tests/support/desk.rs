@@ -38,6 +38,8 @@ pub fn desk(name: &str) -> Option<Desk> {
     ] {
         here.ok(&["set-option", "-g", option, &format!("'{daneel}' {verb}")]);
     }
+    // the prefix keys as the bar's line binds them, by this build (a stub binds none)
+    here.ok(&["run-shell", &format!("'{daneel}' keys apply --load")]);
     here.ok(&["set-option", "-g", "prefix", "C-b"]);
     let out = Server::start(&format!("{name}-out"));
     out.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "40"]);

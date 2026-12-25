@@ -22,6 +22,8 @@ pub enum Kind {
     Label,
     /// A key of the panel, or a list of them.
     Keys,
+    /// A key of tmux's prefix table, or `none` (`keymap::tmux_key`).
+    PrefixKey,
     /// `W%xH%`, each a percentage in this range.
     Size(i64, i64),
     /// A list of absolute folders.
@@ -56,6 +58,9 @@ pub enum Apply {
     Reload,
     /// The service's connections depend on it: always a full restart.
     Restart,
+    /// tmux has it as soon as `daneel keys apply` runs, which `config set` and the settings' Apply do (keys.prefix.*). Not Reload: a
+    /// restart of the service forgets its snoozes.
+    Tmux,
 }
 
 impl Scope {
@@ -80,6 +85,7 @@ impl Apply {
             Apply::Open => "open",
             Apply::Reload => "reload",
             Apply::Restart => "restart",
+            Apply::Tmux => "at once",
         }
     }
 }
@@ -119,10 +125,10 @@ const fn key(
     }
 }
 
-use Apply::{Open, Reload, Restart};
+use Apply::{Open, Reload, Restart, Tmux};
 use Kind::{
-    Bool, Colour, Enum, Hours, Int, Keys, Label, Milli, Name, Path, Paths, Program, Size, Url,
-    Words,
+    Bool, Colour, Enum, Hours, Int, Keys, Label, Milli, Name, Path, Paths, PrefixKey, Program,
+    Size, Url, Words,
 };
 use Scope::{Local, Machine, Shared};
 
@@ -505,6 +511,51 @@ pub const ALL: &[Key] = &[
         Machine,
         Open,
         &daneel_i18n::keys::PANEL_KEY,
+    ),
+    key(
+        "keys.prefix.panel",
+        PrefixKey,
+        Some("\"g\""),
+        None,
+        Machine,
+        Tmux,
+        &daneel_i18n::keys::KEYS_PREFIX_PANEL,
+    ),
+    key(
+        "keys.prefix.next",
+        PrefixKey,
+        Some("\"a\""),
+        None,
+        Machine,
+        Tmux,
+        &daneel_i18n::keys::KEYS_PREFIX_NEXT,
+    ),
+    key(
+        "keys.prefix.back",
+        PrefixKey,
+        Some("\"b\""),
+        None,
+        Machine,
+        Tmux,
+        &daneel_i18n::keys::KEYS_PREFIX_BACK,
+    ),
+    key(
+        "keys.prefix.tab_menu",
+        PrefixKey,
+        Some("\"u\""),
+        None,
+        Machine,
+        Tmux,
+        &daneel_i18n::keys::KEYS_PREFIX_TAB_MENU,
+    ),
+    key(
+        "keys.prefix.palette",
+        PrefixKey,
+        Some("\"v\""),
+        None,
+        Machine,
+        Tmux,
+        &daneel_i18n::keys::KEYS_PREFIX_PALETTE,
     ),
     key(
         "poll.interval_ms",
@@ -1501,6 +1552,7 @@ mod tests {
                 Kind::Path | Kind::Program | Kind::Name | Kind::Label | Kind::Keys | Kind::Url => {
                     d.starts_with('"') && d.ends_with('"') && d.len() > 2
                 }
+                Kind::PrefixKey => crate::keymap::tmux_key(d.trim_matches('"')).is_ok(),
             };
             assert!(ok, "{}: default {d} is not a {:?}", k.name, k.kind);
         }
@@ -1515,6 +1567,7 @@ mod tests {
                 "hosts",
                 "tmux",
                 "panel",
+                "keys",
                 "poll",
                 "ssh",
                 "sync",

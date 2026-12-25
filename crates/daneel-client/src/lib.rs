@@ -39,6 +39,7 @@ pub mod new;
 pub mod own;
 pub mod panel;
 pub mod picture;
+pub mod prefix_keys;
 mod pulse;
 pub mod select;
 pub mod send_plan;

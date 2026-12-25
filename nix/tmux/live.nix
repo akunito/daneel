@@ -3,7 +3,7 @@
 # writes its undo as a file of its own in the store and records it in the server (@daneel_undo); whatever loads next runs the recorded one
 # first. A record is compared, not ordered: the same lines again run no undo, a rollback runs the newer one's, then its own. The undo recorded
 # is of what a generation defines; what was set meanwhile (hidden hosts, colours, folds, title rows, the service's values) only an off takes out.
-# Measured on 3.8a (docs/tmux-versions.md, 86): in an `if -F` block `source-file -qF` expands the option; a path that is not there adds nothing
+# Measured on 3.8a (docs/tmux-versions.md, 87): in an `if -F` block `source-file -qF` expands the option; a path that is not there adds nothing
 # and the rest of the block runs; the sourced file's commands run before those after its source-file line.
 { lib, pkgs }:
 let

@@ -87,11 +87,13 @@ fn scope_word(s: Scope) -> &'static str {
     }
 }
 
+/// The apply word of a key: by its kind, never by its name (keys.prefix.* are `Tmux`, bound when Apply has written them).
 fn apply_word(a: Apply) -> &'static str {
     match a {
         Apply::Open => t::APPLY_OPEN.get(),
         Apply::Reload => help::RELOAD.get(),
         Apply::Restart => t::APPLY_RESTART.get(),
+        Apply::Tmux => t::APPLY_AT_ONCE.get(),
     }
 }
 
@@ -268,6 +270,12 @@ impl Settings {
             }
         } else if self.adding.is_some() {
             t::FOOT_DOCTOR_AGAIN.get()
+        } else if self
+            .capture
+            .as_ref()
+            .is_some_and(|c| c.last.is_some() && c.field.starts_with(crate::settings::PREFIX_KEYS))
+        {
+            t::FOOT_TAKE_ONE.get()
         } else if self.capture.as_ref().is_some_and(|c| c.last.is_some()) {
             t::FOOT_TAKE_IT.get()
         } else if self.capture.is_some() {
@@ -726,10 +734,7 @@ impl Settings {
         if with_scope && headed {
             f.put(cx, head, t::SCOPE_HEAD.get(), dim_style(), cw);
         }
-        if prefix {
-            f.put(kx, head + 1, t::PREFIX_NOTE.get(), dim_style(), mw - 2);
-        }
-        let first = head + 1 + usize::from(prefix);
+        let first = head + 1;
         let room = end.saturating_sub(first);
         let on_token = self.token_at().is_some();
         let on_host = self.row() < hr || on_token;
@@ -755,7 +760,14 @@ impl Settings {
             ));
         }
         let p = sel.and_then(|s| self.pending_of(&s.key));
-        if let Some(c) = &self.capture {
+        if let Some(c) = self
+            .capture
+            .as_ref()
+            .filter(|c| c.field.starts_with(crate::settings::PREFIX_KEYS))
+        {
+            notes.clear();
+            self.prefix_capture_notes(c, &mut notes);
+        } else if let Some(c) = &self.capture {
             notes.clear();
             let name = c.field.strip_prefix("panel.keys.").unwrap_or(&c.field);
             let mut mine = c.got.clone();
@@ -1764,10 +1776,56 @@ impl Settings {
         y
     }
 
+    /// A prefix key's capture: the key, what it would do among the five, and the clash check's lines (what it hides in tmux), before
+    /// anything is written.
+    fn prefix_capture_notes(&self, c: &crate::settings::Capture, notes: &mut Vec<(String, Style)>) {
+        let name = c
+            .field
+            .strip_prefix(crate::settings::PREFIX_KEYS)
+            .unwrap_or(&c.field);
+        let Some(k) = c.last.as_deref() else {
+            notes.push((t::CAPTURING.fill(&[&name, &""]).to_string(), head_style()));
+            return;
+        };
+        notes.push((format!("{name}  {k}"), head_style()));
+        let Some((claim, word)) = self.prefix_claim() else {
+            return;
+        };
+        let word = word.unwrap_or_default();
+        notes.push(match claim {
+            Claim::Unfit(why) => (format!("{} {why}", theme::glyph("✗")), trouble_style()),
+            Claim::Already => (
+                t::ALREADY_ITS_KEY.fill(&[&theme::glyph("✓")]).to_string(),
+                words_style(),
+            ),
+            Claim::Takes(other) => (
+                t::TAKES_IT_FROM
+                    .fill(&[&theme::glyph("⚠"), &other])
+                    .to_string(),
+                head_style(),
+            ),
+            Claim::Free => (
+                t::NO_OTHER_PREFIX
+                    .fill(&[&theme::glyph("✓"), &word])
+                    .to_string(),
+                words_style(),
+            ),
+        });
+        if let Claim::Takes(other) = claim {
+            notes.push((t::CAPTURE_LEFT.fill(1, &[&other]).to_string(), dim_style()));
+        }
+        for l in self.prefix_clashes() {
+            notes.push((format!("{} {l}", theme::glyph("⚠")), trouble_style()));
+        }
+    }
+
     /// K: the keys check of the keymap Apply would give, under a title.
     fn check_block(&self) -> Vec<(String, Style)> {
         let mut out = vec![(t::KEYS_CHECK_LIVE.get().to_owned(), head_style())];
-        for (ok, text) in self.keymap().check(&self.preset_name()) {
+        for (ok, text) in self
+            .keymap()
+            .check(&self.preset_name(), &self.prefix_keys())
+        {
             out.push(if ok {
                 (format!("{} {text}", theme::glyph("✓")), words_style())
             } else {
@@ -1846,11 +1904,9 @@ impl Settings {
                     .to_string(),
                 trouble_style()
             );
-        } else if self
-            .pending
-            .iter()
-            .any(|p| keys::find(&p.key).is_some_and(|k| k.apply != Apply::Open))
-        {
+        } else if self.pending.iter().any(|p| {
+            keys::find(&p.key).is_some_and(|k| !matches!(k.apply, Apply::Open | Apply::Tmux))
+        }) {
             line!(x, t::APPLY_RELOADS.get(), dim_style());
         }
         if !self.reload.is_empty() && !self.closing && y < end {

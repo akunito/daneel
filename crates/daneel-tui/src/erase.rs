@@ -49,8 +49,8 @@ mod tests {
         assert!(!erase(&mut t, Key::Char('u')) && t == "a");
     }
 
-    /// No field pops by itself: a new one would know Backspace alone again. The three that are left are no text: the wizard's step back, a key
-    /// that is captured, and the name of Backspace. rename.rs has a cursor inside the text, and tests of its own;
+    /// No field pops by itself: a new one would know Backspace alone again. The ones that are left are no text: the wizard's step back, a key
+    /// that is captured (a panel key, and a prefix key), and the name of Backspace. rename.rs has a cursor inside the text, and tests of its own;
     /// props.rs is tests.
     #[test]
     fn every_field_erases_by_it() {
@@ -74,6 +74,7 @@ mod tests {
             [
                 "model.rs: Key::Backspace => \"Backspace\",",
                 "settings.rs: Key::Backspace => \"Backspace\".to_owned(),",
+                "settings.rs: Key::Backspace => {",
                 "settings.rs: Key::Backspace => {",
                 "setup.rs: Key::Left | Key::Backspace if self.step > 1 => {",
             ]

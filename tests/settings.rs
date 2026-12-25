@@ -314,6 +314,184 @@ fn it_captures_a_key_and_applies_it() {
     assert_eq!(p.file("local.toml"), LOCAL);
 }
 
+/// keys.prefix.*: ⏎ on the row captures the next key and shows, before anything is written, what it hides in tmux; A writes it and binds it
+/// in tmux at once, in the popup's own process (the same apply as `daneel keys apply`), with no reload of the service: a service runs, its
+/// pid is the same after, and systemctl was never called (its snoozes and missed list stay). The keys were bound by the real
+/// `daneel keys apply --load`, as the bar's line runs it, and back's key bound again by hand since. A reload does change the pid (the check
+/// can fail).
+#[test]
+fn it_captures_a_prefix_key_and_binds_it_at_once() {
+    use std::io::{BufRead, BufReader, Write};
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setpfx", "keys", plain);
+    let t = &p.t;
+    let root = t.root().to_path_buf();
+    let (runtime, bin) = (root.join("rt"), root.join("bin"));
+    for d in [
+        runtime.join("systemd"),
+        runtime.join("daneel/s"),
+        bin.clone(),
+    ] {
+        std::fs::create_dir_all(d).expect("mkdir");
+    }
+    std::fs::write(runtime.join("systemd/private"), "").expect("write");
+    // the service: a process whose pid a restart by systemctl changes, and its socket, which answers
+    let (calls, pid) = (root.join("systemctl-said"), root.join("service-pid"));
+    daneel_lab::write_program(
+        &bin.join("systemctl"),
+        &format!(
+            "#!/bin/sh\necho \"$*\" >>'{0}'\ncase \"$*\" in *restart*) kill \"$(cat '{1}')\"; sleep 600 </dev/null >/dev/null 2>&1 & echo $! >'{1}' ;; esac\n",
+            calls.display(),
+            pid.display()
+        ),
+    );
+    let mut first = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .expect("the service");
+    std::fs::write(&pid, first.id().to_string()).expect("write");
+    let service = || {
+        std::fs::read_to_string(&pid)
+            .expect("pid")
+            .trim()
+            .to_owned()
+    };
+    let alive = |p: &str| {
+        std::process::Command::new("kill")
+            .args(["-0", p])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let l = std::os::unix::net::UnixListener::bind(runtime.join("daneel/s/client")).expect("bind");
+    std::thread::spawn(move || {
+        for peer in l.incoming() {
+            let mut peer = peer.expect("a peer");
+            let mut line = String::new();
+            let _ = BufReader::new(&peer).read_line(&mut line);
+            let _ = peer.write_all(if line.starts_with("panel ") {
+                br#"{"hosts":[]}"#
+            } else {
+                b"{}"
+            });
+        }
+    });
+    let before = service();
+    // the commands as the bar's lines set them, and its line: the real `daneel keys apply --load`
+    for action in ["panel", "next", "back", "tab_menu", "palette"] {
+        t.ok(&[
+            "set-option",
+            "-g",
+            &format!("@daneel_key_{action}_cmd"),
+            &format!("run-shell -b \"daneel {action}\""),
+        ]);
+    }
+    let said = t.ok(&[
+        "run-shell",
+        &format!(
+            "'{}' keys apply --load >/dev/null 2>&1; echo rc=$?",
+            env!("CARGO_BIN_EXE_daneel")
+        ),
+    ]);
+    assert_eq!(said, "rc=0", "keys apply --load");
+    assert_eq!(t.ok(&["show-options", "-gqv", "@daneel_key_panel_at"]), "g");
+    // the user's own: back's b bound again by hand, and G, the key the panel is given
+    t.ok(&["bind-key", "-T", "prefix", "b", "resize-pane", "-R"]);
+    t.ok(&["bind-key", "-T", "prefix", "G", "resize-pane", "-L"]);
+    let line = format!(
+        "DANEEL_CLIENT=x XDG_RUNTIME_DIR='{}' PATH='{}':$PATH {} settings keys; echo rc $?; exec sleep 1000",
+        runtime.display(),
+        bin.display(),
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    t.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+    p.sees("daneel settings › keys");
+    assert!(!p.screen().contains("set in the Nix module"));
+    goto(&p, "keys.prefix.panel");
+    t.press_when("lab:0", "keys.prefix.panel", &["Enter"]);
+    t.press_when("lab:0", "capturing · press the new key", &["G"]);
+    let s = p.sees("⚠ prefix G (panel) shadows yours: resize-pane -L");
+    assert!(s.contains("no other prefix action has G"), "{s}");
+    assert_eq!(
+        p.file("config.toml"),
+        SHARED,
+        "nothing written before Apply"
+    );
+    // esc keeps everything as it was
+    t.press_when("lab:0", "⏎ take it  ⌫ none  esc keep", &["Escape"]);
+    // the row's own note again: the capture is gone
+    let s = t.press_when(
+        "lab:0",
+        "the key after tmux's prefix that opens the panel",
+        &["Enter"],
+    );
+    assert!(s.contains("nothing pending"), "{s}");
+    t.press_when("lab:0", "capturing · press the new key", &["G"]);
+    t.press_when("lab:0", "⏎ take it  ⌫ none  esc keep", &["Enter"]);
+    t.press_when("lab:0", "●1 pending", &["A"]);
+    let s = until(
+        "the Apply and its keys apply",
+        Duration::from_secs(20),
+        Duration::from_millis(20),
+        || {
+            let s = p.screen();
+            if s.contains("applied 1: bound in tmux at once") || s.contains("not bound in tmux: ") {
+                Ok(s)
+            } else {
+                Err(s)
+            }
+        },
+    );
+    assert!(s.contains("applied 1: bound in tmux at once"), "{s}");
+    let c = p.file("config.toml");
+    assert!(
+        c.starts_with(SHARED) && c.contains("[machine.host-b.keys.prefix]\npanel = \"G\"\n"),
+        "{c}"
+    );
+    // tmux has it at once: G is Daneel's panel now, and g is tmux's own again
+    assert_eq!(t.ok(&["show-options", "-gqv", "@daneel_key_panel_at"]), "G");
+    let g = t.ok(&["list-keys", "-T", "prefix", "G"]);
+    assert!(g.contains("daneel panel"), "{g}");
+    let g = t.ok(&["list-keys", "-T", "prefix", "g"]);
+    assert!(g.contains("switch-client -T move"), "{g}");
+    // the service was left alone
+    assert!(
+        !calls.exists(),
+        "the service was reloaded: {:?}",
+        std::fs::read_to_string(&calls)
+    );
+    assert_eq!(service(), before, "the service's pid");
+    assert!(alive(&before), "the service still runs");
+    // Apply on the panel's key took nothing back from back: b is still the user's
+    let b = t.ok(&["list-keys", "-T", "prefix", "b"]);
+    assert!(b.contains("resize-pane -R"), "{b}");
+    // the negative: a reload of the service changes the pid that the check compares
+    let mut reload = std::process::Command::new(env!("CARGO_BIN_EXE_daneel"));
+    daneel_lab::lab_env(&mut reload, t.root());
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let o = reload
+        .args(["client", "reload"])
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("PATH", path)
+        .output()
+        .expect("daneel client reload");
+    let now = service();
+    assert_ne!(
+        now,
+        before,
+        "a reload: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let _ = std::process::Command::new("kill").arg(&now).status();
+    let _ = first.kill();
+    let _ = first.wait();
+}
+
 /// Board 38 e: a file name typed in the popup, ⏎, and the Keys section is in that file; a second export to it is refused.
 #[test]
 fn it_exports_the_keys_to_a_file() {
@@ -544,7 +722,8 @@ fn the_capture_names_the_action_whose_default_key_it_takes() {
     }
     let p = Pop::new("setkeytake", "keys", plain);
     p.sees("daneel settings › keys");
-    p.send(&["End"]);
+    // the last panel key: the five keys.prefix.* rows come after it
+    p.send(&["End", "Up", "Up", "Up", "Up", "Up"]);
     p.send(&["Enter"]);
     p.sees("capturing · press the new key");
     p.text("w");
