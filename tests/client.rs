@@ -470,7 +470,8 @@ fn config_faults_are_reported() {
 #[test]
 fn a_frozen_host_does_not_affect_the_others() {
     let Some(h) = hosts("d3") else { return };
-    configure(&h, r#","poll":{"timeout_ms":600}"#);
+    // the live host's answer must come within it: at 600 ms host-b, a real sshd, timed out too in a full gate at load ~20 (2026-12-25)
+    configure(&h, r#","poll":{"timeout_ms":1500}"#);
     assert_eq!(json(&h, &["ls"]).0, 0);
     let frozen = h.freeze_tmux("host-a");
     // More often than sshd allows sessions on one connection (10).
@@ -484,7 +485,7 @@ fn a_frozen_host_does_not_affect_the_others() {
         );
         assert!(is_ok(host(&v, "host-b")), "{v}");
         assert!(
-            t.elapsed() < Duration::from_millis(2500),
+            t.elapsed() < Duration::from_millis(1500 + 1900),
             "{:?}",
             t.elapsed()
         );
@@ -754,7 +755,10 @@ fn the_ssh_configuration_cannot_get_in_the_way() {
 #[test]
 fn helpers_of_ssh_have_no_terminal_and_do_not_stay() {
     let Some(h) = hosts("helper") else { return };
-    configure(&h, r#","poll":{"timeout_ms":500}"#);
+    // Under 1 s, so that this deadline is what ends the call: ssh's ConnectTimeout is the poll timeout in whole seconds, at least 1 (ssh.rs),
+    // and at 1500 ms ssh ended it first ("timed out during banner exchange", host_unreachable). host-b, a real sshd, may miss it under load
+    // (at 500 ms it did, at load ~20, 2026-12-25): then doctor says rc 1, and that is not what this test is about.
+    configure(&h, r#","poll":{"timeout_ms":900}"#);
     let good = std::fs::read_to_string(h.ssh_config()).expect("read");
     let script = h.path("helper.sh");
     let seen = h.path("seen");
@@ -776,7 +780,12 @@ fn helpers_of_ssh_have_no_terminal_and_do_not_stay() {
     )
     .expect("write");
     let (rc, v) = json(&h, &["doctor"]);
-    assert_eq!((rc, code(&v)), (4, Some("host_timeout")), "{v}");
+    let b_late = code(host(&v, "host-b")) == Some("host_timeout");
+    assert_eq!(
+        (rc, code(host(&v, "host-a"))),
+        (if b_late { 1 } else { 4 }, Some("host_timeout")),
+        "{v}"
+    );
     // board 44: what happened, in words and no number
     let said = host(&v, "host-a")
         .get("error")
