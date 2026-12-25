@@ -267,6 +267,8 @@ pub(crate) mod tests {
             activity: 0,
             path: "/tmp".into(),
             title: String::new(),
+            dead: false,
+            agent_start: None,
         }
     }
 

@@ -889,6 +889,8 @@ mod tests {
                 activity: 0,
                 path: "/srv/example".into(),
                 title: String::new(),
+                dead: false,
+                agent_start: None,
             };
             super::pane(&crate::list::pane_json(&p, &[]))
                 .expect("a pane")

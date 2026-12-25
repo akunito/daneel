@@ -58,6 +58,162 @@ impl AgentState {
     }
 }
 
+/// The programs that are an agent by their name in front (`pane_current_command`); bwrap is a sandbox one runs in, and shows in front of it.
+/// tmux reads argv[0]'s base name on Linux, the process's name on macOS (its osdep files, not measured).
+pub const AGENT_PROGRAMS: [&str; 3] = ["claude", "opencode", "bwrap"];
+
+/// Shells by their name in front: what shows after an agent crashed or was killed, and what a wrapper (`sh -c 'claude; exec sh'`) shows while
+/// its agent runs. A login shell's `-` is taken off first.
+pub const SHELLS: [&str; 11] = [
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "mksh", "ash", "tcsh", "csh",
+];
+
+pub fn is_agent_program(command: &str) -> bool {
+    AGENT_PROGRAMS.contains(&command)
+}
+
+pub fn is_shell(command: &str) -> bool {
+    SHELLS.contains(&command.strip_prefix('-').unwrap_or(command))
+}
+
+/// How far a pane's state can be believed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Degree {
+    /// The agent's program is in front: the hook's state holds.
+    Confirmed,
+    /// Kept and counted, but what is in front is not the agent's program: a wrapper's shell while its agent runs, or an agent of before that
+    /// does not say (`snapshot`). Never ended by this.
+    Unconfirmed,
+    /// Its agent is gone: a faint row with its last word, no count, no toast.
+    Ended,
+    /// An agent's program in front and no state: a row of the idle class, not counted.
+    NoState,
+    /// No agent: a shell, a row only with `panel.show_shells`.
+    None,
+}
+
+impl Degree {
+    pub fn word(self) -> &'static str {
+        match self {
+            Degree::Confirmed => "confirmed",
+            Degree::Unconfirmed => "unconfirmed",
+            Degree::Ended => "ended",
+            Degree::NoState => "no_state",
+            Degree::None => "none",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<Self> {
+        Some(match w {
+            "confirmed" => Degree::Confirmed,
+            "unconfirmed" => Degree::Unconfirmed,
+            "ended" => Degree::Ended,
+            "no_state" => Degree::NoState,
+            "none" => Degree::None,
+            _ => return None,
+        })
+    }
+}
+
+/// Why a pane is believed so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The agent's program is in front.
+    InFront,
+    /// Its start command names an agent, and something else is in front (a wrapper's shell).
+    Wrapper,
+    /// An agent of before (`snapshot`): neither its death nor its start command is said.
+    NotSaid,
+    /// The pane is dead (remain-on-exit), whatever its name still says.
+    Dead,
+    /// A shell in front, and no agent in its start command: the agent crashed, was killed, or quit without its hook.
+    Ended,
+    /// Another program in front (`vi` after the agent quit without its hook).
+    NotInFront,
+    NoState,
+    NoAgent,
+}
+
+impl Why {
+    pub fn word(self) -> &'static str {
+        match self {
+            Why::InFront => "in_front",
+            Why::Wrapper => "wrapper",
+            Why::NotSaid => "not_said",
+            Why::Dead => "dead",
+            Why::Ended => "ended",
+            Why::NotInFront => "not_in_front",
+            Why::NoState => "no_state",
+            Why::NoAgent => "no_agent",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<Self> {
+        Some(match w {
+            "in_front" => Why::InFront,
+            "wrapper" => Why::Wrapper,
+            "not_said" => Why::NotSaid,
+            "dead" => Why::Dead,
+            "ended" => Why::Ended,
+            "not_in_front" => Why::NotInFront,
+            "no_state" => Why::NoState,
+            "no_agent" => Why::NoAgent,
+            _ => return None,
+        })
+    }
+}
+
+/// What a pane shows: `state` is the one counted, toasted and waited on (None when it ended or has none); `last` is the hook's word as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub state: Option<AgentState>,
+    pub degree: Degree,
+    pub why: Why,
+    pub last: Option<AgentState>,
+}
+
+impl Shown {
+    /// A row without panel.show_shells: an agent's, ended or not.
+    pub fn listed(&self) -> bool {
+        self.degree != Degree::None
+    }
+}
+
+/// The one reading of a pane's state that everything follows (counts, rows, toasts, `prefix a`, paste, `ls --json`).
+pub fn believe(p: &Pane) -> Shown {
+    judge(
+        &p.command,
+        AgentState::from_wire(&p.state),
+        p.dead,
+        p.agent_start,
+    )
+}
+
+/// `believe` from its parts, for what is not a `Pane` (a panel row from a service of before). `start`: None when not said (`snapshot`), which
+/// never makes a live agent ended.
+pub fn judge(command: &str, raw: Option<AgentState>, dead: bool, start: Option<bool>) -> Shown {
+    let front = is_agent_program(command);
+    let (state, degree, why) = match raw {
+        // remain-on-exit keeps the name of what ran: dead wins over it (measured on 3.8a, daneel-proto DEAD_FIELD)
+        _ if dead && (raw.is_some() || front) => (None, Degree::Ended, Why::Dead),
+        Some(s) if front => (Some(s), Degree::Confirmed, Why::InFront),
+        Some(s) => match start {
+            Some(true) => (Some(s), Degree::Unconfirmed, Why::Wrapper),
+            None => (Some(s), Degree::Unconfirmed, Why::NotSaid),
+            Some(false) if is_shell(command) => (None, Degree::Ended, Why::Ended),
+            Some(false) => (None, Degree::Ended, Why::NotInFront),
+        },
+        None if front => (None, Degree::NoState, Why::NoState),
+        None => (None, Degree::None, Why::NoAgent),
+    };
+    Shown {
+        state,
+        degree,
+        why,
+        last: raw,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub idle: usize,
@@ -68,11 +224,11 @@ pub struct Counts {
 }
 
 impl Counts {
-    /// Each pane counts once: in a session group `list-panes -a` repeats it for every session.
+    /// Each pane counts once: in a session group `list-panes -a` repeats it for every session. By `believe`: an ended agent is not counted.
     pub fn of(panes: &[Pane]) -> Self {
         let mut c = Counts::default();
         for (i, p) in panes.iter().enumerate() {
-            let Some(s) = AgentState::from_wire(&p.state) else {
+            let Some(s) = believe(p).state else {
                 continue;
             };
             if panes[..i].iter().any(|q| q.pane_id == p.pane_id) {

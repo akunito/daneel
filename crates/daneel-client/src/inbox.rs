@@ -967,6 +967,8 @@ mod tests {
             activity: 0,
             path: String::new(),
             title: String::new(),
+            dead: false,
+            agent_start: None,
         }
     }
 

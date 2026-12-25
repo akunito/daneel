@@ -11,7 +11,7 @@ use daneel_core::action::{ACTIONS, find};
 use daneel_core::config::{Config, from_value, load_dir, load_file};
 use daneel_core::error::{Code, Exit, envelope_err, envelope_ok};
 use daneel_core::log::{Level, Logger, Secret};
-use daneel_core::state::{AgentState, Counts};
+use daneel_core::state::{AgentState, Block, Counts, Degree, Why, believe};
 use daneel_core::{Error, quote};
 use daneel_json::{Value, parse};
 use daneel_proto::Pane;
@@ -411,6 +411,137 @@ fn pane(id: u32, state: &str) -> Pane {
         activity: 0,
         path: String::new(),
         title: String::new(),
+        dead: false,
+        agent_start: None,
+    }
+}
+
+/// A pane as `snapshot2` tells it: what is in front, the hook's word, whether it is dead, whether its start command names an agent.
+fn seen(command: &str, state: &str, dead: bool, start: bool) -> Pane {
+    Pane {
+        command: command.into(),
+        dead,
+        agent_start: Some(start),
+        ..pane(1, state)
+    }
+}
+
+/// (state counted, degree, why) of one pane, and whether `Counts::of` counts it.
+fn shown(p: &Pane) -> (Option<&'static str>, &'static str, &'static str, usize) {
+    let b = believe(p);
+    let c = Counts::of(std::slice::from_ref(p));
+    (
+        b.state.map(AgentState::name),
+        b.degree.word(),
+        b.why.word(),
+        c.idle + c.working + c.done + c.error + c.blocked,
+    )
+}
+
+/// (a) The agent crashed or was killed and the shell it was typed into is in front again, its `@claude` as it last was: ended, not counted.
+#[test]
+fn a_shell_in_front_after_the_agent_is_ended() {
+    let crashed = seen("zsh", "busy", false, false);
+    assert_eq!(shown(&crashed), (None, "ended", "ended", 0));
+    assert_eq!(believe(&crashed).last, Some(AgentState::Working));
+    // a login shell's name too
+    assert_eq!(shown(&seen("-bash", "ask", false, false)).2, "ended");
+    // negative: the agent alive in front, counted
+    let alive = seen("claude", "busy", false, false);
+    assert_eq!(shown(&alive), (Some("working"), "confirmed", "in_front", 1));
+}
+
+/// (b) `vi` in front after the agent quit without its hook: ended, said as "not in front". Negative: the agent in front again, counted.
+#[test]
+fn another_program_in_front_is_not_in_front() {
+    assert_eq!(
+        shown(&seen("vi", "ask", false, false)),
+        (None, "ended", "not_in_front", 0)
+    );
+    assert_eq!(
+        shown(&seen("claude", "ask", false, false)),
+        (Some("blocked"), "confirmed", "in_front", 1)
+    );
+    // bwrap is a sandbox an agent runs in, and shows in front of it
+    assert_eq!(shown(&seen("bwrap", "ask", false, false)).1, "confirmed");
+}
+
+/// (c) remain-on-exit keeps a dead pane and its name, claude: ended. Negative: the same pane alive, its done counted.
+#[test]
+fn a_dead_pane_is_ended_whatever_its_name() {
+    assert_eq!(
+        shown(&seen("claude", "done", true, true)),
+        (None, "ended", "dead", 0)
+    );
+    assert_eq!(
+        shown(&seen("claude", "done", false, true)),
+        (Some("done"), "confirmed", "in_front", 1)
+    );
+    // dead with no state, named claude: still an ended row
+    assert_eq!(shown(&seen("claude", "", true, true)).1, "ended");
+}
+
+/// (d) A wrapper (`sh -c 'claude; exec sh'`) shows sh while its agent runs: counted, unconfirmed, never ended. Negative: a plain shell start
+/// with the same sh in front is ended.
+#[test]
+fn a_wrapper_keeps_its_state_unconfirmed() {
+    assert_eq!(
+        shown(&seen("sh", "ask", false, true)),
+        (Some("blocked"), "unconfirmed", "wrapper", 1)
+    );
+    assert_eq!(
+        shown(&seen("sh", "ask", false, false)),
+        (None, "ended", "ended", 0)
+    );
+}
+
+/// (e) claude in front with no state: a listed row, not counted. Negative: zsh with no state is no row (only panel.show_shells lists it).
+#[test]
+fn an_agent_with_no_state_is_listed() {
+    let b = believe(&seen("claude", "", false, false));
+    assert_eq!(
+        (b.degree.word(), b.listed(), b.state),
+        ("no_state", true, None)
+    );
+    assert_eq!(shown(&seen("claude", "", false, false)).3, 0);
+    let b = believe(&seen("zsh", "", false, false));
+    assert_eq!((b.degree.word(), b.listed()), ("none", false));
+}
+
+/// (f) An agent of before answers `snapshot` only: no death, no start flag. Nothing ends from what is not said, whatever is in front.
+#[test]
+fn an_agent_of_before_ends_nothing() {
+    for command in ["sh", "zsh", "vi", "claude", ""] {
+        let old = Pane {
+            command: command.into(),
+            ..pane(1, "ask")
+        };
+        let b = believe(&old);
+        assert_ne!(b.degree.word(), "ended", "{command}");
+        assert_eq!(
+            b.state,
+            Some(AgentState::Blocked(Block::Unspecified)),
+            "{command}"
+        );
+        assert_eq!(Counts::of(&[old]).blocked, 1, "{command}");
+    }
+    // negative: the same shell, said by snapshot2 to be no agent's start, is ended
+    assert_eq!(shown(&seen("sh", "ask", false, false)).1, "ended");
+    // the words round trip, for the panel's wire
+    for w in ["confirmed", "unconfirmed", "ended", "no_state", "none"] {
+        assert_eq!(Degree::from_word(w).map(Degree::word), Some(w));
+    }
+    for w in [
+        "in_front",
+        "wrapper",
+        "not_said",
+        "dead",
+        "ended",
+        "not_in_front",
+        "no_state",
+        "no_agent",
+    ] {
+        assert_eq!(Why::from_word(w).map(Why::word), Some(w));
     }
 }
 

@@ -40,6 +40,10 @@ pub struct Pane {
     pub activity: u64,
     pub path: String,
     pub title: String,
+    /// `snapshot2` (DEAD_FIELD): the pane is dead, kept by remain-on-exit; false from `snapshot`, which does not say.
+    pub dead: bool,
+    /// `snapshot2` (AGENT_START): its start command names an agent; `None` from `snapshot`, which does not say: never read as "no agent".
+    pub agent_start: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,8 +192,19 @@ fn pane(line: &str) -> Option<Pane> {
         activity: uint(next()?)?,
         path: clean(next()?),
         title: clean(next()?),
+        dead: false,
+        agent_start: None,
     };
-    f.next().is_none().then_some(pane)
+    // `snapshot`'s 15 fields, or `snapshot2`'s two more; any other count is no record
+    match (f.next(), f.next(), f.next()) {
+        (None, _, _) => Some(pane),
+        (Some(dead), Some(start), None) => Some(Pane {
+            dead: flag(dead)?,
+            agent_start: Some(flag(start)?),
+            ..pane
+        }),
+        _ => None,
+    }
 }
 
 const _: () = assert!(

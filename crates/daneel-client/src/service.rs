@@ -4695,6 +4695,8 @@ mod tests {
             activity: 0,
             path: String::new(),
             title: String::new(),
+            dead: false,
+            agent_start: None,
         };
         let panes = [pane(1, "c1"), pane(1, "c1"), pane(2, "c2"), pane(3, "c2")];
         let of = |c| pane_of_conversation(&panes, c);
