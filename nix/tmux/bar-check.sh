@@ -1533,6 +1533,26 @@ EOF
   left=$({ tl list-windows -t main -F '#{@daneel_gcol}#{@daneel_border}'; for w in $(tl list-windows -t main -F '#{window_id}'); do tl show -wqv -t "$w" pane-border-status; done; } | tr '\n' ' ')
   [ -z "${left// /}" ] || { echo "$t: a layout that read before the undo wrote after it: $left" >&2; exit 1; }
   "$t" -S "$lo" kill-server; tl kill-server; rm -f "$li" "$lo"
+  # The title hook's commands come after a `run-shell -C` of theirs has yielded: one that a layout change queued before the undo ran after
+  # the undo had restored the windows, and left a title row (seen at load: the status lines shrinking as Daneel went off resize the windows).
+  # A hook before it holds the server's own queue, where its commands then wait; the undo removes the hook and restores, and lets them go.
+  # Its negative is this scene on a hook that does not ask (the flake's assert holds the asking).
+  hi=$TMPDIR/hk; th_() { "$t" -S "$hi" "$@"; }
+  rm -f "$b/hold" "$b/held" "$b/ran"
+  th_ -f /dev/null new-session -d -s main -x 80 -y 10 /bin/sh; th_ set -g default-shell /bin/sh
+  th_ split-window -d -t main:0 /bin/sh
+  th_ source-file "$BAR_ON"
+  th_ set-hook -g 'window-layout-changed[11]' "run-shell 'while [ -e $b/hold ]; do : >$b/held; sleep 0.02; done'" # sleep: until the undo is in
+  th_ set-hook -g 'window-layout-changed[16]' "run-shell ': >$b/ran'"
+  : >"$b/hold"; th_ split-window -d -t main:0 /bin/sh
+  await "a title hook held before its commands" 10 test -e "$b/held"
+  sed "/^run-shell -C \"#{S:#{W:.*set -uw -t #{window_id} @daneel_border/a run-shell 'rm $b/hold; n=0; while [ ! -e $b/ran ] \&\& [ \$n -lt 500 ]; do sleep 0.02; n=\$((n+1)); done'" "$BAR_OFF" >"$b/off-hook.conf" # sleep: the undo waits there for the held hook
+  [ "$(grep -c "rm $b/hold" "$b/off-hook.conf")" = 1 ] || { echo "$t: the wait was not put into the undo" >&2; exit 1; }
+  th_ source-file "$b/off-hook.conf"
+  [ -e "$b/ran" ] || { echo "$t: the held title hook did not run during the undo" >&2; exit 1; }
+  left=$({ th_ show -wqv -t main:0 @daneel_border; th_ show -wqv -t main:0 pane-border-status; } | tr '\n' ' ')
+  [ -z "${left// /}" ] || { echo "$t: a title hook queued before the undo wrote after it: $left" >&2; exit 1; }
+  th_ kill-server; rm -f "$hi"
   # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
   # attached; how it is measured is at `pairs` below. Measured on a laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after;
   # board 22's 1.4 and the 5 asked for are not reachable with formats (plan d3-motion, "Frame cost (b)"). Bounded by tmux's own bar in the same place, not in µs: CPU time moves with the machine

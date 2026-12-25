@@ -330,6 +330,8 @@
               off = pkgs.writeText "off.conf" (lib.concatLines offLines);
               # nothing of the undo may come before the line that stops the layout's writes (bar.nix undrag)
               stopsLayoutFirst = lines: builtins.head lines == "set -gu @daneel_rows";
+              # a window's hook whose commands come after a run-shell -C may run them after the undo: it asks for @daneel_rows (pane.nix)
+              asksFirst = lines: builtins.all (l: !(lib.hasPrefix "set-hook -g 'window-" l && lib.hasInfix "run-shell -C" l) || lib.hasInfix "{ if -F \\\"##{@daneel_rows}\\\" {" l) lines;
               paneStock = ./nix/tmux/pane-stock.conf;
               awayScript = builtins.head (matches "run-shell -b '(/nix/store/[^ ']*-daneel-away) out" (lib.concatLines bar.awayLines));
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
@@ -337,6 +339,7 @@
               strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";
               noSave = pkgs.writeText "no-save.conf" (lib.concatLines (hm.programs.daneel.tmux.bar { }).drag);
             in
+            assert asksFirst bar.paneLines && !(asksFirst [ "set-hook -g 'window-layout-changed[12]' 'run-shell -C \"set @a 1\"'" ]);
             assert stopsLayoutFirst offLines && !(stopsLayoutFirst ([ "run-shell -C \"set -gu @daneel_tab\"" ] ++ offLines));
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
             assert notUndone used == [ ] && notUndone (used + " DND_QQ ") == [ "QQ" ];
