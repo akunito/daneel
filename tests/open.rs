@@ -655,10 +655,11 @@ fn what_breaks_says_so_and_waits() {
     };
     cut();
     shows("host-a is not shown here any more");
+    // Something that was being typed is not an answer: the keys go as soon as the frame is seen, inside its deaf second, which started
+    // before it was drawn; each query made before them used up part of that second (audit: a stall of the rest would let r through)
+    d.press(0, &["r", "q", "Enter"]);
     off();
     d.no_view("host-a");
-    // Something that was being typed is not an answer.
-    d.press(0, &["r", "q", "Enter"]);
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     shows("r tries again");
     d.press(0, &["r"]);

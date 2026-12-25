@@ -32,6 +32,58 @@ impl Table {
     }
 }
 
+/// The table with what the reader needs of it, found once.
+struct Reader {
+    table: &'static Table,
+    ground: u8,
+    esc: u8,
+    osc: u8,
+    /// input_input's index: the bytes an OSC keeps
+    input: u8,
+    /// per state, what entering it means: None for the states the filter lets tmux reach, which are named (an allow-list: a state tmux
+    /// gains, or a DCS reached another way, counts as forbidden until it is named here)
+    entered: Vec<Option<&'static str>>,
+}
+
+const SAFE: [&str; 8] = [
+    "ground",
+    "esc_enter",
+    "esc_intermediate",
+    "csi_enter",
+    "csi_parameter",
+    "csi_intermediate",
+    "csi_ignore",
+    "osc_string",
+];
+
+fn reader() -> &'static Reader {
+    static R: OnceLock<Reader> = OnceLock::new();
+    R.get_or_init(|| {
+        let t = table();
+        let input = t
+            .handlers
+            .iter()
+            .position(|h| h == "input_input")
+            .expect("input_input");
+        Reader {
+            table: t,
+            ground: t.index("ground"),
+            esc: t.index("esc_enter"),
+            osc: t.index("osc_string"),
+            input: u8::try_from(input).expect("few handlers"),
+            entered: t
+                .states
+                .iter()
+                .map(|st| match st.name.as_str() {
+                    n if SAFE.contains(&n) => None,
+                    n if n.starts_with("dcs") => Some("a DCS"),
+                    _ => Some("a string"),
+                })
+                .collect(),
+        }
+    })
+}
+
 fn table() -> &'static Table {
     static T: OnceLock<Table> = OnceLock::new();
     T.get_or_init(|| parse_file(FILE).expect("data/tmux-input.table"))
@@ -42,18 +94,10 @@ fn table() -> &'static Table {
 /// left open at the end counts (the next stream into the pane goes on from there), and so does one over tmux's buffer limit (tmux discards
 /// it: reading more is the safe side).
 pub(super) fn forbidden(out: &[u8]) -> Option<&'static str> {
-    let t = table();
-    let (osc, input) = (
-        t.index("osc_string"),
-        t.handlers.iter().position(|h| h == "input_input"),
-    );
-    let dcs = t.index("dcs_enter");
-    let strings = [
-        t.index("apc_string"),
-        t.index("rename_string"),
-        t.index("consume_st"),
-    ];
-    let mut s = t.index("ground");
+    let r = reader();
+    let t = r.table;
+    let (osc, input) = (r.osc, r.input);
+    let mut s = r.ground;
     let mut buf: Vec<u8> = Vec::new();
     for &b in out {
         let st = &t.states[usize::from(s)];
@@ -64,7 +108,7 @@ pub(super) fn forbidden(out: &[u8]) -> Option<&'static str> {
             t.handlers[usize::from(h)],
             st.name
         );
-        if s == osc && Some(usize::from(h)) == input {
+        if s == osc && h == input {
             buf.push(b);
         }
         if next == STAY {
@@ -78,18 +122,15 @@ pub(super) fn forbidden(out: &[u8]) -> Option<&'static str> {
         if st.enter == "input_enter_osc" {
             buf.clear();
         }
-        if s == dcs {
-            return Some("a DCS");
-        }
-        if strings.contains(&s) {
-            return Some("a string");
+        if let Some(what) = r.entered[usize::from(s)] {
+            return Some(what);
         }
     }
     // the end is not an end for tmux: the next stream into the pane goes on from here. An ESC still open can begin an OSC, and an OSC whose
     // text is digits so far (or nothing) can still become 52, the number wrapping (audit: ESC ]5, ESC ], x ESC and x ESC 0x01, each with
     // its rest after, set a buffer on 3.8a)
     let open_52 = s == osc && (is_52(&buf) || buf.iter().all(u8::is_ascii_digit));
-    (open_52 || s == t.index("esc_enter")).then_some("an OSC 52")
+    (open_52 || s == r.esc).then_some("an OSC 52")
 }
 
 /// input_exit_osc's reading: a digit first, the number as a u_int (wrapping), then `;` or the end.
@@ -181,6 +222,38 @@ fn table_of(src: &str, version: &str) -> Result<String, String> {
     if defs.len() != 17 {
         return Err(format!("{} states, not 17", defs.len()));
     }
+    // tmux changes its state through the tables and through input_reset, which goes to ground (less, never more): any other write would
+    // be a change the table does not show (audit)
+    // be a change the table does not show (audit). Exact, whatever the spacing: one write from the tables, in input_set_state, and one call
+    // of that, in input_parse (a helper a handler calls is then covered too)
+    let mut from_tables = 0;
+    for (i, _) in src.match_indices("ictx->state") {
+        let rest = src[i + "ictx->state".len()..].trim_start();
+        let Some(rest) = rest.strip_prefix('=').filter(|r| !r.starts_with('=')) else {
+            continue;
+        };
+        let value: String = rest[..rest.find(';').unwrap_or(rest.len())]
+            .split_whitespace()
+            .collect();
+        match value.as_str() {
+            "&input_state_ground" => {}
+            "itr->state" => from_tables += 1,
+            _ => return Err(format!("the state is set to {value} outside the tables")),
+        }
+    }
+    let calls = src.match_indices("input_set_state(ictx").count();
+    if from_tables != 1 || calls != 1 {
+        return Err(format!(
+            "input_set_state: {from_tables} writes of itr->state and {calls} calls, not one each"
+        ));
+    }
+    for (_, enter, exit) in &defs {
+        for f in [enter, exit] {
+            if f != "NULL" && sets_state(src, f)? {
+                return Err(format!("{f} sets the state itself"));
+            }
+        }
+    }
     let names: Vec<&str> = defs.iter().map(|d| d.0.as_str()).collect();
     let mut handlers = vec!["NULL".to_owned()];
     let mut out = format!(
@@ -216,6 +289,9 @@ fn table_of(src: &str, version: &str) -> Result<String, String> {
             };
             let (first, last) = (num(first)?, num(last)?);
             if h != "NULL" && !handlers.iter().any(|x| x.trim_end_matches('!') == h) {
+                if sets_state(src, h)? {
+                    return Err(format!("{h} sets the state itself"));
+                }
                 // marked: tmux may keep its state there, which the next state does not say (the reader stops before one)
                 handlers.push(if can_keep_state(src, h)? {
                     format!("{h}!")
@@ -279,14 +355,27 @@ fn without_comments(src: &str) -> String {
     out
 }
 
-/// Whether the handler's body has a `return` of anything but 0.
-fn can_keep_state(src: &str, h: &str) -> Result<bool, String> {
+/// A function's body, from its definition `NAME(struct input_ctx *ictx)` to the `}` that starts a line.
+fn body_of<'a>(src: &'a str, h: &str) -> Result<&'a str, String> {
     let head = format!("\n{h}(struct input_ctx *ictx)\n{{");
-    let body = src
+    Ok(src
         .split_once(head.as_str())
         .and_then(|(_, r)| r.split_once("\n}\n"))
         .ok_or(format!("no body for {h}"))?
-        .0;
+        .0)
+}
+
+/// Whether a function the tables run sets the state itself.
+fn sets_state(src: &str, h: &str) -> Result<bool, String> {
+    let body = body_of(src, h)?;
+    Ok(["ictx->state", "input_set_state(", "input_reset("]
+        .iter()
+        .any(|w| body.contains(w)))
+}
+
+/// Whether the handler's body has a `return` of anything but 0.
+fn can_keep_state(src: &str, h: &str) -> Result<bool, String> {
+    let body = body_of(src, h)?;
     // the word, not a name that holds it (screen_write_carriagereturn)
     let word = |c: Option<u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_');
     Ok(body.match_indices("return").any(|(i, _)| {
@@ -352,6 +441,70 @@ mod tests {
                 .unwrap_err()
                 .contains("two entries")
         );
+        // and a state set outside the tables: by a function the tables run, or anywhere else
+        let by_handler = src.replacen(
+            "input_clear(ictx);\n\tinput_start_ground_timer(ictx);",
+            "input_reset(ictx, 0);\n\tinput_start_ground_timer(ictx);",
+            1,
+        );
+        assert_ne!(
+            by_handler, src,
+            "input_enter_dcs's first lines (the first enter function with them)"
+        );
+        assert!(
+            table_of(&by_handler, &version)
+                .unwrap_err()
+                .contains("sets the state itself")
+        );
+        let elsewhere = src.replacen(
+            "ictx->state = &input_state_ground;",
+            "ictx->state = &input_state_dcs_enter;",
+            1,
+        );
+        assert_ne!(elsewhere, src);
+        assert!(
+            table_of(&elsewhere, &version)
+                .unwrap_err()
+                .contains("outside the tables")
+        );
+        // the same, written without spaces; a handler that resets; a second write or call from the tables (audit of the checks above)
+        let tight = src.replacen(
+            "ictx->state = &input_state_ground;",
+            "ictx->state=&input_state_dcs_enter;",
+            1,
+        );
+        assert!(
+            table_of(&tight, &version)
+                .unwrap_err()
+                .contains("outside the tables")
+        );
+        let handler = src.replacen(
+            "\tictx->input_buf[ictx->input_len++] = ictx->ch;",
+            "\tinput_reset(ictx, 0);\n\tictx->input_buf[ictx->input_len++] = ictx->ch;",
+            1,
+        );
+        assert_ne!(handler, src, "input_input's body");
+        assert!(
+            table_of(&handler, &version)
+                .unwrap_err()
+                .contains("input_input sets the state itself")
+        );
+        for extra in [
+            "input_set_state(ictx, NULL);\n\t",
+            "ictx->state = itr->state;\n\t",
+        ] {
+            let twice = src.replacen(
+                "ictx->state = &input_state_ground;",
+                &format!("{extra}ictx->state = &input_state_ground;"),
+                1,
+            );
+            assert!(
+                table_of(&twice, &version)
+                    .unwrap_err()
+                    .contains("not one each"),
+                "{extra}"
+            );
+        }
     }
 
     /// The parser refuses what it cannot read rather than guessing, and a handler that may keep tmux in its state.
@@ -374,6 +527,26 @@ mod tests {
             Ok(false),
             "a name that holds the word"
         );
+    }
+
+    /// The allow-list: each name is a state of the table, and every state it does not name counts when entered.
+    #[test]
+    fn a_state_not_named_safe_is_forbidden() {
+        let r = reader();
+        for n in SAFE {
+            assert_eq!(r.entered[usize::from(r.table.index(n))], None, "{n}");
+        }
+        let named = r.entered.iter().filter(|e| e.is_none()).count();
+        assert_eq!(named, SAFE.len());
+        assert_eq!(
+            r.entered[usize::from(r.table.index("dcs_handler"))],
+            Some("a DCS")
+        );
+        assert_eq!(
+            r.entered[usize::from(r.table.index("consume_st"))],
+            Some("a string")
+        );
+        assert_eq!(r.entered.len(), 17);
     }
 
     /// tmux stays in esc_enter over a C0 byte that is not CAN or SUB, and over 0x7f-0xff: the byte the hand-written reader got wrong.
