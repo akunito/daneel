@@ -549,6 +549,8 @@ mod tests {
             path: String::new(),
             title: String::new(),
             activity: 0,
+            since: 0,
+            since_least: false,
             snoozed: 0,
             active: true,
             tab: 0,
