@@ -1466,8 +1466,8 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["ask", what, session, x, member] => {
             menus::close::open_ask(&c, &client, what, session, x, Some(member), &program()?)
         }
-        [what @ ("close" | "restart"), session, ref tabs @ ..] => {
-            menus::close::act(&c, &client, what, session, tabs)
+        [what @ ("close" | "restart"), session, server, ref tabs @ ..] => {
+            menus::close::act(&c, &client, what, session, server, tabs)
         }
         // the question's No
         ["keep"] => Ok(()),

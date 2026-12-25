@@ -1,5 +1,7 @@
 use super::*;
 
+const SERVER_THEN: &str = "7-9";
+
 const REACH: Reach = Reach {
     program: "daneel",
     session: "$0",
@@ -28,6 +30,7 @@ fn asked(act: Act, group: Option<&str>, tabs: &[Tab], panes: &[Pane], rows: usiz
         targets: &targets,
         panes,
         elsewhere: &[],
+        server: SERVER_THEN,
         rows,
         width: 80,
     };
@@ -141,6 +144,7 @@ fn restart_leaves_views_out_and_says_so() {
         targets: &only,
         panes: &panes,
         elsewhere: &[],
+        server: SERVER_THEN,
         rows: 40,
         width: 80,
     };
@@ -169,7 +173,14 @@ fn a_tab_is_acted_on_only_as_the_question_had_it() {
         still(&now, 3, &[3]).err().map(|t| t.get()),
         Some("it had closed")
     );
-    assert_eq!(parse("@3/4,7"), Some((3, vec![4, 7])));
+    let had = |sessions: &[u32]| Asked {
+        window: 3,
+        panes: vec![4, 7],
+        sessions: sessions.to_vec(),
+    };
+    assert_eq!(parse("@3/4,7"), Some(had(&[])));
+    assert_eq!(parse("@3/4,7/1,2"), Some(had(&[1, 2])));
+    assert_eq!(parse("@3/4,7/x"), None);
     assert_eq!(parse("@3"), None);
 }
 
@@ -183,7 +194,8 @@ fn the_question_says_what_else_goes() {
         group: None,
         targets: &targets,
         panes: &panes,
-        elsewhere: &[2, 9],
+        elsewhere: &[(2, 3), (9, 3)],
+        server: SERVER_THEN,
         rows: 40,
         width: 80,
     };
@@ -210,7 +222,7 @@ fn the_question_says_what_else_goes() {
     let panes = [view, at(1, 4, ""), at(2, 2, "")];
     ask.panes = &panes;
     assert!(!said(&ask).contains(&"-the session ends with them".to_owned()));
-    assert_eq!(other("@3 $1 ", "$0"), Some(3));
+    assert_eq!(other("@3 $1 ", "$0"), Some((3, 1)));
     assert_eq!(other("@3 $0 ", "$0"), None);
     assert_eq!(other("@4 $2 v", "$0"), None);
     // bravo's agent is in its second pane, known by its program: a Close says nothing of it, a Restart does
@@ -220,4 +232,35 @@ fn the_question_says_what_else_goes() {
     assert!(!said(&ask).iter().any(|l| l.contains("first pane")));
     ask.act = Act::Restart;
     assert!(said(&ask).contains(&"-1 agent is not in its first pane: it ends".to_owned()));
+}
+
+/// The yes says whose ids it names, and each tab the sessions it was in: what the yes compares with.
+#[test]
+fn the_yes_carries_the_server_and_each_tabs_other_sessions() {
+    let tabs = [tab(1, "alpha", "", ""), tab(2, "bravo", "", "")];
+    let panes = [at(1, 1, ""), at(1, 4, ""), at(2, 2, "")];
+    let targets: Vec<&Tab> = tabs.iter().collect();
+    let ask = Ask {
+        act: Act::Close,
+        group: None,
+        targets: &targets,
+        panes: &panes,
+        elsewhere: &[(2, 3), (9, 4), (2, 5)],
+        server: SERVER_THEN,
+        rows: 40,
+        width: 80,
+    };
+    let m = question(&ask, &REACH).expect("a question");
+    let Some(Entry::Item { run, .. }) = m.entries.last() else {
+        panic!("no yes");
+    };
+    let run = run.as_str();
+    for word in ["7-9", "@1/1,4", "@2/2/3,5"] {
+        assert!(run.contains(word), "{word}: {run}");
+    }
+}
+
+#[test]
+fn the_check_names_the_ids_asked_and_no_other() {
+    assert_eq!(one_of([4, 17].into_iter()), "^.(4|17)$");
 }

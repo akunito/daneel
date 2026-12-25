@@ -1213,8 +1213,10 @@ fn restart_on_a_bare_server_keeps_it() {
         "run-shell",
         "-b",
         &format!(
-            "DANEEL_CLIENT='{}' '{daneel}' bar-menu restart '{session}' {window}/{panes}",
-            client.trim()
+            "DANEEL_CLIENT='{}' '{daneel}' bar-menu restart '{session}' '{}' {window}/{panes}",
+            client.trim(),
+            here.ok(&["display-message", "-p", "##{pid}-##{start_time}"])
+                .trim()
         ),
     ]);
     let first = before.lines().next().expect("a pane");
@@ -1283,4 +1285,199 @@ fn a_tab_that_closes_as_it_is_restarted_leaves_the_current_window_alone() {
     key(&d, "Restart 2 tabs", "y");
     d.out.wait(&SEE, |t| t.contains("Restarted 1 · 1 not:"));
     assert_eq!(current(), before);
+}
+
+/// Ids begin again on a new server, so a yes kept from before a restart names other tabs there. The yes is taken from what the question
+/// handed to tmux (a `tmux` of the test's own on the PATH writes it down), the server is started anew with windows of the same ids, and the
+/// yes is run on it.
+#[test]
+fn a_yes_from_before_the_server_restarted_closes_nothing() {
+    let Some(d) = tabs("menuserver") else {
+        return;
+    };
+    let path = std::env::var_os("PATH").expect("a PATH");
+    let real = std::env::split_paths(&path)
+        .map(|p| p.join("tmux"))
+        .find(|p| p.is_file())
+        .expect("tmux");
+    let (bin, log) = (d.here.root().join("bin"), d.here.root().join("argv"));
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    daneel_lab::write_program(
+        &bin.join("tmux"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\0' \"$@\" >>'{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            real.display()
+        ),
+    );
+    let member = d
+        .here
+        .ok(&["display-message", "-p", "-t", ":3", "#{window_id}"]);
+    let daneel = env!("CARGO_BIN_EXE_daneel");
+    d.here.ok(&[
+        "run-shell",
+        "-b",
+        &format!(
+            "PATH='{}':\"$PATH\" DANEEL_CLIENT='{}' '{daneel}' bar-menu ask close '$0' W {}",
+            bin.display(),
+            client(&d).trim(),
+            member.trim()
+        ),
+    ]);
+    opened(&d, "close 2 tabs of web?");
+    let written = std::fs::read(&log).expect("the menu's arguments");
+    let yes = written
+        .split(|&b| b == 0)
+        .map(String::from_utf8_lossy)
+        .find(|a| a.contains("bar-menu") && a.contains(" close "))
+        .expect("the yes")
+        .into_owned();
+
+    // the outer pane stays when its client goes with the server
+    d.out.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    d.here.ok(&["kill-server"]);
+    let new = ["-f", "/dev/null", "new-session", "-d", "-s", "lab"];
+    let sized = ["-x", "120", "-y", "39", "-n", "new0", "exec sleep 1000"];
+    let start = [&new[..], &sized[..]].concat();
+    daneel_lab::until(
+        "a new server, once the old one has gone",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || {
+            let made = d.here.tmux(&start);
+            made.status
+                .success()
+                .then_some(())
+                .ok_or_else(|| "not yet".to_owned())
+        },
+    );
+    d.here.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    for n in 1..7 {
+        let name = format!("new{n}");
+        d.here
+            .ok(&["new-window", "-d", "-n", &name, "exec sleep 1000"]);
+    }
+    let attach = format!("exec env -u TMUX tmux -u -S '{}' attach", d.here.sock());
+    d.out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    d.here.wait(&["list-clients", "-F", "#{client_name}"], |t| {
+        !t.trim().is_empty()
+    });
+    let all = "new0 new1 new2 new3 new4 new5 new6";
+    let file = d.here.root().join("yes");
+    let yes = yes.replace("#{client_name}", client(&d).trim());
+    std::fs::write(&file, yes).expect("write");
+    d.here.ok(&["source-file", file.to_str().expect("UTF-8")]);
+    daneel_lab::until(
+        "the yes refused, or a tab gone",
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || {
+            let seen = d.out.ok(&SEE);
+            if seen.contains("the tmux server restarted") || names(&d) != all {
+                return Ok(());
+            }
+            Err(seen)
+        },
+    );
+    assert_eq!(names(&d), all);
+}
+
+/// A tab that another session takes while the question is open is not closed out of both unsaid. A view's own session is none of that.
+#[test]
+fn a_tab_linked_elsewhere_after_the_question_is_left_alone() {
+    let Some(d) = tabs("menulinklate") else {
+        return;
+    };
+    question(&d, &["charlie", "delta"], "X", "close 2 tabs?");
+    for (session, tab, mark) in [("other", ":3", ""), ("_dnl_1", ":4", "1")] {
+        d.here
+            .ok(&["new-session", "-d", "-s", session, "exec sleep 1000"]);
+        d.here
+            .ok(&["set-option", "-t", session, "@dnl_agent", mark]);
+        let to = format!("{session}:");
+        d.here
+            .ok(&["link-window", "-d", "-s", &format!("lab{tab}"), "-t", &to]);
+    }
+    key(&d, "Close 2 tabs", "y");
+    d.out.wait(&SEE, |t| t.contains("Closed 1 · 1 not:"));
+    // by the session's name: the two made since are the newer ones
+    let of = |s: &str| {
+        let all = d
+            .here
+            .ok(&["list-windows", "-t", s, "-F", "#{window_name}"]);
+        all.lines().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(of("lab"), "zulu alpha bravo charlie echo foxtrot");
+    assert!(of("other").contains("charlie"), "{}", of("other"));
+}
+
+/// A tab that became a view while the Restart question was open: a restart would connect to that machine again.
+#[test]
+fn restart_starts_no_view_again() {
+    let Some(d) = tabs("menuviewlate") else {
+        return;
+    };
+    question(&d, &["alpha", "echo"], "R", "restart 2 tabs?");
+    d.here
+        .ok(&["set-option", "-w", "-t", ":1", "@daneel_host", "host-b"]);
+    let view = "exec sleep 1000 # view host-b x";
+    d.here.ok(&["respawn-pane", "-k", "-t", ":1", view]);
+    let pid = |d: &Desk| {
+        d.here
+            .ok(&["display-message", "-p", "-t", ":1", "#{pane_pid}"])
+    };
+    let before = pid(&d);
+    key(&d, "Restart 2 tabs", "y");
+    d.out.wait(&SEE, |t| t.contains("Restarted 1 · 1 not:"));
+    assert_eq!(pid(&d), before);
+}
+
+/// A pane split into a tab after its panes were listed for the check does not die with it: the check and the act are one call. The hook
+/// splits alpha as soon as the panes are listed.
+fn split_at_the_last_moment(name: &str, key_of: &str, title: &str, yes: &str, said: &str) {
+    let Some(d) = tabs(name) else {
+        return;
+    };
+    let alpha = d
+        .here
+        .ok(&["display-message", "-p", "-t", ":1", "#{window_id}"]);
+    question(&d, &["alpha", "bravo"], key_of, title);
+    let hook = format!(
+        "set-hook -gu after-list-panes ; split-window -d -t '{}' 'exec sleep 999'",
+        alpha.trim()
+    );
+    d.here.ok(&["set-hook", "-g", "after-list-panes", &hook]);
+    key(&d, yes, "y");
+    d.out.wait(&SEE, |t| t.contains(said));
+    let panes = d.here.ok(&[
+        "list-panes",
+        "-s",
+        "-f",
+        &format!("#{{==:#{{window_id}},{}}}", alpha.trim()),
+        "-F",
+        "#{pane_id}",
+    ]);
+    assert_eq!(panes.lines().count(), 2, "{panes:?}");
+}
+
+#[test]
+fn a_pane_split_in_as_the_tab_closes_stays_with_it() {
+    split_at_the_last_moment(
+        "menusplitx",
+        "X",
+        "close 2 tabs?",
+        "Close 2 tabs",
+        "Closed 1 · 1 not:",
+    );
+}
+
+#[test]
+fn a_pane_split_in_as_the_tab_restarts_stays() {
+    split_at_the_last_moment(
+        "menusplitr",
+        "R",
+        "restart 2 tabs?",
+        "Restart 2 tabs",
+        "Restarted 1 · 1 not:",
+    );
 }

@@ -150,6 +150,14 @@ crate::texts! {
     HAD_CLOSED = "it had closed";
     /// why a tab was skipped: the question did not name what runs in that pane
     PANE_CAME = "a pane came into it";
+    /// why a tab was skipped: it is in a session that the question did not know of
+    LINKED_SINCE = "it is in one more session now";
+    /// why a tab was skipped: a Restart does not start a view of another machine again
+    VIEW_CAME = "it shows another machine";
+    /// why a tab was skipped: it was not as checked when it came to be acted on
+    CHANGED = "it changed meanwhile";
+    /// why none was done: the answer is to a question of a tmux server that is not running any more
+    SERVER_ANEW = "the tmux server restarted since the question";
 
     @plural VIEWS_STAY "the Restart question's line for tabs that show another machine; {0}: how many" = ["{0} view of another machine is not restarted", "{0} views of other machines are not restarted"];
     @plural PANES_BESIDE "the Restart question's line: panes that go with a restart, beside each tab's first; {0}: how many" = ["{0} pane beside them closes", "{0} panes beside them close"];

@@ -104,6 +104,13 @@ pub(crate) enum Value<'a> {
     Format(&'static str),
 }
 
+/// What a Close or a Restart does to a tab once it is checked (bar_menu/close.rs): ids only, nothing of anybody's text.
+#[derive(Clone, Copy)]
+pub(crate) enum Checked {
+    Close { session: u32, window: u32 },
+    Restart { pane: u32 },
+}
+
 /// A command that tmux parses, escaped for the way it goes there: a menu's item, or the argument of `run-shell -C` in an argv.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TmuxLine(String);
@@ -124,6 +131,22 @@ impl TmuxLine {
             PanelArgs::Host(at) => format!(" --host @{at}"),
         };
         TmuxLine(expanded(&option.replace(" @ARGS@", &args), 1))
+    }
+
+    /// The branch of the `if-shell` whose check held. `ran` first: what the call prints says that it was this one.
+    pub(crate) fn checked(act: Checked) -> Self {
+        let mut s = String::from("display-message -p ran ; ");
+        // writing into a String cannot fail
+        let _ = match act {
+            Checked::Close { session, window } => {
+                write!(s, "kill-window -t '${session}:@{window}'")
+            }
+            Checked::Restart { pane } => write!(
+                s,
+                "kill-pane -a -t '%{pane}' ; respawn-pane -k -t '%{pane}' ; set-option -w -t '%{pane}' pane-border-status off"
+            ),
+        };
+        TmuxLine(s)
     }
 
     /// `line` in the background, from a menu's item. Nothing of what it prints, nor a failure's status, reaches tmux: run-shell shows those over

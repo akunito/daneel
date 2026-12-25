@@ -1,6 +1,8 @@
 //! Close… and Restart… over a selection or a group: one question, then the tabs it counted, one after the other. They do what the tab
 //! menu's Kill (or Close view) and Respawn do (nix/tmux/bar.nix), always ask, and touch no tab but the question's: its answer carries their
-//! window ids, each with the panes it had then. Who works or asks is as it was when the question opened: a tab that began since is acted on.
+//! window ids, each with the panes it had then and the other sessions it was in, and the server they are ids of. Who works or asks is as it
+//! was when the question opened: a tab that began since is acted on. What would go unsaid is checked at the yes, and the last look and the act
+//! are one tmux call (`guarded`; not for a view's Close, where the view ends there first).
 //!
 //! The question takes no mouse (no `-M`, so a click only closes it) and opens at the client's centre: Close… is a menu's last line, and a
 //! question there took its second click for a yes (3.8a menu.c: a release chooses the line under the pointer), and one motion over the yes
@@ -10,10 +12,12 @@
 //! Where the session ends with its last tab, the toast about skipped tabs goes with the client: the question says the end before.
 
 use super::{Entry, Menu, Reach, Tab, client, item, read, run, tmux};
+use crate::line::{Checked, TmuxLine};
 use crate::own::VIEW_PANE;
 use daneel_core::config::Config;
 use daneel_core::{Code, Error};
 use daneel_i18n::menus as text;
+use std::fmt::Write as _;
 
 /// How many names a question lists before "and N more".
 const NAMES: usize = 8;
@@ -52,6 +56,14 @@ pub struct Pane {
     pub asks: bool,
 }
 
+/// The server that ids are of, as views name it (own.rs): `@N`, `%N` and `$N` begin again on a new one.
+const SERVER: &str = "#{pid}-#{start_time}";
+
+fn server(config: &Config) -> Result<String, Error> {
+    let got = tmux(config, &["display-message", "-p", SERVER])?;
+    Ok(got.trim_end().to_owned())
+}
+
 /// One line of `panes`' list.
 fn pane(line: &str) -> Option<Pane> {
     let mut f = line.splitn(5, '|');
@@ -78,23 +90,45 @@ fn panes(config: &Config, session: &str) -> Result<Vec<Pane>, Error> {
     Ok(listed.lines().filter_map(pane).collect())
 }
 
-/// `@3/4,7`: a tab of the question and its panes then.
-fn token(window: u32, panes: &[Pane]) -> String {
+/// `@3/4,7`: a tab of the question and its panes then. `@3/4,7/1,2`: and the other sessions that had it.
+fn token(window: u32, panes: &[Pane], elsewhere: &[(u32, u32)]) -> String {
     let ids: Vec<String> = panes
         .iter()
         .filter(|p| p.window == window)
         .map(|p| p.id.to_string())
         .collect();
-    format!("@{window}/{}", ids.join(","))
+    let mut out = format!("@{window}/{}", ids.join(","));
+    let mut sep = '/';
+    for (_, session) in elsewhere.iter().filter(|e| e.0 == window) {
+        // writing into a String cannot fail
+        let _ = write!(out, "{sep}{session}");
+        sep = ',';
+    }
+    out
 }
 
-fn parse(token: &str) -> Option<(u32, Vec<u32>)> {
-    let (window, panes) = token.strip_prefix('@')?.split_once('/')?;
-    let panes = panes
-        .split(',')
-        .map(|p| p.parse().ok())
-        .collect::<Option<_>>()?;
-    Some((window.parse().ok()?, panes))
+/// A tab as the question had it.
+#[derive(Debug, PartialEq, Eq)]
+struct Asked {
+    window: u32,
+    panes: Vec<u32>,
+    sessions: Vec<u32>,
+}
+
+fn numbers(list: &str) -> Option<Vec<u32>> {
+    list.split(',').map(|n| n.parse().ok()).collect()
+}
+
+fn parse(token: &str) -> Option<Asked> {
+    let mut f = token.strip_prefix('@')?.split('/');
+    let window = f.next()?.parse().ok()?;
+    let panes = numbers(f.next()?)?;
+    let sessions = f.next().map_or(Some(Vec::new()), numbers)?;
+    Some(Asked {
+        window,
+        panes,
+        sessions,
+    })
 }
 
 /// `name` in `room` columns, a … where it is cut.
@@ -125,8 +159,10 @@ pub struct Ask<'a> {
     /// The tabs of the menu that asked, in the bar's order.
     pub targets: &'a [&'a Tab],
     pub panes: &'a [Pane],
-    /// The session's windows that another session has too.
-    pub elsewhere: &'a [u32],
+    /// The session's windows that another session has too, each with that session; a pair for each.
+    pub elsewhere: &'a [(u32, u32)],
+    /// Of the server that the tabs and panes were read from (`SERVER`).
+    pub server: &'a str,
     /// The client's: rows a menu may use, and columns.
     pub rows: usize,
     pub width: usize,
@@ -217,7 +253,7 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
     }
     let linked = counted
         .iter()
-        .filter(|t| a.elsewhere.contains(&t.id))
+        .filter(|t| a.elsewhere.iter().any(|e| e.0 == t.id))
         .count();
     if linked > 0 {
         facts.push(text::LINKED.fill(linked as u64, &[&linked]).to_string());
@@ -251,8 +287,11 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
     }
     entries.extend(facts.into_iter().map(line));
     entries.push(Entry::Line);
-    let tokens: Vec<String> = counted.iter().map(|t| token(t.id, a.panes)).collect();
-    let words: Vec<&str> = [a.act.word(), r.session]
+    let tokens: Vec<String> = counted
+        .iter()
+        .map(|t| token(t.id, a.panes, a.elsewhere))
+        .collect();
+    let words: Vec<&str> = [a.act.word(), r.session, a.server]
         .into_iter()
         .chain(tokens.iter().map(String::as_str))
         .collect();
@@ -277,20 +316,23 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
     })
 }
 
-/// The session's windows that another session has too: a Kill takes them from there as well. A view's own session is not one: the agent
-/// marks those (`@dnl_agent`), and a name proves nothing.
-fn elsewhere(config: &Config, session: &str) -> Result<Vec<u32>, Error> {
+/// The session's windows that another session has too, with that session: a Kill takes them from there as well. A view's own session is not
+/// one: the agent marks those (`@dnl_agent`), and a name proves nothing.
+fn elsewhere(config: &Config, session: &str) -> Result<Vec<(u32, u32)>, Error> {
     let format = "#{window_id} #{session_id} #{?#{@dnl_agent},v,}";
     let listed = tmux(config, &["list-windows", "-a", "-F", format])?;
     Ok(listed.lines().filter_map(|l| other(l, session)).collect())
 }
 
-/// The window of that line, where its session is another one.
-fn other(line: &str, session: &str) -> Option<u32> {
+/// The window and session of that line, where its session is another one.
+fn other(line: &str, session: &str) -> Option<(u32, u32)> {
     let mut f = line.splitn(3, ' ');
     let window = f.next()?;
     let (id, view) = (f.next()?, f.next()?);
-    (id != session && view.is_empty()).then(|| super::number(window))?
+    if id == session || !view.is_empty() {
+        return None;
+    }
+    Some((super::number(window)?, id.strip_prefix('$')?.parse().ok()?))
 }
 
 /// The question's argv: at the client's centre, and no mouse (the module's doc).
@@ -320,6 +362,8 @@ pub fn open_ask(
     let act =
         Act::of(what).ok_or_else(|| Error::new(Code::Usage, "bar-menu ask close|restart …"))?;
     let c = client(config, client_name)?;
+    // first: were the server to start anew while the rest is read, the answer is refused
+    let server = server(config)?;
     let tabs = read(config, session)?;
     let member = member.and_then(super::number);
     let group = tabs
@@ -351,6 +395,7 @@ pub fn open_ask(
         targets: &targets,
         panes: &panes,
         elsewhere: &elsewhere,
+        server: &server,
         rows: c.height as usize,
         width: c.width,
     };
@@ -369,7 +414,7 @@ pub fn open_ask(
 /// The question's order (the bar's), the tab the client is on last: closing it first would move the client under the person's eyes.
 pub fn order<'a>(tokens: &[&'a str], current: Option<u32>) -> Vec<&'a str> {
     let mut out = tokens.to_vec();
-    out.sort_by_key(|t| parse(t).map(|p| p.0) == current);
+    out.sort_by_key(|t| parse(t).map(|p| p.window) == current);
     out
 }
 
@@ -385,20 +430,92 @@ fn still(now: &[Pane], window: u32, asked: &[u32]) -> Result<(), &'static daneel
     if any { Ok(()) } else { Err(&text::HAD_CLOSED) }
 }
 
-fn one(config: &Config, act: Act, session: &str, token: &str) -> Result<(), Error> {
-    let (window, asked) =
-        parse(token).ok_or_else(|| Error::new(Code::Usage, "bar-menu: not a tab of a question"))?;
+/// A regex that is true of the ids `$N` or `%N` with those numbers: the sigil is `.`, as neither may stand bare.
+fn one_of(ids: impl Iterator<Item = u32>) -> String {
+    let mut out = String::from("^.(");
+    let mut sep = "";
+    for id in ids {
+        let _ = write!(out, "{sep}{id}");
+        sep = "|";
+    }
+    out.push_str(")$");
+    out
+}
+
+/// The format that is true only while the tab is as the question had it: the server, the window, no pane but the asked ones, none of them a
+/// view, and no session but the asked ones that holds the window (a view's own, `@dnl_agent`, aside). `#{P:…}` and `#{S:…}` write an `x` for
+/// each that should not be there (measured on 3.8a).
+fn unchanged(server: &str, session: u32, asked: &Asked) -> String {
+    let window = asked.window;
+    let panes = one_of(asked.panes.iter().copied());
+    let sessions = one_of(std::iter::once(session).chain(asked.sessions.iter().copied()));
+    let here = format!("#{{==:#{{window_id}},@{window}}}");
+    let strange = format!("#{{P:#{{?#{{m/r:{panes},#{{pane_id}}}},,x}}}}");
+    let views = format!("#{{P:#{{?{VIEW_PANE},x,}}}}");
+    let held = format!("#{{&&:{here},#{{?#{{m/r:{sessions},#{{session_id}}}},0,1}}}}");
+    let held = format!("#{{S:#{{?#{{@dnl_agent}},,#{{W:#{{?{held},x,}}}}}}}}");
+    format!("#{{&&:#{{==:{SERVER},{server}}},{here},#{{==:{strange}{views}{held},}}}}")
+}
+
+/// `then` only while `check` holds for `target`, in one call: nothing comes between the two. A `target` that is gone resolves to the current
+/// window, which `check` is false of.
+fn guarded(config: &Config, target: &str, check: &str, then: Checked) -> Result<(), Error> {
+    let run = TmuxLine::checked(then);
+    let out = tmux(
+        config,
+        &["if-shell", "-F", "-t", target, check, run.as_str()],
+    )?;
+    if out.starts_with("ran") {
+        Ok(())
+    } else {
+        Err(skipped(&text::CHANGED))
+    }
+}
+
+fn skipped(why: &'static daneel_i18n::T) -> Error {
+    Error::new(Code::PaneGone, why.get().to_owned())
+}
+
+fn one(config: &Config, act: Act, session: &str, server: &str, token: &str) -> Result<(), Error> {
+    let bad = || Error::new(Code::Usage, "bar-menu: not a tab of a question");
+    let asked = parse(token).ok_or_else(bad)?;
+    let own: u32 = session
+        .strip_prefix('$')
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(bad)?;
+    let window = asked.window;
     // read anew for each: the ones before took their time
     let now = panes(config, session)?;
-    still(&now, window, &asked).map_err(|why| Error::new(Code::PaneGone, why.get().to_owned()))?;
+    still(&now, window, &asked.panes).map_err(skipped)?;
+    let view = now.iter().find(|p| p.window == window && p.view);
+    // a respawn of a view's pane connects to that machine again: the question left such a tab out, and so does the yes
+    if act == Act::Restart && view.is_some() {
+        return Err(skipped(&text::VIEW_CAME));
+    }
+    // a Kill, and a respawn, reach every session that has the window
+    if elsewhere(config, session)?
+        .iter()
+        .any(|&(w, s)| w == window && !asked.sessions.contains(&s))
+    {
+        return Err(skipped(&text::LINKED_SINCE));
+    }
     let target = format!("{session}:@{window}");
+    let check = unchanged(server, own, &asked);
     match act {
-        Act::Close => match now.iter().find(|p| p.window == window && p.view) {
+        Act::Close => match view {
             // as the tab menu's Close view: the view ends there first, and what somebody split off beside it stays
             Some(view) => crate::own::close_view_pane(config, &format!("%{}", view.id))
                 .map(|_| ())
                 .map_err(|m| Error::new(Code::Unknown, m)),
-            None => tmux(config, &["kill-window", "-t", &target]).map(|_| ()),
+            None => guarded(
+                config,
+                &target,
+                &check,
+                Checked::Close {
+                    session: own,
+                    window,
+                },
+            ),
         },
         // never respawn-window: on a looked-at tab of two panes or more 3.8a's `respawn-window -k` ends the whole server (its issue 5757,
         // 5 of 5 on bare lab servers; nix/tmux-patches 0006 repairs it, and Daneel runs
@@ -408,45 +525,34 @@ fn one(config: &Config, act: Act, session: &str, token: &str) -> Result<(), Erro
             // targeted by its id, which no other pane gets: nothing here names the window, as a format asked of `$S:@W` for a window that
             // is gone answers with the current window's, and `set-option -w` succeeds on it (measured on 3.8a)
             let first = now.iter().find(|p| p.window == window);
-            let kept = first.filter(|p| asked.contains(&p.id)).map(|p| p.id);
-            let kept =
-                kept.ok_or_else(|| Error::new(Code::PaneGone, text::HAD_CLOSED.get().to_owned()))?;
-            let kept = format!("%{kept}");
-            tmux(
-                config,
-                &[
-                    "kill-pane",
-                    "-a",
-                    "-t",
-                    &kept,
-                    ";",
-                    "respawn-pane",
-                    "-k",
-                    "-t",
-                    &kept,
-                    ";",
-                    "set-option",
-                    "-w",
-                    "-t",
-                    &kept,
-                    "pane-border-status",
-                    "off",
-                ],
-            )
-            .map(|_| ())
+            let kept = first.ok_or_else(|| skipped(&text::HAD_CLOSED))?.id;
+            guarded(config, &target, &check, Checked::Restart { pane: kept })
         }
     }
 }
 
-/// The question's yes: each of its tabs, whatever the ones before came to; where some were not, the error says how many and why.
+/// The question's yes: each of its tabs, whatever the ones before came to; where some were not, the error says how many and why. `asked_of`:
+/// the server the question read them from, and no other's tabs are touched.
 pub fn act(
     config: &Config,
     client_name: &str,
     what: &str,
     session: &str,
+    asked_of: &str,
     tokens: &[&str],
 ) -> Result<(), Error> {
     let act = Act::of(what).ok_or_else(|| Error::new(Code::Usage, "bar-menu close|restart …"))?;
+    let counted = match act {
+        Act::Close => &text::CLOSED_SOME,
+        Act::Restart => &text::RESTARTED_SOME,
+    };
+    let said = |done: u32, not: u32, e: Error| {
+        Error::new(e.code, counted.fill(&[&done, &not, &e.message]).to_string())
+    };
+    if server(config)? != asked_of {
+        let not = u32::try_from(tokens.len()).unwrap_or(u32::MAX);
+        return Err(said(0, not, skipped(&text::SERVER_ANEW)));
+    }
     let current = tmux(
         config,
         &["display-message", "-p", "-c", client_name, "#{window_id}"],
@@ -454,7 +560,7 @@ pub fn act(
     let current = super::number(current.trim_end());
     let (mut done, mut not, mut first) = (0u32, 0u32, None);
     for token in order(tokens, current) {
-        match one(config, act, session, token) {
+        match one(config, act, session, asked_of, token) {
             Ok(()) => done += 1,
             Err(e) => {
                 not += 1;
@@ -465,14 +571,7 @@ pub fn act(
     let Some(e) = first else {
         return Ok(());
     };
-    let counted = match act {
-        Act::Close => &text::CLOSED_SOME,
-        Act::Restart => &text::RESTARTED_SOME,
-    };
-    Err(Error::new(
-        e.code,
-        counted.fill(&[&done, &not, &e.message]).to_string(),
-    ))
+    Err(said(done, not, e))
 }
 
 #[cfg(test)]
