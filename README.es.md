@@ -1,6 +1,6 @@
 <h1 align="center">Daneel</h1>
 
-> This Spanish page is behind the English one and still describes things that are not built (an asleep state, waking a machine, the VPN's online check). The English page is the reference.
+> This Spanish page is behind the English one and may still describe things that are not built (waking a machine, among others). The English page is the reference.
 
 <p align="center">
   Mira y abre las sesiones tmux de todos tus equipos desde cualquiera de ellos. Construido sobre tmux y SSH normal dentro de tu propia red.<br>
@@ -60,12 +60,12 @@ Nuevo en este proyecto:
 - **Tus sesiones de tmux de siempre** — sin multiplexor nuevo ni formato de sesión nuevo: las sesiones que ya tienes, restauradas por resurrect y continuum, son las que ves y abres.
 - **Recuentos de agentes y fichas de equipo en tu barra** — un segmento cuenta los agentes que preguntan, fallaron, terminaron sin ver y trabajan en todos los equipos; una ficha por equipo dice si está en línea, reconectando, dormido o apagado. Una píldora muestra el estado del panel activo de su pestaña: pregunta, error, terminado (sin ver), trabajando o inactivo.
 - **Pestañas remotas en tu propia barra** — una sesión de otro equipo se abre como pestaña de tu tmux, con la ficha del equipo en su píldora y el estado del agente remoto. La pestaña es un cliente que entra sin cambiar el tamaño de tus ventanas mientras el propio terminal del sobremesa esté conectado.
-- **Estado del agente por panel** — pregunta (permiso, pregunta o autenticación), error, terminado, trabajando, inactivo, con el vocabulario del protocolo de estado de programas OSC 7501. En tmux 3.8a lo dan los hooks de Claude Code y OpenCode; en la versión en desarrollo de tmux (prevista para 3.9), que expone OSC 7501 como formato, aparece también cualquier agente que lo emita (Codex, por ejemplo).
+- **Estado del agente por panel** — pregunta (permiso, pregunta o autenticación), error, terminado, trabajando, inactivo, con el vocabulario del protocolo de estado de programas OSC 7501. Todavía ningún agente muestra un estado por sí mismo: tiene que ponerlo un hook tuyo ([qué opciones del panel](docs/configuration.md#on-each-host)); hay hooks previstos para Claude Code y OpenCode. La versión en desarrollo de tmux (prevista para 3.9) expone OSC 7501 como formato, y Daneel prevé leerlo, para que también aparezca un agente que lo emita (Codex, por ejemplo); hoy nada lo lee.
 - **Una cola de atención entre equipos** — <kbd>prefijo</kbd> <kbd>a</kbd> salta al siguiente agente que te necesita, en cualquier equipo; al contestar uno te ofrece el siguiente.
 - **Sesión nueva en el equipo que elijas** — eliges el equipo y la carpeta del proyecto; la sesión se abre allí y aparece en todas las barras.
 - **Mover una sesión entre equipos** — la sesión de Claude Code se cierra en un equipo y se reanuda en el otro con el mismo identificador, con una tarjeta de traspaso: último prompt, última respuesta, rama y lo que se queda atrás.
 - **Nunca dos escritores** — si una sesión ya está abierta en otro equipo puedes verla desde allí, quedártela (primero se cierra allí) o bifurcarla en una copia con el nombre que elijas. El mismo transcript nunca se escribe desde dos equipos.
-- **Continuar después de un apagado** — las sesiones que un equipo liberó al apagarse se pueden continuar en otro con el mismo identificador; un equipo dormido se puede despertar desde el panel donde funcione Wake-on-LAN.
+- **Continuar después de un apagado** — las sesiones que un equipo liberó al apagarse se pueden continuar en otro con el mismo identificador. Despertar un equipo dormido no forma parte del diseño por ahora.
 - **Exportar** — el historial de una sesión como texto plano, texto con colores, HTML, transcript en Markdown, grabación asciicast o paquete JSON, con la redacción de secretos activada por defecto.
 - **Vista previa de enlaces (plugin)** — <kbd>Alt</kbd>+clic en una URL de cualquier panel para una vista previa rápida sin JavaScript, o clic derecho para *Abrir en mi navegador principal*, *Copiar URL* y *Enviar al móvil*. Una dirección `localhost` de otro equipo se abre por un túnel sobre la conexión SSH que ya existe, que se cierra con la vista previa.
 - **Visor con formato (plugin)** — los ficheros se abren con el formato de su tipo (Markdown, código, JSON, TOML, YAML, CSV, diffs, HTML, SVG, PDF, transcripts de agentes) y <kbd>r</kbd> cambia al fichero en crudo, recordado por tipo. Lo pintan herramientas externas (bat, glow, delta, jq, chafa), con texto plano si no hay ninguna; <kbd>e</kbd> edita en tu `$EDITOR` en el equipo que tiene el fichero, <kbd>p</kbd> añade una vista previa de Markdown en vivo.
@@ -129,7 +129,7 @@ Nuevo en este proyecto:
 - **tmux 3.8a** en cada equipo: Daneel soporta y prueba una sola versión de tmux a la vez ([por qué, y cómo se cambia](docs/tmux-versions.md#upgrading-tmux), en inglés). `daneel doctor` nombra el equipo cuyo servidor tmux corre otra.
 - **OpenSSH**: el cliente en todos, `sshd` en los equipos que alojan sesiones, autenticación por clave, claves de equipo declaradas en vez de aceptadas la primera vez.
 - Una red privada en la que los equipos lleguen al `sshd` de los demás: Tailscale, Headscale, WireGuard, cualquier VPN o una red local. Daneel no la proporciona.
-- Opcional: Claude Code u OpenCode para el estado de los agentes en tmux 3.8a, mediante hooks que Daneel prevé incluir en `integrations/` (los tuyos también sirven si escriben las mismas opciones del panel); cualquier agente que emita OSC 7501 (Codex, por ejemplo) en la versión en desarrollo de tmux, prevista para 3.9. Mover y continuar sesiones funciona solo con Claude Code, y necesita el proyecto en la misma ruta y el mismo commit en los dos equipos más una sincronización con leases de los ficheros de sesión.
+- Opcional, para el estado de los agentes: un hook tuyo que ponga las opciones del panel; Daneel todavía no trae ninguno, y prevé hooks para Claude Code y OpenCode en `integrations/`, y leer OSC 7501 cuando tmux lo exponga (su versión en desarrollo, prevista para 3.9). Mover y continuar sesiones funciona solo con Claude Code, y necesita el proyecto en la misma ruta y el mismo commit en los dos equipos más una sincronización con leases de los ficheros de sesión.
 - Opcional, para los plugins: bubblewrap y servidores de modelos locales (whisper.cpp, llama.cpp o parecidos).
 
 ## La interfaz
@@ -178,7 +178,7 @@ De estos flujos hoy solo funciona el sondeo del primero; lo demás está **plani
 
 <p align="center"><img src="docs/diagrams/architecture.svg" width="880" alt="laptop corre tmux, daneel-agent y el cliente de Daneel; desk y server corren tmux y daneel-agent; una conexión SSH por equipo; cada 2 s los cambios de estado llegan a las píldoras de la barra de laptop"></p>
 
-Cada equipo que aloja sesiones corre tmux y `daneel-agent`, una orden pequeña que informa de sus paneles y abre vistas. El equipo en el que estás corre además el servicio cliente de Daneel, que mantiene una conexión SSH caliente por equipo en línea y, en la primera versión, **sondea** cada uno cada 2 segundos, en paralelo y con un plazo propio por equipo, así un equipo congelado nunca retrasa a los demás. *Medido* en los equipos del diseño: 16–75 ms por llamada sobre una conexión caliente. Un canal de empuje vendrá después, solo si las mediciones dicen que el sondeo no basta. Sin relés, sin nube, sin puertos nuevos a la escucha, y las conexiones de Daneel van con `ForwardAgent=no`.
+Cada equipo que aloja sesiones corre tmux y `daneel-agent`, una orden pequeña que informa de sus paneles y abre vistas. El equipo en el que estás corre además el servicio cliente de Daneel, que mantiene una conexión SSH caliente por equipo en línea y, en la primera versión, **sondea** cada uno cada 2 segundos, en paralelo y con un plazo propio por equipo, así un equipo congelado nunca retrasa a los demás. Un canal de empuje vendrá después, solo si las mediciones dicen que el sondeo no basta. Sin relés, sin nube, sin puertos nuevos a la escucha, y las conexiones de Daneel van con `ForwardAgent=no`.
 
 ### Unirse a una sesión de otro equipo
 
@@ -220,7 +220,7 @@ Cuando un agente pregunta algo, llega un aviso push a través de un servicio de 
 
 <p align="center"><img src="docs/diagrams/offline-wake.svg" width="880" alt="desk duerme: sus pestañas en laptop aparecen atenuadas; el cliente reintenta con esperas crecientes hasta que desk vuelve a estar en línea"></p>
 
-Un equipo que se duerme o se cae de la red no desaparece: sus últimas pestañas conocidas siguen en tu barra y en el panel, atenuadas, con la antigüedad de la última foto. Cuando tu VPN lo vuelve a dar en línea, el cliente reconecta con reintentos escalonados: 0,5 s al principio, hasta un máximo de 120 s, que vuelven a empezar tras 60 s de conexión estable, y un reintento 2 s después de despertar. Un equipo dormido se puede despertar desde el panel con <kbd>w</kbd> donde le funcione Wake-on-LAN.
+Un equipo que se duerme o se cae de la red no desaparece: sus últimas pestañas conocidas siguen en tu barra y en el panel, atenuadas, con la antigüedad de la última foto. El cliente sigue intentándolo con reintentos escalonados: 0,5 s al principio, hasta un máximo de 120 s, que vuelven a empezar tras 60 s de conexión estable, y un reintento 2 s después de que despierte el equipo en el que estás. Con `tailscale.program`, un equipo que dejó de contestar y que tailscale da por desconectado sale como dormido o apagado desde una hora en vez de perdido, y si tenía agentes trabajando o preguntando, un aviso en la barra y una notificación de escritorio lo dicen enseguida ([configuration.md](docs/configuration.md)); sin él, Daneel no distingue un equipo que duerme de uno que falló. No despierta equipos.
 
 ## Plugins
 
@@ -253,7 +253,7 @@ Tareas que solo usan un modelo local (o una GPU de tu red local): el espejo trad
 La línea de órdenes es el producto; el panel, los menús, la voz y los plugins llaman al mismo registro de acciones por su identificador (`daneel act <id>`). Está pensada para que la usen igual personas y agentes de IA (hoy: `--json`, los códigos de salida y `doctor`; todavía no `act`, `capabilities` ni `--skill`):
 
 - **Toda lectura tiene `--json`** y ningún efecto secundario, envuelta en `{"v":1,"ok":…}`.
-- **Todo cambio tiene `--dry-run --json`**, así un agente ve lo que pasaría antes de que pase.
+- **`--dry-run`** (también con `--json`) muestra lo que pasaría antes de que pase, para `config set`, `unset` e `import`, `snooze`, `unsnooze`, `new`, `group send` y `select send`; las demás órdenes que cambian algo lo rechazan, y un ensayo para cada cambio está previsto.
 - **Códigos de salida**: 0 bien, 1 error, 2 uso, **3 una persona tiene que actuar**, 4 parcial. Los códigos de error son estables y solo se añaden.
 - **Nada que conceda acceso se automatiza**: aceptar una clave de equipo, editar `authorized_keys`, las reglas de acceso de la VPN, sudo o PAM, abrir puertos. `daneel doctor` imprime el arreglo para una persona y sale con 3.
 - **`daneel capabilities --json`** dice qué funciones están encendidas o apagadas y por qué, por ejemplo `feature_disabled` con la orden que la enciende.
@@ -263,7 +263,7 @@ Límite honesto: un agente de IA en tu terminal corre con tu usuario Unix, así 
 
 ## Cómo está construido
 
-- **Rust, solo la biblioteca estándar** — ningún crate de terceros en el binario publicado, `unsafe` solo en un crate pequeño, y todo lo pesado o delicado para la seguridad (`ssh`, `curl`, `tmux`, `git`, bubblewrap, servidores de modelos) corre como programa externo, así SSH, TLS y la criptografía se quedan en programas que tu distribución parchea. *Medido* en una prueba en contenedor: 294 KB, +0,12 ms de arranque y 1,9 MB en reposo, frente a 549 KB, +0,48 ms y 71 crates con una pila de crates de interfaz de terminal muy usada.
+- **Rust, solo la biblioteca estándar** — ningún crate de terceros en el binario publicado, `unsafe` solo en un crate pequeño, y todo lo pesado o delicado para la seguridad (`ssh`, `curl`, `tmux`, `git`, bubblewrap, servidores de modelos) corre como programa externo, así SSH, TLS y la criptografía se quedan en programas que tu distribución parchea. El binario `daneel` ocupa 4,55 MB (sin símbolos, x86_64 Linux, `nix build .#full`, medido el 2026-12-25).
 - **tmux: primero upstream, sin hacer un fork** — lo que tiene que cambiar dentro de tmux se guarda como parches pequeños en [`nix/tmux-patches/`](nix/tmux-patches/README.md), bajo la licencia ISC de tmux, que se podrían proponer upstream; no se ha enviado ninguno de los nuestros (otro más es una corrección del propio tmux, que llevamos hasta su versión). Daneel también funciona con un tmux sin ellos. Los parches se escriben con un agente de IA, y uno solo se envía después de que lo hayan revisado dos modelos de IA (uno Claude, otro DeepSeek) y luego el dueño.
 - **La verificación primero** — pruebas por capas, desde comprobaciones estáticas hasta tmux real en sockets privados, varios equipos falsos en una sola máquina, VM de NixOS y equipos reales; las pruebas nunca tocan un servidor tmux vivo.
 
@@ -275,7 +275,7 @@ Los detalles, las capas de pruebas y la estructura de crates: [docs/design.es.md
 
 - **`daneel ls`** lista los paneles de tmux de cada equipo con el estado de sus agentes, para personas, para programas (`--json`) o para `fzf`. **`daneel doctor`** comprueba la configuración y cada equipo y dice qué tiene que arreglar una persona.
 - **El servicio** (`daneel client run`) pregunta a cada equipo por SSH cada 2 segundos; uno congelado no retrasa a los demás. Su clave se puede limitar en cada equipo a leer la lista de paneles.
-- **La barra**: el servicio empuja una línea a tu tmux (cuántos agentes esperan, fallaron, terminaron o trabajan, y qué equipos no contestan). *Medido* en loopback: un cambio aparece en 0,9 s (mediana) y en 1,8 s (percentil 95 de 60 eventos). Preguntar a un equipo con 21 paneles ocupa el 0,44 % de uno de sus núcleos, sin contar `sshd`.
+- **La barra**: el servicio empuja una línea a tu tmux (cuántos agentes esperan, fallaron, terminaron o trabajan, y qué equipos no contestan). *Medido* en loopback por `gate_d2_latency` en `tests/service.rs`, que los imprime: un cambio aparece en 0,9 s (mediana) y en 1,8 s (percentil 95 de 60 eventos); la puerta mantiene el percentil 95 en 2,5 s. Preguntar a un equipo con 21 paneles ocupa el 0,44 % de uno de sus núcleos, sin contar `sshd` (`gate_cost_of_a_poll` en `tests/agent.rs`).
 - **El panel** (`daneel panel`): los paneles de todos los equipos en el terminal, primero los que esperan a alguien, con un filtro, tus propias teclas y las últimas líneas del elegido (de otro equipo por tu propio ssh, una vez cada vez que lo eliges). <kbd>Enter</kbd> va a un panel del equipo en el que estás, o abre uno de otro equipo en una pestaña (por ahora solo en el laboratorio); <kbd>x</kbd> marca uno como visto y Rename… del menú de fila renombra su pestaña, en este equipo o en otro por tu propio ssh. Cuánto se parece a las imágenes: [docs/design-fidelity.md](docs/design-fidelity.md).
 - **`daneel snooze`** saca una pregunta de la cola durante 15 minutos, o `snooze.minutes` (<kbd>z</kbd> en el panel): se sigue viendo, con ◷ y la hora a la que vuelve, pero la barra no la cuenta y <kbd>prefijo</kbd> <kbd>a</kbd> se la salta; termina en cuanto ese panel deja de preguntar, o pregunta algo de otro tipo. `daneel ls`, que pregunta a los equipos directamente, la sigue contando. Vive en el servicio cliente del equipo en el que estás, así que vale para los agentes de todos los equipos. Se guarda solo en memoria: al reiniciar el servicio (un despliegue lo hace) se olvidan todos; conservarlos tras un reinicio no está construido.
 - **`daneel export`** guarda el historial de un panel, de este equipo o de otro por tu propio login de ssh, en un fichero tuyo (`daneel` en tu carpeta de descargas, 0700, nunca encima de otro), como texto o con sus colores, sin lo que parece un secreto: de buena fe, así que léelo antes de mandarlo fuera de casa; el texto de otro equipo se redacta aquí, al entrar en el fichero. El diálogo de las imágenes viene después.
@@ -289,7 +289,7 @@ Las fases:
 
 - **R1a — ver, solo lectura**: construida, como se dice arriba; falta ponerla en escritorios reales.
 - **R1b — unirse**: en marcha. Abrir un panel de otro equipo en una pestaña, y cerrarla, está hecho y pasa sus pruebas, y también su píldora: la ficha de ese equipo y el estado del agente de la vista, mientras el panel de la vista es el activo de la pestaña. Las vistas no entran en ningún guardado, y una restauración del tmux de este equipo devuelve las pestañas de vista a su sitio (con tmux-resurrect). Una vista cuyo panel ya no está, o cuyo tmux de allí se ha reiniciado, vuelve a encontrar su panel por la sesión de su agente o por el nombre de su ventana, o dice que no puede; una cuyo equipo dejó de responder lo vuelve a intentar sola cuando el servicio ve que ese equipo ha vuelto (nunca tras un login rechazado).
-- **Después**: el panel completo, mover y continuar, equipos que respetan el sueño, el móvil, los plugins, Windows y un cliente en contenedor, y un cliente independiente en un dispositivo dedicado.
+- **Después**: el panel completo, mover una sesión en marcha, el resto de los equipos que respetan el sueño (dormido o apagado, con `tailscale.program`, está construido), el móvil, los plugins, Windows y un cliente en contenedor, y un cliente independiente en un dispositivo dedicado.
 
 Cada fase con lo que significa «hecha»: [docs/roadmap.es.md](docs/roadmap.es.md).
 
@@ -335,7 +335,7 @@ No. El núcleo no tiene modelo ni llama a ningún servicio de IA; cada plugin vi
 
 **¿Qué muestra para OpenCode y Codex?**
 
-Los mismos estados que para Claude Code: OpenCode mediante su hook de plugin en tmux 3.8a, Codex mediante OSC 7501 en la versión en desarrollo de tmux (prevista para 3.9). Las sesiones de OpenCode no se pueden mover a otro equipo; el panel lo dice.
+Ninguno por sí mismo todavía, igual que con Claude Code: tiene que ponerlo un hook tuyo ([qué opciones del panel](docs/configuration.md#on-each-host)). Un panel de OpenCode se lista como agente, sin estado hasta que un hook así se lo ponga; Codex mostrará su estado, según lo previsto, cuando tmux exponga OSC 7501 (previsto para 3.9) y Daneel lo lea. Las sesiones de OpenCode no se pueden mover a otro equipo; el panel lo dice.
 
 ## Compilar desde el código
 
@@ -344,7 +344,7 @@ Con [Nix](https://nixos.org), en un clon, en Linux (los paquetes y las comprobac
 ```sh
 nix run . -- help           # la orden daneel
 nix build .#full            # el binario con todo
-nix build .#thin            # lo mismo sin las partes que necesita un equipo que aloja sesiones
+nix build .#thin            # el cliente: hoy casi igual que full, porque las partes del equipo anfitrión siguen casi vacías
 nix develop                 # Rust, tmux, OpenSSH y las herramientas de prueba, en versiones fijadas
 nix flake check             # las pruebas: tmux real en sockets privados, varios equipos en una máquina
 nix build .#vm-test         # la prueba en una máquina virtual de NixOS (necesita KVM)

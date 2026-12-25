@@ -58,7 +58,7 @@ New in this project:
 - **Your existing tmux sessions** — no new multiplexer and no new session format: the sessions you already have, restored by resurrect and continuum, are the ones you see and open.
 - **Agent counts and host chips in your bar** — one segment counts the agents that ask, failed, finished unseen and work on all machines; a chip per machine shows whether it is online, reconnecting, off or waiting for a person to fix it. A pill shows the state of its tab's active pane: asks, error, done (unseen), working or idle.
 - **Remote tabs in your own bar** — a session of another machine opens as a tab of your tmux, with a host chip on its pill and the remote agent's state on it. The tab is a client that does not resize your windows while your desktop's own terminal is attached.
-- **Agent state per pane** — asks (permission, question or authentication), error, done, working, idle, in the vocabulary of the OSC 7501 program status protocol. On tmux 3.8a the hooks of Claude Code and OpenCode provide it; in tmux's development version (expected in 3.9), which exposes OSC 7501 as a format, any agent that emits it (Codex, for example) shows up too.
+- **Agent state per pane** — asks (permission, question or authentication), error, done, working, idle, in the vocabulary of the OSC 7501 program status protocol. No agent shows a state by itself yet: a hook of yours has to set it ([which pane options](docs/configuration.md#on-each-host)); hooks for Claude Code and OpenCode are planned. tmux's development version (expected in 3.9) exposes OSC 7501 as a format, and Daneel is planned to read it, so that an agent that emits it (Codex, for example) would show up too; nothing reads it today.
 - **An attention queue across machines** — <kbd>prefix</kbd> <kbd>a</kbd> jumps to the next agent that needs you, on any machine; answering one offers the next.
 - **New session on a chosen machine** — pick the machine and the project folder; the session opens there and shows up in every bar.
 - **Move a session between machines** — the Claude Code session closes on one machine and resumes on the other with the same session id, with a handoff card: last prompt, last reply, branch, and what stays behind.
@@ -127,7 +127,7 @@ New in this project:
 - **tmux 3.8a** on every machine: Daneel supports and tests one tmux version at a time ([why, and how it moves](docs/tmux-versions.md#upgrading-tmux)). `daneel doctor` names a machine whose tmux server runs another.
 - **OpenSSH**: the client everywhere, `sshd` on the machines that host sessions, key authentication, host keys declared rather than accepted on first use.
 - A private network in which the machines reach each other's `sshd`: Tailscale, Headscale, WireGuard, any VPN, or a LAN. Daneel does not provide one.
-- Optional: Claude Code or OpenCode for the agent states on tmux 3.8a, through hooks that Daneel plans to ship in `integrations/` (your own work too if they write the same pane options); any agent that emits OSC 7501 (Codex, for example) in tmux's development version, expected in 3.9. Moving and continuing sessions work for Claude Code only, and need the project at the same path and commit on both machines plus a lease-based sync of the session files.
+- Optional, for agent states: a hook of yours that sets the pane options; Daneel ships none yet and plans hooks for Claude Code and OpenCode in `integrations/`, and to read OSC 7501 once tmux exposes it (its development version, expected in 3.9). Moving and continuing sessions work for Claude Code only, and need the project at the same path and commit on both machines plus a lease-based sync of the session files.
 - Optional, for plugins: bubblewrap, and local model servers (whisper.cpp, llama.cpp or similar).
 
 ## The interface
@@ -176,7 +176,7 @@ Of these workflows, what works today is the polling of the first, joining a sess
 
 <p align="center"><img src="docs/diagrams/architecture.svg" width="880" alt="laptop runs tmux, daneel-agent and the Daneel client; desk and server run tmux and daneel-agent; one SSH connection per machine; every 2 s state changes reach the pills in laptop's bar"></p>
 
-Every machine that hosts sessions runs tmux and `daneel-agent`, a small command that reports its panes and opens views. The machine you sit at also runs the Daneel client service, which keeps one warm SSH connection per machine that answers and, in the first release, **polls** every configured machine every 2 seconds, in parallel and with its own timeout per machine, so a frozen machine never delays the others. *Measured* on the design machines: 16–75 ms per call over a warm connection. A push channel comes later, only if measurements show polling is not good enough. No relay, no cloud, no new listening port, and Daneel's connections run with `ForwardAgent=no`.
+Every machine that hosts sessions runs tmux and `daneel-agent`, a small command that reports its panes and opens views. The machine you sit at also runs the Daneel client service, which keeps one warm SSH connection per machine that answers and, in the first release, **polls** every configured machine every 2 seconds, in parallel and with its own timeout per machine, so a frozen machine never delays the others. A push channel comes later, only if measurements show polling is not good enough. No relay, no cloud, no new listening port, and Daneel's connections run with `ForwardAgent=no`.
 
 ### Join a session on another machine
 
@@ -218,7 +218,7 @@ When an agent asks for something, a push notification arrives through a notifica
 
 <p align="center"><img src="docs/diagrams/offline-wake.svg" width="880" alt="desk sleeps: its tabs on laptop are dimmed; the client retries with backoff until desk is online again"></p>
 
-A machine that sleeps or drops off the network does not vanish: its last known tabs stay in your bar and in the panel, dimmed, with the age of the last snapshot. One missed answer shows nothing; after that its chip says how long it has been silent (or since when, with motion off), and once its last answer is older than `stale.after_s` it is off. A toast says when a machine is lost and when it is back. The client keeps trying with backoff: 0.5 s at first, growing to at most 120 s, reset after 60 s of stable connection, and it tries again 2 s after the machine you sit at wakes from its own suspend. Daneel does not yet tell a machine that sleeps from one that failed, and it does not wake machines.
+A machine that sleeps or drops off the network does not vanish: its last known tabs stay in your bar and in the panel, dimmed, with the age of the last snapshot. One missed answer shows nothing; after that its chip says how long it has been silent (or since when, with motion off), and once its last answer is older than `stale.after_s` it is off. A toast says when a machine is lost and when it is back. The client keeps trying with backoff: 0.5 s at first, growing to at most 120 s, reset after 60 s of stable connection, and it tries again 2 s after the machine you sit at wakes from its own suspend. With `tailscale.program` set, a machine that stopped answering and that tailscale says is offline shows as asleep or off since a time instead of lost, and if it had agents working or asking, a toast and a desktop notification say so at once ([configuration.md](docs/configuration.md)); without it, Daneel does not tell a machine that sleeps from one that failed. It does not wake machines.
 
 ## Plugins
 
@@ -251,7 +251,7 @@ Tasks that only ever use a local model (or a GPU on your LAN): the translated mi
 The command line is the product; the panel, menus, voice and plugins all call the same registry of actions by id (`daneel act <id>`). It is designed to be driven by people and by AI agents alike (today: `--json`, the exit codes and `doctor`; not yet `act`, `capabilities` or `--skill`):
 
 - **Every read has `--json`** and no side effects, wrapped in `{"v":1,"ok":…}`.
-- **Every change has `--dry-run --json`**, so an agent can see what would happen before it happens.
+- **`--dry-run`** (with `--json` too) shows what would happen before it happens, for `config set`, `unset` and `import`, `snooze`, `unsnooze`, `new`, `group send` and `select send`; the other commands that change something refuse it, and a dry run for every change is planned.
 - **Exit codes**: 0 ok, 1 error, 2 usage, **3 a person must act**, 4 partial. Error codes are stable and only ever added.
 - **Nothing that grants access is automated**: accepting a host key, editing `authorized_keys`, VPN access rules, sudo or PAM, opening ports. `daneel doctor` prints the fix for a human and exits 3.
 - **`daneel capabilities --json`** says which features are on or off and why, for example `feature_disabled` with the command that enables it.
@@ -261,7 +261,7 @@ Honest limit: an AI agent in your terminal runs as your Unix user, so the "perso
 
 ## How it is built
 
-- **Rust, standard library only** — no third-party crates in the published binary, `unsafe` in one small crate only, and everything heavy or security-sensitive (`ssh`, `curl`, `tmux`, `git`, bubblewrap, model servers) run as external programs, so SSH, TLS and cryptography stay in programs your distribution patches. *Measured* in a container benchmark: 294 KB, +0.12 ms start-up and 1.9 MB at rest, against 549 KB, +0.48 ms and 71 crates with a popular TUI crate stack.
+- **Rust, standard library only** — no third-party crates in the published binary, `unsafe` in one small crate only, and everything heavy or security-sensitive (`ssh`, `curl`, `tmux`, `git`, bubblewrap, model servers) run as external programs, so SSH, TLS and cryptography stay in programs your distribution patches. The `daneel` binary is 4.55 MB (stripped, x86_64 Linux, `nix build .#full`, measured 2026-12-25).
 - **tmux upstream first, no fork** — what has to change inside tmux is kept as small patches in [`nix/tmux-patches/`](nix/tmux-patches/README.md), under tmux's ISC licence, that could be proposed upstream; none of ours has been sent (one more is upstream's own fix, carried until its release). Daneel also runs on a tmux without them. Patches are written with an AI agent, and one is sent only after two AI models (one Claude, one DeepSeek) and then the owner have reviewed it.
 - **Verification-first** — tests in layers from static checks to real tmux on private sockets, several fake hosts on one machine, NixOS VMs and real machines; tests never touch a live tmux server.
 
@@ -273,7 +273,7 @@ Details, the test layers and the crate layout: [docs/design.md](docs/design.md).
 
 - **`daneel ls`** lists the tmux panes of every machine with the state of their agents, for people, for programs (`--json`) or for `fzf`. **`daneel doctor`** checks the configuration and every machine and says what a person has to fix.
 - **The service** (`daneel client run`) asks every machine over SSH every 2 seconds; a frozen one does not delay the others. Its key can be limited on each host to reading the list of panes.
-- **The bar**: the service pushes one line into your tmux (how many agents wait, failed, finished or work, and which machines do not answer). *Measured* over loopback: a change shows in 0.9 s (median) and in 1.8 s (95th percentile of 60 events). Asking a machine with 21 panes takes 0.44 % of one of its cores, not counting `sshd`.
+- **The bar**: the service pushes one line into your tmux (how many agents wait, failed, finished or work, and which machines do not answer). *Measured* over loopback by `gate_d2_latency` in `tests/service.rs`, which prints them: a change shows in 0.9 s (median) and in 1.8 s (95th percentile of 60 events); the gate holds the 95th percentile at 2.5 s. Asking a machine with 21 panes takes 0.44 % of one of its cores, not counting `sshd` (`gate_cost_of_a_poll` in `tests/agent.rs`).
 - **The panel** (`daneel panel`): every machine's panes in the terminal, those that wait for somebody first, with a filter, your own keys and the last lines of the selected one (of another machine over your own ssh, once each time you choose it). <kbd>Enter</kbd> goes to a pane of the machine you are at, or opens one of another machine in a tab (so far only in the lab); <kbd>x</kbd> marks one as seen and the row menu's Rename… names its tab, on this machine or on another one over your own ssh. How close it is to the pictures: [docs/design-fidelity.md](docs/design-fidelity.md).
 - **`daneel snooze`** takes an ask off the queue for 15 minutes, or `snooze.minutes` (<kbd>z</kbd> in the panel): it is still shown, with ◷ and when it comes back, but the bar does not count it and <kbd>prefix</kbd> <kbd>a</kbd> skips it; it ends as soon as that pane no longer asks, or asks for something of another kind. `daneel ls`, which asks the machines themselves, still counts it. It lives in the client service of the machine you are at, so it works for the agents of every machine. It is kept in memory only: restarting the service (a deploy does) forgets every snooze; keeping them across a restart is not built.
 - **`daneel export`** writes the history of a pane, of this machine or of another one over your own ssh login, into a file of yours (`daneel` in your downloads folder, 0700, never over another file), as text or with its colours, with what looks like a secret taken out: best effort, so read it before you send it outside home; the text of another machine is redacted here, on the way into the file. The dialog of the pictures comes next.
@@ -287,7 +287,7 @@ The phases:
 
 - **R1a — see, read-only**: built, as above; what is left is to put it on real desktops.
 - **R1b — join**: under way. Opening a pane of another machine in a tab, and closing it, is built and passes its tests, and so is its pill: that machine's chip and the state of the agent in the view, while the view's pane is the tab's active one. Views are in no save, and a restore of this machine's tmux brings the view tabs back where they were (with tmux-resurrect). A view whose pane is gone, or whose tmux there started again, finds its pane again by its agent's session or its window's name, or says it cannot; one whose host stopped answering tries again by itself when the service sees that host back (never after a refused login).
-- **Later**: the full panel, moving a running session, sleep-aware hosts, the phone, plugins, Windows and a container client, and a standalone client on a dedicated device.
+- **Later**: the full panel, moving a running session, the rest of sleep-aware hosts (asleep or off, with `tailscale.program`, is built), the phone, plugins, Windows and a container client, and a standalone client on a dedicated device.
 
 Each phase with what "done" means: [docs/roadmap.md](docs/roadmap.md).
 
@@ -333,7 +333,7 @@ No. The core has no model and calls no AI service; every plugin is off by defaul
 
 **What does it show for OpenCode and Codex?**
 
-The same states as for Claude Code: OpenCode through its plugin hook on tmux 3.8a, Codex through OSC 7501 in tmux's development version (expected in 3.9). OpenCode sessions cannot be moved to another machine; the panel says so.
+None by itself yet, and no more does Claude Code: a hook of yours has to set the state ([which pane options](docs/configuration.md#on-each-host)). An OpenCode pane is listed as an agent, with no state until such a hook sets one; Codex is planned to show its state once tmux exposes OSC 7501 (expected in 3.9) and Daneel reads it. OpenCode sessions cannot be moved to another machine; the panel says so.
 
 ## Building from source
 
@@ -342,7 +342,7 @@ With [Nix](https://nixos.org), in a clone, on Linux (the flake's packages and ch
 ```sh
 nix run . -- help           # the daneel command
 nix build .#full            # the binary with everything
-nix build .#thin            # the same without the parts that a host needs
+nix build .#thin            # the client build: today nearly the same as full, as the host's parts are still mostly empty
 nix develop                 # Rust, tmux, OpenSSH and the test tools, at pinned versions
 nix flake check             # the tests: real tmux on private sockets, several hosts on one machine
 nix build .#vm-test         # the test in a NixOS virtual machine (needs KVM)

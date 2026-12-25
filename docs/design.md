@@ -13,7 +13,7 @@ Everything that is heavy, security-sensitive or already solved runs as an **exte
 - **Security updates without rebuilding Daneel** — SSH, TLS and cryptography stay in programs your distribution audits and patches; Daneel does not reimplement them.
 - **Keys and their memory stay outside Daneel's process** — `ssh` and `curl` hold the key material, Daneel never loads it, so a memory-disclosure bug in Daneel cannot leak it. Daneel runs as your Unix user, so this is not a sandbox: a bug that lets someone run code as you can still read your files.
 - **Failures stay isolated** — a crashing model server or a hung connection is a child process with a timeout, not a crash of the bar.
-- **Size and start-up** — *measured* in a container benchmark of the same small TUI: 294 KB binary, +0.12 ms start-up and 1.9 MB of memory at rest with `std` only, against 549 KB, +0.48 ms and 71 crates with a popular TUI crate stack.
+- **Size** — the `daneel` binary is 4.55 MB (4 550 944 bytes, stripped, fat LTO, x86_64 Linux, `nix build .#full`, measured 2026-12-25), and the thin build is 16 bytes smaller, as the parts it leaves out are still nearly empty. The figures of a small test program in a container, written while designing, are not kept in this repository and are not repeated here.
 
 The same code builds two binaries: a **thin client** (for a container, a phone's Linux userland or any machine that hosts no agents) and a **full node** that also hosts sessions and syncs them. Which one runs is set by configuration, never by host name.
 
@@ -46,7 +46,7 @@ Every change comes with its tests, and a phase ships only once they are green an
 What exists today, and where it runs:
 
 - L0, L1, L2 and L2.5 run in `nix flake check`, on the one supported tmux (3.8a), with the lab's own home, and decoys of what a developer's machine has and no test may touch: a tmux server at the default socket, an installed agent (`scripts/check-lab-hermetic`). The gate builds the commit, not the working tree, and the pre-push hook lets a commit out on the record of that run: nothing is tested twice. The next tmux is a candidate whose checks run on demand, never in the gate (`docs/tmux-versions.md`).
-- In L1, property tests with saved seeds exist for the panel, the palette and the rename editor (`crates/daneel-tui/src/props.rs`), and property tests without one yet for the JSON parser; random-input tests for the terminal input parser and the secret redactor; one table of hostile names for every way Daneel passes them on (`tests/hostile.rs`). Mutation testing covers the secret redactor and shell quoting: `scripts/check-mutants` (about half an hour on a laptop, so in a night window, not in a hook) fails when a mutant survives that `nix/mutants-baseline.txt` does not list (24 today, each judged equivalent, unreachable or not worth a test); the flake checks its comparison, with a new survivor as the negative.
+- In L1, property tests with saved seeds exist for the panel, the palette and the rename editor (`crates/daneel-tui/src/props.rs`), and property tests without one yet for the JSON parser; random-input tests for the terminal input parser and the secret redactor; one table of hostile names for every way Daneel passes them on (`tests/hostile.rs`). Mutation testing covers the secret redactor and shell quoting: `scripts/check-mutants` (about half an hour on a laptop, so in a night window, not in a hook) fails when a mutant survives that `nix/mutants-baseline.txt` does not list (each judged equivalent, unreachable or not worth a test); the flake checks its comparison, with a new survivor as the negative.
 - One L4 test exists (`nix build .#vm-test`, two NixOS virtual machines) and runs by hand: it needs KVM.
 - L1r, L3 and L5 to L8 do not exist yet.
 
@@ -63,7 +63,7 @@ The crates of the router, the plugins, voice, sync, the host side and the hub ar
 | `crates/daneel-json`, `daneel-toml` | JSON and a full TOML parser with a lossless editor |
 | `crates/daneel-core`, `daneel-i18n` | state model, action registry, config tree, error codes, the pure core; the words Daneel draws |
 | `crates/daneel-proto`, `daneel-engine`, `daneel-transport` | the agent's protocol, the tmux adapter plus a fake engine, SSH connections per role |
-| `crates/daneel-infra` | providers: host inventory, liveness, notifications, wake, persistence, each with a `none` option |
+| `crates/daneel-infra` | notifications (`notify.rs`); host inventory, liveness and persistence providers are planned there, each with a `none` option |
 | `crates/daneel-term`, `daneel-tui`, `daneel-client`, `daneel-picture` | terminal input and output, the panel, the client service, the bar's picture |
 | `crates/daneel-router`, `daneel-plugins`, `daneel-voice` | routing matrix, plugin host and sandbox, voice (empty) |
 | `crates/daneel-sync`, `daneel-host`, `daneel-hub-shell` | full node only: sync adapter, host side, the optional hub's forced command (empty) |
