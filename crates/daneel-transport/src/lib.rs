@@ -50,6 +50,8 @@ fn agent() -> &'static str {
 pub struct Agents<'a> {
     config: &'a Config,
     ssh: ssh::Ssh<'a>,
+    /// Hosts whose agent answered `snapshot2` with unknown_verb: asked `snapshot` until one of its answers offers `snapshot2`.
+    old: std::sync::Mutex<Vec<String>>,
 }
 
 impl<'a> Agents<'a> {
@@ -58,7 +60,14 @@ impl<'a> Agents<'a> {
         Agents {
             config,
             ssh: ssh::Ssh::new(config, role, runtime),
+            old: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// A host's panes: `snapshot2` (a pane's death and an agent in its start command, for daneel-core's believe), or `snapshot` from an agent
+    /// of before, whose panes then say neither.
+    pub fn snapshot(&self, host: &Host) -> Result<Reply, Error> {
+        snapshot_with(&self.old, &host.name, |verb| self.ask(host, verb))
     }
 
     pub fn ask(&self, host: &Host, verb: &str) -> Result<Reply, Error> {
@@ -82,6 +91,104 @@ impl<'a> Agents<'a> {
         if !host.local {
             self.ssh.retire(host);
         }
+    }
+}
+
+/// An agent of before refuses a verb it does not know so, on a login of the user's and on the polling key's forced command alike.
+fn unknown_verb(e: &Error) -> bool {
+    e.code == daneel_core::Code::AgentError && e.message == "the agent reported: unknown_verb"
+}
+
+fn snapshot_with(
+    old: &std::sync::Mutex<Vec<String>>,
+    host: &str,
+    ask: impl Fn(&str) -> Result<Reply, Error>,
+) -> Result<Reply, Error> {
+    let lock = || {
+        old.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if !lock().iter().any(|h| h == host) {
+        match ask("snapshot2") {
+            Err(e) if unknown_verb(&e) => lock().push(host.to_owned()),
+            r => return r,
+        }
+    }
+    let r = ask("snapshot");
+    // updated since: the next poll asks the new verb
+    if r.as_ref().is_ok_and(|r| r.agent.can("snapshot2")) {
+        lock().retain(|h| h != host);
+    }
+    r
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use crate::run::Finished;
+    use std::cell::RefCell;
+    use std::os::unix::process::ExitStatusExt;
+
+    fn reply(caps: &str) -> Result<Reply, Error> {
+        let text = format!("DANEEL 1 0 {caps} DOWN\nEND n\n");
+        Ok(daneel_proto::parse(text.as_bytes(), "n").expect("parses"))
+    }
+
+    /// What an agent of before prints for snapshot2, read as every answer is.
+    fn refused() -> Result<Reply, Error> {
+        let f = Finished {
+            status: std::process::ExitStatus::from_raw(2 << 8),
+            stdout: b"ERR unknown_verb\n".to_vec(),
+            stderr: Vec::new(),
+        };
+        ssh::answer(&f, "n", "host-a")
+    }
+
+    /// An agent of before: snapshot2 is refused, snapshot asked, and from then on only snapshot, until an answer offers snapshot2 again.
+    /// Negative: any other failure of snapshot2 is the answer, never a second ask.
+    #[test]
+    fn an_agent_of_before_is_asked_snapshot() {
+        let old = std::sync::Mutex::new(Vec::new());
+        let asked = RefCell::new(Vec::new());
+        let ask = |updated: bool| {
+            let asked = &asked;
+            move |verb: &str| {
+                asked.borrow_mut().push(verb.to_owned());
+                match (verb, updated) {
+                    ("snapshot2", false) => refused(),
+                    (_, false) => reply("hello,snapshot"),
+                    _ => reply("hello,snapshot,snapshot2"),
+                }
+            }
+        };
+        assert!(snapshot_with(&old, "host-a", ask(false)).is_ok());
+        assert!(snapshot_with(&old, "host-a", ask(false)).is_ok());
+        assert_eq!(*asked.borrow(), ["snapshot2", "snapshot", "snapshot"]);
+        // another host is not taken for this one
+        asked.borrow_mut().clear();
+        assert!(snapshot_with(&old, "host-b", ask(true)).is_ok());
+        assert_eq!(*asked.borrow(), ["snapshot2"]);
+        // updated: its snapshot offers snapshot2, which the next poll asks
+        asked.borrow_mut().clear();
+        assert!(snapshot_with(&old, "host-a", ask(true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", ask(true)).is_ok());
+        assert_eq!(*asked.borrow(), ["snapshot", "snapshot2"]);
+        // negative: a host that does not answer is that answer
+        asked.borrow_mut().clear();
+        let down = |verb: &str| -> Result<Reply, Error> {
+            asked.borrow_mut().push(verb.to_owned());
+            Err(Error::new(
+                daneel_core::Code::HostTimeout,
+                "the host did not answer in time",
+            ))
+        };
+        let e = snapshot_with(&old, "host-c", down).expect_err("down");
+        assert_eq!(
+            (e.code, asked.borrow().len()),
+            (daneel_core::Code::HostTimeout, 1)
+        );
+        assert!(unknown_verb(&refused().expect_err("refused")));
+        assert!(!unknown_verb(&e));
     }
 }
 

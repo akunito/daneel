@@ -213,7 +213,16 @@ fn ask_all<'c>(
     Ok(std::thread::scope(|s| {
         let threads: Vec<_> = hosts
             .iter()
-            .map(|&h| std::thread::Builder::new().spawn_scoped(s, move || agents.ask(h, verb)))
+            .map(|&h| {
+                std::thread::Builder::new().spawn_scoped(s, move || {
+                    // snapshot2 where the agent knows it, snapshot from one of before
+                    if verb == "snapshot" {
+                        agents.snapshot(h)
+                    } else {
+                        agents.ask(h, verb)
+                    }
+                })
+            })
             .collect();
         let joined = threads.into_iter().map(|t| match t {
             Ok(t) => t

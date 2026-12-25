@@ -1,7 +1,7 @@
 use crate::{Report, Source, ask_all, verdict};
 use daneel_core::Error;
 use daneel_core::config::Config;
-use daneel_core::state::{AgentState, Counts};
+use daneel_core::state::{AgentState, Counts, Degree, believe};
 use daneel_json::Value;
 use daneel_proto::{Pane, Reply, Server};
 use std::fmt::Write;
@@ -136,7 +136,12 @@ fn describe(text: &mut String, host: &str, r: &Reply) {
         let _ = writeln!(text, "{host}  -  no tmux server");
     }
     for p in &r.panes {
-        let state = AgentState::from_wire(&p.state).map_or("-", AgentState::name);
+        let b = believe(p);
+        let state = match b.state {
+            Some(s) => s.name(),
+            None if b.degree == Degree::Ended => "ended",
+            None => "-",
+        };
         let _ = writeln!(
             text,
             "{host}  {state}  {}:{}.%{}  {}  {}",
@@ -189,6 +194,7 @@ fn server_json(s: &Server) -> Value {
 pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)]) -> Value {
     let until = snoozed.iter().find(|z| z.0 == p.pane_id).map_or(0, |z| z.1);
     let state = AgentState::from_wire(&p.state);
+    let shown = believe(p);
     let text = |s: &str| {
         if s.is_empty() {
             Value::Null
@@ -222,6 +228,13 @@ pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)]) -> Value {
         ("path", Value::from(p.path.as_str())),
         ("title", Value::from(p.title.as_str())),
         ("snoozed", Value::Int(until)),
+        // believe's: `state` above is the hook's word as it is, `shown` what is counted (null when ended or none)
+        (
+            "shown",
+            shown.state.map_or(Value::Null, |s| Value::from(s.name())),
+        ),
+        ("degree", Value::from(shown.degree.word())),
+        ("why", Value::from(shown.why.word())),
     ])
 }
 
@@ -275,6 +288,69 @@ pub fn picker(list: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ls --json` keeps the hook's word in `state` and adds believe's `shown`, `degree` and `why`; the counts are believe's. A pane killed
+    /// with a shell in front again (snapshot2's flags 0 0) is not counted; negative: the agent in front, counted.
+    #[test]
+    fn ls_says_what_believe_shows() {
+        let of = |command: &str| {
+            let f = [
+                "s", "1", "@7", "%5", "w", command, "ask", "", "", "1", "1", "0", "17", "/tmp/x",
+                "t", "0", "0",
+            ];
+            let line = f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"));
+            let text = format!("DANEEL 1 0 hello,snapshot2 UP 42 99 3.8a\n{line}\nEND n\n");
+            let reply = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+            let row = Row {
+                host: "host-a",
+                error: None,
+                reply: Some(&reply),
+                age: Some(Duration::ZERO),
+                snoozed: Vec::new(),
+                since: &[],
+                asleep_since: None,
+                unanswered_since: None,
+            };
+            let v = render(&[row], Source::Hosts).json;
+            let data = v.get("data").expect("data").clone();
+            let pane = data
+                .get("hosts")
+                .and_then(|h| h.as_array())
+                .and_then(|h| h.first())
+                .and_then(|h| h.get("panes"))
+                .and_then(|p| p.as_array())
+                .and_then(|p| p.first())
+                .expect("a pane")
+                .clone();
+            let s = |k: &str| pane.get(k).map(Value::to_string).unwrap_or_default();
+            let blocked = data
+                .get("counts")
+                .and_then(|c| c.get("blocked"))
+                .and_then(Value::as_i64);
+            (s("state"), s("shown"), s("degree"), s("why"), blocked)
+        };
+        let q = |s: &str| format!("\"{s}\"");
+        assert_eq!(
+            of("zsh"),
+            (
+                q("blocked"),
+                "null".to_owned(),
+                q("ended"),
+                q("ended"),
+                Some(0)
+            )
+        );
+        assert_eq!(
+            of("claude"),
+            (
+                q("blocked"),
+                q("blocked"),
+                q("confirmed"),
+                q("in_front"),
+                Some(1)
+            )
+        );
+    }
 
     /// L5 run (2026-12-14): the counts of `ls --json` are the bar's, a snoozed ask said apart.
     #[test]

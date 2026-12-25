@@ -3,7 +3,7 @@
 use crate::Stale;
 use crate::list::{Row, host_json};
 use daneel_core::Code;
-use daneel_core::state::{AgentState, Block};
+use daneel_core::state::{AgentState, Block, Degree, Shown, Why};
 use daneel_json::Value;
 use daneel_proto::SessionId;
 use std::time::Duration;
@@ -172,17 +172,28 @@ pub struct PaneRow {
     /// Its Claude session's id, when the other machine sent one that is a UUID (`SessionId`: a word of another form is dropped here).
     /// None too where the pane has an `@opencode_session`: an OpenCode session is never copied.
     pub claude_session: Option<SessionId>,
+    /// daneel-core's believe: `state` is what it counts; an ended agent has none, and is a faint row with `last`, the hook's word.
+    pub degree: Degree,
+    pub why: Why,
+    pub last: Option<AgentState>,
 }
 
 /// The programs that are an agent by their name (`pane_current_command`): a pane of one is an agent's with no state too (Panel release check
 /// F2; seen leaves `idle`, own.rs). The bar's `agent` and agent/daneel-agent's VIEW_TITLE have the same list (tests/menus.rs holds them
 /// equal); bwrap is a sandbox one runs in. tmux reads argv[0] on Linux, the process's name on macOS (read in its osdep files, not measured).
-pub const AGENT_COMMANDS: [&str; 3] = ["claude", "opencode", "bwrap"];
+pub const AGENT_COMMANDS: [&str; 3] = daneel_core::state::AGENT_PROGRAMS;
 
 impl PaneRow {
-    /// An agent's pane: one with a state, or that runs an agent (a shell is none, and the panel lists it only with panel.show_shells).
+    /// An agent's pane: one with a state, one whose agent ended (a faint row), or that runs an agent (a shell is none, and the panel lists it
+    /// only with panel.show_shells).
     pub fn agent(&self) -> bool {
-        self.state.is_some() || AGENT_COMMANDS.contains(&self.command.as_str())
+        self.state.is_some()
+            || matches!(self.degree, Degree::Ended | Degree::NoState)
+            || AGENT_COMMANDS.contains(&self.command.as_str())
+    }
+
+    pub fn ended(&self) -> bool {
+        self.degree == Degree::Ended
     }
 }
 
@@ -475,17 +486,35 @@ fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
 fn pane(v: &Value) -> Option<PaneRow> {
     let int = |k| v.get(k).and_then(Value::as_i64);
     let state = v.get("state").and_then(Value::as_str);
-    let state = match (state, v.get("block").and_then(Value::as_str)) {
+    let raw = match (state, v.get("block").and_then(Value::as_str)) {
         (Some(s), Some(b)) => AgentState::from_wire(&format!("{s}:{b}")),
         (s, _) => s.and_then(AgentState::from_wire),
+    };
+    let command = text(v, "command")?;
+    // believe's, as the service judged it; a service of before says nothing of it, and is judged here as an agent of before is: nothing ends
+    let shown = match (
+        v.get("degree")
+            .and_then(Value::as_str)
+            .and_then(Degree::from_word),
+        v.get("why")
+            .and_then(Value::as_str)
+            .and_then(Why::from_word),
+    ) {
+        (Some(degree), Some(why)) => Shown {
+            state: raw.filter(|_| matches!(degree, Degree::Confirmed | Degree::Unconfirmed)),
+            degree,
+            why,
+            last: raw,
+        },
+        _ => daneel_core::state::judge(&command, raw, false, None),
     };
     Some(PaneRow {
         session: text(v, "session")?,
         window: int("window")?,
         pane_id: int("pane_id")?,
         window_name: text(v, "window_name")?,
-        command: text(v, "command")?,
-        state,
+        command,
+        state: shown.state,
         path: text(v, "path")?,
         title: text(v, "title")?,
         activity: int("activity").unwrap_or(0),
@@ -509,6 +538,9 @@ fn pane(v: &Value) -> Option<PaneRow> {
             })
             .and_then(Value::as_str)
             .and_then(SessionId::parse),
+        degree: shown.degree,
+        why: shown.why,
+        last: shown.last,
     })
 }
 
@@ -531,6 +563,32 @@ mod tests {
             };
             assert_eq!(h[0].panes[0].tab, tab, "{sent}");
         }
+    }
+
+    /// believe crosses the wire: a row the service judged ended has no state (no queue for `prefix a`, no count) and keeps its last word;
+    /// confirmed and unconfirmed keep theirs. Negative: the same row from a service of before (no degree) keeps its ask, queued.
+    #[test]
+    fn believe_crosses_the_wire() {
+        let row = |extra: &str| {
+            let wire = format!(
+                r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[{{"session":"s","window":0,"pane_id":0,"window_name":"w","command":"zsh","state":"blocked","block":"permission","path":"/","title":"t","activity":5{extra}}}]}}]}}"#
+            );
+            let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON"))
+            else {
+                panic!("{wire}");
+            };
+            h[0].panes[0].clone()
+        };
+        let asks = Some(AgentState::Blocked(Block::Permission));
+        let ended = row(r#","shown":null,"degree":"ended","why":"ended""#);
+        assert_eq!((ended.state, ended.last, ended.ended()), (None, asks, true));
+        assert!(!queued(&ended) && ended.agent());
+        let wrapper = row(r#","shown":"blocked","degree":"unconfirmed","why":"wrapper""#);
+        assert_eq!((wrapper.state, wrapper.degree), (asks, Degree::Unconfirmed));
+        assert!(queued(&wrapper));
+        let old = row("");
+        assert_eq!((old.state, old.why), (asks, Why::NotSaid));
+        assert!(queued(&old) && !old.ended());
     }
 
     #[test]
@@ -742,6 +800,9 @@ mod tests {
     fn the_queue_goes_by_how_long_it_has_waited() {
         let row = |since: i64, activity: i64| PaneRow {
             claude_session: None,
+            degree: daneel_core::state::Degree::None,
+            why: daneel_core::state::Why::NoAgent,
+            last: None,
             session: "s".into(),
             window: 0,
             pane_id: 1,
@@ -801,6 +862,9 @@ mod tests {
     fn a_snoozed_ask_waits_last() {
         let p = |state: &str, snoozed: i64| PaneRow {
             claude_session: None,
+            degree: daneel_core::state::Degree::None,
+            why: daneel_core::state::Why::NoAgent,
+            last: None,
             session: "s".into(),
             window: 0,
             pane_id: 1,

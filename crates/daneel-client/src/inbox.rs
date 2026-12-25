@@ -313,8 +313,18 @@ pub(crate) struct Session {
 }
 
 /// The words of section 1 for a state the hooks wrote; `None`: not one of them, the pane is not reported.
+#[cfg(test)]
 pub(crate) fn words(state: &str) -> Option<(&'static str, Option<&'static str>)> {
-    Some(match AgentState::from_wire(state)? {
+    state_words(AgentState::from_wire(state)?)
+}
+
+/// A pane's words by believe: an agent that has ended is not reported.
+fn pane_words(p: &daneel_proto::Pane) -> Option<(&'static str, Option<&'static str>)> {
+    state_words(daneel_core::state::believe(p).state?)
+}
+
+fn state_words(s: AgentState) -> Option<(&'static str, Option<&'static str>)> {
+    Some(match s {
         AgentState::Working => ("working", None),
         AgentState::Idle => ("idle", None),
         AgentState::Done => ("done", None),
@@ -848,7 +858,7 @@ pub(crate) fn sessions(
         let Some((_, conv)) = agent_of(p) else {
             continue;
         };
-        if !good_conv(conv) || words(&p.state).is_none() {
+        if !good_conv(conv) || pane_words(p).is_none() {
             continue;
         }
         panes.push(Pane {
@@ -873,7 +883,7 @@ pub(crate) fn sessions(
         let Some(p) = reply.panes.iter().find(|p| p.pane_id == pane_id) else {
             continue;
         };
-        let (Some((agent, _)), Some((state, kind))) = (agent_of(p), words(&p.state)) else {
+        let (Some((agent, _)), Some((state, kind))) = (agent_of(p), pane_words(p)) else {
             continue;
         };
         let since = match seen.iter_mut().find(|s| s.0 == rid) {

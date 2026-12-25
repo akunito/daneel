@@ -1352,7 +1352,8 @@ impl Panel {
     ) {
         let (h, w) = (&self.hosts[at.0], f.width());
         let p = &h.panes[at.1];
-        let fresh = h.health == Health::Ok;
+        // an agent that ended is a faint row as a stale host's (believe)
+        let fresh = h.health == Health::Ok && !p.ended();
         let faint = |s: Style| if fresh { s } else { faint_style() };
         if selected {
             f.paint(y, on(text_style(), theme::selected()));
@@ -1646,6 +1647,8 @@ impl Panel {
                 Some(0) if p.snoozed > 0 => snoozed += 1,
                 Some(i) => n[i] += 1,
                 // a shell is no row and no count unless panel.show_shells (ANSWER panel-shells (b))
+                // an agent that ended is no count (believe)
+                None if p.ended() => {}
                 None if (p.agent() || self.show_shells) && w >= 80 => idle += 1,
                 None => {}
             }
@@ -2333,7 +2336,7 @@ fn place(h: &HostPanes, p: &PaneRow, say: Say) -> String {
     s
 }
 
-const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu"];
+use daneel_core::state::{Degree, SHELLS, Why};
 
 /// What goes on in it.
 /// `narrow`: a queue row under 80 columns (board 48): the state's words, never the agent's title; snoozed is `snoozed · back HH:MM`.
@@ -2344,6 +2347,22 @@ fn work(p: &PaneRow, waiting: bool, narrow: bool, now: i64, offset: i64) -> (Str
         _ => &p.title,
     };
     let Some(s) = p.state else {
+        // believe: "agent ended · last said ask", "agent not in front · …", "agent · no state"
+        if p.ended() {
+            let gone = if p.why == Why::NotInFront {
+                pv::AGENT_NOT_IN_FRONT.get()
+            } else {
+                pv::AGENT_ENDED.get()
+            };
+            let t = match p.last {
+                Some(l) => pv::LAST_SAID.fill(&[&gone, &says(l).0]).to_string(),
+                None => gone.to_owned(),
+            };
+            return (t, faint_style());
+        }
+        if p.degree == Degree::NoState {
+            return (pv::AGENT_NO_STATE.get().to_owned(), text_style());
+        }
         // Many programs leave the title of the shell before.
         return if SHELLS.contains(&p.command.as_str()) {
             (pv::SHELL.get().to_owned(), faint_style())
@@ -2968,6 +2987,58 @@ mod tests {
             "{t}"
         );
         assert!(t.contains("·4") && !t.contains("no agent"), "{t}");
+    }
+
+    /// believe, as the service sends it (degree, why): an agent that ended is a faint row with its last word and no count; one not in front
+    /// says so; an agent with no state is "agent · no state" in the idle class; a wrapper's sh with a state is counted as that state.
+    /// Negative: the same panes from a service of before (no degree) end nothing: the ended ones count as their state again.
+    #[test]
+    fn an_ended_agent_is_a_faint_row_without_a_count() {
+        let of = |id: u32, command: &str, state: &str, believed: Option<(&str, &str)>| {
+            let mut p = pane(id, id, state)
+                .replace(r#""command":"zsh""#, &format!(r#""command":"{command}""#));
+            if let Some((degree, why)) = believed {
+                p = p.replace(
+                    r#""activity":5"#,
+                    &format!(r#""activity":5,"degree":"{degree}","why":"{why}""#),
+                );
+            }
+            p
+        };
+        let answer = |b: bool| {
+            let w = |d, y| b.then_some((d, y));
+            format!(
+                r#"{{"hosts":[{}]}}"#,
+                host(
+                    "host-a",
+                    true,
+                    &[
+                        of(1, "zsh", r#""done""#, w("ended", "ended")),
+                        of(2, "vi", r#""blocked""#, w("ended", "not_in_front")),
+                        of(3, "claude", "null", w("no_state", "no_state")),
+                        of(4, "sh", r#""working""#, w("unconfirmed", "wrapper")),
+                    ]
+                )
+            )
+        };
+        let mut p = with(&answer(true));
+        let t = text(&mut p, 100, 20);
+        for want in [
+            "agent ended · last said done",
+            "agent not in front · last said asks",
+            "agent · no state",
+        ] {
+            assert!(t.contains(want), "{want}:\n{t}");
+        }
+        // one working, the no-state agent idle; nothing done, nothing asks
+        assert!(t.contains("⧗1") && t.contains("·1"), "{t}");
+        assert!(!t.contains("✓1") && !t.contains("!1"), "{t}");
+        let mut old = with(&answer(false));
+        let t = text(&mut old, 100, 20);
+        assert!(
+            t.contains("✓1") && t.contains("!1") && !t.contains("agent ended"),
+            "{t}"
+        );
     }
 
     /// Board 43 C: a filter that matches nothing says what was searched, on how many hosts, which of them only in a last snapshot, and how

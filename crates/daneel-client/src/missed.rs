@@ -40,9 +40,13 @@ pub fn kind_word(k: Kind) -> &'static str {
     }
 }
 
-/// What a pane's state is called in `now`; an agent that has no mark is idle.
-fn state_word(state: &str) -> &'static str {
-    match AgentState::from_wire(state) {
+/// What a pane's state is called in `now`, by believe; an agent that has no mark is idle, one that ended is gone.
+fn state_word(p: &daneel_proto::Pane) -> &'static str {
+    let b = daneel_core::state::believe(p);
+    if b.degree == daneel_core::state::Degree::Ended {
+        return "gone";
+    }
+    match b.state {
         Some(AgentState::Blocked(_)) => "asks",
         Some(AgentState::Error) => "error",
         Some(AgentState::Done) => "done",
@@ -162,7 +166,7 @@ impl List {
                 .panes
                 .iter()
                 .any(|q| q.window_id == p.window_id && q.window_active && q.attached > 0);
-            let now = state_word(&p.state);
+            let now = state_word(p);
             let unmarked = e.kind == Kind::Done && now == "idle";
             if now != kind_word(e.kind) {
                 e.left = true;
@@ -206,7 +210,7 @@ impl List {
         r.panes
             .iter()
             .find(|p| p.pane_id == e.pane)
-            .map_or("gone", |p| state_word(&p.state))
+            .map_or("gone", |p| state_word(p))
     }
 
     /// Whether the last answer says the pane is no longer what the entry says: a notification takes seconds to be shown, and an ask answered

@@ -37,6 +37,9 @@ const PALETTE: &str = concat!(
 fn pane(n: i64, state: Option<AgentState>, snoozed: i64) -> PaneRow {
     PaneRow {
         claude_session: None,
+        degree: daneel_core::state::Degree::None,
+        why: daneel_core::state::Why::NoAgent,
+        last: None,
         session: "s".into(),
         window: n,
         pane_id: n,

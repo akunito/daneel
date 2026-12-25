@@ -260,7 +260,12 @@ fn far_session(
         .then(|| h.age.map(|a| a.as_secs()))
         .flatten();
     let id = s.conversation.is_some();
-    s.why = agent_why(&p.command, id, false, s.state, s.conversation);
+    // believe: an agent that ended (dead, or another program in front) is no agent to send to, as a dead pane of here (local_why)
+    s.why = if p.ended() {
+        Some(Why::NotAgent)
+    } else {
+        agent_why(&p.command, id, false, s.state, s.conversation)
+    };
     Some(s)
 }
 
@@ -555,6 +560,9 @@ mod tests {
             active: true,
             tab: 0,
             claude_session: SessionId::parse(ID),
+            degree: daneel_core::state::Degree::None,
+            why: daneel_core::state::Why::NoAgent,
+            last: None,
         }
     }
 
@@ -607,6 +615,17 @@ mod tests {
         );
         assert_eq!(far(&h, "1-1", 4), None, "a shell is no target");
         assert_eq!(far(&h, "1-1", 5), Some((Some(Why::NoState), true)));
+        // believe: a dead claude pane, its done as it was, is no target; negative: the same pane alive is one
+        let mut dead = row(6, "claude", None);
+        (dead.degree, dead.why, dead.last) = (
+            daneel_core::state::Degree::Ended,
+            daneel_core::state::Why::Dead,
+            Some(AgentState::Done),
+        );
+        let alive = row(7, "claude", Some(AgentState::Done));
+        let both = host(Health::Ok, 0, vec![dead, alive]);
+        assert_eq!(far(&both, "1-1", 6), Some((Some(Why::NotAgent), true)));
+        assert_eq!(far(&both, "1-1", 7), Some((None, true)));
         let unread = Some((Some(Why::NotRead), false));
         assert_eq!(far(&h, "1-2", 1), unread, "its tmux started again");
         assert_eq!(far(&h, "1-1", 9), unread, "no such pane");

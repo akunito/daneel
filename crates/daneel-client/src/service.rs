@@ -208,7 +208,7 @@ fn since_of(held: &mut Vec<Since>, r: &Reply, fresh: bool, now: i64) {
         held.clear();
         return;
     };
-    let named = |p: &daneel_proto::Pane| AgentState::from_wire(&p.state).map(AgentState::name);
+    let named = |p: &daneel_proto::Pane| daneel_core::state::believe(p).state.map(AgentState::name);
     held.retain_mut(|s| {
         // a wall clock set back would leave a time in the future
         if s.at > now {
@@ -284,9 +284,11 @@ fn unix_now() -> i64 {
 fn holds(z: &Snooze, r: &Reply, now: i64) -> bool {
     r.server.as_ref().map(|s| (s.pid, s.start_time)) == Some(z.server)
         && z.until > now
-        && r.panes
-            .iter()
-            .any(|p| p.pane_id == z.pane && p.state == z.state)
+        && r.panes.iter().any(|p| {
+            p.pane_id == z.pane
+                && p.state == z.state
+                && daneel_core::state::believe(p).state.is_some()
+        })
 }
 
 /// Only the snoozes that still hold.
@@ -776,7 +778,7 @@ fn retry_wait(wait: Duration, asleep: bool) -> Duration {
 fn busy(r: &Reply) -> usize {
     let is = |p: &daneel_proto::Pane| {
         matches!(
-            AgentState::from_wire(&p.state),
+            daneel_core::state::believe(p).state,
             Some(AgentState::Working | AgentState::Blocked(_))
         )
     };
@@ -1543,7 +1545,7 @@ fn anything_waits(states: &[Mutex<State>]) -> bool {
         lock(s).last.as_ref().is_some_and(|(r, _)| {
             r.panes.iter().any(|p| {
                 matches!(
-                    AgentState::from_wire(&p.state),
+                    daneel_core::state::believe(p).state,
                     Some(AgentState::Blocked(_) | AgentState::Error | AgentState::Done)
                 )
             })
@@ -1576,7 +1578,7 @@ fn waiting(
         let server = r.server.as_ref().map_or((0, 0), |v| (v.pid, v.start_time));
         let waits = |p: &daneel_proto::Pane| {
             matches!(
-                AgentState::from_wire(&p.state),
+                daneel_core::state::believe(p).state,
                 Some(AgentState::Blocked(_) | AgentState::Error | AgentState::Done)
             )
         };
@@ -1609,7 +1611,7 @@ fn waiting(
             })
             .collect();
         for p in &r.panes {
-            let kind = match AgentState::from_wire(&p.state) {
+            let kind = match daneel_core::state::believe(p).state {
                 Some(AgentState::Blocked(_)) => Kind::Asks,
                 Some(AgentState::Error) => Kind::Error,
                 Some(AgentState::Done) => Kind::Done,
@@ -1672,7 +1674,7 @@ fn local_windows(
         let out = out.get_or_insert_with(Vec::new);
         for p in &r.panes {
             let kind = if p.pane_active {
-                crate::pulse::kind_of(daneel_core::state::AgentState::from_wire(&p.state))
+                crate::pulse::kind_of(daneel_core::state::believe(p).state)
             } else {
                 None
             };
@@ -1730,7 +1732,7 @@ fn watch(
     agents.retire(host);
     loop {
         let (start, boot) = (Instant::now(), since_boot());
-        let answer = agents.ask(host, "snapshot");
+        let answer = agents.snapshot(host);
         let now = Instant::now();
         // Only changes are logged: at one line a poll a host would fill 20 MB a day.
         let code = answer.as_ref().err().map(|e| e.code);
@@ -2398,14 +2400,15 @@ fn newly_waiting<'a>(before: Option<&Reply>, now: &'a Reply) -> Vec<&'a daneel_p
     if before.server.as_ref() != Some(server) {
         return Vec::new();
     }
-    let waits = |s: &str| match AgentState::from_wire(s) {
+    // by believe: an agent that has ended is no news
+    let waits = |p: &daneel_proto::Pane| match daneel_core::state::believe(p).state {
         Some(AgentState::Blocked(_)) => Some(0),
         Some(AgentState::Error) => Some(1),
         _ => None,
     };
     let mut out: Vec<&daneel_proto::Pane> = Vec::new();
     for p in &now.panes {
-        let Some(k) = waits(&p.state) else { continue };
+        let Some(k) = waits(p) else { continue };
         // each pane once: a session group lists it in each session
         if out.iter().any(|q| q.pane_id == p.pane_id) {
             continue;
@@ -2413,7 +2416,7 @@ fn newly_waiting<'a>(before: Option<&Reply>, now: &'a Reply) -> Vec<&'a daneel_p
         if !before
             .panes
             .iter()
-            .any(|b| b.pane_id == p.pane_id && waits(&b.state) == Some(k))
+            .any(|b| b.pane_id == p.pane_id && waits(b) == Some(k))
         {
             out.push(p);
         }
@@ -2483,7 +2486,7 @@ fn agent_news(
         .map_or((0, 0), |v| (v.pid, v.start_time));
     let mut out = Vec::new();
     for p in fresh {
-        let state = AgentState::from_wire(&p.state);
+        let state = daneel_core::state::believe(p).state;
         let (glyph, words, bit) = match state {
             Some(AgentState::Error) => ('✗', daneel_i18n::help::LEGEND_ERROR.get().to_owned(), 2),
             _ => (
@@ -2878,7 +2881,7 @@ fn snooze_in(hosts: &[&Host], states: &[Mutex<State>], args: &str) -> &'static s
         let on = r.server.as_ref().map(|s| (s.pid, s.start_time)) == Some(server);
         let p = r.panes.iter().find(|p| on && p.pane_id == pane)?;
         matches!(
-            AgentState::from_wire(&p.state),
+            daneel_core::state::believe(p).state,
             Some(AgentState::Blocked(_))
         )
         .then(|| p.state.clone())
@@ -3336,6 +3339,9 @@ mod tests {
         use crate::panel::{Health, HostPanes, PaneRow, ServerId};
         let pane = |state: Option<AgentState>, snoozed| PaneRow {
             claude_session: None,
+            degree: daneel_core::state::Degree::None,
+            why: daneel_core::state::Why::NoAgent,
+            last: None,
             session: "s".into(),
             window: 1,
             pane_id: 4,
@@ -3856,6 +3862,40 @@ mod tests {
         assert!(super::newly_waiting(Some(&ask), &reply(1, 2, "blocked:permission")).is_empty());
         assert_eq!(ids(super::newly_waiting(Some(&ask), &error)), [5]);
         assert!(super::newly_waiting(Some(&ask), &busy).is_empty());
+    }
+
+    /// believe: an agent that has ended (killed, a shell in front again, its `@claude` as it was) is no news, no count and no wait; a dead
+    /// pane neither. Negative: the same ask with the agent in front is a toast and a count.
+    #[test]
+    fn an_ended_agent_is_no_toast_and_no_count() {
+        let mut ask = reply(1, 2, "ask");
+        let busy = reply(1, 2, "busy");
+        assert_eq!(super::newly_waiting(Some(&busy), &ask).len(), 1);
+        assert_eq!(Counts::of(&ask.panes).blocked, 1);
+        for p in &mut ask.panes {
+            p.command = "zsh".into();
+            p.agent_start = Some(false);
+        }
+        assert!(super::newly_waiting(Some(&busy), &ask).is_empty());
+        assert_eq!(Counts::of(&ask.panes), Counts::default());
+        for p in &mut ask.panes {
+            p.command = "claude".into();
+            p.dead = true;
+        }
+        assert!(super::newly_waiting(Some(&busy), &ask).is_empty());
+        assert_eq!(Counts::of(&ask.panes), Counts::default());
+        // a snooze of the ask it was holds nothing off any more
+        let z = Snooze {
+            server: (1, 2),
+            pane: 5,
+            state: "ask".into(),
+            until: i64::MAX,
+        };
+        assert!(!super::holds(&z, &ask, 0));
+        for p in &mut ask.panes {
+            p.dead = false;
+        }
+        assert!(super::holds(&z, &ask, 0));
     }
 
     /// Audit D3 L6: a long text is cut to what the socket takes, on a char boundary, never refused.
