@@ -11,8 +11,8 @@ mkdir "$t/bin"
 cat >"$t/bin/nix" <<'FAKE'
 #!/bin/sh
 if [ "$1" = log ]; then
-	# `nix log` of the red tmux-bar: what its last run said
-	printf '%s\n' "fake RAW line" "fake: the red check: it never came" "fake: last line of the red run"
+	# `nix log` of the red tmux-bar: what its last run said, the screen after the line that says what failed (as an await prints it)
+	printf '%s\n' "fake RAW line" "fake: the red check: it never came" "screen 1" "screen 2" "screen 3" "screen 4" "fake: last line of the red run"
 	exit 0
 fi
 if [ "$1" = config ]; then

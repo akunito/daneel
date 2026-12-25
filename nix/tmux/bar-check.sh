@@ -141,6 +141,9 @@ for t in $TMUXES; do
   # mouse.drag.dwell_ms and motion.drop_flash_ms: run-shell -d takes no format, so an outer run-shell -C expands the delay
   grep -qF 'run-shell -C "run-shell -b -C -d #{e|/|f|3:#{?#{!=:#{DANEEL_DRAG_DWELL},},#{DANEEL_DRAG_DWELL},350},1000}' "$BAR_ON" || { echo "$t: the dwell is not mouse.drag.dwell_ms" >&2; exit 1; }
   grep -qF '#{DANEEL_DROP_FLASH},200},1000}' "$BAR_ON" || { echo "$t: the drop flash is not motion.drop_flash_ms" >&2; exit 1; }
+  # the two delays the drag is judged by in its order, not by the clock (below): the pre-arm at half the dwell, "cancelled" for 1 s (drag.nix)
+  grep -qF 'run-shell -b -C -d #{e|/|f|3:#{e|/|:#{?#{!=:#{DANEEL_DRAG_DWELL},},#{DANEEL_DRAG_DWELL},350},2},1000}' "$BAR_ON" || { echo "$t: the pre-arm is not at half of mouse.drag.dwell_ms" >&2; exit 1; }
+  grep -qF "run-shell -b -C -d 1 \"if -F '##{==:##{DND_G},#{DND_G}}' { set-environment -gu DND_V ;" "$BAR_ON" || { echo "$t: \"cancelled\" is not taken off after 1 s" >&2; exit 1; }
   if grep -qE 'run-shell -b -C -d 0\.(35|2) ' "$BAR_ON"; then echo "$t: a fixed delay is left" >&2; exit 1; fi
   # panel.size: the popup in a wide client is what the service pushed, else 66%x68%
   grep -qF -- '-w #{?#{!=:#{DANEEL_PANEL_W},},#{DANEEL_PANEL_W},66}% -h #{?#{!=:#{DANEEL_PANEL_H},},#{DANEEL_PANEL_H},68}%' "$BAR_ON" || { echo "$t: the panel is not panel.size" >&2; exit 1; }
@@ -720,7 +723,7 @@ for t in $TMUXES; do
     grab() { m 0 $((xt + 2)) M; hand; m 32 $((xt + 5)) M; hand; }
     # J and T by their ORDER, as the server sets them (the hook below, as the drop's): full sets J at half the dwell, then T at the dwell;
     # reduced T alone. A read between the two steps by the clock was judged only when it fell between 175 and 350 ms, and beside load
-    # (17 to 38) none of ten did: red with no fault. The delays themselves are drag.nix's text (dwell/2, dwell).
+    # (17 to 38) none of ten did: red with no fault. The delays themselves are drag.nix's text, checked as text above (dwell/2, dwell).
     want="T=3"; [ "$mode" = full ] && want="J=3 T=3"
     ti set-hook -g 'after-set-environment[99]' 'set -gaF @dnd_order "^^#{hook_arguments}"'
     grab; m 32 $((xf + 20)) M; hand
@@ -1157,7 +1160,7 @@ for t in $TMUXES; do
   printf '%s' "$cap" | grep -q 'esc cancels · the zone is chosen at release' || { echo "$t: the bar does not say what ends a pane drag" >&2; printf '%s\n' "$cap" >&2; exit 1; }
   [ -n "$(ti show -pv -t "$p3" window-style)" ] || { echo "$t: the lifted pane is not dimmed" >&2; exit 1; }
   # Esc, then the held button moves on over the title (Opus audit: on 3.8a every motion has the key of where the drag began)
-  # "cancelled" (DND_V) is taken off by its own timer 1 s after Esc (drag.nix, run-shell -d 1): read with the drag's end in one call, the
+  # "cancelled" (DND_V) is taken off by its own timer 1 s after Esc (drag.nix, run-shell -d 1, checked as text above): read with the drag's end in one call, the
   # moment Esc is handled. Read after the two moves below, it was gone beside load (seen: "cancelled []")
   ti send-keys -K -c "$c" Escape; await "the end of the drag on Esc, said cancelled" 3 eq "|$c" ti display -p '#{DPD_S}|#{DND_V}'; set -- $(tcell "$p3"); mm 32 $(( $1 + 4 )) "$2" M
   sleep 0.2 # sleep: nothing is to come

@@ -84,7 +84,8 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 			red=${log%.log}-tmux-bar.red
 			nix log "$url#checks.$system.tmux-bar" >"$red" 2>&1 || echo "flake-check: nix log of the red run failed" >>"$red"
 			echo "flake-check: the red run's log: $red" | tee -a "$log"
-			grep -v ' RAW ' "$red" | tail -n 3 | sed 's/^/flake-check: red: /' | tee -a "$log"
+			# what failed first (an await prints the screen after it), then the last lines
+			{ grep -v ' RAW ' "$red" | grep -E 'never came|tmux: ' | tail -n 3; grep -v ' RAW ' "$red" | tail -n 3; } | sed 's/^/flake-check: red: /' | tee -a "$log"
 		fi
 	fi
 fi
