@@ -199,7 +199,7 @@ let
     bar = { inherit ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet stockMenuBody; };
   };
 
-  select = import ./select.nix { inherit lib program pushed dim bright; tmux = "${tmux}/bin/tmux"; };
+  select = import ./select.nix { inherit lib program pushed dim bright; };
 
   drag = import ./drag.nix {
     inherit lib pkgs save tmux;
@@ -383,6 +383,7 @@ let
 
   program = lib.getExe daneel.package;
   generation = import ./live.nix { inherit lib pkgs; };
+  names = import ./undo-names.nix { inherit lib; };
   # run-shell -C, as that expands #{client_name}: display-popup does not, and without it the panel would move another client.
   # Near the top; -y says where its bottom edge is. On a small screen: nearly all of it.
   # `state`: a format that is one of Daneel's state names, or nothing; from a closed list, as it goes into a command.
@@ -774,12 +775,17 @@ let
   keyStripCols = stripCols;
 };
   ownUndo = whole.undrag ++ whole.unaway ++ [ whole.stockMenu ] ++ whole.unpane;
+  undoDefined = names.of names.defined ownUndo;
 in
 whole // {
-  # The lines for a running server (live.nix): the bar's own undo, and after it the caller's (`undo`), recorded for whatever loads next.
-  live = { lines, undo ? [ ] }: generation.live { inherit lines; undo = ownUndo ++ undo; };
+  # The lines for a running server (live.nix): the bar's undo of what a generation defines, and after it the caller's (`undo`, of what its own
+  # lines define), recorded for whatever loads next. What was set meanwhile stays (undo-names.nix).
+  live = { lines, undo ? [ ] }: generation.live { inherit lines; undo = undoDefined ++ undo; };
   inherit (generation) offPrologue offEpilogue;
+  # the whole undo, an off generation's; and its two parts
   inherit ownUndo;
+  inherit undoDefined;
+  undoKept = names.of names.kept ownUndo;
   # the selection's lines and their undo, for checks.tmux-bar's generation without them
   selectLines = select.lines;
   selectUndo = select.undo;

@@ -120,8 +120,9 @@ in
     # with Daneel off (the option would not exist), and it calls it with what it has. Its undo lines (undrag, unaway, stockMenu) are
     # constants that such a configuration keeps itself, so that Daneel off needs nothing from here; it should compare them with these.
     # `live { lines, undo ? [ ] }` is what a deploy sources into a running server (nix/tmux/live.nix): P1, the recorded undo and this
-    # generation's, the record, then `lines`; `undo` is the caller's own lines that the undo takes out too. `offPrologue` and `offEpilogue` go
-    # first and last around the off lines: constants as well, for a configuration to keep and compare.
+    # generation's, the record, `lines`, a layout. Both undos take out only what a generation defines (nix/tmux/undo-names.nix); `undo` is the
+    # caller's lines that do the same for its own `lines`. `offPrologue` and `offEpilogue` go first and last around the off lines, which take
+    # out everything: constants as well, for a configuration to keep and compare.
     tmux.bar = lib.mkOption {
       type = lib.types.raw;
       readOnly = true;

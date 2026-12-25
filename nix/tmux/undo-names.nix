@@ -1,0 +1,45 @@
+# The bar's undo cut in two, by the name of what each line takes out (live.nix). `defined`: what a generation defines (keys, hooks, formats,
+# the options and commands its lines set, and the state of a press, a drag or a selection, which dies with its keys): the recorded undo. `kept`:
+# what a person, the service or the layout set meanwhile: it stays while Daneel stays on, and only an off generation takes it out. Every name of
+# the undo is in exactly one (flake.nix), so a new one has to be put somewhere. A name ending in * is a prefix.
+{ lib }:
+let
+  words = s: lib.filter (w: w != "") (lib.splitString " " s);
+  each = prefix: s: map (w: prefix + w) (words s);
+  # the group `i` of each match
+  grab = re: i: s: map (m: builtins.elemAt m i) (builtins.filter builtins.isList (builtins.split re s));
+  unquoted = n: builtins.head (lib.splitString "#" (lib.replaceStrings [ "'" ] [ "" ] n));
+  grid = map (l: "@" + lib.last (words l)) (lib.filter (l: lib.hasPrefix "window " l || lib.hasPrefix "session " l) (lib.splitString "\n" (builtins.readFile ../layout-options.conf)));
+  has = list: name: builtins.any (e: if lib.hasSuffix "*" e then lib.hasPrefix (lib.removeSuffix "*" e) name else e == name) list;
+in
+rec {
+  # what a line of the undo takes out, or binds back
+  # (a binding's own command may set and unset: its key is its name)
+  namesOf = line:
+    if lib.hasPrefix "bind " line then map (k: "key:" + k) (grab "^bind( -q)? -n ([^ ]+)" 1 line) else
+    map unquoted (grab "(set|set-environment) -[a-z]*u[a-z]*( -t [^ ]+)? ('[^']+'|[^ ;}\"']+)" 2 line)
+    ++ map (k: "key:" + k) (grab "(unbind|unbind-key)( -q)? -n ([^ ]+)" 2 line)
+    ++ map (t: "table:" + t) (grab "unbind -q -a -T ([^ ]+)" 0 line)
+    ++ map (h: "hook:" + h) (grab "set-hook -gu '([^']+)'" 0 line)
+    ++ map (f: "source:" + f) (grab "source-file /[^ ]*/[a-z0-9]+-([a-z-]+[.]conf)" 0 line)
+    ++ lib.optional (grab "(refresh-client -t [^ ]+ -P '')" 0 line != [ ]) "picture";
+  defined =
+    words "key:* table:* hook:* source:* status-format[* window-style window-active-style DND_* DPD_* @daneel_drag_*"
+    ++ each "DANEEL_" "PRESSED RENAMING RENAMER SEL ESC TAB SWAP RDOWN"
+    ++ each "@daneel_" "rows panes arrow_l arrow_r gname gshown_r gshown_c gslow_r gslow_c dpaper tab_filled tab_grouped tab_tinted tab_picked tab_picked_current gcolour gbg gpre ghead gmarks gtight gleft gasked gpbg group_cmd barmenu_cmd theme save tab_state tab_hidden state panel_cmd palette_cmd paper rpaper rpaper_tinted tab_pulsed tab pic lcap rcap esc_on chosen select_cmd";
+  kept =
+    # pushed by the service, or set by it and the CLI for a client
+    each "DANEEL_" "ALIASES AWAY_ON AWAY_S BAR_GROUPS CELL_MIN PILL_STYLE GROUP_BG GROUP_BORDER CLOCK COUNTS COUNTS_CLICK CTX_SHOW CTX_WARN DOUBLE_CLICK DRAG_CELLS DRAG_DWELL DRAG_EDGE DRAG_ON DROP_FLASH FRAME HIDDEN HOSTS KEY_STRIP LANG MOTION PANEL_H PANEL_W PULSE RIGHT_MENU ROWS_MAX SELECT_ONE SELF SNOOZED SNOOZE_M STATUS TOAST UNTIL NEXT_ BACK_ ALIAS_IN_ MNAME_"
+    # the layout's (its grid, which lines and folds are shown, the room for status lines, the groups' colours, the picture and its record)
+    ++ grid
+    ++ words "@daneel_rows_at @daneel_status_room @daneel_gauto @daneel_pics picture"
+    # the away line
+    ++ words "@daneel_hint @daneel_room @daneel_nrows @away @away_since @away_before @away_gen"
+    # the windows' title rows and what draws them (the off's look at the format to know a row of Daneel's, so it goes with them), and a pane's
+    # clicks switch
+    ++ words "pane-border-status pane-border-format @daneel_border @daneel_noclicks";
+  # the names that are not in exactly one of two lists, and the lines that are no list's
+  unsorted = { defined, kept, ... }: lines: lib.filter (n: has defined n == has kept n) (lib.unique (lib.concatMap namesOf lines));
+  # the lines of `lines` whose every name is in `list`; a line with no name is in none
+  of = list: lines: lib.filter (l: namesOf l != [ ] && builtins.all (has list) (namesOf l)) lines;
+}

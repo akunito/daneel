@@ -12,7 +12,7 @@
 # A selection that the screen does not show would keep the binding for good: a switch to a session that has none of the chosen tabs ends it, and
 # an Esc from a client that has records and no marks (its chosen tab closed) takes them out as it is handed on. `client-session-changed` also
 # fires for a `switch-client` to a tab of the same session (measured on 3.8a), so the hook looks at the marks first.
-{ lib, program, tmux, pushed, dim, bright }:
+{ lib, program, pushed, dim, bright }:
 let
   # this client's record of this window (a glob: exact between the blanks)
   chosen = "#{?#{DANEEL_SEL},#{m:* #{client_name}#{window_id} *,#{DANEEL_SEL}},0}";
@@ -64,7 +64,8 @@ in
     ''set-hook -g 'client-detached[15]' { if -F "#{DANEEL_SEL}" { ${without "hook_client"} } }''
     ''set-hook -g 'client-session-changed[15]' { if -F "${has}" { if -F "#{?${marks},0,1}" { ${without "hook_client"} ; refresh-client -S ; ${redraw} } } }''
   ] ++ each (k: key: ''bind -n ${key} { set-environment -gu DANEEL_PRESSED ; if -F "${onTab}" { ${act k.how} ; ${redraw} } }'');
-  # tmux's own Ctrl+click swaps windows (list-keys of a fresh 3.8a); the other keys it binds to nothing
+  # tmux's own Ctrl+click swaps windows (list-keys of a fresh 3.8a); the other keys it binds to nothing. Escape is ours while DANEEL_ESC says
+  # so: asked of tmux and not of a shell, whose run-shell let the other clients' commands and a redraw in halfway through the undo.
   undo = lib.filter (l: l != "") (each (_: key: if key == "C-MouseDown1Status" then "" else "unbind -q -n ${key}"))
-    ++ [ "bind -n C-MouseDown1Status swap-window -t @" ''run-shell "${tmux} list-keys -T root Escape 2>/dev/null | grep -q @daneel_chosen && ${tmux} unbind-key -n Escape || :"'' "set -gu @daneel_esc_on" "set-hook -gu 'client-detached[15]'" "set-hook -gu 'client-session-changed[15]'" "set -gu @daneel_chosen" "set -gu @daneel_select_cmd" ];
+    ++ [ "bind -n C-MouseDown1Status swap-window -t @" ''if -F "#{DANEEL_ESC}" { unbind -q -n Escape }'' "set -gu @daneel_esc_on" "set-hook -gu 'client-detached[15]'" "set-hook -gu 'client-session-changed[15]'" "set -gu @daneel_chosen" "set -gu @daneel_select_cmd" ];
 }

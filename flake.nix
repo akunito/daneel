@@ -167,13 +167,19 @@
           # its undo without it, with the record as any generation has it), and what takes Daneel out, with the record run first or, from
           # before the record, without.
           generation = import ./nix/tmux/live.nix { inherit lib pkgs; };
-          older = { lines = lib.subtractLists bar.selectLines (linesOf bar); undo = lib.subtractLists bar.selectUndo bar.ownUndo; };
+          # (and it knows nothing of the selection's two variables either)
+          noSelection = lib.subtractLists (bar.selectUndo ++ [ "set-environment -gu DANEEL_SEL" "set-environment -gu DANEEL_ESC" ]);
+          older = { lines = lib.subtractLists bar.selectLines (linesOf bar); undo = noSelection bar.undoDefined; };
           live = {
             on = bar.live { lines = linesOf bar; };
             old = generation.live older;
+            # this generation with one line changed; and its negative: one whose recorded undo takes out what was set meanwhile too
+            next = bar.live { lines = linesOf bar ++ [ "set -g @daneel_qq 1" ]; };
+            whole = generation.live { lines = linesOf bar; undo = bar.ownUndo; };
             off = bar.offPrologue ++ bar.ownUndo ++ bar.offEpilogue;
+            offOld = bar.offPrologue ++ older.undo ++ bar.offEpilogue;
           };
-          liveFiles = lib.mapAttrs (n: l: pkgs.writeText "live-${n}.conf" (lib.concatLines l)) (live // { offBefore = older.undo; });
+          liveFiles = lib.mapAttrs (n: l: pkgs.writeText "live-${n}.conf" (lib.concatLines l)) (live // { offBefore = noSelection bar.ownUndo; });
           onText = textOf bar;
           on = pkgs.writeText "on.conf" onText;
           # the same bar in theme.rs's light palette (a configuration builds both and picks one by theme.name)
@@ -293,6 +299,7 @@
             let
               inherit (barConf) hm bar onText on onLight live liveFiles;
               inherit (barConf.generation) undoOf;
+              undoNames = import ./nix/tmux/undo-names.nix { inherit lib; };
               # the contrast check's negative: the light bar with its text in its status colour
               palettes = import ./nix/tmux/palette.nix { inherit lib; };
               lightPalette = palettes.light;
@@ -326,7 +333,7 @@
               # nothing of the undo may come before the line that stops the layout's writes (bar.nix undrag)
               stopsLayoutFirst = lines: builtins.head lines == "set -gu @daneel_rows";
               # a generation's undo (live.nix): its own list, then the record taken out; named by both lists; recorded before the lines
-              own = { lines = barConf.linesOf bar; undo = bar.ownUndo; };
+              own = { lines = barConf.linesOf bar; undo = bar.undoDefined; };
               ownFile = undoOf own;
               endsRecord = text: lib.hasSuffix "\nset -gu @daneel_undo\n" text;
               records = u: lines: builtins.elemAt lines 2 == ''set -g @daneel_undo "${u.file}"'';
@@ -358,6 +365,12 @@
             assert unsetsPanesFirst offLines bar.unpane && !(unsetsPanesFirst (lib.remove "set -gu @daneel_panes" offLines) bar.unpane) && !(unsetsPanesFirst offLines (builtins.tail bar.unpane));
             assert stopsLayoutFirst offLines && !(stopsLayoutFirst ([ "run-shell -C \"set -gu @daneel_tab\"" ] ++ offLines));
             assert lib.all stopsLayoutFirst (builtins.attrValues live) && !(stopsLayoutFirst (builtins.tail live.on));
+            # every name of the whole undo is in exactly one of its two parts: one in neither and one in both are told
+            assert lib.assertMsg (undoNames.unsorted undoNames bar.ownUndo == [ ]) "in neither part of the undo, or both: ${toString (undoNames.unsorted undoNames bar.ownUndo)}";
+            assert undoNames.unsorted undoNames (bar.ownUndo ++ [ "set -gu @daneel_qq" ]) == [ "@daneel_qq" ];
+            assert undoNames.unsorted (undoNames // { kept = undoNames.kept ++ [ "@daneel_theme" ]; }) bar.ownUndo == [ "@daneel_theme" ];
+            # and every line is in one: no line without a name, none with names of both
+            assert builtins.length bar.undoDefined + builtins.length bar.undoKept == builtins.length bar.ownUndo;
             assert endsRecord ownFile.text && !(endsRecord (lib.concatLines own.undo));
             assert records ownFile live.on && !(records (undoOf (own // { lines = [ ]; })) live.on);
             assert renamed { lines = own.lines ++ [ "set -g @daneel_qq 1" ]; } && renamed { undo = own.undo ++ [ "set -gu @daneel_qq" ]; } && !(renamed { });
@@ -378,7 +391,7 @@
               ICOUNT="$TMPDIR/icount" TMUXES="${lib.concatMapStringsSep " " lib.getExe tmuxes}" SUPPORTED_TMUX=${lib.getExe tools.tmux} SUPPORTED_VERSION=${tools.tmux.version} \
                 STOCK_TMUX=${lib.getExe (tmuxAt pkgs tmuxSupported.version tmuxSupported.hash [ ])} \
                 STATUS_LINES=${lib.escapeShellArg bar.statusLines} \
-                LIVE_ON=${liveFiles.on} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} OFF_BEFORE=${liveFiles.offBefore} \
+                LIVE_ON=${liveFiles.on} LIVE_NEXT=${liveFiles.next} LIVE_WHOLE=${liveFiles.whole} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} LIVE_OFF_OLD=${liveFiles.offOld} OFF_BEFORE=${liveFiles.offBefore} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
                 PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} AWAY_SCRIPT=${awayScript} \

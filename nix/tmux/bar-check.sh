@@ -7,7 +7,8 @@
 #   ICOUNT              icount.c built: a process's user-space instructions while a command runs (the frame cost)
 #   BAR_ON, BAR_OFF, BAR_ON_LIGHT       the lines of the bar, those that take it out, and the light theme's
 #   LIVE_ON, LIVE_OLD, LIVE_OFF   what a deploy sources into a running server (live.nix): this generation, one from before the selection,
-#                       and what takes Daneel out; OFF_BEFORE: the latter's undo as it was before the record, with no prologue
+#                       and what takes Daneel out; LIVE_NEXT: this one with a line changed; LIVE_WHOLE: one whose recorded undo takes out
+#                       what was set meanwhile too (the negative); LIVE_OFF_OLD: off around LIVE_OLD's own undo; OFF_BEFORE: the latter's undo as it was before the record, with no prologue
 #   BAR_ON_LIGHT_LOW    a light bar that cannot be read: the contrast check's negative
 #   BAR_NO_SAVE         the drag's lines without a command to save with
 #   PANES_ON, PANES_OFF   the pane titles' lines alone, without the bar's, and what takes them out
@@ -508,11 +509,11 @@ for t in $TMUXES; do
   if tm show-hooks -g | grep -qE 'client-(detached|session-changed)\[15\]'; then echo "$t: the undo left a hook of the selection's" >&2; exit 1; fi
   tm bind -n Escape send-keys Escape; [ -n "$(selectKeys)" ] || { echo "$t: a selection's key left behind passed the check" >&2; exit 1; }
   tm unbind -n Escape
-  # an Escape of a person's own is not the undo's to take; the selection's, which names its option, is
+  # an Escape of a person's own is not the undo's to take; the selection's, bound while DANEEL_ESC says so, is
   escapeKey() { tm list-keys -T root | grep -E ' -T root +Escape ' || true; }
   tm bind -n Escape set-option -g @mine 1; tm source-file "$BAR_OFF"
   grep -qF '@mine' <<<"$(escapeKey)" || { echo "$t: the undo took a person's own Escape" >&2; exit 1; }
-  tm bind -n Escape if -F '#{E:@daneel_chosen}' 'display-message x'; tm source-file "$BAR_OFF"
+  tm set-environment -gh DANEEL_ESC 1; tm bind -n Escape if -F '#{E:@daneel_chosen}' 'display-message x'; tm source-file "$BAR_OFF"
   [ -z "$(escapeKey)" ] || { echo "$t: the undo left the selection's Escape: $(escapeKey)" >&2; exit 1; }
   [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
   # tmux's own menu but its Respawn and Rename, which are ours made safe (bar.nix firstPane: respawn-window -k ends a 3.8a server on a tab of
@@ -565,6 +566,22 @@ for t in $TMUXES; do
   [ "$(selection | grep -c .)" = 4 ] || { echo "$t: with the record gone, left of the selection: $(selection)" >&2; exit 1; }
   [ -z "$(tv show -gqv @daneel_state)" ] || { echo "$t: with the record gone the own undo did not run" >&2; exit 1; }
   [ "$(record)" = "$older" ] || { echo "$t: the record after one that is gone: $(record)" >&2; exit 1; }
+  # only a file that is a generation's undo in the store is run from the record: one outside it, one reached through the store by `..` (tmux's
+  # fnmatch lets `*` match a `/`), and a pattern (source-file globs what it is given: it ran every undo there is) are not
+  evil=$TMPDIR/x-daneel-undo-y; echo 'set -g @marker 1' >"$evil"
+  store=${LIVE_ON%/*}
+  for bad in "$evil" "$store/../..$evil" "$store/*-daneel-undo-*"; do
+    choose; tv set -g @daneel_undo "$bad"
+    tv source-file "$LIVE_OLD" || { echo "$t: a record of $bad failed the load" >&2; exit 1; }
+    [ -z "$(tv show -gqv @marker)" ] && [ "$(selection | grep -c .)" = 4 ] || { echo "$t: a record of $bad was run" >&2; exit 1; }
+    choose; tv set -g @daneel_undo "$bad"; tv source-file "$LIVE_OFF_OLD"
+    [ -z "$(tv show -gqv @marker)" ] && [ "$(selection | grep -c .)" = 4 ] || { echo "$t: off ran a record of $bad" >&2; exit 1; }
+  done
+  # off runs the recorded undo (its own lines here know no selection), and takes the record out, one that is gone too
+  choose; tv source-file "$LIVE_OFF_OLD"
+  [ -z "$(selection)$(record)" ] || { echo "$t: off after the newer one left: $(selection) $(record)" >&2; exit 1; }
+  choose; tv set -g @daneel_undo /nix/store/00000000000000000000000000000000-daneel-undo-0000000000000000.conf; tv source-file "$LIVE_OFF_OLD"
+  [ -z "$(record)" ] || { echo "$t: off left the record: $(record)" >&2; exit 1; }
   # a rollback to a generation from before the record runs only what that one knows: the selection stays (documented)
   choose; tv source-file "$OFF_BEFORE"
   [ "$(selection | grep -c .)" = 4 ] || { echo "$t: an undo from before the record took the selection out: $(selection)" >&2; exit 1; }
@@ -582,6 +599,70 @@ for t in $TMUXES; do
   tv source-file "$LIVE_OFF"
   [ -z "$(ours)" ] || { echo "$t: off left: $(ours)" >&2; exit 1; }
   tv kill-server; rm -f "$lv"
+  # A change of generation keeps what was set meanwhile, and resizes no pane (undo-names.nix). A client, as the layout is a client's: in a pane
+  # of another server. Twelve tabs in two groups, one folded, so that there are several status lines; hosts hidden, an away line, a title row.
+  lv=$TMPDIR/kv; lo=$TMPDIR/ko; winch=$TMPDIR/winch
+  to() { "$t" -S "$lo" "$@"; }
+  # a configuration and a state folder of its own, for `daneel group fold` and the layout that reads it
+  kc=$TMPDIR/kc ks=$TMPDIR/ks; mkdir -p "$kc/daneel" "$ks"; echo '{}' >"$kc/daneel/config.json"
+  env XDG_CONFIG_HOME="$kc" XDG_STATE_HOME="$ks" "$t" -S "$lv" -f /dev/null new-session -d -s main -x 90 -y 24 /bin/sh
+  tv set -g default-shell /bin/sh
+  to -f /dev/null new-session -d -s lab -x 90 -y 24 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $lv attach -t main"
+  # a pane that counts its SIGWINCHes, the upper one of its window: the row of its title is one of its lines
+  # (a shell runs a trap when its foreground child ends, hence the short sleeps; in `read` bash did not run it, measured)
+  printf 'trap "echo w >>%s" WINCH\necho ready >>%s\nwhile :; do sleep 0.02; done\n' "$winch" "$winch" >"$TMPDIR/winch.sh" # sleep: the step of the counting loop
+  winches() { grep -c w "$winch" || true; }
+  winched() { [ "$(winches)" -ge "$1" ]; }
+  kept() {
+    tv show-environment -gh | grep -E '^DANEEL_(HIDDEN|COUNTS|UNTIL|BACK_[0-9]+|NEXT_[0-9]+)=' || true
+    tv show -g | grep -E '^@daneel_(gauto|status_room) ' || true
+    tv show -t main | grep -E '^(status |@daneel_(gshown|glines|bar_top|l[0-9]+|gheads) |@away)' || true
+    for w in $(tv list-windows -t main -F '#{window_id}'); do
+      echo "$w $(tv show -wqv -t "$w" pane-border-status)/$(tv show -wqv -t "$w" @daneel_border) $(tv show -w -t "$w" | grep -E '^@daneel_g(line|col|slot|fold) ' | tr '\n' ' ')"
+    done
+  }
+  settle() { tv run-shell "#{@daneel_rows}"; }
+  # the state, on the generation in $1
+  setUp() {
+    tv source-file "$1"
+    await "a client" 10 eq 1 tv display -p -t main '#{session_attached}'
+    tv set-environment -gh DANEEL_CELL_MIN 40; tv set-environment -gh DANEEL_UNTIL 9999999999; tv set-environment -gh DANEEL_COUNTS C
+    tv set-environment -gh DANEEL_HIDDEN '␞1.1 host-a␞'; tv set -t main @away 'since 10:00'
+    # where `prefix a` and `b` of a client have been (by its pid)
+    tv set-environment -gh "DANEEL_BACK_$(tv display -p '#{client_pid}')" x; tv set-environment -gh "DANEEL_NEXT_$(tv display -p '#{client_pid}')" y
+    TMUX=$lv,1,0 XDG_CONFIG_HOME=$kc XDG_STATE_HOME=$ks sh -c "$(tv show -gv @daneel_group_cmd) fold two" >/dev/null
+    settle
+  }
+  tv source-file "$LIVE_ON"
+  for n in 2 3 4 5 6 7 8 9 10 11 12; do tv new-window -d -t main -n "tab$n" /bin/sh; done
+  for n in 1 2 3 4 5 6; do tv set -w -t "main:$n" @daneel_group one; done
+  for n in 7 8 9; do tv set -w -t "main:$n" @daneel_group two; done
+  : >"$winch"
+  tv split-window -d -b -t main:0 "sh $TMPDIR/winch.sh"
+  await "the counting pane" 10 grep -q ready "$winch"
+  pane=$(tv list-panes -t main:0 -F '#{pane_id}' | head -1)
+  setUp "$LIVE_ON"
+  before=$(kept)
+  for want in DANEEL_HIDDEN= DANEEL_BACK_ DANEEL_NEXT_ '@daneel_gauto ' '^status [3-9]' '@daneel_gfold 1' ' top/' '@away '; do
+    grep -qE -- "$want" <<<"$before" || { echo "$t: the state to keep has no $want: $before" >&2; exit 1; }
+  done
+  # the control: a real resize is counted
+  : >"$winch"; tv resize-pane -t "$pane" -U 2; await "a resize counted" 10 winched 1
+  tv resize-pane -t "$pane" -D 2; await "the second resize counted" 10 winched 2
+  before=$(kept)
+  : >"$winch"
+  tv source-file "$LIVE_NEXT"; [ "$(tv show -gqv @daneel_qq)" = 1 ] || { echo "$t: the next generation did not load" >&2; exit 1; }
+  settle
+  [ "$(kept)" = "$before" ] || { echo "$t: a change of generation lost what was set:" >&2; diff <(echo "$before") <(kept) >&2; exit 1; }
+  # one real resize after it, so that any SIGWINCH of the load is counted by now: that one alone
+  tv resize-pane -t "$pane" -U 2; await "the resize after the load" 10 winched 1
+  [ "$(winches)" = 1 ] || { echo "$t: a change of generation resized the pane: $(winches) SIGWINCH with the one of the control" >&2; exit 1; }
+  tv resize-pane -t "$pane" -D 2
+  # negative: a recorded undo that takes out what was set, too
+  setUp "$LIVE_WHOLE"; before=$(kept)
+  tv source-file "$LIVE_NEXT"; settle
+  if [ "$(kept)" = "$before" ]; then echo "$t: an undo of everything left what was set as it was" >&2; exit 1; fi
+  tv kill-server; to kill-server; rm -f "$lv" "$lo"
   # The candidate's client against a server of the supported tmux (a host after an upgrade until its server restarts): Daneel on and
   # off load through it, and the server's own pane keys come back. Not in the gate, whose tmux is both.
   if [ "$("$t" -V)" != "tmux $SUPPORTED_VERSION" ]; then
