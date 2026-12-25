@@ -8,7 +8,7 @@ Each phase ships only when its tests are green, an independent AI audit of it ha
 
 | Phase | What | Done when |
 |---|---|---|
-| **R1a** — see, read-only | agent counts and host chips in the bar, `daneel ls --json`, a read-only panel on <kbd>prefix</kbd> <kbd>g</kbd>; polling every 2 s by a service with its own read-only key | a state change shows in the bar within 2.5 s (95th percentile over at least 60 events); a frozen machine does not delay the others; the polling key cannot get a shell or sudo |
+| **R1a** — see, read-only | agent counts and host chips in the bar, `daneel ls --json`, a read-only panel on <kbd>prefix</kbd> <kbd>g</kbd>; polling every 2 s by a service whose own key (`ssh.identity`) each host limits to read-only commands (without one it logs in with your own keys) | a state change shows in the bar within 2.5 s (95th percentile over at least 60 events); a frozen machine does not delay the others; the polling key cannot get a shell or sudo |
 | **R1b** — join | views: open a remote session as a tab, mirror pills with the remote state, close view, restore | your terminal never resizes the remote window while its own terminal is attached; closing a view does not trigger a save; views are never saved as sessions |
 | Panel | the full panel, menus, keys and presets, palette, export, notifications, attention queue | the panel works at 45 columns; marking seen on one client clears it on all |
 | Move and continue | move, continue here, handoff card, take over and named copies; an optional built-in sync hub | a moved session keeps its id even when the sync is slow; a restart of either machine never resumes it on both |
