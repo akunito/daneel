@@ -1626,11 +1626,8 @@ EOF
       v=$(tp show -gv window-status-format); for _ in 1 2 3 4 5; do tp setw -ga window-status-format "$v"; done
       v=$(tp show -gv window-status-current-format); tp setw -ga window-status-current-format "$v"; tp setw -ga window-status-current-format "$v"
     fi
-    # heavy, worstheavy: the state marks and both ends of a pill expanded once more in each resting tab, drawing nothing; twice in worstheavy,
-    # where once is only 5 % more work (6.631 over tmux's own against 6.30: most of that form's redraw is not the resting tabs' format)
-    v='#{?#{E:@daneel_tab_state}#{E:@daneel_lcap}#{E:@daneel_rcap},,}'
-    [ "$mode" != worstheavy ] || v=$v$v
-    [[ $mode != *heavy ]] || tp setw -ga window-status-format "$v"
+    # heavy: the state marks and both ends of a pill expanded once more in each resting tab, drawing nothing
+    [ "$mode" != heavy ] || tp setw -ga window-status-format '#{?#{E:@daneel_tab_state}#{E:@daneel_lcap}#{E:@daneel_rcap},,}'
     for _ in $(seq 29); do tp new-window -d -t main /bin/sh; done
     # tall: twelve lines of tabs in a client with room for them, in cells wide enough that sixty tabs take more
     [ "$tall" != tall ] || { height=30; tp set-environment -gh DANEEL_ROWS_MAX 12; tp set-environment -gh DANEEL_CELL_MIN 30; }
@@ -1646,6 +1643,9 @@ EOF
       done
       tp set-environment -gh DANEEL_PILL_STYLE fill
     fi
+    # worstheavy: one more walk of the windows with the test a mark makes of each tab's line, drawing nothing: what only a form with hidden
+    # lines does. (Both marks once more were 20 % more work, 7.599 times tmux's own: too much to show what the bound sees.)
+    [ "$mode" != worstheavy ] || tp set -ga @daneel_gmarks '#{?#{W:#{?#{e|<|:#{@daneel_gline},#{@daneel_bar_top}},_,}},,}'
     [ "$mode" = stock ] || { tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1; }
     if [ "$mode" = selected ]; then
       # every other tab chosen by this client: each pill is matched against the records, and the count walks the windows once more
@@ -1688,6 +1688,8 @@ EOF
     sleep 0.05 # sleep: what the last frames started ends in this count
   }
   export -f frames
+  # counted COUNT: a redraw that was counted at all
+  counted() { [ "$1" -gt 0 ]; }
   pairs() {
     local k g label names n i v; local -a pids args got
     perfBest=()
@@ -1701,7 +1703,7 @@ EOF
         i=0
         for n in $names; do
           v=$((got[i] / 25)) i=$((i + 1))
-          [ "$v" -gt 0 ] || { echo "$t: no instructions counted for $n" >&2; exit 1; }
+          counted "$v" || { echo "$t: no instructions counted for $n" >&2; exit 1; }
           [ -n "${perfBest[$label.$n]:-}" ] && [ "$v" -ge "${perfBest[$label.$n]}" ] || perfBest[$label.$n]=$v
         done
       done
@@ -1713,8 +1715,17 @@ EOF
     local x=${perfBest[$1.$2]} y=${perfBest[$1.$3]}
     [ $((x * 1000)) -le $((y * $4)) ]
   }
-  # the counter says it when it cannot count (no such process), and does not answer 0
-  if "$ICOUNT" 999999999 -- true 2>/dev/null; then echo "$t: the instruction counter counts a process that is not there" >&2; exit 1; fi
+  # refused STATUS ARGUMENT...: the counter gives STATUS for these
+  refused() { local want=$1 rc=0; shift; "$ICOUNT" "$@" >/dev/null 2>&1 || rc=$?; [ "$rc" = "$want" ]; }
+  # the counter says it when it cannot count, and does not answer 0: no such process, a command that failed, no number, more than 16 of them
+  { refused 1 999999999 -- true && refused 1 $$ -- false && refused 2 x -- true && refused 2 $(for _ in $(seq 17); do echo $$; done) -- true; } ||
+    { echo "$t: the instruction counter takes what it must refuse" >&2; exit 1; }
+  # and a server that does nothing reads 0, which `pairs` refuses: an idle process, counted once it is asleep
+  sleep 30 & idle=$! # sleep: the idle process
+  await "an idle process" 5 grep -q nanosleep "/proc/$idle/wchan"
+  v=$("$ICOUNT" "$idle" -- sleep 0.1) # sleep: the time it is counted
+  kill "$idle"
+  if [ "$v" != 0 ] || counted "$v"; then echo "$t: an idle process counted $v instructions" >&2; exit 1; fi
   perfStart own stock 30; perfStart us bar 30; perfStart slow slow 30; perfStart heavy heavy 30
   pairs "main us own" "slow slow own" "heavy heavy own"
   # The bar over tmux's own: 8.028 to 8.079 (0.6 % wide) in ten tries at load 17 to 44 and one at load 7, the best of 3 rounds in each
@@ -1750,18 +1761,20 @@ EOF
   else
     pairs "worst worst own60" "worstheavy worstheavy own60"
   fi
-  # 6.257 to 6.323 (1.1 % wide) in the same eleven tries, best of 3; 6.650 is 5 % over the highest, and 5 % under the heavier form (worstheavy,
-  # perfStart). Twelve lines of tabs (bar.rows_max 12, the same 60 tabs, lines still hidden; on the supported
+  # 6.257 to 6.323 (1.1 % wide) in the same eleven tries, best of 3; 6.500 is 2.7 % over the highest seen (6.328, another run's), not 5 %: the
+  # spread is 1.1 %, and the resting tabs' format expanded once more (the 30-tab negative: 6.631 to 6.661 times here) must be red. The negative
+  # here is heavier in what only this form draws (worstheavy,
+  # perfStart): 6.615 to 6.644 in three runs, about 2 % over the bound, the form itself 6.299 to 6.317 in them. Twelve lines of tabs (bar.rows_max 12, the same 60 tabs, lines still hidden; on the supported
   # tmux only, which has patch 0001) have no bound: 14.6 times in the same tries. In µs of CPU time, measured alone on a laptop (2026-12-24, load
   # 0.4-1.7, this check twice): 20900 and 21000 µs over 1900 and 2000, against 9500 and
   # 9300 at four lines in the same runs; in pairs the same day, 24095, 23853, 22620 and 22570 µs. Mostly the 40 pills more that are drawn (about 220 µs each, estimated); the walks are about a sixth:
   # a bare #{W:} of the 60 windows is about 100 µs a line, about 240 µs with the line test each pill's format starts with (measured alone,
   # formats only).
   worst=${perfBest[worst.worst]} own60=${perfBest[worst.own60]}
-  within worst worst own60 6650 || { echo "$t: the worst form at 60 tabs takes $worst instructions, $(ratio "$worst" "$own60") times tmux's own ($own60), over 6.650" >&2; exit 1; }
+  within worst worst own60 6500 || { echo "$t: the worst form at 60 tabs takes $worst instructions, $(ratio "$worst" "$own60") times tmux's own ($own60), over 6.500" >&2; exit 1; }
   heavy=$(ratio "${perfBest[worstheavy.worstheavy]}" "${perfBest[worstheavy.own60]}")
-  if within worstheavy worstheavy own60 6650; then echo "$t: the bound at 60 tabs does not see a heavier format: $heavy times tmux's own, within 6.650" >&2; exit 1; fi
-  echo "$t: the grid's worst at 60 tabs: a redraw $worst instructions, tmux's own $own60: $(ratio "$worst" "$own60") (bound 6.650; the heavier one $heavy, red against it); with twelve lines of tabs $tall (no bound)"
+  if within worstheavy worstheavy own60 6500; then echo "$t: the bound at 60 tabs does not see a heavier format: $heavy times tmux's own, within 6.500" >&2; exit 1; fi
+  echo "$t: the grid's worst at 60 tabs: a redraw $worst instructions, tmux's own $own60: $(ratio "$worst" "$own60") (bound 6.500; the heavier one $heavy, red against it); with twelve lines of tabs $tall (no bound)"
   perfStop own60 worst worstheavy
   echo "$t: ok"
 done

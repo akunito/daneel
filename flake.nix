@@ -288,6 +288,8 @@
             '';
           # A check that measures time is built on this machine only: no remote builder is given "benchmark" (the shared VPS failed the bar's
           # frame cost, 2026-12-14: a redraw 12800 µs on 3.7b, and 3.8a's slowed frame did not stand out from the noise).
+          # tmux-bar's frame cost is counted in instructions since 2026-12-25 and stays here: it needs a hardware counter, and a VM without one
+          # gives "the redraw cannot be counted".
           benchmarked = drv: drv.overrideAttrs (_: { requiredSystemFeatures = [ "benchmark" ]; });
           barConf = barConfOf pkgs p.full;
           # The three test checks read only the text of the configuration: a stub daneel keeps the release build off their path.
