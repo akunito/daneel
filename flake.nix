@@ -267,7 +267,7 @@
             grep -q ':/bin/sh$' "$TMPDIR/passwd"
             export DANEEL_LAB_SSHD="env LD_PRELOAD=${tools.nss_wrapper}/lib/libnss_wrapper.so NSS_WRAPPER_PASSWD=$TMPDIR/passwd NSS_WRAPPER_GROUP=/etc/group ${tools.openssh}/bin/sshd"
           '';
-          require = "export DANEEL_TMUX_PATCHES='${patchNames}' DANEEL_TMUX_ALT_PATCHES= DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_SHELLS=1 DANEEL_REQUIRE_TOML_TEST=1 DANEEL_TOML_TEST=${tools.toml-test.src}/tests DANEEL_RESURRECT=${resurrectLab pkgs}";
+          require = "export DANEEL_TMUX_PATCHES='${patchNames}' DANEEL_TMUX_ALT_PATCHES= DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_SHELLS=1 DANEEL_REQUIRE_TOML_TEST=1 DANEEL_TOML_TEST=${tools.toml-test.src}/tests DANEEL_REQUIRE_TMUX_SRC=1 DANEEL_TMUX_INPUT_C=${tools.tmux.src}/input.c DANEEL_TMUX_VERSION=${tmuxSupported.version} DANEEL_RESURRECT=${resurrectLab pkgs}";
           rust = [
             tools.cargo
             tools.rustc
@@ -963,6 +963,9 @@
               )
             );
             DANEEL_TOML_TEST = "${tools.toml-test.src}/tests";
+            # The supported tmux's parser, for the view filter's oracle (crates/daneel-transport/src/osc/reader.rs checks its table against it).
+            DANEEL_TMUX_INPUT_C = "${tools.tmux.src}/input.c";
+            DANEEL_TMUX_VERSION = tmuxSupported.version;
             DANEEL_RESURRECT = "${resurrectLab pkgs}";
             # The pinned rustc's own library source, for scripts/check-darwin.
             DANEEL_RUST_SRC = "${pkgs.rustPlatform.rustLibSrc}";

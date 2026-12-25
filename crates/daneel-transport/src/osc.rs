@@ -331,8 +331,11 @@ impl Strip {
 }
 
 #[cfg(test)]
+mod reader;
+
+#[cfg(test)]
 mod tests {
-    use super::{BEL, CAN, ESC, SUB, Strip, skipped};
+    use super::Strip;
 
     fn all(input: &[u8]) -> Vec<u8> {
         let mut s = Strip::new();
@@ -363,48 +366,9 @@ mod tests {
         );
     }
 
-    /// What tmux would take from `out`, read from its ground state: a DCS, or an OSC whose number is 52. Written apart from Strip, plainly,
-    /// after input.c: an ESC begins anew; `ESC P` a DCS; `ESC ]` an OSC to BEL, CAN, SUB or the next ESC, without the bytes it skips.
+    /// What tmux takes from the output that the filter promises it does not: read from tmux's own tables (reader.rs).
     fn forbidden(out: &[u8]) -> Option<&'static str> {
-        let mut i = 0;
-        while i < out.len() {
-            if out[i] != ESC {
-                i += 1;
-                continue;
-            }
-            i += 1;
-            // esc_enter keeps its state over another ESC, a C0 byte that is not CAN or SUB, and 0x7f-0xff (input.c of 3.8a)
-            while i < out.len() && (out[i] == ESC || stays_in_esc(out[i])) {
-                i += 1;
-            }
-            match out.get(i) {
-                Some(b'P') => return Some("a DCS"),
-                Some(b'_' | b'^' | b'X' | b'k') => return Some("a string"),
-                Some(b']') => {
-                    i += 1;
-                    let mut kept = Vec::new();
-                    while i < out.len() && !matches!(out[i], BEL | CAN | SUB | ESC) {
-                        if !skipped(out[i]) {
-                            kept.push(out[i]);
-                        }
-                        i += 1;
-                    }
-                    let n = kept.iter().take_while(|b| b.is_ascii_digit()).count();
-                    let number = kept[..n].iter().fold(0u32, |v, d| {
-                        v.wrapping_mul(10).wrapping_add(u32::from(d - b'0'))
-                    });
-                    if n > 0 && number == 52 && matches!(kept.get(n), None | Some(b';')) {
-                        return Some("an OSC 52");
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
-    }
-
-    fn stays_in_esc(b: u8) -> bool {
-        matches!(b, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff)
+        super::reader::forbidden(out)
     }
 
     /// After an ESC, tmux 3.8a stays in its escape state over a C0 byte that is not CAN or SUB (it runs it) and over 0x7f-0xff (ignored):
