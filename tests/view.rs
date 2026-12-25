@@ -376,6 +376,658 @@ fn peek_closes_or_hands_over_by_a_key() {
     );
 }
 
+/// Typing from Peek: lab:1 runs an agent as tmux names it (claude), whose tty echoes what reaches it, at its prompt, with a
+/// conversation id, and a client-detached hook of the user's that writes down if it ran; then a Peek of it with the stop key C-b.
+fn typing_peek(t: &Two) -> (String, std::path::PathBuf) {
+    typing_peek_with(t, "")
+}
+
+/// As typing_peek, the pane's program asking first for what `modes` turns on (bracketed paste, mouse reporting).
+fn typing_peek_with(t: &Two, modes: &str) -> (String, std::path::PathBuf) {
+    // tmux names a pane's program by its argv[0] (Linux), and the echo of the pane's tty shows what reached it: a bash named claude that
+    // waits (a link named claude to cat did not run: cat is coreutils' multi-call program, which goes by that name)
+    let run = format!(
+        "exec bash -c 'printf \"{modes}SECOND\"; exec -a claude bash -c \"while :; do sleep 100; done\"'"
+    );
+    t.there.ok(&["respawn-pane", "-k", "-t", "lab:1", &run]);
+    t.there.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "lab:1",
+            "#{pane_current_command}",
+        ],
+        |c| c.trim() == "claude",
+    );
+    t.there
+        .ok(&["set-option", "-p", "-t", "lab:1", "@claude", "idle"]);
+    t.there.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:1",
+        "@claude_session",
+        "conv-1",
+    ]);
+    let hooks = t.there.root().join("user-hooks");
+    let save = format!("run-shell 'echo detached >> {}'", hooks.display());
+    t.there.ok(&["set-hook", "-g", "client-detached", &save]);
+    let line = format!(
+        "DANEEL_TMUX_SOCKET={} sh {} peek {} {} '' 7 C-b; echo rc $?; exec sleep 1000",
+        t.there.sock(),
+        t.agent.display(),
+        t.server().trim(),
+        t.pane("lab:1")
+    );
+    (line, hooks)
+}
+
+/// The client there: read-only or not, and its key table.
+fn client_state(t: &Two) -> String {
+    t.there
+        .ok(&[
+            "list-clients",
+            "-F",
+            "#{client_readonly} #{client_key_table}",
+        ])
+        .trim()
+        .to_owned()
+}
+
+/// What reached the agent's pane: what it shows past SECOND.
+fn reached(t: &Two) -> String {
+    // what a respawn left (blank lines around SECOND) is not a key
+    let s = t.there.ok(&["capture-pane", "-p", "-t", "lab:1"]);
+    s.replace("SECOND", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Typing from Peek: before `i` nothing reaches the pane; `i` lets the person's own keys through (after a deaf start that drops keys typed ahead),
+/// the stop key makes it read-only again in the same popup, and Escape ends it as before. No session or table of the view's stays, and the
+/// user's client-detached never ran.
+#[test]
+fn peek_types_after_i_and_stops_by_the_stop_key() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vtype", AGENT);
+    let (line, hooks) = typing_peek(&t);
+    t.open_line(&line);
+    t.sees("i types");
+    t.here.press_when("lab:0", "i types", &["x"]);
+    // `i`, and a key typed ahead of the typing client: the deaf start drops it
+    t.here.press_when("lab:0", "i types", &["i", "k"]);
+    t.sees("TYPING");
+    t.there.wait(
+        &[
+            "list-clients",
+            "-F",
+            "#{client_readonly} #{client_key_table}",
+        ],
+        |c| c.trim().ends_with("_type"),
+    );
+    assert_eq!(reached(&t), "", "x before i, or k typed ahead, reached it");
+    t.here.press_when("lab:0", "TYPING", &["1"]);
+    t.there.wait(&["capture-pane", "-p", "-t", "lab:1"], |c| {
+        c.contains("SECOND1")
+    });
+    t.here.press_when("lab:0", "TYPING", &["C-b"]);
+    t.sees("i types again");
+    t.there.wait(
+        &[
+            "list-clients",
+            "-F",
+            "#{client_readonly} #{client_key_table}",
+        ],
+        |c| c.trim().starts_with("1 ") && c.trim().ends_with("_keys"),
+    );
+    t.here.press_when("lab:0", "i types again", &["y"]);
+    assert_eq!(reached(&t), "1", "y after the stop reached it");
+    t.here.press_when("lab:0", "i types again", &["Escape"]);
+    t.sees("rc 25");
+    t.no_view("Escape");
+    let keys = t.there.ok(&["list-keys"]);
+    assert!(
+        !keys.contains("_keys ") && !keys.contains("_type ") && !keys.contains("_deaf "),
+        "a view's table is left: {keys}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&hooks).unwrap_or_default(),
+        "",
+        "a hook of the user's ran there"
+    );
+}
+
+/// Typing from Peek: the pane's state class changes after `i`: the next key reaches nothing, and Peek is read-only again with the words that say why.
+#[test]
+fn peek_typing_stops_when_the_question_changes() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vtchg", AGENT);
+    let (line, _) = typing_peek(&t);
+    t.open_line(&line);
+    t.here.press_when("lab:0", "i types", &["i"]);
+    t.there.wait(
+        &[
+            "list-clients",
+            "-F",
+            "#{client_readonly} #{client_key_table}",
+        ],
+        |c| c.trim().ends_with("_type"),
+    );
+    t.there
+        .ok(&["set-option", "-p", "-t", "lab:1", "@claude", "busy"]);
+    t.here.press_when("lab:0", "TYPING", &["z"]);
+    t.sees("question changed");
+    assert_eq!(reached(&t), "", "z reached a pane whose state changed");
+    assert!(client_state(&t).starts_with("1 "), "{}", client_state(&t));
+    t.here.press_when("lab:0", "question changed", &["Escape"]);
+    t.sees("rc 25");
+    t.no_view("Escape");
+}
+
+/// Typing from Peek, each part of the guard: after `i` one thing of the pane changes, then a key: not one byte reaches the pane (or the pane made
+/// active instead), the typing client ends, and Peek is read-only again with the words that say so. Each part has a mutant of the agent
+/// that turns its case red (plans: the mutant list).
+#[test]
+fn peek_typing_reaches_nothing_once_the_pane_is_another() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vtneg", AGENT);
+    let (line, hooks) = typing_peek(&t);
+    // a respawn keeps the screen: each run clears it first, so that what reached a pane is only what this round's key brought
+    let agent_run = "exec bash -c 'printf \"\\033[H\\033[2JSECOND\"; exec -a claude bash -c \"while :; do sleep 100; done\"'";
+    let other_run = "exec bash -c 'printf \"\\033[H\\033[2JSECOND\"; exec -a opencode bash -c \"while :; do sleep 100; done\"'";
+    // `exec -a` is bash's: /bin/sh ran coreutils by the name claude, whose error stayed on the screen
+    let dead_run =
+        "exec bash -c 'printf \"\\033[H\\033[2JSECOND\"; exec -a claude bash -c \"exit 0\"'";
+    type Change<'a> = (&'a str, Box<dyn Fn(&Two) + 'a>, Box<dyn Fn(&Two) + 'a>);
+    let cases: Vec<Change> = vec![
+        (
+            "its program",
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&["respawn-pane", "-k", "-t", "lab:1", other_run]);
+                t.there.wait(
+                    &[
+                        "display-message",
+                        "-p",
+                        "-t",
+                        "lab:1",
+                        "#{pane_current_command}",
+                    ],
+                    |c| c.trim() == "opencode",
+                );
+            }),
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&["respawn-pane", "-k", "-t", "lab:1", agent_run]);
+                t.there.wait(
+                    &[
+                        "display-message",
+                        "-p",
+                        "-t",
+                        "lab:1",
+                        "#{pane_current_command}",
+                    ],
+                    |c| c.trim() == "claude",
+                );
+            }),
+        ),
+        (
+            "its conversation",
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&[
+                        "set-option",
+                        "-p",
+                        "-t",
+                        "lab:1",
+                        "@claude_session",
+                        "conv-2",
+                    ])
+                    .clear()
+            }),
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&[
+                        "set-option",
+                        "-p",
+                        "-t",
+                        "lab:1",
+                        "@claude_session",
+                        "conv-1",
+                    ])
+                    .clear()
+            }),
+        ),
+        (
+            "its state",
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&[
+                        "set-option",
+                        "-p",
+                        "-t",
+                        "lab:1",
+                        "@claude",
+                        "blocked:permission",
+                    ])
+                    .clear()
+            }),
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&["set-option", "-p", "-t", "lab:1", "@claude", "idle"])
+                    .clear()
+            }),
+        ),
+        (
+            "another pane active",
+            // the same agent in every other way (program, conversation, state): only the pane itself tells them apart (its mutant was green
+            // with a cat there, which the program check refused)
+            Box::new(move |t: &Two| {
+                t.there.ok(&["split-window", "-t", "lab:1", agent_run]);
+                t.there.wait(
+                    &[
+                        "display-message",
+                        "-p",
+                        "-t",
+                        "lab:1",
+                        "#{pane_current_command}",
+                    ],
+                    |c| c.trim() == "claude",
+                );
+                t.there
+                    .ok(&["set-option", "-p", "-t", "lab:1", "@claude", "idle"]);
+                t.there.ok(&[
+                    "set-option",
+                    "-p",
+                    "-t",
+                    "lab:1",
+                    "@claude_session",
+                    "conv-1",
+                ]);
+            }),
+            Box::new(|t: &Two| {
+                let p = t
+                    .there
+                    .ok(&["display-message", "-p", "-t", "lab:1", "#{pane_id}"]);
+                let got = t.there.ok(&["capture-pane", "-p", "-t", p.trim()]);
+                assert_eq!(
+                    got.replace("SECOND", "")
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    "",
+                    "a byte reached the pane made active"
+                );
+                t.there.ok(&["kill-pane", "-t", p.trim()]);
+            }),
+        ),
+        (
+            "copy mode",
+            Box::new(|t: &Two| t.there.ok(&["copy-mode", "-t", "lab:1"]).clear()),
+            // copy-mode -q leaves it, as a cancel would, and is no key press (tests/guards.rs counts those)
+            Box::new(|t: &Two| t.there.ok(&["copy-mode", "-q", "-t", "lab:1"]).clear()),
+        ),
+        (
+            "synchronised panes",
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&["set-option", "-w", "-t", "lab:1", "synchronize-panes", "on"])
+                    .clear()
+            }),
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&[
+                        "set-option",
+                        "-w",
+                        "-t",
+                        "lab:1",
+                        "synchronize-panes",
+                        "off",
+                    ])
+                    .clear()
+            }),
+        ),
+        (
+            "the other agent's conversation",
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&[
+                        "set-option",
+                        "-p",
+                        "-t",
+                        "lab:1",
+                        "@opencode_session",
+                        "conv-3",
+                    ])
+                    .clear()
+            }),
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&["set-option", "-p", "-u", "-t", "lab:1", "@opencode_session"])
+                    .clear()
+            }),
+        ),
+        (
+            "a dead pane",
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&["set-option", "-w", "-t", "lab:1", "remain-on-exit", "on"]);
+                t.there.ok(&["respawn-pane", "-k", "-t", "lab:1", dead_run]);
+                t.there.wait(
+                    &["display-message", "-p", "-t", "lab:1", "#{pane_dead}"],
+                    |c| c.trim() == "1",
+                );
+            }),
+            Box::new(|t: &Two| {
+                t.there
+                    .ok(&["set-option", "-w", "-t", "lab:1", "remain-on-exit", "off"]);
+                t.there
+                    .ok(&["respawn-pane", "-k", "-t", "lab:1", agent_run]);
+                t.there.wait(
+                    &[
+                        "display-message",
+                        "-p",
+                        "-t",
+                        "lab:1",
+                        "#{pane_current_command}",
+                    ],
+                    |c| c.trim() == "claude",
+                );
+            }),
+        ),
+        (
+            "its input off",
+            Box::new(|t: &Two| t.there.ok(&["select-pane", "-d", "-t", "lab:1"]).clear()),
+            Box::new(|t: &Two| t.there.ok(&["select-pane", "-e", "-t", "lab:1"]).clear()),
+        ),
+    ];
+    for (what, change, undo) in &cases {
+        t.open_line(&line);
+        t.here.press_when("lab:0", "i types", &["i"]);
+        t.there.wait(
+            &[
+                "list-clients",
+                "-F",
+                "#{client_readonly} #{client_key_table}",
+            ],
+            |c| c.trim().ends_with("_type"),
+        );
+        change(&t);
+        t.here.press_when("lab:0", "TYPING", &["z"]);
+        t.sees("question changed");
+        assert!(
+            client_state(&t).starts_with("1 "),
+            "{what}: {}",
+            client_state(&t)
+        );
+        undo(&t);
+        assert_eq!(reached(&t), "", "{what}: z reached the pane");
+        t.here.press_when("lab:0", "question changed", &["Escape"]);
+        t.sees("rc 25");
+        t.no_view(what);
+    }
+    assert_eq!(
+        std::fs::read_to_string(&hooks).unwrap_or_default(),
+        "",
+        "a hook of the user's ran there"
+    );
+    let keys = t.there.ok(&["list-keys"]);
+    assert!(
+        !keys.contains("_type ") && !keys.contains("_deaf "),
+        "a view's table is left: {keys}"
+    );
+}
+
+/// Typing from Peek: a client of before sends four words: Peek is read-only as it was, `i` reaches nothing and types nothing; and a stop key that is
+/// not one key name is refused before anything is made.
+#[test]
+fn peek_without_a_stop_key_never_types() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vtold", AGENT);
+    let (line, _) = typing_peek(&t);
+    let old = line.replace(" '' 7 C-b;", " '' 7;");
+    assert_ne!(old, line);
+    t.open_line(&old);
+    t.sees("SECOND");
+    t.here.press_when("lab:0", "SECOND", &["i", "z"]);
+    t.here.press_when("lab:0", "SECOND", &["Escape"]);
+    t.sees("rc 25");
+    t.no_view("Escape");
+    assert_eq!(
+        reached(&t),
+        "",
+        "a key reached the pane from a read-only Peek"
+    );
+    // names that could never stop it are refused too (audits): Any, a mouse key, Escape, an option, in any case, a code, a name ending in [
+    // each run says its own word: a respawn keeps the screen, and "rc 2" was already there in "rc 25" (it passed on that)
+    for (i, odd) in [
+        "C-b;kill-server",
+        "Any",
+        "MouseDown1Pane",
+        "Escape",
+        "-x",
+        "any",
+        "ESCAPE",
+        "0x1b",
+        "wheeluppane",
+        "C-M-[",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let bad = line
+            .replace(" '' 7 C-b;", &format!(" '' 7 '{odd}';"))
+            .replace("echo rc $?", &format!("echo refused{i} $?"));
+        assert_ne!(bad, line);
+        t.here.ok(&["respawn-pane", "-k", "-t", "lab:0", &bad]);
+        t.sees(&format!("refused{i} 2"));
+        assert_eq!(t.views(), 0, "a view was made for the stop key {odd}");
+    }
+}
+
+/// Typing from Peek, what tmux passes on before any key table (audit, HIGH, 5 of 5 each before the fix): a paste and a mouse click. The pane asks for
+/// bracketed paste and mouse reporting, so a byte of either that reached it shows (its tty echoes it). A paste typed ahead of the typing
+/// client lands in the deaf start's own window; a paste after the pane changed lands in the sink's own window; a click reaches nothing,
+/// changed or not; and a key after all that still types, as before.
+#[test]
+fn peek_typing_passes_no_paste_or_click_around_the_guard() {
+    if !tmux_present() {
+        return;
+    }
+    const PASTE: [&str; 17] = [
+        "-H", "1b", "5b", "32", "30", "30", "7e", "50", "41", "53", "54", "45", "1b", "5b", "32",
+        "30", "31",
+    ];
+    const CLICK: [&str; 19] = [
+        "-H", "1b", "5b", "3c", "30", "3b", "35", "3b", "35", "4d", "1b", "5b", "3c", "30", "3b",
+        "35", "3b", "35", "6d",
+    ];
+    let t = Two::new("vtpst", AGENT);
+    let (line, hooks) = typing_peek_with(&t, "\\\\033[?2004h\\\\033[?1000h\\\\033[?1006h");
+    // a paste typed ahead of the typing client
+    t.open_line(&line);
+    // `i` and the paste in one write (69 is i): the paste comes before the typing client, or in its deaf start
+    let mut ahead = vec!["-H", "69"];
+    ahead.extend_from_slice(&PASTE[1..]);
+    ahead.push("7e");
+    t.here.press_when("lab:0", "i types", &ahead);
+    t.there.wait(
+        &[
+            "list-clients",
+            "-F",
+            "#{client_readonly} #{client_key_table}",
+        ],
+        |c| c.trim().ends_with("_type"),
+    );
+    assert_eq!(reached(&t), "", "a paste typed ahead reached the pane");
+    // a click with nothing changed reaches nothing either, and a key after it types
+    t.here.press_when("lab:0", "TYPING", &CLICK);
+    t.here.press_when("lab:0", "TYPING", &["1"]);
+    t.there
+        .wait(&["capture-pane", "-p", "-t", "lab:1"], |c| c.contains('1'));
+    assert_eq!(reached(&t), "1", "a click reached the pane");
+    // the pane changes; then a paste, then a click: nothing
+    t.there
+        .ok(&["set-option", "-p", "-t", "lab:1", "@claude", "busy"]);
+    let mut paste = PASTE.to_vec();
+    paste.push("7e");
+    t.here.press_when("lab:0", "TYPING", &paste);
+    t.sees("question changed");
+    t.here.press_when("lab:0", "question changed", &CLICK);
+    assert_eq!(
+        reached(&t),
+        "1",
+        "a paste or a click after the change reached the pane"
+    );
+    t.here.press_when("lab:0", "question changed", &["Escape"]);
+    t.sees("rc 25");
+    t.no_view("Escape");
+    assert_eq!(
+        std::fs::read_to_string(&hooks).unwrap_or_default(),
+        "",
+        "a hook of the user's ran there"
+    );
+    let keys = t.there.ok(&["list-keys"]);
+    assert!(
+        !keys.contains("_type ") && !keys.contains("_deaf "),
+        "a view's table is left: {keys}"
+    );
+}
+
+/// Typing from Peek, the deaf start (audit, HIGH-2): a paste read while the typing client's table drops keys went to the real pane, as tmux passes a
+/// paste on before any table. The paste goes out the moment the client shows its deaf table, with the pane changed at once: read in the
+/// deaf start it falls in that start's own window; read after it, it fails the guard and falls in the sink's own window. Not one byte
+/// either way (with the agent before the fix, both ways reached the pane).
+#[test]
+fn peek_typing_passes_no_paste_in_its_deaf_start() {
+    if !tmux_present() {
+        return;
+    }
+    const PASTE: [&str; 18] = [
+        "-H", "1b", "5b", "32", "30", "30", "7e", "50", "41", "53", "54", "45", "1b", "5b", "32",
+        "30", "31", "7e",
+    ];
+    let t = Two::new("vtdeaf", AGENT);
+    let (line, _) = typing_peek_with(&t, "\\\\033[?2004h");
+    t.open_line(&line);
+    t.here.press_when("lab:0", "i types", &["i"]);
+    t.there.wait(
+        &[
+            "list-clients",
+            "-F",
+            "#{client_readonly} #{client_key_table}",
+        ],
+        |c| c.trim().ends_with("_deaf"),
+    );
+    t.there
+        .ok(&["set-option", "-p", "-t", "lab:1", "@claude", "busy"]);
+    t.here.press_when("lab:0", "TYPING", &PASTE);
+    // the deaf start (read-only itself, in a table of its own) ends in typing (a paste read in it) or the guard sent it to the read-only
+    // round's table (a paste read after it): a key settles both
+    let state = t.there.wait(
+        &[
+            "list-clients",
+            "-F",
+            "#{client_readonly} #{client_key_table}",
+        ],
+        |c| {
+            let c = c.trim();
+            c.ends_with("_type") || c.ends_with("_keys")
+        },
+    );
+    if state.trim().ends_with("_type") {
+        t.here.press_when("lab:0", "TYPING", &["z"]);
+    }
+    t.sees("question changed");
+    assert_eq!(
+        reached(&t),
+        "",
+        "a paste around the deaf start reached the pane"
+    );
+    t.here.press_when("lab:0", "question changed", &["Escape"]);
+    t.sees("rc 25");
+    t.no_view("Escape");
+}
+
+/// Typing from Peek (re-audit, HIGH: a file was made): the user's own global hooks that split a new window or session, with a shell there, while a
+/// paste comes into the deaf start and after the pane changed: the hooks that a window of Daneel's own once ran (re-audits: after a new
+/// window or session, a window, pane or session made). The deaf start and a client after a failed key are read-only, which tmux passes
+/// no paste for, whatever window it shows: the command in the paste never runs.
+#[test]
+fn peek_typing_runs_no_paste_in_a_shell_a_user_hook_made() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vthook", AGENT);
+    let (line, _) = typing_peek_with(&t, "\\\\033[?2004h");
+    t.there
+        .ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    t.there
+        .ok(&["set-hook", "-g", "after-new-window", "split-window"]);
+    t.there
+        .ok(&["set-hook", "-g", "after-new-session", "split-window"]);
+    for hook in ["window-created", "pane-created", "session-created"] {
+        t.there.ok(&["set-hook", "-g", hook, "split-window"]);
+    }
+    let paste = |file: &std::path::Path| -> Vec<String> {
+        let text = format!("\x1b[200~touch {}\r\x1b[201~", file.display());
+        let mut v = vec!["-H".to_owned()];
+        v.extend(text.bytes().map(|b| format!("{b:02x}")));
+        v
+    };
+    let first = t.there.root().join("ran-in-the-deaf-start");
+    let second = t.there.root().join("ran-after-the-change");
+    t.open_line(&line);
+    t.here.press_when("lab:0", "i types", &["i"]);
+    t.there.wait(
+        &[
+            "list-clients",
+            "-F",
+            "#{client_readonly} #{client_key_table}",
+        ],
+        |c| c.trim().ends_with("_deaf"),
+    );
+    let p1 = paste(&first);
+    let p1: Vec<&str> = p1.iter().map(String::as_str).collect();
+    t.here.press_when("lab:0", "TYPING", &p1);
+    t.there.wait(
+        &[
+            "list-clients",
+            "-F",
+            "#{client_readonly} #{client_key_table}",
+        ],
+        |c| c.trim().ends_with("_type"),
+    );
+    t.there
+        .ok(&["set-option", "-p", "-t", "lab:1", "@claude", "busy"]);
+    let p2 = paste(&second);
+    let p2: Vec<&str> = p2.iter().map(String::as_str).collect();
+    t.here.press_when("lab:0", "TYPING", &p2);
+    t.sees("question changed");
+    t.here.press_when("lab:0", "question changed", &["Escape"]);
+    t.sees("rc 25");
+    t.no_view("Escape");
+    // a shell that took a line runs it at once; the view is gone by now, its panes with it
+    assert!(
+        !first.exists(),
+        "a paste in the deaf start ran in a shell a hook made"
+    );
+    assert!(
+        !second.exists(),
+        "a paste after the change ran in a shell a hook made"
+    );
+}
+
 /// The limit of tmux's read-only client that docs/concepts.md gives (coordinator 18:25, option a): while a View only tab or a Peek is open there,
 /// `send-keys` without -c is refused when tmux takes our client for its target ("client is read-only": the most recently active one). Pinned on
 /// the tmux the gate runs: a tmux that changes it fails here, and the docs change with it. (What a script uses instead, -c with a client of its
