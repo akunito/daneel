@@ -1471,6 +1471,12 @@ fn a_seen_agent_stays_a_row_and_its_view_closes_from_it() {
 #[test]
 fn u_undoes_another_machines_rename_and_seen() {
     let Some(d) = Desk::new("oundo") else { return };
+    // the done row alone: a row of the lab's fake agent drawn before it would keep the selection
+    d.no_agent(&[
+        ("host-a", "main:0"),
+        ("host-a", "main:1"),
+        ("host-b", "main:0"),
+    ]);
     let _service = d.lab.service();
     d.lab
         .h
@@ -2421,6 +2427,12 @@ fn peek_of_this_machines_pane_goes_to_it() {
 #[test]
 fn view_only_from_the_panel_types_nothing_until_i() {
     let Some(d) = Desk::new("olook") else { return };
+    // the done row alone: a row of the lab's fake agent drawn before it would keep the selection
+    d.no_agent(&[
+        ("host-a", "main:0"),
+        ("host-a", "main:1"),
+        ("host-b", "main:0"),
+    ]);
     let _service = d.lab.service();
     d.lab
         .h
@@ -2557,6 +2569,12 @@ fn view_only_holds_with_a_hook_that_splits_the_new_window() {
     let Some(d) = Desk::new("olookhook") else {
         return;
     };
+    // the done row alone: a row of the lab's fake agent drawn before it would keep the selection
+    d.no_agent(&[
+        ("host-a", "main:0"),
+        ("host-a", "main:1"),
+        ("host-b", "main:0"),
+    ]);
     let _service = d.lab.service();
     d.lab
         .h
@@ -2649,6 +2667,12 @@ fn copy_as_markdown_from_the_panel() {
     let Some(d) = Desk::new("omdcopy") else {
         return;
     };
+    // the done row alone: a row of the lab's fake agent drawn before it would keep the selection (red 1 of 20 slow rounds)
+    d.no_agent(&[
+        ("host-a", "main:0"),
+        ("host-a", "main:1"),
+        ("host-b", "main:0"),
+    ]);
     let _service = d.lab.service();
     // a secret before the newest 1 MiB, 1.35 MB of lines, a secret in it; all in tmux's history, so only the cut leaves the first one out.
     // Measured on 3.8a: respawn-pane takes the global history-limit, which counts rows (a 150-byte line is two at the pane's 80 columns;
