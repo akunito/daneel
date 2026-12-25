@@ -607,8 +607,8 @@ let
   # and parsed as a command when it is picked, so a name from outside (an agent's title, a folder's name) holding `"` and `;` ran commands
   # (measured on 3.8a). ## is what is expanded only when the item runs, never parsed. The prompt's -I gets the name through an option:
   # set -gF -t expands ##{window_name} for the clicked window though the option is global and the current window another (measured). The typed
-  # name goes through one too: rename-window expands its argument, `#(…)`
-  # run, and `%%` in a { } template turned `'` into `'\''`; %1 goes into the parsed command as it is, and the option's value is not
+  # name goes through one too: rename-window expands its argument (`#{pid}` became a number, and a `#(…)` runs when a key of an
+  # attached client does it, not from the command line: measured on 3.8a), and `%%` in a { } template turned `'` into `'\''`; %1 goes into the parsed command as it is, and the option's value is not
   # expanded again. -b: a cancelled prompt drops the rest of the item's list, so without it @rename_from stayed (measured on 3.8a; -I is
   # expanded as the prompt opens, before the unset). Measured there too: tmux itself keeps a `\` in a window's name as two, so accepting such a
   # name unchanged doubles it again, as its own item does.
