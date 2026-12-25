@@ -283,8 +283,12 @@ let
     + "#{?#{e|>|:${below},0},#[range=user|scroll-d]#[fg=${markColour under}]▼${below}#[norange] ,},}";
   # " 12 selected · esc", a blank before it
   selectedCols = 18;
-  # On the hosts line, before the counts: what was at the end of the first line. Room: the counts, the chips, this machine's name and the clock.
-  fits = n: "#{e|<|:#{e|+|:#{w:#{E:DANEEL_HOSTS}},#{e|+|:#{w:#{DANEEL_SELF}},${toString (n + countsCols + 9)}}},#{client_width}}";
+  # On the hosts line, before the counts: what was at the end of the first line. Room: the counts, the chips (or the words that stand for them
+  # while the service is down: formats.nix body), this machine's name, the clock and the marks of the lines scrolled away with a blank, on
+  # whichever side they are drawn. Without the last two the clock was cut at 80 columns ("…not running4:16").
+  chipsCols = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{w:#{E:DANEEL_HOSTS}},${toString (builtins.stringLength "daneel is not running")}}";
+  marksCols = "#{?#{@daneel_ghidden_any},#{e|+|:#{w:${marksText}},1},0}";
+  fits = n: "#{e|<|:#{e|+|:${chipsCols},#{e|+|:${marksCols},#{e|+|:#{w:#{DANEEL_SELF}},${toString (n + countsCols + 9)}}}},#{client_width}}";
   # Where the line has no room for both, tmux cuts its right part from the left, the marks first: they lead the line there, and always on a
   # client under 80 columns. What stands left is in an option (@daneel_gleft), drawn and measured; asked only while lines are hidden. The marks
   # are measured as their digits, without the loops that colour them.

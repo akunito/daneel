@@ -2024,3 +2024,54 @@ fn a_notch_while_the_bar_goes_off_leaves_no_pane_in_view_mode() {
     let mode = d.here.ok(&["list-panes", "-a", "-F", "#{pane_in_mode}"]);
     assert!(!mode.contains('1'), "a pane in a mode: {mode:?}");
 }
+
+/// 80x24 with four lines of tabs and some hidden: the hosts line's marks, hint, counts and text leave the clock whole, a blank before it,
+/// with the service down (its words stand for the hosts) and running (the hosts' own, long enough that the hint fits only without the marks).
+#[test]
+fn the_clock_is_whole_beside_the_marks() {
+    let many: Vec<String> = (1..=24).map(|i| format!("t{i:02}")).collect();
+    let tabs: Vec<(&str, &str)> = many.iter().map(|t| (t.as_str(), "")).collect();
+    let Some(d) = grid("gridclock", &tabs) else {
+        return;
+    };
+    d.size(80, 24);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_ROWS_MAX", "4"]);
+    lay_out(&d);
+    let clock = |says: &str| {
+        let seen = d.out.wait(&SEE, |t| {
+            t.lines().any(|l| l.contains(says) && l.contains('▼'))
+        });
+        // the marks may stand after the words, on the right: the time is what the line ends with
+        let line = seen.lines().find(|l| l.contains(says)).expect("just seen");
+        let whole = line.trim_end().rsplit_once(' ').is_some_and(|(_, time)| {
+            time.len() == 5
+                && time.char_indices().all(
+                    |(i, c)| {
+                        if i == 2 { c == ':' } else { c.is_ascii_digit() }
+                    },
+                )
+        });
+        assert!(whole, "{line:?}\n{seen}");
+    };
+    clock("daneel is not running");
+    d.here.ok(&[
+        "set-environment",
+        "-gh",
+        "DANEEL_HOSTS",
+        "hosts: aaaa bbbb c.",
+    ]);
+    // as wide as the service's own (bar.countsWidth)
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_COUNTS", "counts: 1 2 3 4"]);
+    // last: what is drawn changes from the service's words to these in one step
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_UNTIL", "9999999999"]);
+    d.here.ok(&["refresh-client", "-S"]);
+    // and with lines hidden both ways, which takes the widest marks
+    let (x, y) = d.at("t03");
+    let notch = format!("\x1b[<65;{x};{y}M");
+    d.out.press_when("lab:0", "bbbb", &["-l", &notch]);
+    d.out.wait(&SEE, |t| t.contains('▲') && t.contains("bbbb"));
+    clock("c.");
+}
