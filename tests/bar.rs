@@ -1394,6 +1394,7 @@ fn a_click_on_each_count() {
 /// Board 47 (D5e): the desktop's notification, through notify-send and busctl as the service finds them on its PATH (here fakes that note
 /// their arguments). An ask is shown once it waited notify.delay_s; a done window a client shows is not; an answer closes it; a restarted
 /// service adopts what was shown instead of sending it again, and closes it; a close that fails keeps the id, so the next one replaces it.
+/// A clean stop (SIGTERM, as a reload) closes it, and the service after it does not tell the done one again.
 #[test]
 fn the_desktop_is_told_what_waits() {
     let Some(l) = Lab::with("notify", POLL, &["host-c", "outer"], |h| {
@@ -1457,7 +1458,7 @@ fn the_desktop_is_told_what_waits() {
     });
     // a restart: what was shown is adopted, not sent again, and closed when it goes
     drop(service);
-    let _service = l.service();
+    let mut service = l.service();
     l.wait("both hosts", served);
     std::thread::sleep(Duration::from_secs(3)); // sleep: three of the notification thread's seconds, past notify.delay_s
     l.set_state("host-a", "busy");
@@ -1466,6 +1467,38 @@ fn the_desktop_is_told_what_waits() {
     });
     let t = lines();
     assert_eq!(t.matches("notify-send").count(), 3, "{t}");
+    // done is told once; its next finish is collected (notify.done_group_s), an ask is not held by it
+    l.set_state("host-a", "done");
+    wait("the done one", &|t| {
+        t.contains("-u normal -- host-a · tab 0 sh done")
+    });
+    // a clean restart: the way out closes it, and what was told is kept for the next service, which does not tell it again
+    stop_with(&mut service, "-TERM");
+    wait("closed on the way out", &|t| {
+        t.matches("CloseNotification u 7").count() == 4
+    });
+    let _service = l.service();
+    l.wait("both hosts", served);
+    std::thread::sleep(Duration::from_secs(3)); // sleep: three of the notification thread's seconds, past notify.delay_s
+    assert_eq!(lines().matches("notify-send").count(), 4, "{}", lines());
+    // its next finish is told (notify.done_group_s starts again with the service)
+    l.set_state("host-a", "busy");
+    std::thread::sleep(Duration::from_secs(3)); // sleep: three of the notification thread's seconds, so that it sees the pane work
+    l.set_state("host-a", "done");
+    wait("the next finish", &|t| {
+        t.matches("notify-send").count() == 5
+    });
+    l.set_state("host-a", "busy");
+    wait("closed when it works again", &|t| {
+        t.matches("CloseNotification u 7").count() == 5
+    });
+    l.set_state("host-a", "done");
+    std::thread::sleep(Duration::from_secs(3)); // sleep: three of the notification thread's seconds, past notify.delay_s
+    assert_eq!(lines().matches("notify-send").count(), 5, "{}", lines());
+    l.set_state("host-a", "ask");
+    wait("the ask", &|t| t.matches("sh asks").count() == 3);
+    let t = lines();
+    assert_eq!(t.matches("notify-send").count(), 6, "{t}");
     assert!(!t.contains("host-c"), "{t}");
 }
 

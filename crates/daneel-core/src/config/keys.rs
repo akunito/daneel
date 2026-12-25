@@ -1264,6 +1264,15 @@ pub const ALL: &[Key] = &[
         &daneel_i18n::keys::NOTIFY_GROUP_S,
     ),
     key(
+        "notify.done_group_s",
+        Int(0, 3600),
+        Some("300"),
+        None,
+        Shared,
+        Reload,
+        &daneel_i18n::keys::NOTIFY_DONE_GROUP_S,
+    ),
+    key(
         "notify.quiet_hours",
         Hours,
         Some("\"\""),

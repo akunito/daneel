@@ -861,9 +861,10 @@ fn notify_settings() {
             d.delay_s,
             d.away_s,
             d.group_s,
+            d.done_group_s,
             d.quiet
         ),
-        (true, true, 0b111, 0, 10, 300, 30, None)
+        (true, true, 0b111, 0, 10, 300, 30, 300, None)
     );
     let c = cfg(r#"{"hosts":{"host-a":{}},"notify":{"providers":["tmux"],"on":["asks","done"],"quiet_allow":["error"],"quiet_hours":"23:00-08:00"}}"#)
         .expect("valid")

@@ -1,10 +1,20 @@
 //! Board 47's rules for a notification outside tmux (the desktop's; the phone's later), as an engine that keeps what it sent: each poll
 //! the service gives it what waits and the time, and it says what to show, replace or close. Nothing here sends anything.
 //!
-//! One notification per provider: what waits for a person, in the queue's order. It is shown once an item has waited `delay_s` (an
-//! answer inside it sends nothing), replaced as items come and go, closed when none is left (seen, answered, snoozed). A host that comes
-//! back after being stale does not replay what it missed: one "HOST is back" line instead. Quiet hours hold all but what they allow, and
-//! the notification is shown when they end if anything still waits.
+//! One notification per provider, sent only for something the person was not told of yet, once it has waited `delay_s` (an answer inside
+//! it sends nothing):
+//! - a new ask or error: at once, a list of everything that waits;
+//! - a new done: once per pane and finish, a list of the untold ones only, and not within `done_group_s` of the last notification that told
+//!   a done. While an ask is on the screen they wait for it (it stays there until it is answered or snoozed); an error, which cannot be
+//!   snoozed and may stay for days, is listed with them instead.
+//!
+//! An item that goes changes counts only, so nothing is sent for it: there is no silent replace (swaync 0.12.6, read in its source: a replace
+//! whose popup has timed out is added as a new popup, `floating_notifications.replace_notification`, a low urgency only has another timeout,
+//! and no hint keeps a popup away). The notification is closed when none of what it is there for is left: its asks and errors, or the
+//! dones where it had only those (seen, answered, snoozed). A host that comes back after being stale does not replay what it missed: one
+//! "HOST is back" line for its asks and errors instead. Quiet hours hold all but what they allow, and the notification is shown when they
+//! end if anything still waits. What the person was told of is kept by the provider for the service after a restart, so that it is not told
+//! again.
 
 use std::collections::HashMap;
 
@@ -78,7 +88,12 @@ pub struct Settings {
     pub quiet_allow: Vec<Kind>,
     /// notify.group_s: for this long after a notification was shown, a new item replaces it; after it, a new item is a new notification.
     pub group_s: i64,
+    /// notify.done_group_s: the least between a notification that told a done item and the next one that is sent for done items alone.
+    pub done_group_s: i64,
 }
+
+/// The items a group's body names; the rest is a count.
+const BODY_ITEMS: usize = 3;
 
 impl Settings {
     /// Whether that minute of the day is in notify.quiet_hours.
@@ -99,6 +114,8 @@ pub struct Input<'a> {
     pub items: &'a [Item],
     /// Hosts whose last answer is stale: their items are not sent.
     pub stale: &'a [String],
+    /// The names of hosts that have not answered since the start (a first poll that failed, a laptop asleep): what was kept of them waits.
+    pub unanswered: &'a [String],
     /// Seconds, any steady clock.
     pub now: i64,
     /// Minutes of the local day (the service's UTC offset applied).
@@ -115,52 +132,69 @@ pub enum Action {
         title: String,
         body: String,
         critical: bool,
-        /// In the place of the one shown (notify.group_s not over, or nothing new in it); else a new notification, the old one closed.
+        /// In the place of the one shown (notify.group_s not over); else a new notification, the old one closed.
         replace: bool,
     },
     Close,
 }
 
-type Pending = (
-    Vec<String>,
-    bool,
-    (String, String),
-    Vec<(String, Vec<String>)>,
-    Option<i64>,
-);
+/// What the last action would make so.
+struct Pending {
+    shown: Vec<(String, Kind)>,
+    /// Those of `shown` the person was not told of before.
+    news: Vec<String>,
+    open: bool,
+    urgent: bool,
+    backed: Vec<(String, Vec<String>)>,
+    opened: Option<i64>,
+    done_at: Option<i64>,
+}
 
 #[derive(Default)]
 pub struct Engine {
     /// When each item was first seen waiting, and for what.
     since: HashMap<String, (i64, Kind)>,
-    /// What the notification on the screen lists (keys, in its order), and whether one is there (a line "is back" alone lists none).
+    /// What the person was told of, and as which kind: an ask or error until it is no longer to be sent (answered, snoozed, watched), a done
+    /// one until the pane is no longer done. Every ask or error in it is in `shown` too.
+    told: HashMap<String, Kind>,
+    /// What the notification on the screen lists (keys, in its order), and whether one is there.
     shown: Vec<String>,
     open: bool,
-    /// What it says (title, body): the same keys in other states are another text.
-    said: (String, String),
-    /// Hosts said to be back, and their items that line stands for: it stays while any of them is on the screen, so they are never
-    /// listed one by one (board 47: not a replay).
+    /// It is there for asks or errors: closed when none of them is left, whatever done items it lists.
+    urgent: bool,
+    /// Hosts said to be back, and their items that line stands for: it stays while any of them is listed, so they are never listed one by
+    /// one (board 47: not a replay).
     backed: Vec<(String, Vec<String>)>,
     /// What the last action would make so, until the provider says it did ([`Engine::applied`]): an action that failed or was held is
     /// worked out again at the next step, so it is tried again (audit D5e: it was lost, and a stale ask stayed on the screen).
     pending: Option<Pending>,
     /// Hosts stale at the last step.
     stale: Vec<String>,
-    /// Adopted after a restart: due at once, in whatever state they are found.
+    /// Adopted after a restart: told already, in whatever state they are found.
     adopted: Vec<String>,
     /// When the notification on the screen was shown as a new one; `None`: not known (adopted after a restart), so old.
     opened: Option<i64>,
+    /// When a done item was last told.
+    done_at: Option<i64>,
+    /// What the service before this one had told the person of ([`Engine::adopt_told`]): host, key, kind. Each until the first step that
+    /// has its host's answer: a host asleep at the restart would have its finished sessions told again when it wakes (audit).
+    kept: Vec<(String, String, Kind)>,
+    /// Adopted, and no step since.
+    fresh: bool,
+    /// `told` changed since [`Engine::told_changed`] last said it.
+    told_moved: bool,
 }
 
 impl Engine {
-    /// What is shown now: the keys, for the service to keep across a restart (a restart adopts them instead of sending again).
-    pub fn shown(&self) -> &[String] {
-        &self.shown
-    }
-
-    /// Whether a notification is on the screen.
-    pub fn open(&self) -> bool {
-        self.open
+    /// Nothing on the screen and nothing remembered: with no item waiting a step would do nothing. What was told must be forgotten by a step
+    /// that sees it gone, or the same pane's next finish would pass for the one told; so must what was kept of a host that answered.
+    /// `unanswered`: as in [`Input`].
+    pub fn at_rest(&self, unanswered: &[String]) -> bool {
+        !self.open
+            && self.told.is_empty()
+            && self.since.is_empty()
+            && !self.fresh
+            && self.kept.iter().all(|(h, _, _)| unanswered.contains(h))
     }
 
     /// After a restart: what the notification showed (`open`: one is on the screen), so that it is not sent again.
@@ -170,23 +204,51 @@ impl Engine {
         self.open = open;
     }
 
-    /// What the last action would list: the keys for the provider to keep (a restart adopts them).
-    pub fn pending_keys(&self) -> Vec<String> {
-        self.pending
-            .as_ref()
-            .map(|p| p.0.clone())
-            .unwrap_or_default()
+    /// After a restart: what the person was told of, as the service before this one kept it ([`Engine::told_changed`]), each with its
+    /// host's name (as in [`Input::unanswered`]).
+    pub fn adopt_told(&mut self, told: Vec<(String, String, Kind)>) {
+        self.kept = told;
+        self.fresh = true;
     }
 
-    /// The provider did the last action step returned.
-    pub fn applied(&mut self) {
-        if let Some((keys, open, said, backed, opened)) = self.pending.take() {
-            self.opened = opened;
-            self.shown = keys;
-            self.open = open;
-            self.said = said;
-            self.backed = backed;
+    /// What the person was told of, when it changed since the last call: for the provider to keep, so that a restart does not tell it again.
+    pub fn told_changed(&mut self) -> Option<Vec<(String, Kind)>> {
+        if !std::mem::take(&mut self.told_moved) {
+            return None;
         }
+        let mut told: Vec<(String, Kind)> = self
+            .told
+            .iter()
+            .map(|(k, kind)| (k.clone(), *kind))
+            .chain(self.kept.iter().map(|(_, k, kind)| (k.clone(), *kind)))
+            .collect();
+        told.sort_unstable();
+        Some(told)
+    }
+
+    /// What the last action would list: the keys for the provider to keep (a restart adopts them).
+    pub fn pending_keys(&self) -> Vec<String> {
+        self.pending.as_ref().map_or_else(Vec::new, |p| {
+            p.shown.iter().map(|(k, _)| k.clone()).collect()
+        })
+    }
+
+    /// The provider did the last action step returned. The keys it told the person of, for the first time or as another kind.
+    pub fn applied(&mut self) -> Vec<String> {
+        let Some(p) = self.pending.take() else {
+            return Vec::new();
+        };
+        self.shown.clear();
+        for (key, kind) in p.shown {
+            self.shown.push(key.clone());
+            self.told_moved |= self.told.insert(key, kind) != Some(kind);
+        }
+        self.open = p.open;
+        self.urgent = p.urgent;
+        self.backed = p.backed;
+        self.opened = p.opened;
+        self.done_at = p.done_at;
+        p.news
     }
 
     pub fn step(&mut self, input: &Input, s: &Settings) -> Option<Action> {
@@ -195,13 +257,33 @@ impl Engine {
         let eligible = |i: &Item| {
             s.on.contains(&i.kind) && !i.snoozed && !i.watched && !input.stale.contains(&i.host)
         };
-        for i in input.items.iter().filter(|i| self.adopted.contains(&i.key)) {
+        // after a restart: what is on the screen, as the kind it was told as (one that changed meanwhile is said again), and the done items
+        // told. An ask or error the way out closed is not on the screen any more, so it is said again
+        let kept = |key: &str| self.kept.iter().find(|(_, k, _)| k == key).map(|t| t.2);
+        for i in input.items {
+            let kind = if self.adopted.contains(&i.key) {
+                self.urgent |= i.kind != Kind::Done;
+                kept(&i.key).unwrap_or(i.kind)
+            } else if i.kind == Kind::Done && kept(&i.key) == Some(Kind::Done) {
+                Kind::Done
+            } else {
+                continue;
+            };
             self.since
                 .insert(i.key.clone(), (input.now - s.delay_s, i.kind));
+            self.told.insert(i.key.clone(), kind);
         }
-        self.adopted.clear();
-        // the hosts that came back since the last step: what they hold is due at once, said in one line, not replayed; only where the
-        // person may be away and outside quiet hours (else the items wait, as any other)
+        if self.fresh || !self.adopted.is_empty() || !self.kept.is_empty() {
+            let (before, told) = (self.kept.len(), &self.told);
+            self.kept
+                .retain(|(h, k, _)| input.unanswered.contains(h) && !told.contains_key(k));
+            self.told_moved |= self.fresh || !self.adopted.is_empty() || self.kept.len() != before;
+            self.fresh = false;
+            self.adopted.clear();
+        }
+        // the hosts that came back since the last step: what they hold is due at once, their asks and errors said in one line, not replayed;
+        // only where the person may be away and outside quiet hours (else the items wait, as any other). Done items alone are no line: they
+        // are collected as any other, or a host that comes and goes would tell them each time
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
         for h in &self.stale {
             if input.stale.contains(h) {
@@ -216,50 +298,82 @@ impl Engine {
                 self.since
                     .insert(i.key.clone(), (input.now - s.delay_s, i.kind));
             }
-            if !theirs.is_empty() && input.away && !quiet {
+            if theirs.iter().any(|i| i.kind != Kind::Done) && input.away && !quiet {
                 groups.push((h.clone(), theirs.iter().map(|i| i.key.clone()).collect()));
             }
         }
         self.stale = input.stale.to_vec();
-        let mut now_keys: Vec<&Item> = input.items.iter().filter(|i| eligible(i)).collect();
-        // first seen: the wait starts; seen in another state, the same, unless it is on the screen (it is shown again at once, not
+        let mut due: Vec<&Item> = input.items.iter().filter(|i| eligible(i)).collect();
+        // first seen: the wait starts; seen in another state, the same, unless the person was told of it (it is said again at once, not
         // taken off for the wait: audit)
-        let shown = &self.shown;
+        let told = &self.told;
         self.since.retain(|k, (_, kind)| {
-            now_keys
-                .iter()
-                .any(|i| i.key == *k && (i.kind == *kind || shown.contains(k)))
+            due.iter()
+                .any(|i| i.key == *k && (i.kind == *kind || told.contains_key(k)))
         });
-        for i in &now_keys {
+        for i in &due {
             self.since
                 .entry(i.key.clone())
                 .and_modify(|e| e.1 = i.kind)
                 .or_insert((input.now, i.kind));
         }
+        // a done item a client shows, or of a host that is stale, is still the same finish
+        let before = self.told.len();
+        self.told.retain(|k, kind| {
+            input
+                .items
+                .iter()
+                .any(|i| i.key == *k && i.kind == *kind && (*kind == Kind::Done || eligible(i)))
+        });
+        self.told_moved |= self.told.len() != before;
         let since = &self.since;
-        now_keys.retain(|i| {
+        due.retain(|i| {
             since
                 .get(&i.key)
                 .is_some_and(|(t, _)| input.now - t >= s.delay_s)
         });
         // the queue's order: asks, errors, done; the longest waiting first in each
-        now_keys.sort_by(|a, b| {
+        due.sort_by(|a, b| {
             let at = |i: &Item| since.get(&i.key).map_or(0, |t| t.0);
             (a.kind, at(a), &a.key).cmp(&(b.kind, at(b), &b.key))
         });
-        // quiet hours hold what they do not allow; what is on the screen stays while it waits
-        let mut show: Vec<&Item> = now_keys
-            .iter()
-            .filter(|i| !quiet || s.quiet_allow.contains(&i.kind) || self.shown.contains(&i.key))
-            .copied()
-            .collect();
-        // nothing new where the person is not away: what is on the screen is only taken from (audit: an answer was held when something
-        // new came at the same time)
-        if !input.away {
-            show.retain(|i| self.shown.contains(&i.key));
+        let (told, shown) = (&self.told, &self.shown);
+        let known = |i: &Item| told.get(&i.key) == Some(&i.kind);
+        // nothing new where the person is not away, nor in quiet hours but what they allow; an item on the screen in another state is said
+        let news = |i: &Item| {
+            !known(i)
+                && (input.away && (!quiet || s.quiet_allow.contains(&i.kind))
+                    || shown.contains(&i.key))
+        };
+        let urgent_news = due.iter().any(|i| i.kind != Kind::Done && news(i));
+        let done_news = due.iter().any(|i| i.kind == Kind::Done && news(i))
+            && !due.iter().any(|i| i.kind == Kind::Asks && known(i))
+            && self.done_at.is_none_or(|t| input.now - t >= s.done_group_s);
+        if !urgent_news && !done_news {
+            let left = due
+                .iter()
+                .any(|i| shown.contains(&i.key) && (!self.urgent || i.kind != Kind::Done));
+            if !self.open || left {
+                return None;
+            }
+            self.pending = Some(Pending {
+                shown: Vec::new(),
+                news: Vec::new(),
+                open: false,
+                urgent: false,
+                backed: Vec::new(),
+                opened: None,
+                done_at: self.done_at,
+            });
+            return Some(Action::Close);
         }
-        let keys: Vec<String> = show.iter().map(|i| i.key.clone()).collect();
-        // the back lines: those on the screen keep what of theirs is still shown, then the new ones
+        // with an ask or error everything that waits, told or not; else the untold done items
+        let urgent = due
+            .iter()
+            .any(|i| i.kind != Kind::Done && (known(i) || news(i)));
+        due.retain(|i| news(i) || urgent && known(i));
+        let list = due;
+        // the back lines: those on the screen keep what of theirs still waits, then the new ones
         let mut backed: Vec<(String, Vec<String>)> = self
             .backed
             .iter()
@@ -267,7 +381,7 @@ impl Engine {
                 (
                     h.clone(),
                     ks.iter()
-                        .filter(|k| keys.contains(k))
+                        .filter(|k| list.iter().any(|i| i.key == **k))
                         .cloned()
                         .collect::<Vec<_>>(),
                 )
@@ -282,15 +396,7 @@ impl Engine {
             .iter()
             .map(|(h, ks)| back_line(h, ks, input.items))
             .collect();
-        if keys.is_empty() && backs.is_empty() {
-            if !self.open {
-                return None;
-            }
-            self.pending = Some((Vec::new(), false, Default::default(), Vec::new(), None));
-            return Some(Action::Close);
-        }
-        let line = |i: &Item| format!("{} {}", i.kind.glyph(), what(i));
-        let listed: Vec<&Item> = show
+        let mut listed: Vec<&Item> = list
             .iter()
             .filter(|i| !backed.iter().any(|(_, ks)| ks.contains(&i.key)))
             .copied()
@@ -299,52 +405,80 @@ impl Engine {
             ([one], 0) => (what(one), String::new()),
             ([], 1) => (backs[0].clone(), String::new()),
             _ => {
-                let n = listed.len();
-                let title = if n == 0 {
-                    let b = backs.len();
-                    daneel_i18n::notify::HOSTS_BACK
-                        .fill(b as u64, &[&b])
-                        .to_string()
-                } else {
-                    daneel_i18n::notify::NEED_YOU
-                        .fill(n as u64, &[&n])
-                        .to_string()
-                };
-                let mut lines: Vec<String> = listed.iter().map(|i| line(i)).collect();
-                lines.extend(backs.iter().cloned());
+                let needs = listed.iter().filter(|i| i.kind != Kind::Done).count();
+                // what the back lines stand for is counted too, or an ask could be called finished (audit); hosts alone say how many
+                let (mut n, mut d) = (needs, listed.len() - needs);
+                if !listed.is_empty() {
+                    for i in list
+                        .iter()
+                        .filter(|i| backed.iter().any(|(_, ks)| ks.contains(&i.key)))
+                    {
+                        if i.kind == Kind::Done {
+                            d += 1;
+                        } else {
+                            n += 1;
+                        }
+                    }
+                }
+                let title = title(n, d, backs.len());
+                // where not all are named, those this notification is sent for come first in their kind
+                if listed.len() + backs.len() > BODY_ITEMS {
+                    listed.sort_by_key(|i| (i.kind, known(i)));
+                }
+                let line = |i: &&Item| format!("{} {}", i.kind.glyph(), what(i));
+                let mut lines: Vec<String> = listed[..needs]
+                    .iter()
+                    .map(line)
+                    .chain(backs)
+                    .chain(listed[needs..].iter().map(line))
+                    .take(BODY_ITEMS)
+                    .collect();
+                let more = (listed.len() + backed.len()).saturating_sub(BODY_ITEMS);
+                if more > 0 {
+                    lines.push(daneel_i18n::notify::GROUP_MORE.fill(&[&more]).to_string());
+                }
                 // board 47: one line, the items two spaces apart
                 (title, lines.join("  "))
             }
         };
-        let critical = show.iter().any(|i| i.kind == Kind::Asks);
-        // nothing new, nothing gone, nothing said otherwise: as it is. Adopted after a restart, its text is not known: its keys are
-        let same_keys =
-            keys.len() == self.shown.len() && keys.iter().all(|k| self.shown.contains(k));
-        if self.open
-            && ((self.said.0 == title && self.said.1 == body)
-                || (self.said.0.is_empty()
-                    && self.backed.is_empty()
-                    && backed.is_empty()
-                    && same_keys))
-        {
-            return None;
-        }
-        // a new notification only for an item that was not on the screen, once group_s has passed since the last one was shown as new
-        let fresh = keys.iter().any(|k| !self.shown.contains(k));
-        let replace =
-            self.open && !(fresh && self.opened.is_none_or(|t| input.now - t >= s.group_s));
-        let opened = if replace {
-            self.opened
-        } else {
-            Some(input.now)
-        };
-        self.pending = Some((keys, true, (title.clone(), body.clone()), backed, opened));
+        let critical = list.iter().any(|i| i.kind == Kind::Asks);
+        let replace = self.open && self.opened.is_some_and(|t| input.now - t < s.group_s);
+        let news: Vec<&&Item> = list.iter().filter(|i| !known(i)).collect();
+        self.pending = Some(Pending {
+            shown: list.iter().map(|i| (i.key.clone(), i.kind)).collect(),
+            open: true,
+            urgent,
+            backed,
+            opened: if replace {
+                self.opened
+            } else {
+                Some(input.now)
+            },
+            done_at: if news.iter().any(|i| i.kind == Kind::Done) {
+                Some(input.now)
+            } else {
+                self.done_at
+            },
+            news: news.iter().map(|i| i.key.clone()).collect(),
+        });
         Some(Action::Show {
             title,
             body,
             critical,
             replace,
         })
+    }
+}
+
+/// A group's title: `2 need you · 7 finished`, what is none left out; only hosts that came back: how many.
+fn title(needs: usize, done: usize, backs: usize) -> String {
+    use daneel_i18n::notify::{FINISHED, HOSTS_BACK, NEED_YOU};
+    let said = |p: &'static daneel_i18n::P, n: usize| p.fill(n as u64, &[&n]).to_string();
+    match (needs, done) {
+        (0, 0) => said(&HOSTS_BACK, backs),
+        (n, 0) => said(&NEED_YOU, n),
+        (0, d) => said(&FINISHED, d),
+        (n, d) => format!("{} · {}", said(&NEED_YOU, n), said(&FINISHED, d)),
     }
 }
 
@@ -575,6 +709,7 @@ mod tests {
             quiet: None,
             quiet_allow: Vec::new(),
             group_s: 30,
+            done_group_s: 300,
         }
     }
 
@@ -588,6 +723,7 @@ mod tests {
         Input {
             items,
             stale,
+            unanswered: &[],
             now,
             minute,
             away,
@@ -598,6 +734,7 @@ mod tests {
         Input {
             items,
             stale: &[],
+            unanswered: &[],
             now,
             minute: 12 * 60,
             away: true,
@@ -611,8 +748,8 @@ mod tests {
         }
     }
 
-    /// Board 47: sent once it has waited delay_s; an answer inside it sends nothing; a second one makes "2 need you", in the queue's
-    /// order; one that goes updates it; the last one gone closes it.
+    /// Board 47: sent once it has waited delay_s; an answer inside it sends nothing; what comes to it makes a group, in the queue's order;
+    /// one that goes sends nothing; the last ask or error gone closes it, though a done one it listed still waits.
     #[test]
     fn recheck_group_withdraw() {
         let (mut e, s) = (Engine::default(), settings());
@@ -645,18 +782,20 @@ mod tests {
         assert_eq!(
             (title.as_str(), body.as_str()),
             (
-                "3 need you",
+                "2 need you · 1 finished",
                 "! laptop · tab 4 mobile asks  ✗ server · tab 1 mobile error  ✓ desk · tab 2 mobile done"
             )
         );
-        let (title, _) = shown(go(&mut e, &at(std::slice::from_ref(&d), 31), &s));
-        assert_eq!(title, "desk · tab 2 mobile done");
-        assert_eq!(go(&mut e, &at(&[], 32), &s), Some(Action::Close));
+        assert_eq!(go(&mut e, &at(&[d.clone(), x.clone()], 31), &s), None);
+        assert_eq!(
+            go(&mut e, &at(std::slice::from_ref(&d), 32), &s),
+            Some(Action::Close)
+        );
         assert_eq!(go(&mut e, &at(&[], 33), &s), None);
     }
 
     /// Board 47 (notify.group_s): within it a new item replaces the notification shown; after it a new one is shown as a new notification; an
-    /// item that goes, or the same ones again, always replace.
+    /// item that goes sends nothing.
     #[test]
     fn group_s_decides_between_replace_and_new() {
         let (mut e, s) = (Engine::default(), settings());
@@ -686,10 +825,7 @@ mod tests {
             !replace(go(&mut e, &at(&three, 45), &s)),
             "35 s after it: after group_s, a new one"
         );
-        assert!(
-            replace(go(&mut e, &at(&two, 50), &s)),
-            "an item gone: replaces"
-        );
+        assert_eq!(go(&mut e, &at(&two, 50), &s), None, "an item gone");
         // adopted from a service that crashed: when it was shown is not known, so it counts as old and a new item is not hidden in it
         let mut e = Engine::default();
         e.adopt(vec!["a".to_owned()], true);
@@ -797,6 +933,7 @@ mod tests {
         let morning = Input {
             items: &[x.clone(), a.clone()],
             stale: &[],
+            unanswered: &[],
             now: 40,
             minute: 8 * 60,
             away: true,
@@ -889,7 +1026,7 @@ mod tests {
     }
 
     /// Audit D5e: an action the provider did not do is worked out again (a held Close is not lost); something new where the person is not
-    /// away leaves an answer free to go; an item on the screen that changes state stays; a host back counts only what may be sent, and
+    /// away waits; an item on the screen that changes state stays; a host back counts only what may be sent, and
     /// says nothing where the person is not away (its items wait as any other).
     #[test]
     fn what_was_not_done_and_the_edges() {
@@ -907,7 +1044,7 @@ mod tests {
             "asked again"
         );
         assert_eq!(go(&mut e, &at(&[], 13), &s), None);
-        // shown, then answered while something new comes, the person not away: the answer goes, the new one waits
+        // shown, then answered while something new comes, the person not away: the new one waits
         let b = item("b", "laptop", 5, Kind::Asks);
         go(&mut e, &at(&[a.clone(), b.clone()], 20), &s);
         assert_eq!(
@@ -916,13 +1053,12 @@ mod tests {
         );
         let c = item("c", "desk", 1, Kind::Error);
         assert_eq!(
-            shown(go(
+            go(
                 &mut e,
                 &with(&[b.clone(), c.clone()], &[], 31, 0, false),
                 &s
-            ))
-            .0,
-            "laptop · tab 5 mobile asks",
+            ),
+            None,
             "a went, c waits"
         );
         // b asks, then errs: on the screen, it stays and is said as it is now
@@ -978,6 +1114,172 @@ mod tests {
         assert_eq!(go(&mut e, &at(&[], 201), &s), Some(Action::Close));
     }
 
+    /// A restart keeps what the person was told of (the provider's file, lost at a reboot): a finish told before it is not told again, the
+    /// pane's next finish is; an ask kept as such that is an error now is told as one; what is gone leaves the file.
+    #[test]
+    fn a_restart_keeps_what_was_told() {
+        let (mut e, s) = (Engine::default(), settings());
+        let d = item("d", "laptop", 1, Kind::Done);
+        let a = item("a", "desk", 2, Kind::Asks);
+        go(&mut e, &at(std::slice::from_ref(&d), 0), &s);
+        shown(go(&mut e, &at(std::slice::from_ref(&d), 10), &s));
+        let kept = e.told_changed().expect("d was told");
+        assert_eq!(kept, [("d".to_owned(), Kind::Done)]);
+        assert_eq!(e.told_changed(), None, "said once");
+        // the way out closed it: the new service adopts what was told, nothing on the screen
+        let mut e = Engine::default();
+        e.adopt_told(on_hosts(kept));
+        assert!(
+            !e.at_rest(&[]),
+            "what was kept is checked against the first poll"
+        );
+        for now in [100, 110, 500, 1000] {
+            assert_eq!(
+                go(&mut e, &at(std::slice::from_ref(&d), now), &s),
+                None,
+                "{now}"
+            );
+        }
+        // the first step said what it adopted, and nothing since: the file follows what goes (audit: the two masked each other)
+        assert_eq!(e.told_changed(), Some(vec![("d".to_owned(), Kind::Done)]));
+        // it works, and is done again
+        go(&mut e, &at(&[], 1001), &s);
+        assert_eq!(
+            e.told_changed(),
+            Some(Vec::new()),
+            "gone: the file is bound"
+        );
+        go(&mut e, &at(std::slice::from_ref(&d), 1002), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(std::slice::from_ref(&d), 1012), &s)).0,
+            "laptop · tab 1 mobile done"
+        );
+        // an ask on the screen of a service that crashed, an error now: said as one
+        let mut e = Engine::default();
+        e.adopt(vec!["a".to_owned()], true);
+        e.adopt_told(on_hosts(vec![("a".to_owned(), Kind::Asks)]));
+        let mut x = a.clone();
+        x.kind = Kind::Error;
+        assert_eq!(
+            shown(go(&mut e, &at(std::slice::from_ref(&x), 0), &s)).0,
+            "desk · tab 2 mobile error"
+        );
+        assert_eq!(e.told_changed(), Some(vec![("a".to_owned(), Kind::Error)]));
+        // still an ask on the screen: not said again
+        let mut e = Engine::default();
+        e.adopt(vec!["a".to_owned()], true);
+        e.adopt_told(on_hosts(vec![("a".to_owned(), Kind::Asks)]));
+        assert_eq!(go(&mut e, &at(std::slice::from_ref(&a), 0), &s), None);
+        assert_eq!(go(&mut e, &at(std::slice::from_ref(&a), 10), &s), None);
+        // the way out closed it, and it still asks: nothing of it is on the screen, so it is said again
+        let mut e = Engine::default();
+        e.adopt_told(on_hosts(vec![("a".to_owned(), Kind::Asks)]));
+        go(&mut e, &at(std::slice::from_ref(&a), 0), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(std::slice::from_ref(&a), 10), &s)).0,
+            "desk · tab 2 mobile asks"
+        );
+    }
+
+    /// The provider's entries with their host, as the service gives them: the tests' keys are their items' hosts' (`item`).
+    fn on_hosts(told: Vec<(String, Kind)>) -> Vec<(String, String, Kind)> {
+        told.into_iter()
+            .map(|(k, kind)| {
+                let host = if k == "d" { "laptop" } else { "desk" };
+                (host.to_owned(), k, kind)
+            })
+            .collect()
+    }
+
+    /// A host whose first poll after a restart fails (asleep, a timeout) keeps what was kept of it until it answers: its finished sessions
+    /// are not told again when it wakes; the next finish is (audit).
+    #[test]
+    fn a_host_asleep_at_the_restart_keeps_what_was_told() {
+        let (mut e, s) = (Engine::default(), settings());
+        let d = item("d", "laptop", 1, Kind::Done);
+        e.adopt_told(vec![
+            ("laptop".to_owned(), "d".to_owned(), Kind::Done),
+            ("desk".to_owned(), "g".to_owned(), Kind::Done),
+        ]);
+        let asleep = ["laptop".to_owned()];
+        let first = Input {
+            items: &[],
+            stale: &[],
+            unanswered: &asleep,
+            now: 0,
+            minute: 12 * 60,
+            away: true,
+        };
+        assert_eq!(go(&mut e, &first, &s), None);
+        assert_eq!(
+            e.told_changed(),
+            Some(vec![("d".to_owned(), Kind::Done)]),
+            "the file keeps the asleep host's; desk answered without g"
+        );
+        assert!(e.at_rest(&asleep), "nothing to do until it answers");
+        assert!(!e.at_rest(&[]), "it answered: what was kept is checked");
+        for now in [5, 15, 400] {
+            assert_eq!(
+                go(&mut e, &at(std::slice::from_ref(&d), now), &s),
+                None,
+                "{now}"
+            );
+        }
+        go(&mut e, &at(&[], 401), &s);
+        assert_eq!(e.told_changed(), Some(Vec::new()));
+        go(&mut e, &at(std::slice::from_ref(&d), 402), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(std::slice::from_ref(&d), 412), &s)).0,
+            "laptop · tab 1 mobile done"
+        );
+    }
+
+    /// After a crash the notification on the screen is adopted, and it is there for its ask: answered, it is closed though the done one it
+    /// lists still waits.
+    #[test]
+    fn an_adopted_ask_answered_closes_it() {
+        let (mut e, s) = (Engine::default(), settings());
+        let (a, d) = (
+            item("a", "desk", 2, Kind::Asks),
+            item("d", "laptop", 1, Kind::Done),
+        );
+        e.adopt(vec!["a".to_owned(), "d".to_owned()], true);
+        e.adopt_told(on_hosts(vec![
+            ("a".to_owned(), Kind::Asks),
+            ("d".to_owned(), Kind::Done),
+        ]));
+        assert_eq!(go(&mut e, &at(&[a, d.clone()], 0), &s), None);
+        assert_eq!(go(&mut e, &at(&[d], 1), &s), Some(Action::Close));
+    }
+
+    /// An ask is always counted as needing the person, also when a back line stands for it (audit).
+    #[test]
+    fn an_ask_in_a_back_line_needs_you() {
+        let (mut e, s) = (Engine::default(), settings());
+        let stale = ["server".to_owned()];
+        let two = [
+            item("c", "server", 3, Kind::Asks),
+            item("d", "laptop", 2, Kind::Done),
+        ];
+        go(&mut e, &with(&two, &stale, 0, 0, true), &s);
+        match go(&mut e, &at(&two, 10), &s) {
+            Some(Action::Show {
+                title,
+                body,
+                critical,
+                ..
+            }) => {
+                assert_eq!(title, "1 needs you · 1 finished");
+                assert_eq!(
+                    body,
+                    "server is back · 1 asks  ✓ laptop · tab 2 mobile done"
+                );
+                assert!(critical);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     /// Hand check f7200f5: the tab's number with its name, so it never reads as a count; a long name is cut.
     #[test]
     fn an_item_says_its_tab() {
@@ -997,5 +1299,228 @@ mod tests {
         );
         i.name = String::new();
         assert_eq!(what(&i), "desk-a-lab · tab 0 asks");
+    }
+
+    /// What a busy fleet is told in an hour: 20 panes, each working and then done (unseen, about 7 at any time) every eight minutes or so;
+    /// with `asks`, two of them ask for a minute instead. The notifications for an ask, the others, and how many times a pane asked.
+    fn busy_hour(s: &Settings, asks: bool) -> (usize, usize, usize) {
+        let mut e = Engine::default();
+        let (mut urgent, mut done, mut asked) = (0, 0, 0);
+        let mut waits: HashMap<String, i64> = HashMap::new();
+        for now in 0..3600 {
+            let mut items = Vec::new();
+            for p in 0..20_i64 {
+                let period = 440 + 7 * p;
+                let after = (now + 131 * p) % period - period * 65 / 100;
+                let kind = if asks && p % 10 == 0 {
+                    Kind::Asks
+                } else {
+                    Kind::Done
+                };
+                if after >= 0 && (kind == Kind::Done || after < 60) {
+                    items.push(item(&format!("p{p:02}"), "laptop", p, kind));
+                }
+            }
+            waits.retain(|k, _| items.iter().any(|i| i.key == *k));
+            let a = e.step(&at(&items, now), s);
+            let news = e.applied();
+            for i in items.iter().filter(|i| i.kind == Kind::Asks) {
+                let since = *waits.entry(i.key.clone()).or_insert_with(|| {
+                    asked += 1;
+                    now
+                });
+                assert_eq!(
+                    news.contains(&i.key),
+                    now - since == s.delay_s,
+                    "{} at {now}: told once, delay_s after it asked",
+                    i.key
+                );
+            }
+            match a {
+                Some(Action::Show { critical: true, .. }) => urgent += 1,
+                Some(Action::Show { .. }) => done += 1,
+                _ => {}
+            }
+        }
+        (urgent, done, asked)
+    }
+
+    /// Seen on a desktop with 20 sessions: 190 notifications in 58 minutes, most of them for sessions told already (this fleet: 280 on the old
+    /// rules). Now 3600 / done_group_s at most for done items, and one for each ask, on time.
+    #[test]
+    fn a_busy_hour_is_bounded() {
+        let mut s = settings();
+        let (urgent, done, _) = busy_hour(&s, false);
+        assert_eq!((urgent, done), (0, 12));
+        let (urgent, done, asked) = busy_hour(&s, true);
+        assert!(
+            asked > 10 && urgent == asked && done <= 12,
+            "{urgent} {done} {asked}"
+        );
+        s.done_group_s = 0;
+        let (_, done, _) = busy_hour(&s, false);
+        assert!(done > 100, "0: each as it comes: {done}");
+    }
+
+    /// A done item is told once per finish: not with the next ones, not after a client looked at it or its host was away; its pane's next
+    /// finish is told. Within done_group_s of the last one they are collected.
+    #[test]
+    fn done_is_told_once_and_collected() {
+        let (mut e, s) = (Engine::default(), settings());
+        let d = |k: &str| item(k, "laptop", 1, Kind::Done);
+        go(&mut e, &at(&[d("a")], 0), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(&[d("a")], 10), &s)).0,
+            "laptop · tab 1 mobile done",
+            "the first is not held"
+        );
+        let all = [d("a"), d("b"), d("c")];
+        for now in 11..310 {
+            assert_eq!(go(&mut e, &at(&all, now), &s), None, "{now}");
+        }
+        let (title, body) = shown(go(&mut e, &at(&all, 310), &s));
+        assert_eq!(title, "2 finished", "a was told");
+        assert_eq!(
+            body,
+            "✓ laptop · tab 1 mobile done  ✓ laptop · tab 1 mobile done"
+        );
+        // looked at, and its host stale and back: the same finish
+        let mut seen = d("a");
+        seen.watched = true;
+        go(&mut e, &at(&[seen, d("b"), d("c")], 700), &s);
+        assert_eq!(go(&mut e, &at(&all, 720), &s), None);
+        let stale = ["laptop".to_owned()];
+        assert_eq!(
+            go(&mut e, &with(&all, &stale, 721, 0, true), &s),
+            Some(Action::Close)
+        );
+        assert_eq!(go(&mut e, &at(&all, 722), &s), None);
+        // it works, and is done again
+        go(&mut e, &at(&[d("b"), d("c")], 730), &s);
+        go(&mut e, &at(&all, 740), &s);
+        let a = e.step(&at(&all, 750), &s);
+        assert_eq!(e.applied(), ["a"]);
+        assert_eq!(shown(a).0, "laptop · tab 1 mobile done");
+        // seen: closed, though b and c, which it did not list, still wait; all gone: nothing is remembered
+        assert_eq!(
+            go(&mut e, &at(&[d("b"), d("c")], 760), &s),
+            Some(Action::Close)
+        );
+        assert!(!e.at_rest(&[]), "b and c were told");
+        assert_eq!(go(&mut e, &at(&[], 761), &s), None);
+        assert!(e.at_rest(&[]));
+    }
+
+    /// Done items neither delay an ask nor show it again: those that come while it is on the screen are told with the next ask or when it is
+    /// gone. An error may stay for days: they are listed with it, no more often than done_group_s.
+    #[test]
+    fn an_ask_and_the_done_ones() {
+        let (mut e, s) = (Engine::default(), settings());
+        let d = |k: &str| item(k, "laptop", 1, Kind::Done);
+        let (a, b) = (
+            item("a", "desk", 4, Kind::Asks),
+            item("b", "desk", 5, Kind::Asks),
+        );
+        go(&mut e, &at(&[d("d")], 0), &s);
+        go(&mut e, &at(&[d("d"), a.clone()], 10), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(&[d("d"), a.clone()], 20), &s)).0,
+            "1 needs you · 1 finished",
+            "10 s after a done one"
+        );
+        let more = [d("d"), d("e"), d("f"), a.clone()];
+        for now in [21, 40, 400, 4000] {
+            assert_eq!(go(&mut e, &at(&more, now), &s), None, "{now}");
+        }
+        // the next ask lists all that waits, three by name
+        let more = [d("d"), d("e"), d("f"), a.clone(), b.clone()];
+        go(&mut e, &at(&more, 4001), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(&more, 4011), &s)),
+            (
+                "2 need you · 3 finished".into(),
+                "! desk · tab 5 mobile asks  ! desk · tab 4 mobile asks  ✓ laptop · tab 1 mobile done  +2 more".into()
+            )
+        );
+        // answered: closed, and what came meanwhile is told when it is due
+        let left = [d("d"), d("e"), d("f"), d("g")];
+        go(&mut e, &at(&more, 4012), &s);
+        assert_eq!(go(&mut e, &at(&left, 4013), &s), Some(Action::Close));
+        assert_eq!(go(&mut e, &at(&left, 4310), &s), None);
+        assert_eq!(
+            shown(go(&mut e, &at(&left, 4311), &s)).0,
+            "laptop · tab 1 mobile done",
+            "g: d, e and f were told"
+        );
+        // an error on the screen
+        let (mut e, x) = (Engine::default(), item("x", "desk", 1, Kind::Error));
+        go(&mut e, &at(std::slice::from_ref(&x), 0), &s);
+        go(&mut e, &at(std::slice::from_ref(&x), 10), &s);
+        go(&mut e, &at(&[x.clone(), d("d")], 20), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(&[x.clone(), d("d")], 30), &s)).0,
+            "1 needs you · 1 finished"
+        );
+        let two = [x.clone(), d("d"), d("e")];
+        for now in 31..330 {
+            assert_eq!(go(&mut e, &at(&two, now), &s), None, "{now}");
+        }
+        assert_eq!(
+            shown(go(&mut e, &at(&two, 330), &s)).0,
+            "1 needs you · 2 finished"
+        );
+    }
+
+    /// The body names three items at most, the ones it is sent for first in their kind.
+    #[test]
+    fn the_body_names_three() {
+        let (mut e, s) = (Engine::default(), settings());
+        let mut items: Vec<Item> = (0..4)
+            .map(|n| item(&format!("a{n}"), "desk", n, Kind::Asks))
+            .collect();
+        go(&mut e, &at(&items[..3], 0), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(&items[..3], 10), &s)),
+            (
+                "3 need you".into(),
+                "! desk · tab 0 mobile asks  ! desk · tab 1 mobile asks  ! desk · tab 2 mobile asks"
+                    .into()
+            )
+        );
+        items.extend((0..5).map(|n| item(&format!("d{n}"), "laptop", n, Kind::Done)));
+        go(&mut e, &at(&items, 20), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(&items, 30), &s)),
+            (
+                "4 need you · 5 finished".into(),
+                "! desk · tab 3 mobile asks  ! desk · tab 0 mobile asks  ! desk · tab 1 mobile asks  +6 more"
+                    .into()
+            )
+        );
+    }
+
+    /// A host back with done items alone is no line of its own: they are collected as any other.
+    #[test]
+    fn a_host_back_with_done_items_alone() {
+        let (mut e, s) = (Engine::default(), settings());
+        let stale = ["server".to_owned()];
+        let two = [
+            item("a", "server", 1, Kind::Done),
+            item("b", "server", 2, Kind::Done),
+        ];
+        go(&mut e, &with(&two, &stale, 0, 0, true), &s);
+        assert_eq!(shown(go(&mut e, &at(&two, 1), &s)).0, "2 finished");
+        for now in (2..3600).step_by(2) {
+            go(&mut e, &with(&two, &stale, now, 0, true), &s);
+            assert_eq!(go(&mut e, &at(&two, now + 1), &s), None, "{now}");
+        }
+        // with an ask it is the line, the done ones in its count
+        let mut three = two.to_vec();
+        three.push(item("c", "server", 3, Kind::Asks));
+        go(&mut e, &with(&three, &stale, 4000, 0, true), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(&three, 4001), &s)).0,
+            "server is back · 1 asks, 2 done"
+        );
     }
 }

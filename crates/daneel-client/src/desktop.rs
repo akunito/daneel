@@ -8,7 +8,7 @@
 //! notification, a thread reads its lines, a replace kills the previous child first, and the service's thread takes the presses through
 //! `pressed`.
 
-use daneel_infra::notify::{Action, Pressed, buttons, close, notify_send, pressed};
+use daneel_infra::notify::{Action, Kind, Pressed, buttons, close, notify_send, pressed};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -27,8 +27,11 @@ const BACKOFF: Duration = Duration::from_secs(600);
 
 pub struct Desktop {
     file: PathBuf,
+    told_file: PathBuf,
     pub id: Option<u32>,
     pub shown: Vec<String>,
+    /// What the service before this one had told the person of.
+    pub told: Vec<(String, Kind)>,
     /// One that busctl did not close when a new one was shown: it is still on the screen, without its buttons.
     left: Option<u32>,
     /// notify-send's last failure, busctl's.
@@ -136,6 +139,45 @@ fn file_in(runtime: &Path) -> PathBuf {
     runtime.join("daneel/notify")
 }
 
+/// What the person was told of, beside it: `a`, `e` or `d` (ask, error, done) and the key, a line each. The way out leaves it (it closes
+/// only what is on the screen); a reboot empties the folder, and nothing of it is still true then.
+fn told_in(runtime: &Path) -> PathBuf {
+    runtime.join("daneel/notify-told")
+}
+
+fn told_text(told: &[(String, Kind)]) -> String {
+    let mut text = String::new();
+    for (key, kind) in told.iter().filter(|(k, _)| !k.contains('\n')) {
+        text.push(match kind {
+            Kind::Asks => 'a',
+            Kind::Error => 'e',
+            Kind::Done => 'd',
+        });
+        text.push(' ');
+        text.push_str(key);
+        text.push('\n');
+    }
+    text
+}
+
+/// A line that is not one of `told_text`'s makes the whole file nothing: it was not written by this.
+fn told_of(text: &str) -> Vec<(String, Kind)> {
+    let told: Option<Vec<(String, Kind)>> = text
+        .lines()
+        .map(|l| {
+            let (kind, key) = l.split_once(' ')?;
+            let kind = match kind {
+                "a" => Kind::Asks,
+                "e" => Kind::Error,
+                "d" => Kind::Done,
+                _ => return None,
+            };
+            (!key.is_empty()).then(|| (key.to_owned(), kind))
+        })
+        .collect();
+    told.unwrap_or_default()
+}
+
 /// What a call did, for the log.
 pub enum Done {
     Shown(u32),
@@ -148,7 +190,7 @@ pub enum Done {
 impl Desktop {
     /// What a service before this one showed: `ID`, or `ID LEFT` (`left`), on the first line, then the items' keys.
     pub fn open(runtime: &Path, snooze_minutes: i64) -> Desktop {
-        let file = file_in(runtime);
+        let (file, told_file) = (file_in(runtime), told_in(runtime));
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let mut lines = text.lines();
         let (id, left) = ids(lines.next().unwrap_or_default());
@@ -162,6 +204,8 @@ impl Desktop {
             file,
             id,
             shown,
+            told: told_of(&std::fs::read_to_string(&told_file).unwrap_or_default()),
+            told_file,
             left,
             failed: [None; 2],
             snooze_minutes,
@@ -336,6 +380,14 @@ impl Desktop {
         done
     }
 
+    /// What the person was told of, in the file for the service after this one.
+    pub fn keep_told(&self, told: &[(String, Kind)]) {
+        let tmp = self.told_file.with_extension("new");
+        if std::fs::write(&tmp, told_text(told)).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.told_file);
+        }
+    }
+
     /// What is on the screen now, in the file for the service after this one.
     fn note(&mut self, shown: &[String]) {
         self.shown = shown.to_vec();
@@ -489,10 +541,39 @@ fn closing(id: u32, limit: Duration) -> Result<(), NotClosed> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, Msg, classify, wait_id};
-    use daneel_infra::notify::Pressed;
+    use super::{Desktop, Line, Msg, classify, wait_id};
+    use daneel_infra::notify::{Kind, Pressed};
     use std::sync::mpsc::channel;
     use std::time::Duration;
+
+    /// What was told is kept for the service after this one, in the runtime folder; a missing or damaged file is nothing.
+    #[test]
+    fn what_was_told_is_kept() {
+        let dir = std::env::temp_dir().join(format!("daneel-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("daneel")).expect("folder");
+        assert!(Desktop::open(&dir, 15).told.is_empty(), "missing");
+        let told = vec![
+            ("desk 41.7 %3".to_owned(), Kind::Done),
+            ("laptop 9.2 %1".to_owned(), Kind::Asks),
+            ("laptop 9.2 %4".to_owned(), Kind::Error),
+        ];
+        Desktop::open(&dir, 15).keep_told(&told);
+        assert_eq!(Desktop::open(&dir, 15).told, told);
+        let file = dir.join("daneel/notify-told");
+        for bad in [
+            "d desk 41.7 %3\nq laptop 9.2 %1\n",
+            "d\n",
+            "garbage",
+            "\u{0}\u{1}",
+        ] {
+            std::fs::write(&file, bad).expect("write");
+            assert!(Desktop::open(&dir, 15).told.is_empty(), "{bad:?}");
+        }
+        Desktop::open(&dir, 15).keep_told(&[]);
+        assert!(Desktop::open(&dir, 15).told.is_empty(), "none left");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_childs_lines() {

@@ -1251,12 +1251,21 @@ fn keep_notify(
         quiet: n.quiet,
         quiet_allow: kinds(n.quiet_allow),
         group_s: i64::from(n.group_s),
+        done_group_s: i64::from(n.done_group_s),
     };
     let mut desktop = crate::desktop::Desktop::open(runtime, config.snooze_minutes);
     let mut engine = Engine::default();
-    // what the notification listed, and as which kind: a key that stays on it as another kind is told again
-    let mut listed: Vec<(String, Kind)> = Vec::new();
     engine.adopt(desktop.shown.clone(), desktop.id.is_some());
+    // what was told: the engine keeps each until its host answered (`unanswered`), so a clean start waits for no host
+    engine.adopt_told(
+        std::mem::take(&mut desktop.told)
+            .into_iter()
+            .map(|(k, kind)| {
+                let host = crate::missed::parse_key(&k).map_or("", |p| p.0).to_owned();
+                (host, k, kind)
+            })
+            .collect(),
+    );
     // not before every host was asked once, where a service before left one shown: an empty start would close it, and send it again
     // (lab test)
     while desktop.id.is_some()
@@ -1292,8 +1301,15 @@ fn keep_notify(
         let unix = unix_now();
         let minute = ((unix + crate::clock::utc_offset_cached()).rem_euclid(86_400) / 60) as u16;
         tell_silent(&settings, minute, states, toasting, leaving, log);
-        // nothing waits and nothing is shown: tmux is not asked (audit: a list-clients each second for nothing)
-        if !engine.open() && !anything_waits(states) {
+        // the hosts not answered since the start, by name, as the keys have it
+        let unanswered: Vec<String> = hosts
+            .iter()
+            .zip(states)
+            .filter(|(_, s)| lock(s).last.is_none())
+            .map(|(h, _)| h.name.clone())
+            .collect();
+        // nothing waits, nothing is shown or remembered: tmux is not asked (audit: a list-clients each second for nothing)
+        if engine.at_rest(&unanswered) && !anything_waits(states) {
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
@@ -1309,6 +1325,7 @@ fn keep_notify(
         let input = Input {
             items: &items,
             stale: &stale,
+            unanswered: &unanswered,
             now: since_boot().as_secs() as i64,
             minute,
             away,
@@ -1323,16 +1340,11 @@ fn keep_notify(
                 desktop.apply(&a, &keys, ask)
             }) {
                 crate::desktop::Done::Shown(id) => {
-                    // what the notification lists and did not before is what the person was told of now
-                    // or what it listed in another kind (asks → error): one entry a pane, the newer one on top. Keys adopted after a restart have
-                    // no kind: they were told already
-                    let fresh = keys.iter().filter_map(|k| {
-                        let i = items.iter().find(|i| i.key == *k)?;
-                        match listed.iter().find(|(l, _)| l == k) {
-                            Some((_, kind)) => (*kind != i.kind).then_some(i),
-                            None => (!engine.shown().contains(k)).then_some(i),
-                        }
-                    });
+                    // what the person was told of now, or of as another kind (asks → error): one entry a pane, the newer one on top
+                    let told = engine.applied();
+                    let fresh = told
+                        .iter()
+                        .filter_map(|k| items.iter().find(|i| i.key == *k));
                     let fresh: Vec<_> = fresh
                         .filter_map(|i| entry_of_item(i, unix))
                         .filter(|e| {
@@ -1348,16 +1360,10 @@ fn keep_notify(
                         missed.add(e);
                     }
                     drop(missed);
-                    listed = keys
-                        .iter()
-                        .filter_map(|k| Some((k.clone(), items.iter().find(|i| i.key == *k)?.kind)))
-                        .collect();
-                    engine.applied();
                     (Level::Info, "notify.shown", Value::Int(i64::from(id)))
                 }
                 crate::desktop::Done::Closed(id) => {
                     engine.applied();
-                    listed.clear();
                     (Level::Info, "notify.closed", Value::Int(i64::from(id)))
                 }
                 crate::desktop::Done::Nothing => (Level::Debug, "notify.held", Value::Null),
@@ -1366,6 +1372,9 @@ fn keep_notify(
                 }
             };
             lock(log).event(level, ev, &[("id", v)]);
+        }
+        if let Some(told) = engine.told_changed() {
+            desktop.keep_told(&told);
         }
         std::thread::sleep(Duration::from_secs(1));
     }

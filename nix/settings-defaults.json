@@ -54,6 +54,7 @@
   "notify.delay_s": 10,
   "notify.away_s": 300,
   "notify.group_s": 30,
+  "notify.done_group_s": 300,
   "notify.quiet_hours": "",
   "notify.quiet_allow": [],
   "notify.toast.failure_s": 4,
