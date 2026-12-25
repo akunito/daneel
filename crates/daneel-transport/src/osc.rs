@@ -21,7 +21,7 @@
 //! - C1 bytes are not controls to tmux (0x80-0xff are UTF-8 in ground and data in a string), and `ESC` + an intermediate never starts either;
 //! - every string, an OSC too, is over 5 s after it began, whatever came since (tmux's timer, `STRING_LIMIT`): the reader gives the time.
 //!
-//! It is a deny list: everything else passes as it came, OSC 8 links, titles (OSC 0, 1 and 2) and progress (OSC 9;4) among them.
+//! It is a deny list: everything else passes, OSC 8 links, titles (OSC 0, 1 and 2) and progress (OSC 9;4) among them.
 
 use std::time::{Duration, Instant};
 
@@ -34,7 +34,7 @@ const HELD_MAX: usize = 256;
 /// tmux ends every string this long after it began, whatever came since: input.c of 3.8a starts its ground timer (5 s) in input_enter_dcs,
 /// _osc, _apc and _rename, and no byte restarts it. Measured 2026-12-25 on 3.8a: after `ESC P q`, text 1 s and 3 s later was eaten and text
 /// 6 s later shown; CAN and SUB inside a DCS's data are data (its handler state has no ANYWHERE), and past 1 MiB the data is discarded
-/// without ending it. Only `ESC \\` and this end a DCS: a view that waited for one froze for good on an unended `ESC P q` (measured).
+/// without ending it. Only `ESC \\` and this end a DCS's data: a view that waited for one froze for good on an unended `ESC P q` (measured).
 const STRING_LIMIT: Duration = Duration::from_secs(5);
 
 /// The bytes tmux skips inside an OSC (its osc_string table).
@@ -123,9 +123,10 @@ impl Strip {
     }
 
     /// The time of the bytes fed next: the reader's, at each read. A string begun `STRING_LIMIT` or more before is over, and what follows is
-    /// read from ground (what tmux had of it is gone there too; an OSC let through has tmux's own timer). Without a time a string lasts to
-    /// its end.
-    pub fn at(&mut self, now: Instant) {
+    /// read from ground (what tmux had of it is gone there too). Without a time a string lasts to its end. An OSC let through may still be
+    /// open in what went out (an OSC held now took the ESC that ended it there), and this tmux's timer for it starts a little after ours: a
+    /// CAN ends it, as when a sequence is dropped (audit 2026-12-25: `ESC ] ESC ]`, then `52;c;…` after the time, was an OSC 52 there).
+    pub fn at(&mut self, now: Instant, out: &mut Vec<u8>) {
         if let Some(b) = self.begun
             && matches!(
                 self.state,
@@ -133,6 +134,7 @@ impl Strip {
             )
             && now.saturating_duration_since(b) >= STRING_LIMIT
         {
+            self.dropping(out);
             self.held.clear();
             self.state = State::Text;
             self.begun = None;
@@ -427,8 +429,6 @@ mod tests {
         both(b"\x1b\x1a]52", b"\x1b\x1a]52");
     }
 
-    /// The stream ends where tmux may still be inside something: the next stream into the same pane (a view started again) must not
-    /// finish it. A held ESC goes; an OSC let through and not ended is ended by a CAN.
     /// tmux ends every string 5 s after it began, whatever came since, CAN and SUB inside a DCS's data included (measured on 3.8a): a view that
     /// waited for its end froze for good on an unended `ESC P q`.
     #[test]
@@ -450,25 +450,25 @@ mod tests {
         for (begin, mid) in cases {
             let mut s = Strip::new();
             let mut out = Vec::new();
-            s.at(t0);
+            s.at(t0, &mut out);
             // an OSC whose number is still being read is held only while digits come
             let held = begin == b"\x1b]5";
             s.feed(begin, &mut out);
             s.feed(if held { b"0" } else { b"ONE" }, &mut out);
             // the time runs from the string's start, not from its last byte
-            s.at(s3);
+            s.at(s3, &mut out);
             s.feed(mid, &mut out);
-            s.at(s49);
+            s.at(s49, &mut out);
             s.feed(if held { b"1" } else { b"MORE" }, &mut out);
             assert_eq!(out, b"", "{begin:?}: before 5 s it is still the string's");
-            s.at(s6);
+            s.at(s6, &mut out);
             s.feed(b"TWO", &mut out);
             assert_eq!(out, b"TWO", "{begin:?}");
             // and the next one has a time of its own
             s.feed(b"\x1bPq", &mut out);
-            s.at(s6 + std::time::Duration::from_secs(4));
+            s.at(s6 + std::time::Duration::from_secs(4), &mut out);
             s.feed(b"X", &mut out);
-            s.at(s6 + std::time::Duration::from_secs(5));
+            s.at(s6 + std::time::Duration::from_secs(5), &mut out);
             s.feed(b"Y", &mut out);
             assert_eq!(out, b"TWOY", "{begin:?}");
         }
@@ -481,6 +481,8 @@ mod tests {
         assert_eq!(all(b"\x1bPqONE\x1b\\TWO"), b"TWO");
     }
 
+    /// The stream ends where tmux may still be inside something: the next stream into the same pane (a view started again) must not
+    /// finish it. A held ESC goes; an OSC let through and not ended is ended by a CAN.
     #[test]
     fn the_end_of_a_stream_leaves_tmux_in_ground() {
         both(b"x\x1b", b"x");
@@ -663,6 +665,7 @@ mod tests {
         assert_eq!(forbidden(b"\x1b\x80P"), Some("a DCS"));
         assert_eq!(forbidden(b"\x1b\x18P"), None);
         assert_eq!(forbidden(b"\x1b]525;x\x07\x1b]53\x07"), None);
+        let t0 = std::time::Instant::now();
         for _ in 0..50_000 {
             let len = (next() % 12) as usize;
             let text: Vec<u8> = (0..len)
@@ -691,6 +694,30 @@ mod tests {
             }
             s.finish(&mut out);
             assert_eq!(out, whole, "{:?}", String::from_utf8_lossy(&text));
+            // and with time between the reads: a string may end by the clock anywhere. The oracle reads the output as one stream with
+            // no timer, as a tmux whose own timer has not fired yet (it starts a little after ours)
+            let mut s = Strip::new();
+            let mut out = Vec::new();
+            let mut now = t0;
+            let mut at = 0;
+            while at < text.len() {
+                if next() % 2 == 0 {
+                    now += std::time::Duration::from_secs(5);
+                }
+                s.at(now, &mut out);
+                let n = 1 + (next() % 4) as usize;
+                let end = (at + n).min(text.len());
+                s.feed(&text[at..end], &mut out);
+                at = end;
+            }
+            s.finish(&mut out);
+            assert_eq!(
+                forbidden(&out),
+                None,
+                "timed: {:?} gave {:?}",
+                String::from_utf8_lossy(&text),
+                String::from_utf8_lossy(&out)
+            );
         }
     }
 }

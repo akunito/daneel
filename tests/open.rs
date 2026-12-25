@@ -316,7 +316,8 @@ fn a_view_brings_no_apc() {
 
 /// A DCS from the other machine that never ends (here by passthrough, which that tmux unwraps and writes raw to its client) is over 5 s after it
 /// began, as tmux ends one: what comes later shows. Before, the filter waited for its `ESC \\` and the view showed nothing more, for good
-/// (measured). Its text comes 6 s after the DCS; that machine's tmux redraws it as escape sequences, which a DCS's data takes.
+/// (measured). Its text comes 6 s after the DCS; that machine's tmux redraws it as escape sequences, which a DCS's data takes. Text 1 s after
+/// it is the DCS's, and never shows: that proves the DCS reached the filter.
 #[test]
 fn a_view_goes_on_after_a_dcs_that_never_ends() {
     let Some(d) = Desk::new("odcs") else { return };
@@ -332,7 +333,7 @@ fn a_view_goes_on_after_a_dcs_that_never_ends() {
             "-k",
             "-t",
             "main:1",
-            "printf '\\033Ptmux;\\033\\033PqNEVER ENDS\\033\\\\'; sleep 6; printf 'LATER TEXT'; exec cat",
+            "printf '\\033Ptmux;\\033\\033PqNEVER ENDS\\033\\\\'; sleep 1; printf 'EARLY TEXT '; sleep 5; printf 'LATER TEXT'; exec cat",
         ],
     );
     daneel_lab::until(
@@ -348,6 +349,8 @@ fn a_view_goes_on_after_a_dcs_that_never_ends() {
             }
         },
     );
+    let t = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+    assert!(!t.contains("EARLY TEXT"), "{t}");
 }
 
 /// What an app on the other machine writes to the clipboard, plainly or by passthrough, stays there (views strip it, daneel-transport's osc). Both

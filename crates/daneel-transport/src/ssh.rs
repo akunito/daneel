@@ -246,7 +246,7 @@ fn relay(mut from: std::process::ChildStdout, mut login: Option<std::sync::mpsc:
             Err(_) => break,
         };
         out.clear();
-        strip.at(std::time::Instant::now());
+        strip.at(std::time::Instant::now(), &mut out);
         strip.feed(&buf[..n], &mut out);
         // Locked per chunk only: what view says once ssh has ended goes to the same terminal.
         let mut to = std::io::stdout().lock();
