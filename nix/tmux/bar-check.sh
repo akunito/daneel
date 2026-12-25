@@ -1057,14 +1057,18 @@ for t in $TMUXES; do
   # ends any click sequence of the steps above, so that this press is a first one (2026-12-23: one was a SecondClick, and the check red)
   sleep 0.4 # sleep: tmux's click timer
   mm 0 $((xa + 6)) $((yt + 3)) M; mm 0 $((xa + 6)) $((yt + 3)) m; mm 0 $((xa + 6)) $((yt + 3)) M; mm 0 $((xa + 6)) $((yt + 3)) m
-  sleep 0.6 # sleep: tmux's click timer, and its DoubleClick after it
+  # both presses and both releases in the program before the bare release (measured on 3.8a: the timer's DoubleClick gives it nothing
+  # more); a fixed wait let them come late under load (seen: 4 releases before, 6 after). Then the timer, which fires 300 ms after
+  await "a double click in the program, whole" 5 eq "6 6" read_so_far
+  sleep 0.4 # sleep: tmux's click timer, which nothing in the program shows
   u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m
   sleep 0.3 # sleep: nothing is to come
   [ "$(ups)" = "$u0" ] || { echo "$t: a release without its press reached the program after a double click ($(ups) releases, $u0 before)" >&2; exit 1; }
   # the same with the right button (DoubleClick3Pane, the click timer's too)
   sleep 0.4 # sleep: tmux's click timer
   mm 2 $((xa + 6)) $((yt + 3)) M; mm 2 $((xa + 6)) $((yt + 3)) m; mm 2 $((xa + 6)) $((yt + 3)) M; mm 2 $((xa + 6)) $((yt + 3)) m
-  sleep 0.6 # sleep: tmux's click timer, and its DoubleClick after it
+  await "a right double click in the program, whole" 5 eq "8 8" read_so_far
+  sleep 0.4 # sleep: tmux's click timer, which nothing in the program shows
   u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m
   sleep 0.3 # sleep: nothing is to come
   [ "$(ups)" = "$u0" ] || { echo "$t: a release without its press reached the program after a right double click ($(ups) releases, $u0 before)" >&2; exit 1; }
