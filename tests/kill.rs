@@ -914,7 +914,7 @@ fn a_respawn_whose_tab_ended_meanwhile_leaves_the_current_window_alone() {
     d.here.ok(&["rename-window", "-t", &w, "gonetab"]);
     d.here.ok(&["select-window", "-t", &other]);
     let (x, y) = d.at("gonetab");
-    d.right_click(x + 1, y, "Respawn");
+    d.right_click_tab(x + 1, y, "Respawn");
     d.out.press_when("lab:0", "Respawn", &["R"]);
     d.asks();
     d.here.ok(&["kill-window", "-t", &w]);
