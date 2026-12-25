@@ -117,7 +117,7 @@ in
     };
 
     # A function and not an option to set: a configuration that imports this module only with Daneel on cannot set an option of it
-    # with Daneel off (the option would not exist), and it calls it with what it has. Its undo lines (undrag, unaway, stockMenu) are
+    # with Daneel off (the option would not exist), and it calls it with what it has. Its undo lines (undrag, unaway, unpane) are
     # constants that such a configuration keeps itself, so that Daneel off needs nothing from here; it should compare them with these.
     # `live { lines, undo ? [ ] }` is what a deploy sources into a running server (nix/tmux/live.nix): P1, the recorded undo and this
     # generation's, the record, `lines`, a layout. Both undos take out only what a generation defines (nix/tmux/undo-names.nix); `undo` is the
@@ -137,7 +137,7 @@ in
           palette = paletteOf theme;
         };
       defaultText = lib.literalMD "a function `{ save ? null, theme ? settings.theme.name or \"dark\", pressMenus ? { } }` returning the bar's tmux lines (nix/tmux/bar.nix)";
-      description = "The tmux bar, tab menu and tab drag of Daneel, for a tmux configuration to put together. `save`: a program run after a drag moves a tab or a window, or null. `theme`: dark or light. `pressMenus`: a right press's menu of your own (tmux key name: command text) in place of Daneel's safe one on that key; what the press does first stays Daneel's. For a server that is running, `live { lines, undo ? [ ] }` gives the lines to source: they first run the undo that the server has recorded in `@daneel_undo`, so a rollback leaves nothing of the newer generation; `offPrologue` and `offEpilogue` do the same for lines that take Daneel out (docs/configuration.md).";
+      description = "The tmux bar, tab menu and tab drag of Daneel, for a tmux configuration to put together. `save`: a program run after a drag moves a tab or a window, or null. `theme`: dark or light. `pressMenus`: a right press's menu of your own (tmux key name: command text) in place of Daneel's safe one on that key; what the press does first stays Daneel's. For a server that is running, `live { lines, undo ? [ ] }` gives the lines to source: they first run the undo that the server has recorded in `@daneel_undo`, so a rollback leaves no key, hook or format of the newer generation, and what was set meanwhile stays; `offPrologue` and `offEpilogue` go around the lines that take Daneel out (docs/configuration.md).";
     };
     # R1b: views are in no save. After tmux-resurrect is loaded and the user's own post-save-layout hook is set, which then runs after the filter.
     tmux.resurrect = lib.mkOption {

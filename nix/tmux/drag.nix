@@ -9,7 +9,7 @@
 # event has no position (mouse_x is empty) and the key is none at all (Invalid#…, only Any gets it). The release is always
 # right. So the shadow of a split can be late in a window of several panes; where it lands is not. In 3.8a every event has the
 # key of where the drag began and a position only in the active pane. A popup opened during a drag swallows the rest of it.
-{ lib, pkgs, tmux, bar, save }:
+{ lib, pkgs, tmux, bar, save, undoKeys }:
 # save: a program run after a move (a session saver), or null
 let
   inherit (bar) ui ground status text active slot dim lifted bright;
@@ -489,6 +489,18 @@ let
   pEnds = lib.subtractLists [ "Pane" ] places;
   presses = [ "MouseDown1Status" "SecondClick1Status" "TripleClick1Status" ]; # a second press within 300 ms is another key
   bind = k: c: "bind -T ${table} ${k} { ${c} }";
+  paneLines = [
+    # armed by this client's press on a title, not a floating pane's (what join-pane does with one is not measured)
+    ''bind -n MouseDrag1Control3 { if -F "#{&&:#{!=:${bar.pushed "DRAG_ON" "mouse.drag.enabled"},0},#{&&:${same "#{client_name}" (pvar "A")},#{!:#{pane_floating_flag}}}}" { ${plift} } }''
+    ''set-hook -g 'client-detached[12]' { if -F "#{==:#{hook_client},${pvar "C"}}" { ${pEnd} } }''
+    (pbind "Any" ''if -F "#{mouse_pane}" { ${pStay} } { ${pCancelOwn} ; send-keys -K }'')
+    (pbind "Escape" pCancelOwn)
+    (pbind "MouseDragEnd1Pane" (pDrop pZone))
+    (pbind "MouseDragEnd1Control3" (pDrop pZoneTitle))
+  ] ++ map (p: pbind "MouseDrag1${p}" pStay) (places ++ controls)
+    ++ map (p: pbind "MouseDragEnd1${p}" pCancelOwn) (pEnds ++ lib.remove "Control3" controls)
+    ++ map (p: pbind "MouseUp1${p}" pCancelOwn) (places ++ controls)
+    ++ map (k: pbind k pCancelOwn) (lib.concatMap (n: map (p: "MouseDown${n}${p}") (places ++ controls)) [ "1" "2" "3" ]);
 in
 {
   inherit on tabs hint hintFits hintLeft says cancelledHere;
@@ -508,25 +520,13 @@ in
     ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${finishNow} ; ${reset} ; send-keys -K }'') (bind "Escape" ''if -F "${on}" { ${giveUp} } ; ${ends}'')
          (bind "MouseDown1Pane" "${finishNow} ; ${reset} ; set-environment -gu DPD_A ; select-pane -t = ; send-keys -M ; set-environment -ghF DANEEL_PRESSED '#{pane_id}'") detached ]
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
-  # nothing in tmux puts a key back
-  undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
+  # tmux's own press on a tab shows it
+  undo = map (undoKeys.back { "root:MouseDown1Status" = "switch-client -t ="; }) (map (k: "root:${k}") presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
     ++ map (v: "set-environment -gu DND_${v}") all ++ [ "set-hook -gu 'client-detached[11]'" ] ++ [ "set-environment -gu DANEEL_PRESSED" "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
   inherit shadowCommand flashCommand borderless;
   # the pane drag's keys (bar.nix paneLines: only where the titles are), and what takes them out
-  paneLines = [
-    # armed by this client's press on a title, not a floating pane's (what join-pane does with one is not measured)
-    ''bind -n MouseDrag1Control3 { if -F "#{&&:#{!=:${bar.pushed "DRAG_ON" "mouse.drag.enabled"},0},#{&&:${same "#{client_name}" (pvar "A")},#{!:#{pane_floating_flag}}}}" { ${plift} } }''
-    ''set-hook -g 'client-detached[12]' { if -F "#{==:#{hook_client},${pvar "C"}}" { ${pEnd} } }''
-    (pbind "Any" ''if -F "#{mouse_pane}" { ${pStay} } { ${pCancelOwn} ; send-keys -K }'')
-    (pbind "Escape" pCancelOwn)
-    (pbind "MouseDragEnd1Pane" (pDrop pZone))
-    (pbind "MouseDragEnd1Control3" (pDrop pZoneTitle))
-  ] ++ map (p: pbind "MouseDrag1${p}" pStay) (places ++ controls)
-    ++ map (p: pbind "MouseDragEnd1${p}" pCancelOwn) (pEnds ++ lib.remove "Control3" controls)
-    ++ map (p: pbind "MouseUp1${p}" pCancelOwn) (places ++ controls)
-    ++ map (k: pbind k pCancelOwn) (lib.concatMap (n: map (p: "MouseDown${n}${p}") (places ++ controls)) [ "1" "2" "3" ]);
-  paneUndo = [
-    "unbind -q -n MouseDrag1Control3"
+  inherit paneLines;
+  paneUndo = undoKeys.undoOf { } paneLines ++ [
     "set-hook -gu 'client-detached[12]'"
     "unbind -q -a -T ${ptable}"
     ''if -F "${pvar "S"}" { ${pRestore} }''

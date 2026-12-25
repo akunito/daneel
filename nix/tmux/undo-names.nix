@@ -16,16 +16,15 @@ rec {
   # what a line of the undo takes out, or binds back
   # (a binding's own command may set and unset: its key is its name)
   namesOf = line:
-    if lib.hasPrefix "bind " line then map (k: "key:" + k) (grab "^bind( -q)? -n ([^ ]+)" 1 line) else
+    if lib.hasPrefix "if -F \"#{m:* " line then map (k: "key:" + k) (grab "^if -F \"#[{]m:[*] ([a-z]+:[^ ]+) [*],#[{]DANEEL_MINE[}][}]\" " 0 (builtins.substring 0 120 line)) else
     map unquoted (grab "(set|set-environment) -[a-z]*u[a-z]*( -t [^ ]+)? ('[^']+'|[^ ;}\"']+)" 2 line)
-    ++ map (k: "key:" + k) (grab "(unbind|unbind-key)( -q)? -n ([^ ]+)" 2 line)
     ++ map (t: "table:" + t) (grab "unbind -q -a -T ([^ ]+)" 0 line)
     ++ map (h: "hook:" + h) (grab "set-hook -gu '([^']+)'" 0 line)
-    ++ map (f: "source:" + f) (grab "source-file /[^ ]*/[a-z0-9]+-([a-z-]+[.]conf)" 0 line)
+    ++ lib.optional (lib.hasInfix "set-environment -gh DANEEL_MINE " line) "DANEEL_MINE"
     ++ lib.optional (grab "(refresh-client -t [^ ]+ -P '')" 0 line != [ ]) "picture";
   defined =
-    words "key:* table:* hook:* source:* status-format[* window-style window-active-style DND_* DPD_* @daneel_drag_*"
-    ++ each "DANEEL_" "PRESSED RENAMING RENAMER SEL ESC TAB SWAP RDOWN"
+    words "key:* table:* hook:* window-style window-active-style DND_* DPD_* @daneel_drag_*"
+    ++ each "DANEEL_" "PRESSED RENAMING RENAMER SEL ESC TAB SWAP RDOWN MINE"
     ++ each "@daneel_" "rows panes arrow_l arrow_r gname gshown_r gshown_c gslow_r gslow_c dpaper tab_filled tab_grouped tab_tinted tab_picked tab_picked_current gcolour gbg gpre ghead gmarks gtight gleft gasked gpbg group_cmd barmenu_cmd theme save tab_state tab_hidden state panel_cmd palette_cmd paper rpaper rpaper_tinted tab_pulsed tab pic lcap rcap esc_on chosen select_cmd";
   kept =
     # pushed by the service, or set by it and the CLI for a client
@@ -33,6 +32,8 @@ rec {
     # the layout's (its grid, which lines and folds are shown, the room for status lines, the groups' colours, the picture and its record)
     ++ grid
     ++ words "@daneel_rows_at @daneel_status_room @daneel_gauto @daneel_pics picture"
+    # what draws the bar: every generation sets it all
+    ++ words "status-format* window-status-format window-status-current-format status-style message-style @daneel_status_style @daneel_message_style status"
     # the away line
     ++ words "@daneel_hint @daneel_room @daneel_nrows @away @away_since @away_before @away_gen"
     # the windows' title rows and the format that draws them until the lines set it again (bar.nix's `live` takes both out after lines without

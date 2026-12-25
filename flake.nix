@@ -329,7 +329,7 @@
                 ++ matches "set-environment -ghF? (DANEEL_[A-Z_]+)" text
               ));
               used = onText + builtins.readFile ./crates/daneel-client/src/bar.rs;
-              offLines = bar.undrag ++ bar.unaway ++ [ bar.stockMenu ] ++ bar.unpane;
+              offLines = bar.ownUndo;
               off = pkgs.writeText "off.conf" (lib.concatLines offLines);
               # nothing of the undo may come before the line that stops the layout's writes (bar.nix undrag)
               stopsLayoutFirst = lines: builtins.head lines == "set -gu @daneel_rows";
@@ -396,7 +396,7 @@
                 LIVE_ON=${liveFiles.on} LIVE_NEXT=${liveFiles.next} LIVE_WHOLE=${liveFiles.whole} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} LIVE_OFF_OLD=${liveFiles.offOld} LIVE_NOPANES=${liveFiles.noPanes} OFF_BEFORE=${liveFiles.offBefore} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
-                PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} AWAY_SCRIPT=${awayScript} \
+                PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} SAFE_MENUS=${pkgs.writeText "safe-menus.conf" (lib.concatLines bar.safeMenus)} AWAY_SCRIPT=${awayScript} \
                 DARK_COLOURS="${ownColours "dark"}" LIGHT_COLOURS="${ownColours "light"}" \
                 bash ${./nix/tmux/bar-check.sh}
             '');
@@ -804,7 +804,10 @@
               paths = roots: "${pkgs.closureInfo { rootPaths = roots; }}/store-paths";
               # `line` is a function of the status line's number, 0 to 12 (bar.nix tabLines): every one of them
               textOf = v: if lib.isList v then lib.concatLines v else if lib.isFunction v then lib.concatMapStrings (n: v n + "\n") (lib.range 0 12) else v;
-              readOf = theme: pkgs.writeText "read-${theme}.conf" (lib.concatMapStrings (k: textOf (barConfTest.hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; inherit theme; }).${k} + "\n") barRead);
+              # `live` takes the lines and gives those of a deploy, which name the undo's file: the closure has what that one names too
+              readOf = theme:
+                let b = barConfTest.hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; inherit theme; };
+                in pkgs.writeText "read-${theme}.conf" (lib.concatMapStrings (k: textOf (if k == "live" then b.live { lines = barConfTest.linesOf b; } else b.${k}) + "\n") barRead);
               unit =
                 assert lib.assertMsg (!barConfTest.hm.programs.tmux.enable) "one-tmux reads the service of a configuration without programs.tmux";
                 barConfTest.hm.xdg.configFile."systemd/user/daneel.service".source;
@@ -818,13 +821,14 @@
               linesOf = conf: theme: pkgs.writeText "lines-${theme}.conf" (lib.concatMapStrings (k: textOf (conf.hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; inherit theme; }).${k} + "\n") barRead);
               # and programs.tmux with no package (Home Manager's is nullable: tmux installed some other way): the supported one
               withNone = barConfWith pkgs (stubDaneel pkgs) [ { programs.tmux = { enable = true; package = null; }; } ];
+              inUndo = t: pkgs.writeText "live.conf" (lib.concatLines (barConfTest.generation.live { lines = [ barConfTest.onText ]; undo = [ "run-shell -b '${t}/bin/tmux list-sessions'" ]; }));
               allOf = conf: paths [ conf.on conf.onLight (linesOf conf "dark") (linesOf conf "light") conf.hm.xdg.configFile."systemd/user/daneel.service".source ];
             in
             mkCheck "one-tmux" [ ] ''
               scripts/check-one-tmux ${tools.tmux} ${paths [ barConfTest.on barConfTest.onLight (readOf "dark") (readOf "light") unit ]}
               scripts/check-one-tmux ${userTmux} ${allOf withOwn}
               scripts/check-one-tmux ${tools.tmux} ${allOf withNone}
-              for bad in ${paths [ (naming (other "3.7c")) ]} ${paths [ (naming (other tools.tmux.version)) ]} ${paths [ (pkgs.writeText "none.conf" "set -g @x 1\n") ]}; do
+              for bad in ${paths [ (naming (other "3.7c")) ]} ${paths [ (inUndo (other "3.7c")) ]} ${paths [ (naming (other tools.tmux.version)) ]} ${paths [ (pkgs.writeText "none.conf" "set -g @x 1\n") ]}; do
                 if scripts/check-one-tmux ${tools.tmux} "$bad" 2>"$TMPDIR/err"; then echo "check-one-tmux passed with $bad" >&2; exit 1; fi
                 grep -q '^check-one-tmux: ' "$TMPDIR/err" || { echo "wrong failure for $bad:" >&2; cat "$TMPDIR/err" >&2; exit 1; }
                 echo "rejected as expected: $(cat "$TMPDIR/err")"

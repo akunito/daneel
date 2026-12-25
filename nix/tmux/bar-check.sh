@@ -12,6 +12,7 @@
 #   BAR_ON_LIGHT_LOW    a light bar that cannot be read: the contrast check's negative
 #   BAR_NO_SAVE         the drag's lines without a command to save with
 #   PANES_ON, PANES_OFF   the pane titles' lines alone, without the bar's, and what takes them out
+#   SAFE_MENUS          the right presses that an undo binds to safe copies of tmux's menus, as lines
 #   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, MENU_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix)
 #   DARK_COLOURS, LIGHT_COLOURS         each theme's, as an SGR writes them
 # Only from the flake: it needs TMPDIR to be its own and ends its servers with it. Every tmux command has -S (CLAUDE.md).
@@ -51,6 +52,8 @@ for t in $TMUXES; do
   s=$TMPDIR/s; tm() { "$t" -S "$s" "$@"; }
   # One key of a table: 3.7b's `list-keys -T TABLE KEY` prints nothing (measured), so the whole table, filtered; the binding must exist
   rootKey() { tm list-keys -T root | grep -E "^bind-key +-T root +$1 " || { echo "$t: no $1 binding" >&2; return 1; }; }
+  # what tmux's own right-press menus do with names and words of the screen (the scene of the right presses, below)
+  holes='rename-(window|session)[^;}]*%%|respawn-window|run-shell -C [^;]*session_name|#\{q:mouse_'
   tm -f /dev/null new-session -d -s main /bin/sh
   tm set -g default-shell /bin/sh
   stock=$(rootKey MouseDown3Status) stockRoot=$(tm list-keys -T root)
@@ -461,25 +464,27 @@ for t in $TMUXES; do
   tm show-hooks -g | grep -q 'client-detached\[12\]' && [ -n "$(tm show-environment -gh 2>/dev/null | grep '^DPD_' || true)" ] || { echo "$t: a pane drag hook or variable left behind passed the check" >&2; exit 1; }
   tm set-hook -gu 'client-detached[12]'; tm set-environment -gu DPD_S
   panes() { tm list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) '; }
-  own=$PANE_STOCK
-  panes >"$TMPDIR/panes"
-  cmp -s "$TMPDIR/panes" "$own" || { echo "$t: the undo did not put tmux's pane keys back" >&2; diff "$TMPDIR/panes" "$own" >&2; exit 1; }
+  # but MouseDown3Pane, whose menu comes back as the safe copy
+  own=$PANE_STOCK ownSafe=$TMPDIR/pane-stock-safe; grep -v ' MouseDown3Pane ' "$own" >"$ownSafe"
+  panes | grep -v ' MouseDown3Pane ' >"$TMPDIR/panes"
+  cmp -s "$TMPDIR/panes" "$ownSafe" || { echo "$t: the undo did not put tmux's pane keys back" >&2; diff "$TMPDIR/panes" "$ownSafe" >&2; exit 1; }
   # and the file is tmux's own: a server that never had Daneel
   "$t" -S "$TMPDIR/p" -f /dev/null new-session -d /bin/sh
   "$t" -S "$TMPDIR/p" list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) ' >"$TMPDIR/own"
   "$t" -S "$TMPDIR/p" kill-server
   cmp -s "$TMPDIR/own" "$own" || { echo "$t: $own is not tmux's own pane keys" >&2; diff "$TMPDIR/own" "$own" >&2; exit 1; }
-  # and its menus on a right press, the same: put back by the undo, and the file is tmux's own
+  # and its menus on a right press: the undo binds the safe copies (SAFE_MENUS; the whole table is compared below), without a hole of tmux's
+  # own; and the file is tmux's own
   menus() { "$t" -S "$1" list-keys -T root | grep -E ' -T root +(MouseDown3StatusLeft|MouseDown3Empty|M-MouseDown3(Pane|Status|StatusLeft|Empty)) '; }
-  menus "$s" >"$TMPDIR/menus"
-  cmp -s "$TMPDIR/menus" "$MENU_STOCK" || { echo "$t: the undo did not put tmux's right-press menus back" >&2; diff "$TMPDIR/menus" "$MENU_STOCK" >&2; exit 1; }
+  [ "$(menus "$s" | wc -l)" = "$(wc -l <"$MENU_STOCK")" ] || { echo "$t: the undo did not put tmux's right-press menus back" >&2; menus "$s" >&2; exit 1; }
+  if tm list-keys -T root | grep -E "$holes"; then echo "$t: the undo brought back a menu that runs a name, a word or a whole tab's respawn" >&2; exit 1; fi
   "$t" -S "$TMPDIR/p" -f /dev/null new-session -d /bin/sh
   menus "$TMPDIR/p" >"$TMPDIR/own-menus"
   "$t" -S "$TMPDIR/p" kill-server
   cmp -s "$TMPDIR/own-menus" "$MENU_STOCK" || { echo "$t: $MENU_STOCK is not tmux's own menus" >&2; diff "$TMPDIR/own-menus" "$MENU_STOCK" >&2; exit 1; }
   # negative: a pane key that is not tmux's own is seen
   tm bind -n MouseDown1Pane select-pane -t =; panes >"$TMPDIR/panes"
-  if cmp -s "$TMPDIR/panes" "$own"; then echo "$t: a changed pane key passed the stock check" >&2; exit 1; fi
+  if grep -v ' MouseDown3Pane ' "$TMPDIR/panes" | cmp -s - "$ownSafe"; then echo "$t: a changed pane key passed the stock check" >&2; exit 1; fi
   tm source-file "$own"
   # negatives: what each check above is to see, it sees (a hook left behind; a window of one pane with a row; a window's option)
   tm set-hook -g 'window-layout-changed[12]' 'display-message x'
@@ -719,14 +724,105 @@ for t in $TMUXES; do
   if tv show-environment -gh | grep -qE '^DANEEL_(SEL|ESC)='; then echo "$t: the selection left: $(selection)" >&2; exit 1; fi
   tv unbind -n Escape
   tv kill-server; to kill-server; rm -f "$lv" "$lo"
+  # The undo is whole. All that a line of a configuration can set, of a server with Daneel on, used, and then off, is that of a server that
+  # never had it: the keys of every table, the options of every scope, the hooks and both environments. So a name that a line of the bar sets
+  # and no undo takes back is red here, whoever forgot to list it. A client on both, as the layout is a client's.
+  wa=$TMPDIR/wa wb=$TMPDIR/wb wo=$TMPDIR/wo; ws() { "$t" -S "$TMPDIR/$1" "${@:2}"; }
+  # upServer NAME: three tabs, the second of two panes, and a client in a tab of the server wo
+  upServer() {
+    env XDG_CONFIG_HOME="$kc" XDG_STATE_HOME="$ks" "$t" -S "$TMPDIR/$1" -f /dev/null new-session -d -s main -x 90 -y 24 /bin/sh
+    ws "$1" set -g default-shell /bin/sh
+    ws "$1" new-window -d -t main -n two /bin/sh; ws "$1" split-window -d -t main:1 /bin/sh; ws "$1" new-window -d -t main -n three /bin/sh
+    if [ -S "$wo" ]; then ws wo new-window -d "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $TMPDIR/$1 attach -t main"
+    else ws wo -f /dev/null new-session -d -s lab -x 90 -y 24 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $TMPDIR/$1 attach -t main"; fi
+    await "a client of $1" 10 eq 1 ws "$1" display -p -t main '#{session_attached}'
+  }
+  # list-keys pads its columns to the longest key bound: squeezed
+  stateOf() {
+    local w p
+    ws "$1" list-keys | tr -s ' ' | sort | sed 's/^/key: /'
+    ws "$1" show-options -s | sed 's/^/server: /'; ws "$1" show-options -g | sed 's/^/session, global: /'; ws "$1" show-options -gw | sed 's/^/window, global: /'
+    ws "$1" show-hooks -g | sed 's/^/hook: /'; ws "$1" show-hooks -gw | sed 's/^/window hook: /'
+    ws "$1" show-environment -g | sed 's/^/environment: /'; ws "$1" show-environment -gh | sed 's/^/hidden environment: /'
+    ws "$1" show-options -t main | sed 's/^/session: /'; ws "$1" show-hooks -t main | sed 's/^/session hook: /'; ws "$1" show-environment -t main | sed 's/^/session environment: /'
+    for w in 0 1 2; do ws "$1" show-options -w -t "main:$w" | sed "s/^/window $w: /"; done
+    for p in 0.0 1.0 1.1 2.0; do ws "$1" show-options -p -t "main:$p" | sed "s/^/pane $p: /"; done
+  }
+  # What differs on purpose, and nothing else does:
+  #   - six right presses have tmux's menus as Daneel's safe copies: tmux's own paste a tab's or a session's name and words of the screen into
+  #     commands (pane.nix). The control server is given the same text.
+  safeMenus() { ws "$1" source-file "$SAFE_MENUS"; }
+  #   - what a person gave a tab with `daneel group set` is theirs, and there again when Daneel is on again.
+  meant='^window [0-9]: @daneel_group '
+  differs() { diff <(stateOf wb) <(stateOf wa | grep -vE "$meant"); }
+  upServer wb; safeMenus wb
+  # the control is tmux's own but for those six keys, whose holes it has not
+  [ "$(ws wb list-keys -T root | grep -cE "$holes")" = 0 ] || { echo "$t: the safe menus have a hole: $(ws wb list-keys -T root | grep -E "$holes")" >&2; exit 1; }
+  # used CONF: Daneel on by it, with a group, a tab chosen, a layout, a title row, a pane that takes no clicks, what the service pushes
+  used() {
+    ws wa source-file "$1"
+    ws wa set -w -t main:2 @daneel_group one
+    ws wa set-environment -gh DANEEL_CELL_MIN 40; ws wa set-environment -gh DANEEL_UNTIL 9999999999; ws wa set-environment -gh DANEEL_COUNTS C
+    ws wa set-environment -gh DANEEL_HIDDEN '␞1.1 host-a␞'; ws wa set -t main @away 'since 10:00'; ws wa set -p -t main:1.1 @daneel_noclicks 1
+    ws wa set-environment -gh DANEEL_SEL ' c@1 '; ws wa run-shell -C '#{@daneel_esc_on}'
+    ws wa run-shell "#{@daneel_rows}"
+    [ -n "$(ws wa show -qv -t main status)" ] && [ "$(ws wa show -wqv -t main:1 pane-border-status)" = top ] || { echo "$t: no layout or no title row to take back" >&2; exit 1; }
+    [ "$(differs | grep -c '^>')" -ge 200 ] || { echo "$t: with Daneel on only $(differs | grep -c '^>') things differ: the comparison sees nothing" >&2; exit 1; }
+  }
+  for w in "$BAR_ON $BAR_OFF" "$LIVE_ON $LIVE_OFF"; do
+    upServer wa; used "${w% *}"; ws wa source-file "${w#* }"
+    [ -z "$(differs)" ] || { echo "$t: on and off (${w#* }) is not a server without Daneel (< without, > after the off):" >&2; differs | cut -c1-300 >&2; exit 1; }
+    ws wa kill-server; rm -f "$wa"
+  done
+  # its negatives: one name of each kind that no undo knows is seen, and so is one of tmux's own that is gone
+  upServer wa; used "$LIVE_ON"
+  for line in 'bind y display-message x' 'bind -T daneel-other x display-message x' 'set -s @daneel_qq 1' 'set -g @daneel_qq 1' 'set -gw @daneel_qq 1' 'set -g status-left x' \
+    "set-hook -g 'window-renamed[77]' 'display-message x'" "set-hook -g 'client-attached[77]' 'display-message x'" 'set-environment -g QQ 1' 'set-environment -gh QQ 1' \
+    'set -t main @daneel_qq 1' 'set -w -t main:1 @daneel_qq 1' 'set -p -t main:1.1 @daneel_qq 1' 'unbind -n MouseDown1Status' 'unbind g' "set -gu 'status-format[1]'"; do
+    printf '%s\n' "$line" >"$TMPDIR/forgotten.conf"; cat "$LIVE_OFF" "$TMPDIR/forgotten.conf" >"$TMPDIR/off-forgets.conf"
+    ws wa source-file "$TMPDIR/off-forgets.conf"
+    [ "$(differs | grep -c '^[0-9]')" = 1 ] || { echo "$t: '$line', which no undo takes back, gave $(differs | grep -c '^[0-9]') differences, not one: $(differs | cut -c1-300)" >&2; exit 1; }
+    ws wa kill-server; rm -f "$wa"; upServer wa; ws wa source-file "$LIVE_ON"
+  done
+  # What a person set over Daneel's since is theirs: an off leaves it, whichever undo runs (the recorded one, the own one, both).
+  theirKeys='root:MouseDown1Status root:DoubleClick1Status root:C-MouseDown1Status root:WheelUpStatus root:MouseDown3Status root:MouseUp3Status root:MouseDown1Pane root:M-MouseDown3Pane root:MouseDown1Control3 root:Escape prefix:a prefix:g prefix:u'
+  theirs_() {
+    local k
+    for k in $theirKeys; do ws wa bind -T "${k%:*}" "${k#*:}" display-message mine; done
+    ws wa set -g status-style bg=red; ws wa set -g message-style bg=red; ws wa set -g window-status-format mine; ws wa set -g window-status-current-format mine; ws wa set -g 'status-format[1]' mine; ws wa set -g pane-border-format mine
+  }
+  lost() {
+    local k
+    for k in $theirKeys; do ws wa list-keys -T "${k%:*}" | grep -E -- "-T ${k%:*} +${k#*:} +display-message mine\$" >/dev/null || echo "$k"; done
+    for k in status-style message-style; do [ "$(ws wa show -gv "$k")" = bg=red ] || echo "$k"; done
+    for k in window-status-format window-status-current-format 'status-format[1]' pane-border-format; do [ "$(ws wa show -gv "$k")" = mine ] || echo "$k"; done
+  }
+  gone=/nix/store/00000000000000000000000000000000-daneel-undo-0000000000000000.conf
+  for w in recorded own; do
+    ws wa source-file "$LIVE_ON"; ws wa set-environment -gh DANEEL_SEL ' c@1 '; ws wa run-shell -C '#{@daneel_esc_on}'
+    [ "$(ws wa show-environment -gh DANEEL_ESC)" = DANEEL_ESC=1 ] || { echo "$t: the selection's Escape is not bound" >&2; exit 1; }
+    theirs_; [ "$w" = recorded ] || ws wa set -g @daneel_undo "$gone"
+    ws wa source-file "$LIVE_OFF"
+    [ -z "$(lost)" ] || { echo "$t: off ($w undo) took what a person set: $(lost | tr '\n' ' ')" >&2; exit 1; }
+  done
+  # and so does an upgrade with their Escape, bound over the selection's while a tab was chosen
+  for k in $theirKeys; do ws wa unbind -T "${k%:*}" "${k#*:}"; done
+  ws wa source-file "$LIVE_ON"; ws wa set-environment -gh DANEEL_SEL ' c@1 '; ws wa run-shell -C '#{@daneel_esc_on}'
+  theirEscape() { ws wa list-keys -T root | grep -qE -- '-T root +Escape +display-message mine$'; }
+  ws wa bind -n Escape display-message mine; ws wa source-file "$LIVE_NEXT"
+  theirEscape || { echo "$t: an upgrade took an Escape that a person bound over the selection's" >&2; exit 1; }
+  # a `daneel select` from before the mark DANEEL_ESC=0 declined to bind over it without a word: the load does not either
+  ws wa set-environment -gh DANEEL_SEL ' c@1 '; ws wa source-file "$LIVE_NEXT"
+  theirEscape || { echo "$t: a load bound Escape over a person's, declined without a mark" >&2; exit 1; }
+  ws wa kill-server; ws wb kill-server; ws wo kill-server; rm -f "$wa" "$wb" "$wo"
   # The candidate's client against a server of the supported tmux (a host after an upgrade until its server restarts): Daneel on and
   # off load through it, and the server's own pane keys come back. Not in the gate, whose tmux is both.
   if [ "$("$t" -V)" != "tmux $SUPPORTED_VERSION" ]; then
     old=$SUPPORTED_TMUX; cs=$TMPDIR/cs
-    "$old" -S "$cs" -f /dev/null new-session -d -s main /bin/sh; "$old" -S "$cs" list-keys -T root | grep -F Pane >"$TMPDIR/cs-own"
+    "$old" -S "$cs" -f /dev/null new-session -d -s main /bin/sh; "$old" -S "$cs" list-keys -T root | grep -F Pane | grep -v MouseDown3Pane >"$TMPDIR/cs-own"
     if ! "$t" -S "$cs" source-file "$BAR_ON" || ! "$t" -S "$cs" source-file "$BAR_OFF"; then echo "$t: on and off through this client to a $SUPPORTED_VERSION server failed" >&2; exit 1; fi
     [ "$("$t" -S "$cs" display -p '#{version}')" = "$SUPPORTED_VERSION" ] || { echo "$t: the server is not $SUPPORTED_VERSION" >&2; exit 1; }
-    "$old" -S "$cs" list-keys -T root | grep -F Pane >"$TMPDIR/cs-back"
+    "$old" -S "$cs" list-keys -T root | grep -F Pane | grep -v MouseDown3Pane >"$TMPDIR/cs-back"
     cmp -s "$TMPDIR/cs-own" "$TMPDIR/cs-back" || { echo "$t: the undo through this client did not put the $SUPPORTED_VERSION server's pane keys back" >&2; diff "$TMPDIR/cs-own" "$TMPDIR/cs-back" >&2; exit 1; }
     "$old" -S "$cs" kill-server; rm -f "$cs"
   fi
@@ -2426,7 +2522,6 @@ NEG
   # the session menu is a run-shell -C with the sessions' names in its text; the pane menu put #{q:mouse_word} and the line and the link into
   # commands. The whole root table, then the tab's Rename driven.
   hs=$TMPDIR/hs ho=$TMPDIR/ho; th() { "$t" -S "$hs" "$@"; }
-  holes='rename-(window|session)[^;}]*%%|respawn-window|run-shell -C [^;]*session_name|#\{q:mouse_'
   th -f /dev/null new-session -d -s main -n one -x 140 -y 27 /bin/sh
   # the check can fail: tmux's own root table has every one of them
   [ "$(th list-keys -T root | grep -cE "$holes")" -ge 4 ] || { echo "$t: tmux's own right-press menus have none of the holes: the check sees nothing" >&2; exit 1; }
@@ -2555,7 +2650,10 @@ EOF
   tl source-file "$BAR_ON"; tl set-environment -gh DANEEL_FRAME 1; tl run-shell "#{@daneel_rows}"
   rows=$(tl show -gv @daneel_rows); [ "${rows#PATH=}" != "$rows" ] || { echo "$t: the layout's line has no PATH: $rows" >&2; exit 1; }
   tl set -g @daneel_rows "PATH=$b:${rows#PATH=}"
-  before=$(tl show -qv -t main status) # the layout's own, which the undo leaves
+  # the layout's own; the undo takes it back (a session where the bar set lines: the undo is whole), before the held write is let through.
+  # That write changes no status here (the same rows): what it would write is the grid's options, `left` below (negative: the undo without
+  # its first line, `set -gu @daneel_rows`, is red there)
+  before=$(tl show -qv -t main status); [ -n "$before" ] || { echo "$t: the layout gave the session no status: nothing to see" >&2; exit 1; }
   : >"$b/hold"; tl set-environment -gh DANEEL_CELL_MIN 60; tl run-shell -b "#{@daneel_rows}"
   await "a layout at its write" 10 test -e "$b/held"
   # the write is let through in the middle of the undo, after the last line that unsets the grid's options, where the undo waits for it
@@ -2563,7 +2661,7 @@ EOF
   [ "$(grep -c "rm $b/hold" "$b/off.conf")" = 1 ] || { echo "$t: the wait was not put into the undo" >&2; exit 1; }
   tl source-file "$b/off.conf"
   [ -e "$b/wrote" ] || { echo "$t: the layout did not write during the undo" >&2; exit 1; }
-  [ "$(tl show -qv -t main status)" = "$before" ] || { echo "$t: a layout that read before the undo wrote the status after it" >&2; exit 1; }
+  [ -z "$(tl show -qv -t main status)" ] || { echo "$t: the undo left the session the status the layout gave it: $(tl show -qv -t main status)" >&2; exit 1; }
   left=$({ tl list-windows -t main -F '#{@daneel_gcol}#{@daneel_border}'; for w in $(tl list-windows -t main -F '#{window_id}'); do tl show -wqv -t "$w" pane-border-status; done; } | tr '\n' ' ')
   [ -z "${left// /}" ] || { echo "$t: a layout that read before the undo wrote after it: $left" >&2; exit 1; }
   "$t" -S "$lo" kill-server; tl kill-server; rm -f "$li" "$lo"

@@ -194,15 +194,17 @@ let
   unbuilt = need: label: ''"#{?${short need},,-${label}}"'';
   menuStyle = "-b rounded -S fg=${ui},bg=${status} -s bg=${status},fg=${text} -H bg=${active},fg=${ground},bold";
 
+  undoKeys = import ./undo-keys.nix { inherit lib tmux; };
+
   pane = import ./pane.nix {
-    inherit lib pressMenus;
+    inherit lib pressMenus undoKeys;
     bar = { inherit ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet stockMenuBody; };
   };
 
-  select = import ./select.nix { inherit lib program pushed dim bright; };
+  select = import ./select.nix { inherit lib program pushed dim bright undoKeys; };
 
   drag = import ./drag.nix {
-    inherit lib pkgs save tmux;
+    inherit lib pkgs save tmux undoKeys;
     bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed item pre; inherit (palette) rgb; name = nameRest; inherit (formats) hosts; };
   };
 
@@ -373,7 +375,9 @@ let
     ''bind -n Wheel${to.key}Status { if -F "#{@daneel_ghidden_any}" { ${to.scroll} } { ${to.stock} } }''
     ''bind -n Wheel${to.key}StatusDefault { if -F "#{@daneel_ghidden_any}" { ${to.scroll} } }''
   ]) [ { key = "Up"; scroll = scrollUp; stock = "previous-window"; } { key = "Down"; scroll = scrollDown; stock = "next-window"; } ];
-  unwheel = [ "bind -n WheelUpStatus previous-window" "bind -n WheelDownStatus next-window" "unbind -q -n WheelUpStatusDefault" "unbind -q -n WheelDownStatusDefault" ];
+  # tmux's own commands on the keys of the bar's own (list-keys of a fresh 3.8a; checks.tmux-bar compares all of a server after an off with one
+  # that never had Daneel); its menu on a tab as the safe copy
+  stockKeys = { "root:WheelUpStatus" = "previous-window"; "root:WheelDownStatus" = "next-window"; "root:MouseDown3Status" = stockMenuBody; "prefix:g" = "switch-client -T move"; };
   # a click on a mark, or on a group's name, header or folded entry: ids and numbers only, the name is read by the program
   # A range's name is whatever a drawn text says (`#[range=user|g0';x;']` in a name, cut at 15 characters), so every range that reaches a
   # command is taken by a full match, `#{m/r:^g[0-9]+$,…}`: the glob `g[0-9]*` let `g0';x;'` and `g0'$(x)'` through into shell words, and a
@@ -623,7 +627,7 @@ let
   # What the service and the bar leave in the server's hidden environment, and the options of this layout alone and of the away line on each session: nothing reads
   # them with Daneel off. DANEEL_NEXT_, _BACK_ and _ALIAS_IN_ are one a client, by its pid: those of the clients that are there (one that has
   # left keeps its few bytes until the server ends). Hidden machines (DANEEL_HIDDEN) are shown again after an off and on. The service must have
-  # stopped before, or it sets its own again within 10 s. Not here: status, @row, @dense and @scroll_*, which the configuration's own layout
+  # stopped before, or it sets its own again within 10 s. Not here: @row, @dense and @scroll_*, which the configuration's own layout
   # has too and sets again. tmux-bar holds the list to what the crates and these files set.
   # bar_layout.rs's options, as it writes this file (a test there holds the two together)
   layoutOptions = lib.splitString "\n" (builtins.readFile ../layout-options.conf);
@@ -633,6 +637,8 @@ let
   traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RDOWN" "RIGHT_MENU" "ROWS_MAX" "SEL" "ESC" "SELECT_ONE" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; set-environment -ghu DANEEL_MNAME_#{client_pid} ; }"''
+      # the count of status lines that the layout gave the session (it has @daneel_glines there), before the next line takes the sign out
+      ''run-shell -C "#{S:#{?#{!=:#{@daneel_glines},},set -qu -t '#{session_id}' status ; ,}}"''
       ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") ([ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ] ++ gridSession)}}"''
       ''run-shell -C "#{S:#{W:${lib.concatMapStrings (o: "set -wqu -t '#{window_id}' @${o} ; ") gridWindow}}}"''
     ];
@@ -657,11 +663,12 @@ let
       (tab (look "#{E:@daneel_rpaper}")) of onTint;
   # a resting tab that is not pulsed
   restingEither = grouped "#{E:@daneel_tab}" "#{E:@daneel_tab_grouped}" "#{E:@daneel_tab_tinted}";
+  barLine = n: "#{m:*@daneel_*,#{status-format[${toString n}]}}";
   whole = {
   inherit rows line;
   # board 21: a title row on each pane of a window of two or more, its click and its menu; and what takes them back out
   paneLines = pane.lines ++ drag.paneLines;
-  unpane = pane.undo ++ drag.paneUndo;
+  unpane = pane.undo ++ drag.paneUndo ++ [ undoKeys.asked ];
   bind = "bind g { ${panelCommand} }";
   # the next agent that waits for somebody, on any machine (board Main); the client is named, as run-shell's has none
   next = ''bind a { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} next >/dev/null 2>&1 || :" }'';
@@ -678,12 +685,15 @@ let
   # The prompt says which: `rename N ›` and the name to change (coordinator: the 1 in 26 is acceptable so).
   doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "${ofTab "#{window_name}"}"'')} } }'';
   lines = [
+    # @daneel_status_style and _message_style: what these two are when Daneel has set them, for the undo to know its own by
     ''set -g status-style "bg=${picPaper status},fg=${text}"''
+    ''set -gF @daneel_status_style "#{status-style}"''
     # what the picture is drawn in, the cells' own colours (picture.rs COLOURS): status, pill, ground, the current tab, the group colours, their tints
     ''set -g @daneel_pic "${lib.concatStringsSep " " ([ status pill ground active ] ++ groups ++ tints ++ [ bright slot asks ])}"''
     # fill: without it a message covers only its own letters and the line's pills go on beside it (measured on tmux 3.8a, without our patches
     # and with them: the same)
     ''set -g message-style "bg=${panel},fg=${text},fill=${panel}"''
+    ''set -gF @daneel_message_style "#{message-style}"''
     # the service and the menus draw with this one (daneel-client's install_bar_theme), whatever theme.name says until this is loaded again
     "set -g @daneel_theme ${theme}"
     # for the service, which runs the layout again when bar.rows_max changed (bar.rs)
@@ -745,7 +755,8 @@ let
     + lib.concatMapStrings (p: "bind -n MouseDragEnd3${p} { set-environment -gu DANEEL_RDOWN }\n") slipElsewhere
     + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
   tabMenu = "bind u { ${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${lib.replaceStrings [ rule ] [ ''""'' ] (menuItems 1)} }";
-  # tmux's own (list-keys of a fresh server, the same on 3.7b and 3.8): nothing in tmux puts a key back
+  # tmux's own (list-keys of a fresh server, the same on 3.7b and 3.8), made safe: for a configuration that wants it whatever is bound there.
+  # The undo (undrag) puts it back by itself, where the binding is Daneel's.
   stockMenu = "bind -n MouseDown3Status ${stockMenuBody}";
   # a press on the counts opens the panel; on a tab it may be the start of a drag
   # mouse.counts_click (panel, or off: nothing) and mouse.drag.enabled (off: tmux's own press, switch-client -t =, and no drag)
@@ -763,18 +774,33 @@ let
   # and the layout's two options: the dotfiles' undo runs this list. @daneel_panes, the pane titles' switch (pane.nix), goes with
   # @daneel_rows at the head: the off's resizes fire their hook long before unpane. @daneel_rows goes first: the layout writes only while it is set, and
   # traces' `run-shell -C` lines let another client's commands in between (measured on 3.8a: 9 among 2000, none among 2000 `set` lines)
-  undrag = [ "set -gu @daneel_rows" "set -gu @daneel_panes" ] ++ drag.undo ++ select.undo ++ traces ++ map (p: "unbind -q -n MouseDragEnd3${p}") slipElsewhere ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseDragEnd3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+  undrag = [ "set -gu @daneel_rows" "set -gu @daneel_panes" select.first undoKeys.ask ] ++ drag.undo ++ select.undo
+    ++ undoKeys.undoOf stockKeys (wheel ++ [ whole.bind whole.next whole.back whole.palette whole.menu whole.tabMenu whole.doubleClick ])
+    # an older Daneel's press there (menu, above)
+    ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
+    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" ] ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
-    # the configuration's own lines set 0 to 4 again; ours beyond them would stay
-    ++ map (n: "set -gu 'status-format[${toString n}]'") (lib.range 5 tabLines);
+    # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of
+    # the undo (undo-names.nix): every generation sets them all, and tmux's own bar between two generations would be seen.
+    ++ map (n: ''if -F "${barLine n}" { set -gu 'status-format[${toString n}]' }'') (lib.range 3 tabLines)
+    # -u of one line of an array takes the line out, not back to tmux's (measured on 3.8a); of the option, all are tmux's own again (0 to 2).
+    ++ [
+      ''if -F "#{&&:${barLine 0},#{&&:${barLine 1},${barLine 2}}}" { set -gu status-format }''
+      ''if -F "#{m:*@daneel_*,#{window-status-format}}" { set -gu window-status-format }''
+      ''if -F "#{m:*@daneel_*,#{window-status-current-format}}" { set -gu window-status-current-format }''
+    ]
+    ++ map (o: let was = "@daneel_${lib.replaceStrings [ "-" ] [ "_" ] o}"; in ''if -F "#{&&:#{${was}},#{==:#{${o}},#{${was}}}}" { set -gu ${o} } ; set -gu ${was}'') [ "status-style" "message-style" ];
   inherit (drag) shadowCommand flashCommand borderless;
   inherit statusLines;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
   keyStripCols = stripCols;
 };
-  ownUndo = whole.undrag ++ whole.unaway ++ [ whole.stockMenu ] ++ whole.unpane;
+  # In one piece they ask once whose the keys are, at the head, while the bar is still drawn: a second ask in the middle is some 25 ms more of a
+  # bar without tabs at a change of generation (measured on 3.8a at load 18 to 21, 15 changes each, in turns: 502 ms on average with one ask in
+  # the recorded undo, 613 ms with two).
+  ownUndo = lib.remove undoKeys.asked whole.undrag ++ whole.unaway ++ lib.remove undoKeys.ask whole.unpane;
   undoDefined = names.of names.defined ownUndo;
 in
 whole // {
@@ -788,8 +814,9 @@ whole // {
       # with nothing left that takes them out. A format that is not Daneel's is a person's, or the lines' own.
       ''if -F "#{!:#{@daneel_panes}}" { ${pane.restoreKept} ; if -F "#{m:*control|3*,#{pane-border-format}}" { set -gu pane-border-format } }''
       # source-file lets other commands in halfway: a choice made then, while the selection's lines were out, gets its Escape here (not where
-      # `daneel select` declined it for a person's own: DANEEL_ESC 0)
-      ''if -F "#{&&:#{DANEEL_SEL},#{==:#{DANEEL_ESC},}}" { run-shell -C "#{@daneel_esc_on}" }''
+      # `daneel select` declined it for a person's own: DANEEL_ESC 0; nor where Escape is bound at all: a `daneel select` from before that
+      # mark declined without saying so). No shell but where tabs are chosen and nothing is said.
+      ''if -F "#{&&:#{DANEEL_SEL},#{==:#{DANEEL_ESC},}}" { run-shell "${tmux}/bin/tmux list-keys -T root Escape >/dev/null 2>&1 || ${tmux}/bin/tmux run-shell -C '##{@daneel_esc_on}'" }''
     ];
   };
   inherit (generation) offPrologue offEpilogue;
@@ -799,5 +826,7 @@ whole // {
   undoKept = names.of names.kept ownUndo;
   # the selection's lines and their undo, for checks.tmux-bar's generation without them
   selectLines = select.lines;
-  selectUndo = select.undo;
+  selectUndo = [ select.first ] ++ select.undo;
+  # the safe menus of the right presses that the undo binds where tmux has its own: what differs, on purpose, from a server without Daneel
+  safeMenus = map (k: "bind -n ${k} { ${(pane.stock // stockKeys)."root:${k}"} }") [ "MouseDown3Status" "M-MouseDown3Status" "MouseDown3StatusLeft" "M-MouseDown3StatusLeft" "MouseDown3Pane" "M-MouseDown3Pane" ];
 }
