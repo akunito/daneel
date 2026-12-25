@@ -132,7 +132,7 @@ fn doctor_notes_a_tmux_program_of_another_version() {
         "{v}"
     );
     let want = format!(
-        "warn  tmux: this machine's tmux program is tmux 3.7b (tmux -V); Daneel is tested only on {supported}"
+        "warn  tmux: the tmux found on PATH here is tmux 3.7b (tmux -V), the one most of the bar's commands run; Daneel is tested only on {supported}"
     );
     assert!(text.lines().any(|l| l.starts_with(&want)), "{text}");
     // the supported one: no note

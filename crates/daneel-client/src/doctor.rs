@@ -36,17 +36,18 @@ fn own_keys<'c>(full: &'c Config, config: &Config) -> Vec<&'c str> {
         .collect()
 }
 
-/// doctor's note when this machine's tmux program (`tmux -V`) is not the supported one.
+/// doctor's note when the tmux found on PATH (`tmux -V`) is not the supported one: the one the bar's lines that start `daneel` without a
+/// PATH of their own run (most of them, bar.nix); the service's unit and a few lines name the module's pinned one.
 pub(crate) fn tmux_program_note(said: Option<&str>, supported: Option<&str>) -> Option<String> {
     let (v, s) = (said?, supported?);
     (v != s).then(|| {
         format!(
-            "warn  tmux: this machine's tmux program is tmux {v} (tmux -V); Daneel is tested only on {s}: the bar, the service and the tmux server they talk to should all be {s} (a client and a server of two versions may not understand each other)"
+            "warn  tmux: the tmux found on PATH here is tmux {v} (tmux -V), the one most of the bar's commands run; Daneel is tested only on {s}: the bar, the service and the tmux server they talk to should all be {s} (a client and a server of two versions may not understand each other)"
         )
     })
 }
 
-/// What `tmux -V` says here: the program the bar, the service and its client run. Alone, without `-S`: it asks no server.
+/// What `tmux -V` says here: the tmux found on PATH, which most of the bar's lines run (the service names its own). Alone, without `-S`: it asks no server.
 fn tmux_program() -> Option<String> {
     let mut c = std::process::Command::new("tmux");
     c.arg("-V").env_remove("TMUX");
@@ -450,7 +451,7 @@ mod tests {
         assert!(supported_tmux().is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())));
     }
 
-    /// The tmux program here is what the bar, the service and its client run: another version than the one Daneel is tested on is said.
+    /// The tmux found on PATH, which most of the bar's lines run: another version than the one Daneel is tested on is said.
     #[test]
     fn another_tmux_program_is_noted() {
         assert_eq!(tmux_program_note(Some("3.8a"), Some("3.8a")), None);
@@ -459,7 +460,7 @@ mod tests {
         assert_eq!(
             tmux_program_note(Some("3.7b"), Some("3.8a")).as_deref(),
             Some(
-                "warn  tmux: this machine's tmux program is tmux 3.7b (tmux -V); Daneel is tested only on 3.8a: the bar, the service and the tmux server they talk to should all be 3.8a (a client and a server of two versions may not understand each other)"
+                "warn  tmux: the tmux found on PATH here is tmux 3.7b (tmux -V), the one most of the bar's commands run; Daneel is tested only on 3.8a: the bar, the service and the tmux server they talk to should all be 3.8a (a client and a server of two versions may not understand each other)"
             )
         );
     }
