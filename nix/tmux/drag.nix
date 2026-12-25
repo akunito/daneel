@@ -141,7 +141,9 @@ let
   endElsewhere = "#{&&:#{m:=*,${var "GT"}},#{!=:${membersPast},}}";
   blankPlace = "#{?${noGap},#{?#{||:${noLast},#{||:#{!:${noEntry}},${endElsewhere}}},${var "I"},${sum (var "GB") "1"}},${var "GA"}}";
   # the line's word first (its group: at the group's end, `=`), else the pill the drop is beside
-  onBlank = "#{?${noGap},#{?#{m:?*,${var "GZ"}},#{?#{m:@*,${var "GZ"}},=,}${var "GZ"},#{?${noLast},,#{?${noEntry},${atPill (var "GB")},=${var "GE"}}}},${atPill (var "GA")}}";
+  # by a full match: GT goes into groupDrop's shell words, and @daneel_gdrop is an option that anything on the server can set (`0=';x;'` ran x at
+  # a release on a blank, measured on 3.8a)
+  onBlank = "#{?${noGap},#{?#{m/r:^(none|@[0-9]+)$,${var "GZ"}},#{?#{m:@*,${var "GZ"}},=,}${var "GZ"},#{?${noLast},,#{?${noEntry},${atPill (var "GB")},=${var "GE"}}}},${atPill (var "GA")}}";
   pointed = "#{?#{@daneel_gdrop},#{?#{m:g[0-9]*,#{mouse_status_range}},${atName},#{?#{m:[lr][0-9]*,#{mouse_status_range}},${atPill (var "GN")},#{?${blankInBar},${onBlank},}}},}";
   # DND_AF, once DND_P is known: after a pill (by its right half, or a blank past it) whose block the next index is not of
   giAt = i: "#{W:#{?#{==:#{window_index},${i}},#{@daneel_gi},}}";
@@ -272,7 +274,8 @@ let
     ''if -F "#{m:g[0-9]*,#{mouse_status_range}}" { ${set "P" (var "I")} }''
     # on a blank of the bar the caret stands where the drop goes (aimBlank)
     ''if -F "${blankInBar}" { ${set "P" blankPlace} }''
-    ''if -F "#{m:[lr]*,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" "J" ]} } } { ${unset [ "O" "T" "J" ]} ; if -F "${same "#{mouse_status_range}" "s"}" { ${set "P" (var "I")} } }''
+    # a full match: the range's name stands in the timers' commands (stillThere, aim; bar.nix foldClick)
+    ''if -F "#{m/r:^[lr][0-9]+$,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" "J" ]} } } { ${unset [ "O" "T" "J" ]} ; if -F "${same "#{mouse_status_range}" "s"}" { ${set "P" (var "I")} } }''
     (set "AF" after)
   ];
 

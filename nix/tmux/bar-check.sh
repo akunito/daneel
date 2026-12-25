@@ -224,7 +224,7 @@ for t in $TMUXES; do
   if printf '%s' "$r3" | grep -qF 'run-shell -C "display-menu'; then echo "$t: the right press opens the tab menu" >&2; exit 1; fi
   # hand check D4: what `daneel menu` opens from the press closed at the release (measured, bar.nix): those open at the release,
   # and nothing of theirs is left on the press
-  for want in 'menu counts #{mouse_x}' 'menu host @#{s/^h//:mouse_status_range} #{mouse_x}' 'menu bar #{mouse_x}'; do
+  for want in 'menu counts #{mouse_x}' "menu host '@#{s/^h//:mouse_status_range}' #{mouse_x}" 'menu bar #{mouse_x}'; do
     printf '%s' "$u3" | grep -qF "$want" || { echo "$t: the right release has no '$want'" >&2; exit 1; }
     if printf '%s' "$r3" | grep -qF "$want"; then echo "$t: '$want' opens on the press, and closes at the release" >&2; exit 1; fi
   done
@@ -259,7 +259,8 @@ for t in $TMUXES; do
   # hand check D4: no Host ▸ on a tab of this machine (an empty label is no item)
   [ -z "$(tm display-message -p "$label")" ] || { echo "$t: a local tab has a Host item: $(tm display-message -p "$label")" >&2; exit 1; }
   # Copy target id: a view tab's target, or this machine's HOST/PID-START/PANE, as the panel's Y
-  target=$(grep -oE 'set-buffer -w -- "[^"]*"' "$TAB_MENU" | head -1 | sed -E 's/^set-buffer -w -- "//; s/"$//')
+  # (read late, ## for #: the item gives it to set -F)
+  target=$(grep -oE 'set -gF @daneel_copy "[^"]*"' "$TAB_MENU" | head -1 | sed -E 's/^set -gF @daneel_copy "//; s/"$//; s/##/#/g')
   tm set-environment -gh DANEEL_SELF host-c
   want="host-c/$(tm display -p '#{pid}-#{start_time}')/$(tm display -p '#{pane_id}' | tr -d %)"
   [ "$(tm display -p "$target")" = "$want" ] || { echo "$t: the local target id is $(tm display -p "$target"), not $want" >&2; exit 1; }
@@ -1460,6 +1461,129 @@ for t in $TMUXES; do
   arm; th source-file "$BAR_ON"; eq "$all " hooked || { echo "$t: the layout's hooks, loaded again: $was" >&2; exit 1; }
   th source-file "$BAR_OFF"; eq "" hooked || { echo "$t: the undo left the layout's $was" >&2; exit 1; }
   "$t" -S "$ho" kill-server; th kill-server; rm -f "$hi" "$ho"
+  # Foreign text at a parser. A client of its own, and x on its server's PATH: a command short enough for a range's name (tmux cuts one at
+  # 15 characters) that leaves a witness file, so a name that sh or tmux parses is seen. The steps that close a menu a click may open:
+  # `daneel menu` opens one from its run-shell -b, in its own time.
+  fs=$TMPDIR/fs fo=$TMPDIR/fo fw=$TMPDIR/foreign-hit; tf() { "$t" -S "$fs" "$@"; }
+  mkdir -p "$TMPDIR/fbin"; printf '#!/bin/sh\ntouch %s\n' "$fw" >"$TMPDIR/fbin/x"; chmod +x "$TMPDIR/fbin/x"
+  PATH="$TMPDIR/fbin:$PATH" "$t" -S "$fs" -f /dev/null new-session -d -s main -n one -x 140 -y 27 /bin/sh
+  tf set -g default-shell /bin/sh; tf source-file "$BAR_ON"; tf set -g mouse on
+  tf new-window -d -t main -n two /bin/sh
+  printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/fo.conf"
+  "$t" -S "$fo" -f "$TMPDIR/fo.conf" new-session -d -s lab -x 140 -y 30 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $fs attach -t main"
+  await "a client" 5 not eq "" tf list-clients -F x
+  fc=$(tf list-clients -F '#{client_name}')
+  fo2() { "$t" -S "$fo" "$@"; }
+  onScreen() { fo2 capture-pane -p -t lab | grep -qF -- "$1"; }
+  noMenu() { ! onScreen '╭'; }
+  # at WORD: fx fy, the column of WORD's second letter on the last line that has it
+  at() { local cap line; cap=$(fo2 capture-pane -p -t lab); fy=$(printf '%s\n' "$cap" | { grep -nF -- "$1" || :; } | tail -1 | cut -d: -f1); [ -n "$fy" ] || { echo "$t: no '$1' on the screen to click" >&2; exit 1; }; line=$(printf '%s\n' "$cap" | sed -n "${fy}p"); fx=$(( $(printf '%s' "${line%%"$1"*}" | LC_ALL=C.UTF-8 wc -m) + 2 )); }
+  # click WORD BUTTON: a press and its release (SGR: 0 left, 2 right, 16 Ctrl+left)
+  click() { at "$1"; fo2 send-keys -t lab -l "$(printf '\033[<%s;%s;%sM\033[<%s;%s;%sm' "$2" "$fx" "$fy" "$2" "$fx" "$fy")"; }
+  # after WHAT: what a click started has had its time; no file, and no menu left open for the next click
+  after() {
+    sleep 0.5 # sleep: a run-shell -b that a click starts has run by then, and nothing says it did not
+    [ ! -e "$fw" ] || { echo "$t: $1 ran what the name says" >&2; exit 1; }
+    noMenu || fo2 send-keys -t lab Escape
+    await "no menu after $1" 3 noMenu
+  }
+  # hit WHAT: the negative's: the file comes
+  hit() {
+    await "the file from $1: the check above sees nothing" 5 test -e "$fw"
+    sleep 0.5 # sleep: the item as it was runs x twice, and the second one, after the rm, was taken for the next check's (2 of 5 runs)
+    rm -f "$fw"; noMenu || fo2 send-keys -t lab Escape; await "no menu after $1" 3 noMenu
+  }
+  # U5: a clicked range's name is any text a status line draws, and the bar put g0';x;' (it passed the glob g[0-9]*) and h1;x; into shell words.
+  # Ranges of their own on the hosts line, where a service draws its chips (DANEEL_HOSTS, while DANEEL_UNTIL is ahead): a left, a Ctrl+ and a
+  # right click on g0';x;', a right click on h1;x;, and no file (each made it before, measured on 3.8a).
+  tf set-environment -gh DANEEL_UNTIL $(( $(date +%s) + 3600 ))
+  tf set-environment -gh DANEEL_HOSTS "#[range=user|g0';x;']GGG#[norange] #[range=user|h1;x;]HHH#[norange]"
+  # drawn at once: a status line is drawn again at status-interval or an event, and the first draw of the attach may be before the variables
+  drawnNow() { tf refresh-client -S -t "$fc"; onScreen "$1"; }
+  await "the two ranges on the hosts line" 10 drawnNow 'GGG HHH'
+  click GGG 0; after "a left click on the range g0';x;'"
+  click GGG 16; after "a Ctrl+click on the range g0';x;'"
+  click GGG 2; after "a right click on the range g0';x;'"
+  click HHH 2; after "a right click on the range h1;x;"
+  # its negative: the same bindings with the globs of before (and the host's @N bare) make the file, by the same clicks
+  grep -E '^bind -n (C-)?Mouse(Down1|Up3)Status ' "$BAR_ON" | sed -E "s|#\{m/r:\^([gh])\[0-9\]\+\\\$,|#{m:\1[0-9]*,|g; s|'@#\{s/\^h//:mouse_status_range\}'|@#{s/^h//:mouse_status_range}|g" >"$TMPDIR/globs.conf"
+  [ "$(grep -oF '#{m:g[0-9]*,' "$TMPDIR/globs.conf" | wc -l)" -ge 3 ] || { echo "$t: the negative put no glob back: $(head -c 300 "$TMPDIR/globs.conf")" >&2; exit 1; }
+  tf source-file "$TMPDIR/globs.conf"
+  click GGG 0; hit "a left click with the glob"
+  click GGG 16; hit "a Ctrl+click with the glob"
+  click GGG 2; hit "a right click with the glob"
+  click HHH 2; hit "a right click on h1;x; with the glob and @N bare"
+  # U4: Copy target id pasted @daneel_target into two commands, and whatever can set that option chooses it. prefix u, Y on a tab whose
+  # target says `a" ; run-shell "x`: no file, and the buffer is the target whole (measured on 3.8a: x ran twice before); then a plain one.
+  tf set -w -t main:0 @daneel_target 'a" ; run-shell "x'
+  copied() { tf send-keys -K -c "$fc" C-b u; await "the tab menu of prefix u" 3 onScreen 'Copy target id'; tf send-keys -K -c "$fc" Y; await "the menu gone after Y" 3 noMenu; }
+  copied; after "Copy target id of a target with a quote and a command"
+  eq 'a" ; run-shell "x' tf show-buffer || { echo "$t: Copy target id copied [$was], not the target whole" >&2; exit 1; }
+  tf set -w -t main:0 @daneel_target 'host-a/12-34/5'; copied
+  eq 'host-a/12-34/5' tf show-buffer || { echo "$t: Copy target id of a plain target copied [$was]" >&2; exit 1; }
+  [ -z "$(tf show -gqv @daneel_copy)" ] || { echo "$t: Copy target id left its option set" >&2; exit 1; }
+  # its negative: the item as it was, the target in its two commands, makes the file by the same keys
+  tf set -w -t main:0 @daneel_target 'a" ; run-shell "x'
+  printf '%s\n' 'bind U { display-menu -x 0 -y 0 "Copy target id" Y { set-buffer -w -- "#{@daneel_target}" ; display-message -d 1500 "copied: #{@daneel_target}" } }' >"$TMPDIR/copy-before.conf"
+  tf source-file "$TMPDIR/copy-before.conf"
+  tf send-keys -K -c "$fc" C-b U; await "the item as it was" 3 onScreen 'Copy target id'; tf send-keys -K -c "$fc" Y
+  hit "Copy target id as it was"
+  tf set -wu -t main:0 @daneel_target
+  # A drop on a blank of the bar takes the group that @daneel_gdrop names for that line, and hands it to `daneel group drop` in shell words
+  # (drag.nix onBlank): the option saying `';x;'` for every line, the tab two dragged past the last pill makes no file.
+  tf run-shell "#{@daneel_rows}"; await "the layout's drop zones" 5 not eq "" tf show -qv -t main @daneel_gdrop
+  await "the tab two in the bar" 5 drawnNow ' two'
+  hand() { sleep 0.05; } # sleep: a hand's pace between two events (the pre-arm check above has the reason)
+  # the press, the lift and the drop lay the bar out again, which writes the option: no layout from here to the end of the two drags
+  tf set-environment -gh DANEEL_FRAME 1; tf set -g @daneel_rows true
+  dropped() {
+    await "the tab two" 5 drawnNow ' two'; tf set -t main @daneel_gdrop " 0=';x;' 1=';x;' 2=';x;' 3=';x;' "; at ' two'
+    fo2 send-keys -t lab -l "$(printf '\033[<0;%s;%sM' $((fx + 2)) "$fy")"; hand
+    fo2 send-keys -t lab -l "$(printf '\033[<32;%s;%sM' $((fx + 5)) "$fy")"; hand
+    fo2 send-keys -t lab -l "$(printf '\033[<32;%s;%sM' 100 "$fy")"; hand
+    lifted=$(tf display -p '#{DND_L}|#{DND_GZ}|#{DND_GT}')
+    fo2 send-keys -t lab -l "$(printf '\033[<0;%s;%sm' 100 "$fy")"
+  }
+  dragOver() { ! tf show-environment -gh | grep -q '^DND_S='; }
+  dropped; after "a drop on a blank whose line says ';x;'"
+  [ "$lifted" = "1|';x;'|" ] || { echo "$t: the drag over the blank was [$lifted]: lifted, the line's word, no group" >&2; exit 1; }
+  await "the drag over" 5 dragOver
+  # its negative: the glob of before makes the file by the same drag
+  { grep -F '^(none|@[0-9]+)$' "$BAR_ON" || :; } | sed 's/m\/r:^(none|@\[0-9\]+)\$,/m:?*,/g' >"$TMPDIR/zone-before.conf"
+  [ "$(grep -cF 'm:?*,#{DND_GZ}' "$TMPDIR/zone-before.conf")" -ge 3 ] || { echo "$t: the negative put no glob back in the drag's bindings" >&2; exit 1; }
+  tf source-file "$TMPDIR/zone-before.conf"
+  dropped; [ "$lifted" = "1|';x;'|';x;'" ] || { echo "$t: with the glob the drag over the blank was [$lifted]" >&2; exit 1; }
+  hit "a drop on a blank with the glob"
+  await "the drag over" 5 dragOver
+  tf source-file "$BAR_ON"; tf set -g mouse on
+  # U6: the side column drew a group's name without q/h, so `#[range=user|g0';x;']CLICKME` drew a range of its own there, which U5's
+  # sinks took (measured on 3.8a: with both, a left click ran x). Both tabs in that group, the form with the side column: a left click on
+  # the name makes no file, and the range under it is the group's own, g and its ordinal (a middle click of this check's says which). The
+  # layout takes such a name for no group, so a plain one is laid out first and the name changes after it, as the bar draws it until the next.
+  # DANEEL_FRAME: line 0's #() would lay out again as it is drawn
+  tf set-environment -gu DANEEL_HOSTS; tf set-environment -gh DANEEL_FRAME 1
+  for w in 0 1; do tf set -w -t "main:$w" @daneel_group plain; done
+  tf set-environment -gh DANEEL_BAR_GROUPS side; tf run-shell "#{@daneel_rows}"
+  await "the side column" 10 drawnNow '▾ plain'
+  for w in 0 1; do tf set -w -t "main:$w" @daneel_group "#[range=user|g0';x;']CLICKME"; done
+  await "the side column with the other name" 10 not drawnNow '▾ plain'
+  tf bind -n MouseDown2Status run-shell -b "printf '%s' #{q/s:mouse_status_range} >$TMPDIR/frange"
+  # the name's first column: two after the ▾
+  nameAt() { at '▾ '; fx=$((fx + 1)); }
+  press() { fo2 send-keys -t lab -l "$(printf '\033[<%s;%s;%sM\033[<%s;%s;%sm' "$1" "$fx" "$fy" "$1" "$fx" "$fy")"; }
+  rm -f "$TMPDIR/frange"; nameAt; press 1
+  await "the range under the group's name" 3 test -s "$TMPDIR/frange"
+  grep -qxE 'g[0-9]+' "$TMPDIR/frange" || { echo "$t: the group's name draws a range of its own: [$(cat "$TMPDIR/frange")]" >&2; exit 1; }
+  # last: on the group's own range a left click folds it, and the layout then takes the name for no group
+  nameAt; press 0; after "a left click on the group's name"
+  # its negative: the same probe on a text that draws its range (the hosts line, where a service's text is a format) says it
+  tf set-environment -gh DANEEL_HOSTS "#[range=user|g0';x;']GGG#[norange]"; await "the range on the hosts line" 10 drawnNow GGG
+  rm -f "$TMPDIR/frange"; at GGG; press 1
+  await "the probe's range" 3 test -s "$TMPDIR/frange"
+  eq "g0';x;'" cat "$TMPDIR/frange" || { echo "$t: the middle click's probe says [$was] on the range g0';x;': it sees nothing" >&2; exit 1; }
+  for w in 0 1; do tf set -wu -t "main:$w" @daneel_group; done; tf set-environment -gu DANEEL_BAR_GROUPS
+  tf set-environment -gu DANEEL_HOSTS
+  fo2 kill-server; tf kill-server; rm -f "$fs" "$fo" "$fw"
   # A right click on a tab that is not the current one: that tab's menu, over the current window (tmux 3.8 shows a menu on its
   # target's window only, and opened none: bar.nix ofTab), and what it does is about that tab, the current one staying. Servers of
   # its own, a window as high as the menu (3.7b opens no menu taller than the terminal, measured).

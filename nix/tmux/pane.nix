@@ -120,7 +120,8 @@ let
     ''-T "#[fg=${ui}]#[bold]${menuTitle}" -t = -x "${beside}" -y "${below}"''
     # ✓ while its clicks go to it: only a program that asks for the mouse gets them
     # greyed where it would change nothing to be seen: a program that does not ask for the mouse, its clicks not turned off
-    ''"#{?#{||:#{mouse_any_flag},#{@daneel_noclicks}},Clicks go to the app#{?${app},  ✓,},-The app takes no clicks}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
+    # ## in its command: the item is expanded as the menu opens and then parsed, and anything can set a pane option (bar-check's rule 1)
+    ''"#{?#{||:#{mouse_any_flag},#{@daneel_noclicks}},Clicks go to the app#{?${app},  ✓,},-The app takes no clicks}" M { if -F "##{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
     # Peek of the pane under the pointer would show what is on the screen: greyed, and said; left out where the menu is short, as before. As
     # wide as "Peek · not built yet" was: a wider item made the menu wider than its placement allows (at 60 columns a click at the 29th left it
     # under the pointer, and the release chose in it)

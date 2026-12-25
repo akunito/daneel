@@ -255,8 +255,10 @@ let
   sideShort = "#{p/#{e|-|:#{@daneel_gside},1}/:}";
   # the side column: the group's name at the left of its first line (▾, the fold's click), dim again on the first line shown of one that began
   # above it, else blank. A name has 8 columns at most: `=/7/…` draws 8 (measured).
+  # q/h as the header's: a name is drawn, and `#[range=user|g0';x;']` in one drew a range of its own (measured on 3.8a). With it a # counts
+  # twice for `p`; a group's name has none (group.rs refuses it).
   sideName = colour:
-    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:@daneel_group}},#{=/7/…:@daneel_group},#{@daneel_group}}}";
+    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:#{q/h:@daneel_group}}},#{=/7/…:#{q/h:@daneel_group}},#{q/h:@daneel_group}}}";
   side = "#{?#{@daneel_gfirst},${sideName "#{E:@daneel_gcolour}"},#{?#{&&:#{m:?*,#{@daneel_gi}},#{==:#{@daneel_gline},#{@daneel_bar_top}}},${sideName dim},${sideShort}}}";
   leftmost = "#{==:#{@daneel_gcol},#{e|+|:#{@daneel_gside},1}}";
   # what stands before a pill; `blank`: the drag's caret may stand there
@@ -373,6 +375,9 @@ let
   ]) [ { key = "Up"; scroll = scrollUp; stock = "previous-window"; } { key = "Down"; scroll = scrollDown; stock = "next-window"; } ];
   unwheel = [ "bind -n WheelUpStatus previous-window" "bind -n WheelDownStatus next-window" "unbind -q -n WheelUpStatusDefault" "unbind -q -n WheelDownStatusDefault" ];
   # a click on a mark, or on a group's name, header or folded entry: ids and numbers only, the name is read by the program
+  # A range's name is whatever a drawn text says (`#[range=user|g0';x;']` in a name, cut at 15 characters), so every range that reaches a
+  # command is taken by a full match, `#{m/r:^g[0-9]+$,…}`: the glob `g[0-9]*` let `g0';x;'` and `g0'$(x)'` through into shell words, and a
+  # left and a right click ran x (measured on 3.8a; `g12` passes both). A click costs one regex, ≈ 13 µs.
   scrollClick = ''if -F "#{==:#{mouse_status_range},scroll-u}" { ${scrollUp} } { ${scrollDown} }'';
   foldClick = ''run-shell -b "#{@daneel_group_cmd} fold-at '#{s/^g//:mouse_status_range}' '#{session_id}' >/dev/null 2>&1 || :"'';
 
@@ -535,7 +540,10 @@ let
     # tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab, argv_for). Export as ▸: the formats into export.dir.
     ''"${at (11 + rr) "0" "Export as ▸"}" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     # Copy target id: as the panel's Y has it, HOST/PID-START/PANE (own.rs: #{pid}-#{start_time}); a view tab's is @daneel_target
-    ''"#{?${short copyLeast},,#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},, · not known}}" Y { set-buffer -w -- "${ofTab target}" ; display-message -d 1500 "copied: ${ofTab target}" } ${rule}''
+    # Whatever can set that option chooses it, and an item is expanded and then parsed: so it is read late into an option, which set -F takes
+    # as it is, and given to set-buffer by a bare q/s (measured on 3.8a: `a" ; run-shell "x` pasted into the command ran x twice; through the
+    # option it ran nothing and was copied whole). A bare #{q/s:…} straight in a { } block is a syntax error as the file is read: hence run-shell -C.
+    ''"#{?${short copyLeast},,#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},, · not known}}" Y { set -gF @daneel_copy "${late (ofTab target)}" ; run-shell -C "set-buffer -w -- ##{q/s:@daneel_copy}" ; display-message -d 1500 "copied: ##{@daneel_copy}" ; set -gu @daneel_copy } ${rule}''
     '' ${unbuilt tabNeed "Swap with… · not built yet"} s ""''
     ''"#{?${short tabLeast},,#{?${ofTab "#{window_start_flag}"},-,}Swap left#{?${ofTab "#{window_start_flag}"}, · it is the first,}}" < { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|-|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     ''"#{?${short tabLeast},,#{?${ofTab "#{window_end_flag}"},-,}Swap right#{?${ofTab "#{window_end_flag}"}, · it is the last,}}" > { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|+|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
@@ -581,8 +589,8 @@ let
   barMenu = what: on: ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ${what} '#{session_id}' '${on}' #{mouse_x} >/dev/null 2>&1 || :"'';
   rightRelease = lib.concatStrings [
     "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
-    "{ if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${menuOf "host @#{s/^h//:mouse_status_range}"} } "
-    "{ if -F \"#{m:g[0-9]*,#{mouse_status_range}}\" { ${barMenu "group" "#{mouse_status_range}"} } "
+    "{ if -F \"#{m/r:^h[0-9]+$,#{mouse_status_range}}\" { ${menuOf "host '@#{s/^h//:mouse_status_range}'"} } "
+    "{ if -F \"#{m/r:^g[0-9]+$,#{mouse_status_range}}\" { ${barMenu "group" "#{mouse_status_range}"} } "
     "{ if -F \"#{==:#{mouse_status_range},window}\" { ${tabRelease} } "
     "{ if -F \"#{!=:#{mouse_status_range},toast}\" { ${menuOf "bar"} } } } } }"
   ];
@@ -742,7 +750,7 @@ in
   # mouse.counts_click (panel, or off: nothing) and mouse.drag.enabled (off: tmux's own press, switch-client -t =, and no drag)
   # a click on a toast opens the panel (board 23: what it is about)
   # every press takes DANEEL_PRESSED first, whichever branch it runs (the toast's and the counts' too: pane.nix)
-  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; ${select.plain} ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m:g[0-9]*,#{mouse_status_range}}\" { ${foldClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } }");
+  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; ${select.plain} ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m/r:^h[0-9]+$,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m/r:^g[0-9]+$,#{mouse_status_range}}\" { ${foldClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } }");
   # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
   awayLines = [
     "set-hook -g 'client-focus-out[11]' \"run-shell -b '${away} out #{s/[$]//:session_id}'\""

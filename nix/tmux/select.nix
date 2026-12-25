@@ -45,7 +45,8 @@ let
   # name of the bar's and the client's tty only.
   act = how: ''run-shell "#{@daneel_select_cmd} ${how} '#{client_name}' '#{session_id}' '#{mouse_status_range}' '#{window_id}' >/dev/null 2>&1 || :"'';
   # a tab, or a group's name
-  onTab = "#{||:#{==:#{mouse_status_range},window},#{m:g[0-9]*,#{mouse_status_range}}}";
+  # by a full match: the range's name goes into act's shell words (bar.nix foldClick)
+  onTab = "#{||:#{==:#{mouse_status_range},window},#{m/r:^g[0-9]+$,#{mouse_status_range}}}";
 in
 {
   inherit chosen;

@@ -760,7 +760,7 @@ fn a_bar_menu_stays_after_the_release() {
         }
     });
     let menu = format!(
-        "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' '{}' menu host @#{{s/^h//:mouse_status_range}} #{{mouse_x}}\"",
+        "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' '{}' menu host '@#{{s/^h//:mouse_status_range}}' #{{mouse_x}}\"",
         env!("CARGO_BIN_EXE_daneel")
     );
     // the menu is on one client: the one of window 0's outer pane. Whether it was there while the button was down, and after the release.
@@ -769,7 +769,7 @@ fn a_bar_menu_stays_after_the_release() {
             "bind-key",
             "-n",
             key,
-            &format!("if -F '#{{m:h[0-9]*,#{{mouse_status_range}}}}' {{ {menu} }}"),
+            &format!("if -F '#{{m/r:^h[0-9]+$,#{{mouse_status_range}}}}' {{ {menu} }}"),
         ]);
         let f = frame(0);
         let y = f.lines().count();
@@ -835,7 +835,7 @@ fn a_bar_menu_stays_after_the_release() {
         "bind-key",
         "-n",
         "MouseUp3Status",
-        &format!("if -F '#{{m:h[0-9]*,#{{mouse_status_range}}}}' {{ {menu} }}"),
+        &format!("if -F '#{{m/r:^h[0-9]+$,#{{mouse_status_range}}}}' {{ {menu} }}"),
     ]);
     let at = |f: &str, what: &str| -> Option<(usize, usize)> {
         f.lines()
