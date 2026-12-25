@@ -176,6 +176,7 @@
             # this generation with one line changed; and its negative: one whose recorded undo takes out what was set meanwhile too
             next = bar.live { lines = linesOf bar ++ [ "set -g @daneel_qq 1" ]; };
             whole = generation.live { lines = linesOf bar; undo = bar.ownUndo; };
+            noPanes = bar.live { lines = lib.subtractLists bar.paneLines (linesOf bar); };
             off = bar.offPrologue ++ bar.ownUndo ++ bar.offEpilogue;
             offOld = bar.offPrologue ++ older.undo ++ bar.offEpilogue;
           };
@@ -337,6 +338,7 @@
               ownFile = undoOf own;
               endsRecord = text: lib.hasSuffix "\nset -gu @daneel_undo\n" text;
               records = u: lines: builtins.elemAt lines 2 == ''set -g @daneel_undo "${u.file}"'';
+              splits = lines: builtins.length (undoNames.of undoNames.defined lines) + builtins.length (undoNames.of undoNames.kept lines) == builtins.length lines;
               renamed = change: (undoOf (own // change)).name != ownFile.name;
               # a window's hook whose commands come after a run-shell -C may run them after the undo: it asks for @daneel_panes (pane.nix),
               # which the whole off and the panes' own unset before anything that resizes
@@ -370,7 +372,7 @@
             assert undoNames.unsorted undoNames (bar.ownUndo ++ [ "set -gu @daneel_qq" ]) == [ "@daneel_qq" ];
             assert undoNames.unsorted (undoNames // { kept = undoNames.kept ++ [ "@daneel_theme" ]; }) bar.ownUndo == [ "@daneel_theme" ];
             # and every line is in one: no line without a name, none with names of both
-            assert builtins.length bar.undoDefined + builtins.length bar.undoKept == builtins.length bar.ownUndo;
+            assert splits bar.ownUndo && !(splits (bar.ownUndo ++ [ "set -gu @daneel_rows ; set -gu @daneel_hint" ]));
             assert endsRecord ownFile.text && !(endsRecord (lib.concatLines own.undo));
             assert records ownFile live.on && !(records (undoOf (own // { lines = [ ]; })) live.on);
             assert renamed { lines = own.lines ++ [ "set -g @daneel_qq 1" ]; } && renamed { undo = own.undo ++ [ "set -gu @daneel_qq" ]; } && !(renamed { });
@@ -391,7 +393,7 @@
               ICOUNT="$TMPDIR/icount" TMUXES="${lib.concatMapStringsSep " " lib.getExe tmuxes}" SUPPORTED_TMUX=${lib.getExe tools.tmux} SUPPORTED_VERSION=${tools.tmux.version} \
                 STOCK_TMUX=${lib.getExe (tmuxAt pkgs tmuxSupported.version tmuxSupported.hash [ ])} \
                 STATUS_LINES=${lib.escapeShellArg bar.statusLines} \
-                LIVE_ON=${liveFiles.on} LIVE_NEXT=${liveFiles.next} LIVE_WHOLE=${liveFiles.whole} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} LIVE_OFF_OLD=${liveFiles.offOld} OFF_BEFORE=${liveFiles.offBefore} \
+                LIVE_ON=${liveFiles.on} LIVE_NEXT=${liveFiles.next} LIVE_WHOLE=${liveFiles.whole} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} LIVE_OFF_OLD=${liveFiles.offOld} LIVE_NOPANES=${liveFiles.noPanes} OFF_BEFORE=${liveFiles.offBefore} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
                 PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} AWAY_SCRIPT=${awayScript} \

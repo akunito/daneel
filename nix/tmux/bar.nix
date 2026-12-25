@@ -780,7 +780,17 @@ in
 whole // {
   # The lines for a running server (live.nix): the bar's undo of what a generation defines, and after it the caller's (`undo`, of what its own
   # lines define), recorded for whatever loads next. What was set meanwhile stays (undo-names.nix).
-  live = { lines, undo ? [ ] }: generation.live { inherit lines; undo = undoDefined ++ undo; };
+  live = { lines, undo ? [ ] }: generation.live {
+    inherit lines;
+    undo = undoDefined ++ undo;
+    after = [
+      # The title rows are kept (undo-names.nix), and `lines` may be without the pane titles: then the older rows and their format would stay
+      # with nothing left that takes them out. A format that is not Daneel's is a person's, or the lines' own.
+      ''if -F "#{!:#{@daneel_panes}}" { ${pane.restore} ; if -F "#{m:*control|3*,#{pane-border-format}}" { set -gu pane-border-format } }''
+      # source-file lets other commands in halfway: a choice made then, while the selection's lines were out, gets its Escape here
+      ''if -F "#{&&:#{DANEEL_SEL},#{!:#{DANEEL_ESC}}}" { run-shell -C "#{@daneel_esc_on}" }''
+    ];
+  };
   inherit (generation) offPrologue offEpilogue;
   # the whole undo, an off generation's; and its two parts
   inherit ownUndo;

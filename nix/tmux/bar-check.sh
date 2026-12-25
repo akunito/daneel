@@ -8,7 +8,7 @@
 #   BAR_ON, BAR_OFF, BAR_ON_LIGHT       the lines of the bar, those that take it out, and the light theme's
 #   LIVE_ON, LIVE_OLD, LIVE_OFF   what a deploy sources into a running server (live.nix): this generation, one from before the selection,
 #                       and what takes Daneel out; LIVE_NEXT: this one with a line changed; LIVE_WHOLE: one whose recorded undo takes out
-#                       what was set meanwhile too (the negative); LIVE_OFF_OLD: off around LIVE_OLD's own undo; OFF_BEFORE: the latter's undo as it was before the record, with no prologue
+#                       what was set meanwhile too (the negative); LIVE_OFF_OLD: off around LIVE_OLD's own undo; LIVE_NOPANES: this one without the pane titles; OFF_BEFORE: the latter's undo as it was before the record, with no prologue
 #   BAR_ON_LIGHT_LOW    a light bar that cannot be read: the contrast check's negative
 #   BAR_NO_SAVE         the drag's lines without a command to save with
 #   PANES_ON, PANES_OFF   the pane titles' lines alone, without the bar's, and what takes them out
@@ -541,8 +541,9 @@ for t in $TMUXES; do
   record() { tv show -gqv @daneel_undo; }
   # list-keys pads its columns to the longest key bound: squeezed
   ctrlClick() { tv list-keys -T root | grep -E ' -T root +C-MouseDown1Status ' | tr -s ' '; }
-  # what of the selection is left: its Ctrl+click, an Escape that names its option, its hooks
+  # what of the selection is left: its Ctrl+click, an Escape that names its option, its hooks, what is chosen and that Escape is ours
   selection() {
+    tv show-environment -gh | grep -E '^DANEEL_(SEL|ESC)=' || true
     [ "$(ctrlClick)" = "$(tr -s ' ' <<<"$stockCtrl")" ] || echo "Ctrl+click: $(ctrlClick)"
     tv list-keys -T root | grep -E ' -T root +Escape .*@daneel_chosen' || true
     tv show-hooks -g | grep -E 'client-(detached|session-changed)\[15\]' || true
@@ -550,7 +551,7 @@ for t in $TMUXES; do
   # this generation, with something chosen on the bar: the Escape that `daneel select` binds then
   choose() { tv source-file "$LIVE_ON"; tv set-environment -gh DANEEL_SEL ' c@1 '; tv run-shell -C '#{@daneel_esc_on}'; }
   choose
-  [ "$(selection | grep -c .)" = 4 ] || { echo "$t: the selection is not all there: $(selection)" >&2; exit 1; }
+  [ "$(selection | grep -c .)" = 6 ] || { echo "$t: the selection is not all there: $(selection)" >&2; exit 1; }
   newer=$(record)
   # a rollback to a generation that has the record: the newer one's undo runs, then its own
   tv source-file "$LIVE_OLD" || { echo "$t: the older generation did not load over the newer" >&2; exit 1; }
@@ -563,7 +564,7 @@ for t in $TMUXES; do
   tv set -g @daneel_undo /nix/store/00000000000000000000000000000000-daneel-undo-0000000000000000.conf
   tv set -g @daneel_state 1
   tv source-file "$LIVE_OLD" || { echo "$t: a record that is gone failed the load" >&2; exit 1; }
-  [ "$(selection | grep -c .)" = 4 ] || { echo "$t: with the record gone, left of the selection: $(selection)" >&2; exit 1; }
+  [ "$(selection | grep -c .)" = 6 ] || { echo "$t: with the record gone, left of the selection: $(selection)" >&2; exit 1; }
   [ -z "$(tv show -gqv @daneel_state)" ] || { echo "$t: with the record gone the own undo did not run" >&2; exit 1; }
   [ "$(record)" = "$older" ] || { echo "$t: the record after one that is gone: $(record)" >&2; exit 1; }
   # only a file that is a generation's undo in the store is run from the record: one outside it, one reached through the store by `..` (tmux's
@@ -573,9 +574,9 @@ for t in $TMUXES; do
   for bad in "$evil" "$store/../..$evil" "$store/*-daneel-undo-*"; do
     choose; tv set -g @daneel_undo "$bad"
     tv source-file "$LIVE_OLD" || { echo "$t: a record of $bad failed the load" >&2; exit 1; }
-    [ -z "$(tv show -gqv @marker)" ] && [ "$(selection | grep -c .)" = 4 ] || { echo "$t: a record of $bad was run" >&2; exit 1; }
+    [ -z "$(tv show -gqv @marker)" ] && [ "$(selection | grep -c .)" = 6 ] || { echo "$t: a record of $bad was run" >&2; exit 1; }
     choose; tv set -g @daneel_undo "$bad"; tv source-file "$LIVE_OFF_OLD"
-    [ -z "$(tv show -gqv @marker)" ] && [ "$(selection | grep -c .)" = 4 ] || { echo "$t: off ran a record of $bad" >&2; exit 1; }
+    [ -z "$(tv show -gqv @marker)" ] && [ "$(selection | grep -c .)" = 6 ] || { echo "$t: off ran a record of $bad" >&2; exit 1; }
   done
   # off runs the recorded undo (its own lines here know no selection), and takes the record out, one that is gone too
   choose; tv source-file "$LIVE_OFF_OLD"
@@ -584,7 +585,7 @@ for t in $TMUXES; do
   [ -z "$(record)" ] || { echo "$t: off left the record: $(record)" >&2; exit 1; }
   # a rollback to a generation from before the record runs only what that one knows: the selection stays (documented)
   choose; tv source-file "$OFF_BEFORE"
-  [ "$(selection | grep -c .)" = 4 ] || { echo "$t: an undo from before the record took the selection out: $(selection)" >&2; exit 1; }
+  [ "$(selection | grep -c .)" = 6 ] || { echo "$t: an undo from before the record took the selection out: $(selection)" >&2; exit 1; }
   # and the record stays, for its one-command cure
   tv source-file -F '#{@daneel_undo}'
   [ -z "$(selection)$(record)" ] || { echo "$t: the recorded undo by hand left: $(selection) $(record)" >&2; exit 1; }
@@ -593,6 +594,9 @@ for t in $TMUXES; do
   [ "$(tv show -gqv @daneel_state)" = 1 ] || { echo "$t: the same generation again ran its undo" >&2; exit 1; }
   tv set -g @daneel_undo /nix/store/00000000000000000000000000000000-daneel-undo-0000000000000000.conf; tv source-file "$LIVE_ON"
   [ -z "$(tv show -gqv @daneel_state)" ] || { echo "$t: with another record the undo did not run" >&2; exit 1; }
+  # a choice that came in while a load was on its way (source-file lets other commands in) has its Escape at the end of the load
+  tv set-environment -gh DANEEL_SEL ' c@1 '; tv source-file "$LIVE_ON"
+  [ "$(selection | grep -c .)" = 6 ] || { echo "$t: chosen tabs and no Escape after a load: $(selection)" >&2; exit 1; }
   # off, after on: no option of Daneel's is left, the record neither
   ours() { { tv show-options -g; tv show-options -gw; tv show-options -s; } | grep -E '^@daneel_' || true; }
   [ -n "$(ours)" ] || { echo "$t: no option of Daneel's is seen" >&2; exit 1; }
@@ -633,6 +637,8 @@ for t in $TMUXES; do
     TMUX=$lv,1,0 XDG_CONFIG_HOME=$kc XDG_STATE_HOME=$ks sh -c "$(tv show -gv @daneel_group_cmd) fold two" >/dev/null
     settle
   }
+  # of selection()'s lines: the two variables and the Escape key itself
+  chosenAndEscape='^DANEEL_|-T root +Escape '
   tv source-file "$LIVE_ON"
   for n in 2 3 4 5 6 7 8 9 10 11 12; do tv new-window -d -t main -n "tab$n" /bin/sh; done
   for n in 1 2 3 4 5 6; do tv set -w -t "main:$n" @daneel_group one; done
@@ -650,18 +656,40 @@ for t in $TMUXES; do
   : >"$winch"; tv resize-pane -t "$pane" -U 2; await "a resize counted" 10 winched 1
   tv resize-pane -t "$pane" -D 2; await "the second resize counted" 10 winched 2
   before=$(kept)
-  : >"$winch"
+  # tmux 3.8a sends a resize at once and holds the next ones for 250 ms (server-client.c, server_client_check_pane_resize): those become one
+  # SIGWINCH, or none where the size ends as it was. So a quiet time before the load and after it: without it the load's own could not be told.
+  quiet() { sleep 0.4; } # sleep: longer than tmux's 250 ms resize timer
+  quiet; : >"$winch"
+  # chosen tabs go with the load, whole: what is chosen, its Escape and that the Escape is ours
+  tv set-environment -gh DANEEL_SEL ' c@1 '; tv run-shell -C '#{@daneel_esc_on}'
+  [ "$(selection | grep -cE "$chosenAndEscape")" = 3 ] || { echo "$t: nothing chosen before the load: $(selection)" >&2; exit 1; }
   tv source-file "$LIVE_NEXT"; [ "$(tv show -gqv @daneel_qq)" = 1 ] || { echo "$t: the next generation did not load" >&2; exit 1; }
   settle
   [ "$(kept)" = "$before" ] || { echo "$t: a change of generation lost what was set:" >&2; diff <(echo "$before") <(kept) >&2; exit 1; }
-  # one real resize after it, so that any SIGWINCH of the load is counted by now: that one alone
+  if selection | grep -qE "$chosenAndEscape"; then echo "$t: a change of generation left part of the selection: $(selection)" >&2; exit 1; fi
+  quiet
+  [ "$(winches)" = 0 ] || { echo "$t: a change of generation resized the pane: $(winches) SIGWINCH" >&2; exit 1; }
+  # and the count still counts after it
   tv resize-pane -t "$pane" -U 2; await "the resize after the load" 10 winched 1
-  [ "$(winches)" = 1 ] || { echo "$t: a change of generation resized the pane: $(winches) SIGWINCH with the one of the control" >&2; exit 1; }
   tv resize-pane -t "$pane" -D 2
   # negative: a recorded undo that takes out what was set, too
   setUp "$LIVE_WHOLE"; before=$(kept)
+  quiet; : >"$winch"
   tv source-file "$LIVE_NEXT"; settle
   if [ "$(kept)" = "$before" ]; then echo "$t: an undo of everything left what was set as it was" >&2; exit 1; fi
+  quiet
+  [ "$(winches)" -ge 2 ] || { echo "$t: an undo of the title rows and the lines again were $(winches) SIGWINCH: the count would not see a resize" >&2; exit 1; }
+  # M1: a generation without the pane titles (they are a configuration's choice) leaves no row and no format of an older one's, which
+  # nothing would take out any more; a person's own format stays
+  titles() { tv list-windows -t main -F '#{window_id}' | while read -r w; do tv show -wqv -t "$w" pane-border-status; done | grep -c top || true; }
+  daneelFormat() { tv show -gv pane-border-format | grep -qF 'control|3'; }
+  tv source-file "$LIVE_ON"
+  { [ "$(titles)" -ge 1 ] && daneelFormat; } || { echo "$t: no title row before the generation without them" >&2; exit 1; }
+  tv source-file "$LIVE_NOPANES"
+  [ "$(titles)" = 0 ] || { echo "$t: a generation without the pane titles left $(titles) title rows" >&2; exit 1; }
+  if daneelFormat; then echo "$t: a generation without the pane titles left their format" >&2; exit 1; fi
+  tv set -g pane-border-format mine; tv source-file "$LIVE_NOPANES"
+  [ "$(tv show -gv pane-border-format)" = mine ] || { echo "$t: a generation without the pane titles took a person's own format" >&2; exit 1; }
   tv kill-server; to kill-server; rm -f "$lv" "$lo"
   # The candidate's client against a server of the supported tmux (a host after an upgrade until its server restarts): Daneel on and
   # off load through it, and the server's own pane keys come back. Not in the gate, whose tmux is both.

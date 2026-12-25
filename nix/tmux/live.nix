@@ -25,7 +25,8 @@ rec {
     in
     { inherit name text; file = pkgs.writeText name text; };
   # An ON generation's live lines. The record is set before the lines: a deploy cut half way still leaves the next one this undo to run.
-  live = { lines, undo }:
+  # `after`: what puts the server right once the lines are in; no part of the generation's name.
+  live = { lines, undo, after ? [ ] }:
     let u = (undoOf { inherit lines undo; }).file; in
     [
       stop
@@ -33,6 +34,7 @@ rec {
       ''set -g @daneel_undo "${u}"''
     ]
     ++ lines
+    ++ after
     # What was kept (the layout's lines and cells among it) is then drawn as these lines draw it.
     ++ [ ''if -F "#{@daneel_rows}" { run-shell -b "#{@daneel_rows}" }'' ];
   # An OFF generation's live lines: these first, its own undo lines, then offEpilogue. A configuration with Daneel off needs nothing of this

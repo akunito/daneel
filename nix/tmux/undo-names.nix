@@ -35,8 +35,9 @@ rec {
     ++ words "@daneel_rows_at @daneel_status_room @daneel_gauto @daneel_pics picture"
     # the away line
     ++ words "@daneel_hint @daneel_room @daneel_nrows @away @away_since @away_before @away_gen"
-    # the windows' title rows and what draws them (the off's look at the format to know a row of Daneel's, so it goes with them), and a pane's
-    # clicks switch
+    # the windows' title rows and the format that draws them until the lines set it again (bar.nix's `live` takes both out after lines without
+    # the pane titles; the off takes a row for Daneel's by @daneel_border, and by the format only where a Daneel from before it set the row), and
+    # a pane's clicks switch
     ++ words "pane-border-status pane-border-format @daneel_border @daneel_noclicks";
   # the names that are not in exactly one of two lists, and the lines that are no list's
   unsorted = { defined, kept, ... }: lines: lib.filter (n: has defined n == has kept n) (lib.unique (lib.concatMap namesOf lines));
