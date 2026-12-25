@@ -196,7 +196,6 @@ fn a_persons_own_escape_is_left_alone() {
     d.here.ok(&["run-shell", &clear]);
     no_variable(&d);
     theirs();
-    choose();
     assert_eq!(esc(), None, "nothing chosen, and the mark stays");
     choose();
     // theirs taken back while tabs are chosen: the next choice binds the selection's
