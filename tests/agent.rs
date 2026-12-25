@@ -601,18 +601,24 @@ fn the_forced_key_never_exports() {
     std::fs::create_dir_all(&dir).expect("mkdir");
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
-    let (list, last) = ("case $verb in hello | snapshot) ;;", "hello) ask ;;");
+    let (list, last) = (
+        "case $verb in hello | snapshot | snapshot2) ;;",
+        "hello) ask ;;",
+    );
     assert_eq!(
         (text.matches(list).count(), text.matches(last).count()),
         (1, 1)
     );
     std::fs::write(
         &copy,
-        text.replace(list, "case $verb in hello | snapshot | history) ;;")
-            .replace(
-                last,
-                "history) history_verb 1-1 1 0 - \"$nonce\" ;;\nhello) ask ;;",
-            ),
+        text.replace(
+            list,
+            "case $verb in hello | snapshot | snapshot2 | history) ;;",
+        )
+        .replace(
+            last,
+            "history) history_verb 1-1 1 0 - \"$nonce\" ;;\nhello) ask ;;",
+        ),
     )
     .expect("write");
     let run = |agent: &str, asked: &str| {
@@ -1108,14 +1114,17 @@ fn the_forced_key_never_makes_a_window() {
     std::fs::create_dir_all(&dir).expect("mkdir");
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
-    let (list, last) = ("case $verb in hello | snapshot) ;;", "hello) ask ;;");
+    let (list, last) = (
+        "case $verb in hello | snapshot | snapshot2) ;;",
+        "hello) ask ;;",
+    );
     assert_eq!(
         (text.matches(list).count(), text.matches(last).count()),
         (1, 1)
     );
     std::fs::write(
         &copy,
-        text.replace(list, "case $verb in hello | snapshot | new) ;;")
+        text.replace(list, "case $verb in hello | snapshot | snapshot2 | new) ;;")
             .replace(
                 last,
                 "new) new_verb 1-1 \"$HOME\" shell n \"$nonce\" ;;\nhello) ask ;;",
@@ -2212,23 +2221,32 @@ fn the_forced_key_never_marks_or_renames() {
     std::fs::create_dir_all(&dir).expect("mkdir");
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
-    let (list, last) = ("case $verb in hello | snapshot) ;;", "hello) ask ;;");
+    let (list, last) = (
+        "case $verb in hello | snapshot | snapshot2) ;;",
+        "hello) ask ;;",
+    );
     assert_eq!(
         (text.matches(list).count(), text.matches(last).count()),
         (1, 1)
     );
     std::fs::write(
         &copy,
-        text.replace(list, "case $verb in hello | snapshot | seen) ;;")
-            .replace(last, "seen) seen_verb 1-1 0 ;;\nhello) ask ;;"),
+        text.replace(
+            list,
+            "case $verb in hello | snapshot | snapshot2 | seen) ;;",
+        )
+        .replace(last, "seen) seen_verb 1-1 0 ;;\nhello) ask ;;"),
     )
     .expect("write");
     // and one with View only on the key's list: it reaches it (no server: 22)
     let copy_look = dir.join("agent-look");
     std::fs::write(
         &copy_look,
-        text.replace(list, "case $verb in hello | snapshot | look) ;;")
-            .replace(last, "look) ro=1; view 1-1 0 ;;\nhello) ask ;;"),
+        text.replace(
+            list,
+            "case $verb in hello | snapshot | snapshot2 | look) ;;",
+        )
+        .replace(last, "look) ro=1; view 1-1 0 ;;\nhello) ask ;;"),
     )
     .expect("write");
     let run = |agent: &str, shell: &str, asked: &str| {

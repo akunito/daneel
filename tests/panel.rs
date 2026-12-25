@@ -562,7 +562,7 @@ fn errors_are_errors() {
 /// D3 for the panel: a host that does not answer, and a service that has only just started, hide nothing else and delay no key.
 #[test]
 fn a_frozen_host_delays_no_key() {
-    // the lab's panes are shells: panel.show_shells lists them (ANSWER panel-shells (b))
+    // the lab's panes run its fake agent (a row each); panel.show_shells would list shells too (ANSWER panel-shells (b))
     let Some(l) = Lab::with(
         "panel",
         r#"{"interval_ms":500,"timeout_ms":3000}"#,
@@ -578,7 +578,7 @@ fn a_frozen_host_delays_no_key() {
     let svc = l.service();
     run(&s, &l.h.path(""), &l.h.runtime());
     // One is there, the other not yet known: `ls` would have to ask both.
-    wait_for(&s, |t| t.contains("host-a … not") && t.contains("0 sh"));
+    wait_for(&s, |t| t.contains("host-a … not") && t.contains("0 claude"));
     let frozen_b = l.h.freeze_tmux("host-b");
     let mut times = Vec::new();
     for i in 0..60 {
@@ -602,7 +602,7 @@ fn a_frozen_host_delays_no_key() {
     // It says so when the service goes, and what is there stays.
     drop(svc);
     wait_for(&s, |t| {
-        t.contains("no service is running") && t.contains("0 sh") && t.contains("host-b … not")
+        t.contains("no service is running") && t.contains("0 claude") && t.contains("host-b … not")
     });
     // One with another configuration, which the panel then reads too.
     let config = l.h.path("c/daneel/config.json");
@@ -623,7 +623,7 @@ fn a_frozen_host_delays_no_key() {
     std::fs::write(&config, keys).expect("write");
     run(&s, &l.h.path(""), &l.h.runtime());
     wait_for(&s, |t| {
-        t.contains("0 sh") && !t.contains("service") && !t.contains("not known")
+        t.contains("0 claude") && !t.contains("service") && !t.contains("not known")
     });
 }
 

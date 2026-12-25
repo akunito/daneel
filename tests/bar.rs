@@ -1436,7 +1436,7 @@ fn the_desktop_is_told_what_waits() {
     let service = l.service();
     l.set_state("host-a", "ask");
     wait("the ask shown", &|t| {
-        t.contains("-a daneel -p -u critical -- host-a · tab 0 sh asks")
+        t.contains("-a daneel -p -u critical -- host-a · tab 0 claude asks")
     });
     l.set_state("host-a", "busy");
     wait("closed", &|t| {
@@ -1444,7 +1444,7 @@ fn the_desktop_is_told_what_waits() {
     });
     l.set_state("host-a", "error");
     wait("the error shown", &|t| {
-        t.contains("-u normal -- host-a · tab 0 sh error")
+        t.contains("-u normal -- host-a · tab 0 claude error")
     });
     // a close that fails keeps the id: what comes next replaces it (-r), not a second one beside it
     std::fs::write(&fail, "").expect("write");
@@ -1454,7 +1454,7 @@ fn the_desktop_is_told_what_waits() {
     });
     l.set_state("host-a", "ask");
     wait("the ask in its place", &|t| {
-        t.contains("-r 7 -- host-a · tab 0 sh asks")
+        t.contains("-r 7 -- host-a · tab 0 claude asks")
     });
     // a restart: what was shown is adopted, not sent again, and closed when it goes
     drop(service);
@@ -1470,7 +1470,7 @@ fn the_desktop_is_told_what_waits() {
     // done is told once; its next finish is collected (notify.done_group_s), an ask is not held by it
     l.set_state("host-a", "done");
     wait("the done one", &|t| {
-        t.contains("-u normal -- host-a · tab 0 sh done")
+        t.contains("-u normal -- host-a · tab 0 claude done")
     });
     // a clean restart: the way out closes it, and what was told is kept for the next service, which does not tell it again
     stop_with(&mut service, "-TERM");
@@ -1496,7 +1496,7 @@ fn the_desktop_is_told_what_waits() {
     std::thread::sleep(Duration::from_secs(3)); // sleep: three of the notification thread's seconds, past notify.delay_s
     assert_eq!(lines().matches("notify-send").count(), 5, "{}", lines());
     l.set_state("host-a", "ask");
-    wait("the ask", &|t| t.matches("sh asks").count() == 3);
+    wait("the ask", &|t| t.matches("claude asks").count() == 3);
     let t = lines();
     assert_eq!(t.matches("notify-send").count(), 6, "{t}");
     assert!(!t.contains("host-c"), "{t}");
@@ -1823,8 +1823,12 @@ fn a_new_ask_is_a_toast() {
     for o in ["@daneel_host", "@daneel_target"] {
         l.h.tmux("host-c", &["set-option", "-w", "-u", "-t", "main:0", o]);
     }
-    let plain = ["respawn-pane", "-k", "-t", "main:0", "exec sleep 1000"];
-    l.h.tmux("host-c", &plain);
+    // an agent of here in front (the lab's fake: believe ends a state over another program)
+    let plain = format!(
+        "exec {} -c 'sleep 1000; exit 0'",
+        l.h.fake_agent("host-c").display()
+    );
+    l.h.tmux("host-c", &["respawn-pane", "-k", "-t", "main:0", &plain]);
     // tmux gives a tab its program's name when it likes, seconds later or not at all while nobody looks, and a toast keeps the name it was made
     // with (red in two gates, 2026-12-21, the second one waiting for it): the test names the tab itself
     l.h.tmux("host-c", &["rename-window", "-t", "main:0", "sleep"]);
@@ -1859,7 +1863,7 @@ fn a_new_ask_is_a_toast() {
     wait(
         "the error told",
         b,
-        "host-a 0 sh error · prefix a goes there",
+        "host-a 0 claude error · prefix a goes there",
     );
     drop(service);
 }
@@ -1969,15 +1973,17 @@ fn a_done_window_shown_is_seen() {
         return;
     };
     let t = |args: &[&str]| l.h.tmux("host-c", args);
+    // the lab's fake agent in front of each: believe ends a done over a plain shell
+    let agent = l.h.fake_agent("host-c").display().to_string();
     let conf = l.h.path("seen.conf");
     std::fs::write(&conf, SEEN_HOOKS).expect("write");
     t(&["source-file", conf.to_str().expect("UTF-8")]);
     // as tmux-sensible has it: the clients' terminals say when they gain and lose focus
     t(&["set-option", "-g", "focus-events", "on"]);
-    t(&["new-window", "-d", "-t", "main:1", "/bin/sh"]);
-    t(&["new-window", "-d", "-t", "main:2", "/bin/sh"]);
-    t(&["split-window", "-d", "-t", "main:2", "/bin/sh"]);
-    t(&["new-window", "-d", "-t", "main:3", "/bin/sh"]);
+    t(&["new-window", "-d", "-t", "main:1", &agent]);
+    t(&["new-window", "-d", "-t", "main:2", &agent]);
+    t(&["split-window", "-d", "-t", "main:2", &agent]);
+    t(&["new-window", "-d", "-t", "main:3", &agent]);
     t(&["set-option", "-w", "-t", "main:3", "@daneel_host", "host-a"]);
     // the words of a view's pane (own.rs show), which the service does not count as a pane of here; given as one string tmux would quote
     // it in pane_start_command, and PANE_FILTER's $ would not match (measured on 3.8a)
@@ -1995,8 +2001,8 @@ fn a_done_window_shown_is_seen() {
         "12-34",
         "5",
     ]);
-    t(&["new-session", "-d", "-s", "side", "/bin/sh"]);
-    t(&["new-window", "-d", "-t", "side:7", "/bin/sh"]);
+    t(&["new-session", "-d", "-s", "side", &agent]);
+    t(&["new-window", "-d", "-t", "side:7", &agent]);
     let set = |p: &str, s: &str| {
         t(&["set-option", "-p", "-t", p, "@claude", s]);
     };
@@ -2009,16 +2015,16 @@ fn a_done_window_shown_is_seen() {
     l.both_show("!1 ✓4");
     start_panel(&l);
     panel_wait(&l, "the done rows", &|p| {
-        p.contains("✓ host-c main:1 sh") && p.contains("✓ host-c side:7 sh")
+        p.contains("✓ host-c main:1 claude") && p.contains("✓ host-c side:7 claude")
     });
 
     // a window switch in the session both clients look at
     t(&["select-window", "-t", "main:1"]);
     l.both_show("!1 ✓3");
     panel_wait(&l, "the row of the window shown gone", &|p| {
-        !p.contains("✓ host-c main:1 sh")
-            && p.contains("✓ host-c side:7 sh")
-            && p.contains("✓ host-c main:2 sh")
+        !p.contains("✓ host-c main:1 claude")
+            && p.contains("✓ host-c side:7 claude")
+            && p.contains("✓ host-c main:2 claude")
     });
     assert_eq!(state("main:1"), "idle");
     for w in ["main:2", "main:3", "main:4"] {
@@ -2058,7 +2064,7 @@ fn a_done_window_shown_is_seen() {
     t(&["switch-client", "-c", &a, "-t", "side"]);
     l.both_show("!1 ✓2");
     panel_wait(&l, "the row of the session's window gone", &|p| {
-        !p.contains("✓ host-c side:7 sh")
+        !p.contains("✓ host-c side:7 claude")
     });
     let kept = ["main:2.0", "main:2.1", "main:3", "main:4", "side:7"].map(state);
     assert_eq!(kept, ["ask", "done", "done", "done", "idle"]);
@@ -2245,7 +2251,7 @@ fn what_was_toasted_is_in_the_missed_list_until_it_is_seen() {
     wait("the list", &|t| {
         t.contains("missed · 1")
             && t.lines()
-                .any(|r| r.contains("! host-a 0 sh") && r.contains("asks"))
+                .any(|r| r.contains("! host-a 0 claude") && r.contains("asks"))
     });
     // leaving it clears what it showed
     press("Escape");
@@ -2331,7 +2337,7 @@ fn a_desktop_notification_is_in_the_missed_list() {
         Duration::from_millis(20),
         || {
             let t = std::fs::read_to_string(&said).unwrap_or_default();
-            if t.contains("host-a · tab 0 sh done") {
+            if t.contains("host-a · tab 0 claude done") {
                 Ok(())
             } else {
                 Err(t)
@@ -2343,14 +2349,14 @@ fn a_desktop_notification_is_in_the_missed_list() {
     panel_wait(&l, "the list", &|t| {
         t.contains("missed · 1")
             && t.lines()
-                .any(|r| r.contains("✓ host-a 0 sh") && r.contains("done"))
+                .any(|r| r.contains("✓ host-a 0 claude") && r.contains("done"))
     });
     // the same pane asks now: the notification is replaced, and the entry with it (one a pane, as what it is now)
     l.set_state("host-a", "ask");
     panel_wait(&l, "the entry is an ask now", &|t| {
         t.contains("missed · 1")
             && t.lines()
-                .any(|r| r.contains("! host-a 0 sh") && r.trim_end().ends_with("asks"))
+                .any(|r| r.contains("! host-a 0 claude") && r.trim_end().ends_with("asks"))
     });
 }
 
@@ -2523,7 +2529,7 @@ fn the_desktop_buttons_snooze() {
     l.wait("both hosts", served);
     l.set_state("host-a", "ask");
     wait_said(&said, "the ask shown", |t| {
-        t.contains("-- host-a · tab 0 sh asks")
+        t.contains("-- host-a · tab 0 claude asks")
     });
     let (_, v) = l.ls();
     assert_eq!(counts(&v, "blocked"), 1, "{v}");
@@ -2599,7 +2605,7 @@ fn after_group_s_a_new_item_is_a_new_notification_on_one_line() {
     l.wait("both hosts", served);
     l.set_state("host-a", "ask");
     wait_said(&said, "the first", |t| {
-        t.contains("-- host-a · tab 0 sh asks")
+        t.contains("-- host-a · tab 0 claude asks")
     });
     l.set_state("host-b", "ask");
     wait_said(&said, "the group", |t| t.contains("-- 2 need you"));
@@ -2613,7 +2619,7 @@ fn after_group_s_a_new_item_is_a_new_notification_on_one_line() {
         "a new notification, not a replace: {call}"
     );
     assert!(
-        t.contains("2 need you ! host-a · tab 0 sh asks  ! host-b · tab 0 sh asks"),
+        t.contains("2 need you ! host-a · tab 0 claude asks  ! host-b · tab 0 claude asks"),
         "one line, two spaces apart: {t}"
     );
 }
@@ -2944,7 +2950,7 @@ fn the_buttons_sent_for_an_ask() {
     sent_exactly(
         "btn-argv-ask",
         "ask",
-        "notify-send -A default=Open -A open=Open -A snooze=Snooze 15 m -a daneel -p -u critical -- host-a · tab 0 sh asks",
+        "notify-send -A default=Open -A open=Open -A snooze=Snooze 15 m -a daneel -p -u critical -- host-a · tab 0 claude asks",
     );
 }
 
@@ -2953,7 +2959,7 @@ fn the_buttons_sent_for_an_error() {
     sent_exactly(
         "btn-error",
         "error",
-        "notify-send -A default=Open -A open=Open -a daneel -p -u normal -- host-a · tab 0 sh error",
+        "notify-send -A default=Open -A open=Open -a daneel -p -u normal -- host-a · tab 0 claude error",
     );
 }
 
@@ -2962,7 +2968,7 @@ fn the_buttons_sent_for_a_done_one() {
     sent_exactly(
         "btn-argv-done",
         "done",
-        "notify-send -A default=Open -A open=Open -a daneel -p -u normal -- host-a · tab 0 sh done",
+        "notify-send -A default=Open -A open=Open -a daneel -p -u normal -- host-a · tab 0 claude done",
     );
 }
 

@@ -10,7 +10,7 @@
 )]
 
 use daneel_json::{Value, parse};
-use daneel_lab::{Hosts, assert_ok, sshd, tmux_present};
+use daneel_lab::{Hosts, Server, assert_ok, sshd, tmux_present};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
@@ -928,7 +928,7 @@ fn a_host_without_an_agent_is_sent_one() {
     assert_eq!(json(&h, &["ls"]).0, 0);
     let call = std::fs::read_to_string(seen).expect("read");
     assert!(
-        call.starts_with("sh -s -- snapshot ")
+        call.starts_with("sh -s -- snapshot2 ")
             && call
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b" -".contains(&b)),
@@ -1350,5 +1350,183 @@ fn new_makes_a_session_on_a_host() {
         windows().lines().any(|l| l.starts_with("work")),
         "{}",
         windows()
+    );
+}
+
+/// A lab server, this machine's host for `daneel ls` (`self` and its socket), and a fake agent: /bin/sh under the name claude in the lab's
+/// root (tmux shows argv[0]'s base name: measured on 3.8a), run by its absolute path from a script that names it only by $DNL_FAKE, so that
+/// the pane's start command names no agent. Never a bare `claude`: a developer's PATH has the real one.
+fn believe_lab(name: &str) -> Option<(Server, std::path::PathBuf)> {
+    if !tmux_present() {
+        return None;
+    }
+    let s = Server::start(name);
+    let bin = s.root().join("bin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    std::os::unix::fs::symlink("/bin/sh", bin.join("claude")).expect("symlink");
+    let config = s.root().join("config.json");
+    std::fs::write(
+        &config,
+        format!(
+            r#"{{"self":{{"name":"host-a"}},"tmux":{{"socket":"{}"}}}}"#,
+            s.sock()
+        ),
+    )
+    .expect("config");
+    Some((s, config))
+}
+
+/// `daneel --json ls` against the lab: (blocked + done counted, the pane's state, shown, degree and why).
+#[track_caller]
+fn believed(
+    s: &Server,
+    config: &std::path::Path,
+    window: &str,
+) -> (i64, String, String, String, String) {
+    let o = daneel_lab::lab_env(&mut Command::new(env!("CARGO_BIN_EXE_daneel")), s.root())
+        .arg("--config")
+        .arg(config)
+        .args(["--json", "ls"])
+        .output()
+        .expect("spawn daneel");
+    let v = parse(String::from_utf8_lossy(&o.stdout).trim_end()).expect("JSON");
+    assert!(o.status.success(), "{v}");
+    let count = |k: &str| {
+        v.get("data")
+            .and_then(|d| d.get("counts"))
+            .and_then(|c| c.get(k))
+            .and_then(Value::as_i64)
+            .expect("a count")
+    };
+    let panes = host(&v, "host-a")
+        .get("panes")
+        .and_then(Value::as_array)
+        .expect("panes");
+    let p = panes
+        .iter()
+        .find(|p| p.get("window_name").and_then(Value::as_str) == Some(window))
+        .unwrap_or_else(|| panic!("no {window} in {v}"));
+    let f = |k: &str| p.get(k).map(Value::to_string).unwrap_or_default();
+    (
+        count("blocked") + count("done"),
+        f("state"),
+        f("shown"),
+        f("degree"),
+        f("why"),
+    )
+}
+
+/// believe, end to end: the agent is killed and the shell it ran in is in front again, its `@claude` as it last was. `ls --json` keeps the
+/// word and counts nothing, why ended. Negative first: the same pane with the agent alive in front is counted, confirmed.
+#[test]
+fn ls_believes_a_killed_agent_ended() {
+    let Some((s, config)) = believe_lab("blvkill") else {
+        return;
+    };
+    let root = s.root();
+    // set -m: the agent gets the terminal as it does from a person's shell, so it is in front, and the shell is again once it is gone
+    std::fs::write(
+        root.join("run.sh"),
+        "set -m\n\"$DNL_FAKE\" -c 'echo $$ >\"$DNL_PID\"; sleep 1000; exit 0'\nexec sh\n",
+    )
+    .expect("script");
+    let fake = format!("DNL_FAKE={}", root.join("bin/claude").display());
+    let pid = root.join("pid");
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-n",
+        "kill",
+        "-e",
+        &fake,
+        "-e",
+        &format!("DNL_PID={}", pid.display()),
+        &format!("sh {}", root.join("run.sh").display()),
+    ]);
+    let front = [
+        "list-panes",
+        "-t",
+        "lab:kill",
+        "-F",
+        "#{pane_current_command}",
+    ];
+    s.wait(&front, |o| o == "claude");
+    s.ok(&["set-option", "-p", "-t", "lab:kill", "@claude", "ask"]);
+    let q = |w: &str| format!("\"{w}\"");
+    assert_eq!(
+        believed(&s, &config, "kill"),
+        (1, q("blocked"), q("blocked"), q("confirmed"), q("in_front"))
+    );
+    let pid = daneel_lab::until(
+        "the agent's pid",
+        Duration::from_secs(5),
+        Duration::from_millis(5),
+        || {
+            std::fs::read_to_string(&pid)
+                .ok()
+                .and_then(|t| t.trim().parse::<u32>().ok())
+                .ok_or_else(|| "not yet".to_owned())
+        },
+    );
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status()
+            .expect("kill")
+            .success()
+    );
+    s.wait(&front, |o| o == "sh");
+    assert_eq!(
+        believed(&s, &config, "kill"),
+        (0, q("blocked"), "null".to_owned(), q("ended"), q("ended"))
+    );
+}
+
+/// believe, end to end: remain-on-exit keeps the dead pane, still named claude, its `@claude` done. Ended, why dead, nothing counted.
+/// Negative first: the same pane alive, its done counted.
+#[test]
+fn ls_believes_a_dead_pane_ended() {
+    let Some((s, config)) = believe_lab("blvdead") else {
+        return;
+    };
+    let root = s.root();
+    let go = root.join("go");
+    s.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    // started as the fake by its path: a dead pane keeps the name of its start command (measured on 3.8a, tests/agent.rs snapshot2)
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-n",
+        "dead",
+        "-e",
+        &format!("DNL_GO={}", go.display()),
+        &format!(
+            "{} -c 'while [ ! -e \"$DNL_GO\" ]; do sleep 0.05; done'",
+            root.join("bin/claude").display()
+        ),
+    ]);
+    let state = [
+        "list-panes",
+        "-t",
+        "lab:dead",
+        "-F",
+        "#{pane_current_command} #{pane_dead}",
+    ];
+    s.wait(&state, |o| o == "claude 0");
+    s.ok(&["set-option", "-p", "-t", "lab:dead", "@claude", "done"]);
+    let q = |w: &str| format!("\"{w}\"");
+    assert_eq!(
+        believed(&s, &config, "dead"),
+        (1, q("done"), q("done"), q("confirmed"), q("in_front"))
+    );
+    std::fs::write(&go, "").expect("go");
+    s.wait(&state, |o| o == "claude 1");
+    assert_eq!(
+        believed(&s, &config, "dead"),
+        (0, q("done"), "null".to_owned(), q("ended"), q("dead"))
     );
 }

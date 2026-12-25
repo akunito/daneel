@@ -235,6 +235,8 @@ impl Hosts {
 
     /// Starts the host's server from another tmux binary (a server of another version than the one on PATH); stop the old one first.
     pub fn start_tmux_with(&self, host: &str, bin: &str) {
+        let agent = self.fake_agent(host);
+        let agent = agent.to_str().expect("UTF-8");
         assert_ok(
             &self
                 .tmux_command_of(host, bin)
@@ -249,13 +251,37 @@ impl Hosts {
                     "80",
                     "-y",
                     "24",
-                    "/bin/sh",
+                    agent,
                     ";",
                 ])
-                .args(["set-option", "-g", "default-shell", "/bin/sh"])
+                .args(["set-option", "-g", "default-shell", "/bin/sh", ";"])
+                .args(["set-option", "-g", "default-command", agent])
                 .output()
                 .expect("spawn tmux"),
         );
+    }
+
+    /// A pane's command that runs `script` under the host's fake agent (`fake_agent`), which stays in front while it runs: for a pane whose
+    /// `@claude` a test sets. `script` must not `exec` its last program, or that one is in front.
+    pub fn as_agent(&self, host: &str, script: &str) -> String {
+        format!(
+            "exec '{}' -c '{}'",
+            self.fake_agent(host).display(),
+            script.replace('\'', "'\\''")
+        )
+    }
+
+    /// What a host's panes run: /bin/sh under the name claude, so that an agent is in front of each and the `@claude` a test sets is
+    /// believed (daneel-core's believe: a state over a plain shell is an agent that ended). tmux shows argv[0]'s base name (measured on 3.8a).
+    /// Outside the host's PATH: a bare `claude` is never this one, nor the developer's real one in a test.
+    pub fn fake_agent(&self, host: &str) -> PathBuf {
+        let dir = self.path(host).join("agent-bin");
+        let claude = dir.join("claude");
+        if !claude.exists() {
+            std::fs::create_dir_all(&dir).expect("mkdir agent-bin");
+            std::os::unix::fs::symlink("/bin/sh", &claude).expect("symlink");
+        }
+        claude
     }
 
     fn tmux_command(&self, host: &str) -> Command {

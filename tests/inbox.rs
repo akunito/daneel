@@ -88,7 +88,11 @@ rm -f '{root}/call.'$$
         folder.to_str().expect("UTF-8"),
         "-t",
         "main:0",
-        "exec sleep 600",
+        // an agent in front (the lab's fake): believe does not report a state over another program
+        &format!(
+            "exec {} -c 'sleep 600; exit 0'",
+            l.h.fake_agent("host-c").display()
+        ),
     ]);
     t(&[
         "set-option",

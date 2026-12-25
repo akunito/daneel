@@ -51,7 +51,8 @@ impl Desk {
         d.here(&["respawn-pane", "-k", "-t", "main:0", "exec /bin/sh"]);
         d.attach(0, "main");
         for h in ["host-a", "host-b"] {
-            let says = format!("printf 'THIS IS {h}'; exec cat");
+            // an agent in front (the lab's fake): the tests set its @claude, and believe ends a state over cat
+            let says = d.lab.h.as_agent(h, &format!("printf 'THIS IS {h}'; cat"));
             d.lab.h.tmux(
                 h,
                 &[
@@ -71,6 +72,15 @@ impl Desk {
 
     fn here(&self, args: &[&str]) -> String {
         self.lab.h.tmux("here", args)
+    }
+
+    /// The lab's panes run its fake agent (believe), and an agent with no state is a row: these panes run cat instead, no agent's.
+    fn no_agent(&self, panes: &[(&str, &str)]) {
+        for (host, at) in panes {
+            self.lab
+                .h
+                .tmux(host, &["respawn-pane", "-k", "-t", at, "exec cat"]);
+        }
     }
 
     #[track_caller]
@@ -605,7 +615,13 @@ fn prefix_a_tells_a_view_from_the_pane_beside_it() {
     });
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: tmux's times are whole seconds, and the queue goes by them
     let split = ["split-window", "-P", "-F", "#{pane_id}", "-t", &view];
-    let own = d.here(&[&split[..], &["printf x; exec cat"]].concat());
+    let own = d.here(
+        &[
+            &split[..],
+            &[d.lab.h.as_agent("here", "printf x; cat").as_str()],
+        ]
+        .concat(),
+    );
     d.here(&["set-option", "-p", "-t", &own, "@claude", "ask"]);
     let mine = format!("{own} blocked");
     d.lab
@@ -1336,6 +1352,11 @@ const AGENT_ROW: &str = "   1 x'$(x) #{pid}";
 #[test]
 fn a_seen_agent_stays_a_row_and_its_view_closes_from_it() {
     let Some(d) = Desk::new("oagent") else { return };
+    d.no_agent(&[
+        ("host-a", "main:0"),
+        ("host-a", "main:1"),
+        ("host-b", "main:0"),
+    ]);
     let _service = d.lab.service();
     d.lab.h.tmux(
         "host-b",
@@ -1596,7 +1617,7 @@ fn the_panel_previews_another_machines_pane_once_when_chosen() {
             "-k",
             "-t",
             "main:1",
-            "printf 'PEEK MARK 42'; exec cat",
+            &d.lab.h.as_agent("host-b", "printf 'PEEK MARK 42'; cat"),
         ],
     );
     d.lab.h.tmux(
@@ -1638,7 +1659,7 @@ fn stepping_over_rows_asks_for_none_of_them() {
         ("main:2", "ROW TWO"),
         ("main:3", "ROW THREE"),
     ] {
-        let run = format!("printf '{says}'; exec cat");
+        let run = d.lab.h.as_agent("host-b", &format!("printf '{says}'; cat"));
         if w == "main:1" {
             d.lab
                 .h
@@ -1689,9 +1710,16 @@ fn a_host_that_refused_the_preview_is_not_asked_again() {
     let _service = d.lab.service();
     for w in ["main:1", "main:2"] {
         if w == "main:2" {
-            d.lab
-                .h
-                .tmux("host-b", &["new-window", "-d", "-t", w, "exec cat"]);
+            d.lab.h.tmux(
+                "host-b",
+                &[
+                    "new-window",
+                    "-d",
+                    "-t",
+                    w,
+                    &d.lab.h.as_agent("host-b", "cat"),
+                ],
+            );
         }
         d.lab
             .h
@@ -1969,7 +1997,7 @@ fn a_view_finds_its_pane_again_by_its_place_and_only_one() {
         d.lab.h.start_tmux("host-b");
         for (i, says) in windows.iter().enumerate() {
             let at = format!("main:{}", i + 4);
-            let says = format!("printf '{says}'; exec cat");
+            let says = d.lab.h.as_agent("host-b", &format!("printf '{says}'; cat"));
             d.lab.h.tmux(
                 "host-b",
                 &["new-window", "-d", "-t", &at, "-n", r"b\;", &says],
@@ -2173,6 +2201,11 @@ fn peek_shows_it_live_and_its_keys_close_or_open_it() {
 #[test]
 fn space_in_the_panel_peeks() {
     let Some(d) = Desk::new("opkp") else { return };
+    d.no_agent(&[
+        ("host-a", "main:0"),
+        ("host-a", "main:1"),
+        ("host-b", "main:0"),
+    ]);
     let _service = d.lab.service();
     d.lab
         .h
@@ -2630,9 +2663,12 @@ fn copy_as_markdown_from_the_panel() {
             "-k",
             "-t",
             "main:1",
-            &format!(
-                "printf 'API_KEY=CANARYold1234567\\n'; yes {} | head -n 9000; printf 'API_KEY=CANARYnew1234567\\nTHIS IS host-b'; exec cat",
-                "a".repeat(149)
+            &d.lab.h.as_agent(
+                "host-b",
+                &format!(
+                    "printf 'API_KEY=CANARYold1234567\\n'; yes {} | head -n 9000; printf 'API_KEY=CANARYnew1234567\\nTHIS IS host-b'; cat",
+                    "a".repeat(149)
+                ),
             ),
         ],
     );
@@ -3039,7 +3075,7 @@ fn prefix_a_passes_no_ask_that_still_waits() {
             "#{pane_id}",
             "-t",
             "main:",
-            "exec cat",
+            &d.lab.h.as_agent("host-b", "cat"),
         ]);
         let id = id.trim().to_owned();
         on(&["set-option", "-p", "-t", &id, "@claude", state]);
@@ -3398,9 +3434,16 @@ fn mark_all_done_seen_marks_every_machines() {
                 .lines()
                 .all(|i| format!("main:{i}") != w)
             {
-                d.lab
-                    .h
-                    .tmux("host-b", &["new-window", "-d", "-t", w, "exec cat"]);
+                d.lab.h.tmux(
+                    "host-b",
+                    &[
+                        "new-window",
+                        "-d",
+                        "-t",
+                        w,
+                        &d.lab.h.as_agent("host-b", "cat"),
+                    ],
+                );
             }
             d.lab
                 .h
@@ -3500,11 +3543,14 @@ fn the_palette_goes_to_a_tab_without_an_agent() {
             "recipes",
             "-c",
             "/usr",
+            // no agent: a shell, not the lab's fake agent of its default-command
+            "/bin/sh",
         ];
         d.lab.h.tmux(host, &made);
-        d.lab
-            .h
-            .tmux(host, &["split-window", "-t", &format!("{session}:")]);
+        d.lab.h.tmux(
+            host,
+            &["split-window", "-t", &format!("{session}:"), "/bin/sh"],
+        );
         d.lab
             .h
             .tmux(host, &["select-pane", "-t", &format!("{session}:.0")]);
