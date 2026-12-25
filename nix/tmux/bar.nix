@@ -382,6 +382,7 @@ let
   foldClick = ''run-shell -b "#{@daneel_group_cmd} fold-at '#{s/^g//:mouse_status_range}' '#{session_id}' >/dev/null 2>&1 || :"'';
 
   program = lib.getExe daneel.package;
+  generation = import ./live.nix { inherit lib pkgs; };
   # run-shell -C, as that expands #{client_name}: display-popup does not, and without it the panel would move another client.
   # Near the top; -y says where its bottom edge is. On a small screen: nearly all of it.
   # `state`: a format that is one of Daneel's state names, or nothing; from a closed list, as it goes into a command.
@@ -655,8 +656,7 @@ let
       (tab (look "#{E:@daneel_rpaper}")) of onTint;
   # a resting tab that is not pulsed
   restingEither = grouped "#{E:@daneel_tab}" "#{E:@daneel_tab_grouped}" "#{E:@daneel_tab_tinted}";
-in
-{
+  whole = {
   inherit rows line;
   # board 21: a title row on each pane of a window of two or more, its click and its menu; and what takes them back out
   paneLines = pane.lines ++ drag.paneLines;
@@ -772,4 +772,15 @@ in
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
   keyStripCols = stripCols;
+};
+  ownUndo = whole.undrag ++ whole.unaway ++ [ whole.stockMenu ] ++ whole.unpane;
+in
+whole // {
+  # The lines for a running server (live.nix): the bar's own undo, and after it the caller's (`undo`), recorded for whatever loads next.
+  live = { lines, undo ? [ ] }: generation.live { inherit lines; undo = ownUndo ++ undo; };
+  inherit (generation) offPrologue offEpilogue;
+  inherit ownUndo;
+  # the selection's lines and their undo, for checks.tmux-bar's generation without them
+  selectLines = select.lines;
+  selectUndo = select.undo;
 }

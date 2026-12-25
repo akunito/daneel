@@ -6,6 +6,8 @@
 #   STATUS_LINES        the format a menu counts the status lines by (bar.nix)
 #   ICOUNT              icount.c built: a process's user-space instructions while a command runs (the frame cost)
 #   BAR_ON, BAR_OFF, BAR_ON_LIGHT       the lines of the bar, those that take it out, and the light theme's
+#   LIVE_ON, LIVE_OLD, LIVE_OFF   what a deploy sources into a running server (live.nix): this generation, one from before the selection,
+#                       and what takes Daneel out; OFF_BEFORE: the latter's undo as it was before the record, with no prologue
 #   BAR_ON_LIGHT_LOW    a light bar that cannot be read: the contrast check's negative
 #   BAR_NO_SAVE         the drag's lines without a command to save with
 #   PANES_ON, PANES_OFF   the pane titles' lines alone, without the bar's, and what takes them out
@@ -530,6 +532,56 @@ for t in $TMUXES; do
   printf 'bind -n\n' >"$TMPDIR/bad.conf"
   if tm source-file "$BAR_ON" "$TMPDIR/bad.conf" 2>/dev/null; then echo "$t: a broken line loaded" >&2; exit 1; fi
   tm kill-server; rm -f "$s"
+  # A deploy into a running server (live.nix): a generation's lines run the undo that the server has recorded before their own, so a
+  # rollback leaves nothing of the newer one. On a server of its own.
+  lv=$TMPDIR/lv; tv() { "$t" -S "$lv" "$@"; }
+  tv -f /dev/null new-session -d -s main /bin/sh
+  tv set -g default-shell /bin/sh
+  record() { tv show -gqv @daneel_undo; }
+  # list-keys pads its columns to the longest key bound: squeezed
+  ctrlClick() { tv list-keys -T root | grep -E ' -T root +C-MouseDown1Status ' | tr -s ' '; }
+  # what of the selection is left: its Ctrl+click, an Escape that names its option, its hooks
+  selection() {
+    [ "$(ctrlClick)" = "$(tr -s ' ' <<<"$stockCtrl")" ] || echo "Ctrl+click: $(ctrlClick)"
+    tv list-keys -T root | grep -E ' -T root +Escape .*@daneel_chosen' || true
+    tv show-hooks -g | grep -E 'client-(detached|session-changed)\[15\]' || true
+  }
+  # this generation, with something chosen on the bar: the Escape that `daneel select` binds then
+  choose() { tv source-file "$LIVE_ON"; tv set-environment -gh DANEEL_SEL ' c@1 '; tv run-shell -C '#{@daneel_esc_on}'; }
+  choose
+  [ "$(selection | grep -c .)" = 4 ] || { echo "$t: the selection is not all there: $(selection)" >&2; exit 1; }
+  newer=$(record)
+  # a rollback to a generation that has the record: the newer one's undo runs, then its own
+  tv source-file "$LIVE_OLD" || { echo "$t: the older generation did not load over the newer" >&2; exit 1; }
+  [ -z "$(selection)" ] || { echo "$t: the rollback left: $(selection)" >&2; exit 1; }
+  case $newer in /*-daneel-undo-*.conf) ;; *) echo "$t: no record of the undo: '$newer'" >&2; exit 1 ;; esac
+  older=$(record); [ -n "$older" ] && [ "$older" != "$newer" ] || { echo "$t: the rollback recorded '$older' after '$newer'" >&2; exit 1; }
+  [ -n "$(tv show -gqv @daneel_rows)" ] && [ "$(tv list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: the older generation is not on" >&2; exit 1; }
+  # a record that the store no longer has adds nothing: the own undo runs, the newer one's keys stay, the record is the own
+  choose
+  tv set -g @daneel_undo /nix/store/00000000000000000000000000000000-daneel-undo-0000000000000000.conf
+  tv set -g @daneel_state 1
+  tv source-file "$LIVE_OLD" || { echo "$t: a record that is gone failed the load" >&2; exit 1; }
+  [ "$(selection | grep -c .)" = 4 ] || { echo "$t: with the record gone, left of the selection: $(selection)" >&2; exit 1; }
+  [ -z "$(tv show -gqv @daneel_state)" ] || { echo "$t: with the record gone the own undo did not run" >&2; exit 1; }
+  [ "$(record)" = "$older" ] || { echo "$t: the record after one that is gone: $(record)" >&2; exit 1; }
+  # a rollback to a generation from before the record runs only what that one knows: the selection stays (documented)
+  choose; tv source-file "$OFF_BEFORE"
+  [ "$(selection | grep -c .)" = 4 ] || { echo "$t: an undo from before the record took the selection out: $(selection)" >&2; exit 1; }
+  # and the record stays, for its one-command cure
+  tv source-file -F '#{@daneel_undo}'
+  [ -z "$(selection)$(record)" ] || { echo "$t: the recorded undo by hand left: $(selection) $(record)" >&2; exit 1; }
+  # the same lines again run no undo (no blink): an option that only the undo unsets stays; with another record it goes
+  tv source-file "$LIVE_ON"; tv set -g @daneel_state 1; tv source-file "$LIVE_ON"
+  [ "$(tv show -gqv @daneel_state)" = 1 ] || { echo "$t: the same generation again ran its undo" >&2; exit 1; }
+  tv set -g @daneel_undo /nix/store/00000000000000000000000000000000-daneel-undo-0000000000000000.conf; tv source-file "$LIVE_ON"
+  [ -z "$(tv show -gqv @daneel_state)" ] || { echo "$t: with another record the undo did not run" >&2; exit 1; }
+  # off, after on: no option of Daneel's is left, the record neither
+  ours() { { tv show-options -g; tv show-options -gw; tv show-options -s; } | grep -E '^@daneel_' || true; }
+  [ -n "$(ours)" ] || { echo "$t: no option of Daneel's is seen" >&2; exit 1; }
+  tv source-file "$LIVE_OFF"
+  [ -z "$(ours)" ] || { echo "$t: off left: $(ours)" >&2; exit 1; }
+  tv kill-server; rm -f "$lv"
   # The candidate's client against a server of the supported tmux (a host after an upgrade until its server restarts): Daneel on and
   # off load through it, and the server's own pane keys come back. Not in the gate, whose tmux is both.
   if [ "$("$t" -V)" != "tmux $SUPPORTED_VERSION" ]; then

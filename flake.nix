@@ -161,14 +161,26 @@
               ++ own;
             }).config;
           bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
-          textOf = b: lib.concatLines (b.lines ++ [ b.bind b.next b.back b.palette b.menu b.tabMenu b.doubleClick b.scrollHook ] ++ b.drag ++ b.awayLines ++ b.paneLines);
+          linesOf = b: b.lines ++ [ b.bind b.next b.back b.palette b.menu b.tabMenu b.doubleClick b.scrollHook ] ++ b.drag ++ b.awayLines ++ b.paneLines;
+          textOf = b: lib.concatLines (linesOf b);
+          # What a deploy sources into a running server (nix/tmux/live.nix): this generation, one from before the selection (its lines and
+          # its undo without it, with the record as any generation has it), and what takes Daneel out, with the record run first or, from
+          # before the record, without.
+          generation = import ./nix/tmux/live.nix { inherit lib pkgs; };
+          older = { lines = lib.subtractLists bar.selectLines (linesOf bar); undo = lib.subtractLists bar.selectUndo bar.ownUndo; };
+          live = {
+            on = bar.live { lines = linesOf bar; };
+            old = generation.live older;
+            off = bar.offPrologue ++ bar.ownUndo ++ bar.offEpilogue;
+          };
+          liveFiles = lib.mapAttrs (n: l: pkgs.writeText "live-${n}.conf" (lib.concatLines l)) (live // { offBefore = older.undo; });
           onText = textOf bar;
           on = pkgs.writeText "on.conf" onText;
           # the same bar in theme.rs's light palette (a configuration builds both and picks one by theme.name)
           onLightText = textOf (hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; theme = "light"; });
           onLight = pkgs.writeText "on-light.conf" onLightText;
         in
-        { inherit hm bar onText on onLightText onLight; };
+        { inherit hm bar onText on onLightText onLight linesOf generation live liveFiles; };
 
       # what a driven test of the bar ran, where it names a file for it: a popup of the stub ends at once, so what it was for is seen there
       stubDaneel = pkgs: pkgs.writeShellScriptBin "daneel" ''
@@ -274,12 +286,13 @@
           barConfTest = barConfOf pkgs (stubDaneel pkgs);
           # what the tmux configuration of a user reads of the bar (it was written for one in another repository): checks.tmux-bar asks for
           # each, checks.one-tmux reads each, the off lines' included
-          barRead = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
+          barRead = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "live" "menu" "next" "offEpilogue" "offPrologue" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
           # checks.tmux-bar on the given tmux binaries (the gate's, or the candidate's: tmux-bar-next)
           tmuxBarOn =
             name: tmuxes:
             let
-              inherit (barConf) hm bar onText on onLight;
+              inherit (barConf) hm bar onText on onLight live liveFiles;
+              inherit (barConf.generation) undoOf;
               # the contrast check's negative: the light bar with its text in its status colour
               palettes = import ./nix/tmux/palette.nix { inherit lib; };
               lightPalette = palettes.light;
@@ -312,6 +325,12 @@
               off = pkgs.writeText "off.conf" (lib.concatLines offLines);
               # nothing of the undo may come before the line that stops the layout's writes (bar.nix undrag)
               stopsLayoutFirst = lines: builtins.head lines == "set -gu @daneel_rows";
+              # a generation's undo (live.nix): its own list, then the record taken out; named by both lists; recorded before the lines
+              own = { lines = barConf.linesOf bar; undo = bar.ownUndo; };
+              ownFile = undoOf own;
+              endsRecord = text: lib.hasSuffix "\nset -gu @daneel_undo\n" text;
+              records = u: lines: builtins.elemAt lines 2 == ''set -g @daneel_undo "${u.file}"'';
+              renamed = change: (undoOf (own // change)).name != ownFile.name;
               # a window's hook whose commands come after a run-shell -C may run them after the undo: it asks for @daneel_panes (pane.nix),
               # which the whole off and the panes' own unset before anything that resizes
               unsetsPanesFirst = off_: unpane: builtins.elemAt off_ 1 == "set -gu @daneel_panes" && builtins.head unpane == "set -gu @daneel_panes";
@@ -338,6 +357,10 @@
             assert asksFirst bar.paneLines && !(asksFirst [ "set-hook -g 'window-layout-changed[12]' 'run-shell -C \"set @a 1\"'" ]);
             assert unsetsPanesFirst offLines bar.unpane && !(unsetsPanesFirst (lib.remove "set -gu @daneel_panes" offLines) bar.unpane) && !(unsetsPanesFirst offLines (builtins.tail bar.unpane));
             assert stopsLayoutFirst offLines && !(stopsLayoutFirst ([ "run-shell -C \"set -gu @daneel_tab\"" ] ++ offLines));
+            assert lib.all stopsLayoutFirst (builtins.attrValues live) && !(stopsLayoutFirst (builtins.tail live.on));
+            assert endsRecord ownFile.text && !(endsRecord (lib.concatLines own.undo));
+            assert records ownFile live.on && !(records (undoOf (own // { lines = [ ]; })) live.on);
+            assert renamed { lines = own.lines ++ [ "set -g @daneel_qq 1" ]; } && renamed { undo = own.undo ++ [ "set -gu @daneel_qq" ]; } && !(renamed { });
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
             assert notUndone used == [ ] && notUndone (used + " DND_QQ ") == [ "QQ" ];
             assert kept onText == [ ] && kept "${onText} set-environment -gh DANEEL_QQ 1" == [ "DANEEL_QQ" ];
@@ -355,6 +378,7 @@
               ICOUNT="$TMPDIR/icount" TMUXES="${lib.concatMapStringsSep " " lib.getExe tmuxes}" SUPPORTED_TMUX=${lib.getExe tools.tmux} SUPPORTED_VERSION=${tools.tmux.version} \
                 STOCK_TMUX=${lib.getExe (tmuxAt pkgs tmuxSupported.version tmuxSupported.hash [ ])} \
                 STATUS_LINES=${lib.escapeShellArg bar.statusLines} \
+                LIVE_ON=${liveFiles.on} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} OFF_BEFORE=${liveFiles.offBefore} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
                 PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} AWAY_SCRIPT=${awayScript} \
