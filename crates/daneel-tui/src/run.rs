@@ -63,6 +63,14 @@ fn configure(panel: &mut Panel, config: &Config) {
             .map(|h| h.name.clone())
             .collect(),
     );
+    panel.unsynced(
+        config
+            .hosts
+            .iter()
+            .filter(|h| !h.sync)
+            .map(|h| h.name.clone())
+            .collect(),
+    );
     // what the export menu says: "saved to ~/…" (not made until something is saved)
     panel.export_dir(
         daneel_client::export::place_shown(config.open.export_dir.as_deref()).unwrap_or_default(),
@@ -407,9 +415,9 @@ pub fn run(
                             // not told: the list goes on at the next start of the service, which forgets it anyway
                             let _ = daneel_client::missed_clear(&mine, &service, &ids);
                         }
-                        Then::Continue { id, path, .. } => {
+                        Then::Continue { host, id, path } => {
                             let config = mine.clone();
-                            let ask = move || own::continue_ask(&config, &id, &path);
+                            let ask = move || own::continue_ask(&config, &host, &id, &path);
                             asked.start_or_say(&mut panel, asked_wake.try_clone(), ask);
                         }
                         Then::PeekAt {
@@ -1087,7 +1095,7 @@ mod tests {
             socket.display()
         ));
         let after = c(&format!(
-            r#"{{"hosts":{{"host-a":{{"alias":"alpha"}}}},"panel":{{"keys":{{"filter":["F"]}}}},"tmux":{{"socket":"{}"}}}}"#,
+            r#"{{"hosts":{{"host-a":{{"alias":"alpha","sync":false}}}},"panel":{{"keys":{{"filter":["F"]}}}},"tmux":{{"socket":"{}"}}}}"#,
             socket.display()
         ));
         let mut panel = super::Panel::new(
@@ -1099,6 +1107,7 @@ mod tests {
         );
         super::configure(&mut panel, &mine);
         panel.hidden = vec!["host-z".to_owned()];
+        assert!(panel.unsynced.is_empty());
         assert_eq!(panel.keys.claim("filter", "F"), Claim::Free);
         let news = super::News {
             config: Some(after.clone()),
@@ -1116,6 +1125,8 @@ mod tests {
             panel.labels,
             vec![("host-a".to_owned(), "alpha".to_owned())]
         );
+        // hosts.<name>.sync reaches the panel, or its menu and ended list offer Continue here again (audit: no test held this line)
+        assert_eq!(panel.unsynced, ["host-a"]);
         assert_eq!(
             panel.hidden,
             ["host-z"],

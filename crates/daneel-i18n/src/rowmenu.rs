@@ -57,6 +57,9 @@ crate::texts! {
     OPEN_THERE = "open there";
     /// why Continue here is dim: the pane has no session id
     NO_SESSION = "no session to continue";
+    /// why Continue here is not offered for a host whose sessions are never moved; {0}: the host's name, as in the configuration key (also the
+    /// refusal of the verb itself)
+    NO_SYNC_THERE = "hosts.{0}.sync is false: its sessions are not moved";
     /// the line under the export items, before the folder
     SAVED_TO = "saved to ", "se guarda en ", "zapisywane w ";
     /// why an item is dim: the host answers but has no tmux server

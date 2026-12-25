@@ -352,6 +352,8 @@ pub struct Host {
     pub alias: Option<String>,
     /// Folders besides the login's home where `new` may start a session (hosts.<n>.new_roots; absolute, as the host has them).
     pub new_roots: Vec<String>,
+    /// hosts.<n>.sync: false where sync.command's program does not run, so none of its sessions is ever moved (Continue here not offered).
+    pub sync: bool,
 }
 
 /// Without the alias: a request carries the configuration's hash, and `daneel alias` changes it in a running service, whose requests must
@@ -367,6 +369,7 @@ impl std::hash::Hash for Host {
             local,
             alias: _,
             new_roots: _,
+            sync: _,
         } = self;
         (name, ssh, agent, streamed, enabled, local).hash(state);
     }
@@ -849,6 +852,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
             local: self_name.as_deref() == Some(name),
             alias: alias.filter(|a| a != name).map(str::to_owned),
             new_roots,
+            sync: h.bool("sync")?.unwrap_or(true),
         });
     }
     if let Some(n) = &self_name
@@ -863,6 +867,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
             local: true,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         });
     }
     hosts.sort_by(|a, b| a.name.cmp(&b.name));

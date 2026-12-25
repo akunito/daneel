@@ -1266,6 +1266,7 @@ mod offered_tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         for bad in ["", "a,b", "x}", "#{pid}", "a b", &"a".repeat(65)] {
             let e = unseen(&config, &host, "1-1", 1, bad, Duration::from_secs(5)).expect_err(bad);
@@ -1312,6 +1313,7 @@ mod offered_tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let t = Duration::from_secs(5);
         for bad in ["", "a\u{1b}b", "a\rb", "a\u{202e}b"] {
@@ -1432,6 +1434,7 @@ mod offered_tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let ended = |c: &str, how: How| {
             std::fs::write(&code, c).expect("write");
@@ -1492,6 +1495,7 @@ mod offered_tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let e =
             rename(&config, &host, "1-1", 0, "it's", Duration::from_secs(5)).expect_err("refused");
@@ -1647,6 +1651,7 @@ mod tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let e = history(
             &config,

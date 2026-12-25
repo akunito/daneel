@@ -524,6 +524,7 @@ fn proposal(
         local,
         alias: None,
         new_roots: Vec::new(),
+        sync: true,
     };
     for h in c.hosts.iter_mut().filter(|h| !h.local) {
         h.enabled = hosts.iter().any(|o| o.name == h.name && o.on);

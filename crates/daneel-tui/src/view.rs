@@ -282,7 +282,12 @@ impl Panel {
                             (
                                 key(d),
                                 label(d, p, self.snooze_minutes, self.label(&h.name)),
-                                self.why_not(d),
+                                // a left-out item's reason is never drawn: not built
+                                if self.hidden(d, h) {
+                                    None
+                                } else {
+                                    self.why_not(d)
+                                },
                             )
                         })
                     })
@@ -312,8 +317,18 @@ impl Panel {
             .count();
         let last = sel + n.saturating_sub(1);
         let below = rows.saturating_sub(last + 1);
-        let full = all.len() + 2;
-        let compact = all.iter().flatten().count() + 2;
+        // an item left out for this host (rowmenu `hidden`), by its place in ITEMS; a submenu leaves none out
+        let gone = |i: usize| {
+            m.sub.is_none()
+                && ITEMS
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|d| self.hidden(d, h))
+        };
+        let gone_n = (0..all.len()).filter(|&i| gone(i)).count();
+        let full = all.len() - gone_n + 2;
+        let compact = all.iter().flatten().count() - gone_n + 2;
         // (with the lines between groups, the first row of the box); None: over its row (audit D4b: at 64×24 it covered its row)
         let (lines, at_y) = if full <= below {
             (true, Some(last + 1))
@@ -327,7 +342,7 @@ impl Panel {
             (false, None)
         };
         let mut shown: Vec<usize> = (0..all.len())
-            .filter(|&i| lines || all[i].is_some())
+            .filter(|&i| (lines || all[i].is_some()) && !gone(i))
             .collect();
         let room = rows.saturating_sub(2);
         if room == 0 {
@@ -3726,6 +3741,25 @@ mod tests {
         // q closes the panel, as in the missed list
         p.ended_show();
         assert_eq!(p.key(Key::Char('q')), crate::model::Then::Close);
+    }
+
+    /// hosts.<name>.sync = false: that host's sessions are never moved, so the list of what can be continued leaves them out.
+    #[test]
+    fn a_host_that_moves_no_session_has_none_in_the_ended_list() {
+        use daneel_term::Key;
+        let mut p = with(&ended_answer(50_400, true));
+        p.continues = true;
+        p.key(Key::Char('E'));
+        assert_eq!(p.ended_rows.len(), 2);
+        p.unsynced(vec!["host-b".to_owned()]);
+        let t = text(&mut p, 100, 30);
+        assert!(
+            t.contains("ended · 1") && !t.contains("/srv/example/web"),
+            "{t}"
+        );
+        assert!(t.contains("/srv/example/api"), "{t}");
+        p.unsynced(Vec::new());
+        assert_eq!(p.ended_rows.len(), 2, "back when it syncs again");
     }
 
     #[test]

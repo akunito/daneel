@@ -297,6 +297,8 @@ pub struct Panel {
     pub(crate) show_shells: bool,
     /// The hosts whose agent is sent along with every call (`deliver = "streamed"`): their panes cannot open in a tab (board 44).
     pub(crate) streamed: Vec<String>,
+    /// The hosts of `sync = false`: none of their sessions is moved, so Continue here is not offered for them, not even dim.
+    pub(crate) unsynced: Vec<String>,
     /// Seconds east of UTC here, for "back at HH:MM".
     pub(crate) utc_offset: i64,
     pub(crate) lines: Vec<Line>,
@@ -388,6 +390,7 @@ impl Panel {
             preview_lines: 6,
             show_shells: false,
             streamed: Vec::new(),
+            unsynced: Vec::new(),
             utc_offset: 0,
             lines: Vec::new(),
             inbox: Vec::new(),
@@ -782,6 +785,14 @@ impl Panel {
     /// The hosts of `deliver = "streamed"`.
     pub fn streamed(&mut self, names: Vec<String>) {
         self.streamed = names;
+    }
+
+    /// The hosts of `sync = false`; the ended list, open, loses or gets back their sessions.
+    pub fn unsynced(&mut self, names: Vec<String>) {
+        if self.unsynced != names {
+            self.unsynced = names;
+            self.ended_arrange();
+        }
     }
 
     /// panel.show_shells.
@@ -1317,6 +1328,10 @@ impl Panel {
     fn ended_arrange(&mut self) {
         self.ended_rows.clear();
         for (h, host) in self.hosts.iter().enumerate() {
+            // Continue here's list: a host whose sessions are never moved has none in it
+            if self.unsynced.contains(&host.name) {
+                continue;
+            }
             self.ended_rows
                 .extend((0..host.ended.len()).map(|e| (h, e)));
         }

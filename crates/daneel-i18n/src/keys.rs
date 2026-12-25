@@ -24,6 +24,8 @@ crate::texts! {
     HOSTS_NAME_NEW_ROOTS = "folders besides the login's home where New session may start one (their real paths, links followed)", "carpetas además del home del usuario donde Nueva sesión puede iniciar una (sus rutas reales, siguiendo los enlaces)", "foldery oprócz katalogu domowego loginu, gdzie Nowa sesja może rozpocząć jedną (ich prawdziwe ścieżki, podążając za linkami)";
     /// settings: what an unset hosts.<name>.new_roots amounts to
     HOSTS_NAME_NEW_ROOTS_UNSET = "the login's home only", "solo el home del usuario", "tylko katalog domowy loginu";
+    /// settings, hosts: false where the sync program does not run: none of its sessions is moved, Continue here is not offered for them
+    HOSTS_NAME_SYNC = "false where the sync program does not run: none of its sessions is moved, Continue here is not offered for them";
     /// settings, tmux: the service keeps the bar's lines in the local tmux server
     TMUX_PUSH = "the service keeps the bar's lines in the local tmux server", "el servicio guarda las líneas de la barra en el servidor tmux local", "usługa przechowuje linie paska na lokalnym serwerze tmux";
     /// settings, tmux: the local tmux server's socket

@@ -192,6 +192,15 @@ pub const ALL: &[Key] = &[
         &daneel_i18n::keys::HOSTS_NAME_NEW_ROOTS,
     ),
     key(
+        "hosts.<name>.sync",
+        Bool,
+        Some("true"),
+        None,
+        Shared,
+        Open,
+        &daneel_i18n::keys::HOSTS_NAME_SYNC,
+    ),
+    key(
         "tmux.push",
         Bool,
         Some("false"),
@@ -1537,7 +1546,15 @@ mod tests {
         assert_eq!(under("theme.tokens").len(), 28);
         assert_eq!(
             under("hosts.<name>"),
-            ["ssh", "agent", "deliver", "enabled", "alias", "new_roots"]
+            [
+                "ssh",
+                "agent",
+                "deliver",
+                "enabled",
+                "alias",
+                "new_roots",
+                "sync"
+            ]
         );
         assert!(
             same("hosts.<name>.ssh", "hosts.host-a.ssh")

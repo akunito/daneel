@@ -3809,6 +3809,7 @@ mod tests {
             local,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let (here, there) = (host(true), host(false));
         assert!(local_windows(&[&here], &[Mutex::new(State::default())], &config).is_none());
@@ -3851,6 +3852,7 @@ mod tests {
             local: true,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         (config, host)
     }
@@ -4199,6 +4201,7 @@ mod tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let said = |r: Reply| {
             let states = [Mutex::new(State {
@@ -4243,6 +4246,7 @@ mod tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let chip_of = |config: &Config, misses, down, code, back: Option<Instant>| {
             let states = [Mutex::new(State {
@@ -4299,6 +4303,7 @@ mod tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let hosts = [&host];
         let states = [Mutex::new(State {

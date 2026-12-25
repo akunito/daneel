@@ -1124,6 +1124,40 @@ fn new_roots_are_absolute_folders() {
     }
 }
 
+/// hosts.<name>.sync: true unless a host says it has no sync program; set, read back and refused as any bool.
+#[test]
+fn a_host_may_move_no_session() {
+    let c = cfg(r#"{"hosts":{"host-a":{"sync":false},"host-b":{}}}"#).expect("valid");
+    let sync = |c: &Config, n: &str| c.hosts.iter().find(|h| h.name == n).expect("host").sync;
+    assert!(!sync(&c, "host-a"));
+    assert!(sync(&c, "host-b"), "true by default");
+    let e = cfg(r#"{"hosts":{"host-a":{"sync":"no"}}}"#).expect_err("not a bool");
+    assert_eq!(
+        e.path.as_deref(),
+        Some("hosts.host-a.sync"),
+        "{}",
+        e.message
+    );
+    let d = Dir::new("host-sync");
+    d.put("config.toml", "[hosts.host-a]\n[hosts.host-b]\n");
+    daneel_core::config::edit::set(&d.0, "hosts.host-b.sync", "false", false)
+        .expect("valid")
+        .write()
+        .expect("written");
+    let c = load_dir(&d.0).expect("valid");
+    assert!(!sync(&c, "host-b"));
+    assert!(sync(&c, "host-a"));
+    let said = daneel_core::config::Layers::load(&d.0)
+        .expect("layers")
+        .explain(Some("hosts.host-b.sync"))
+        .expect("a key");
+    assert_eq!(
+        said.first().and_then(|x| x.value.as_ref()),
+        Some(&Value::Bool(false))
+    );
+    assert!(daneel_core::config::edit::set(&d.0, "hosts.host-b.sync", "maybe", false).is_err());
+}
+
 /// The settings popup's Apply (D6): several keys of one file in one change, each value typed by its key's kind, an unset among them.
 #[test]
 fn many_keys_in_one_change_typed_by_kind() {

@@ -297,6 +297,7 @@ mod tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let e = Error::new(Code::HostKeyUnknown, "the host's key is not known");
         for (kind, shown, file) in [

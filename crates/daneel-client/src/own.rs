@@ -565,9 +565,11 @@ fn continue_folder(
 }
 
 /// Continue here, first half: the folder checked as the agent's new checks one (folder.rs), then the lease asked (its refusal is the panel's to
-/// say, and no tab opens). Takes up to continue_here's deadline and changes nothing: the panel runs it on a thread.
+/// say, and no tab opens). Takes up to continue_here's deadline and changes nothing: the panel runs it on a thread. `host`: where the session
+/// ended or runs; one of `sync = false` is refused before anything is run.
 pub fn continue_ask(
     config: &Config,
+    host: &str,
     id: &SessionId,
     path: &str,
 ) -> Result<Continued, std::borrow::Cow<'static, str>> {
@@ -575,6 +577,12 @@ pub fn continue_ask(
         .sync_command
         .as_deref()
         .ok_or("continuing is off: set sync.command")?;
+    if config.hosts.iter().any(|h| h.name == host && !h.sync) {
+        return Err(daneel_i18n::rowmenu::NO_SYNC_THERE
+            .fill(&[&host])
+            .to_string()
+            .into());
+    }
     let real = continue_folder(config, path)?;
     crate::continue_here::ask(sync, id)?;
     Ok(Continued {
@@ -2097,13 +2105,50 @@ mod tests {
         let config = daneel_core::config::from_value(daneel_json::parse(&json).expect("JSON"))
             .expect("valid");
         let id = super::SessionId::parse("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3").expect("an id");
-        let asked = super::continue_ask(&config, &id, a.to_str().expect("UTF-8")).expect("free");
+        let asked =
+            super::continue_ask(&config, "host-b", &id, a.to_str().expect("UTF-8")).expect("free");
         std::fs::remove_dir(&a).expect("rmdir");
         std::os::unix::fs::symlink(&b, &a).expect("link");
         assert_eq!(
             super::continue_open(&config, &asked).expect_err("refused"),
             "that folder is a link here, not the same path"
         );
+    }
+
+    /// hosts.<name>.sync = false: a session of that host is refused in one line naming the setting, before the sync program is run.
+    #[test]
+    fn a_host_that_moves_no_session_is_refused_before_the_lease() {
+        let lab = daneel_lab::LabRoot::new("nosync");
+        std::fs::create_dir_all(lab.path()).expect("mkdir");
+        let root = std::fs::canonicalize(lab.path()).expect("real");
+        let (a, sync, ran) = (root.join("a"), root.join("sync"), root.join("ran"));
+        std::fs::create_dir_all(&a).expect("mkdir");
+        daneel_lab::write_program(
+            &sync,
+            &format!(
+                "#!/bin/sh\n: > '{}'\necho 'released - - 1200 yes'\n",
+                ran.display()
+            ),
+        );
+        let json = format!(
+            r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{"new_roots":["{}"]}},"host-b":{{"sync":false}},"host-c":{{}}}},"sync":{{"command":"{}"}},"tmux":{{"socket":"{}"}}}}"#,
+            root.display(),
+            sync.display(),
+            root.join("none").display()
+        );
+        let config = daneel_core::config::from_value(daneel_json::parse(&json).expect("JSON"))
+            .expect("valid");
+        let id = super::SessionId::parse("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3").expect("an id");
+        let path = a.to_str().expect("UTF-8");
+        assert_eq!(
+            super::continue_ask(&config, "host-b", &id, path)
+                .err()
+                .as_deref(),
+            Some("hosts.host-b.sync is false: its sessions are not moved")
+        );
+        assert!(!ran.exists(), "the sync program was run");
+        super::continue_ask(&config, "host-c", &id, path).expect("another host's is asked");
+        assert!(ran.exists());
     }
     /// `prefix a` goes first to the ask that has waited longest, not the one quiet longest.
     #[test]
@@ -2271,6 +2316,7 @@ mod tests {
             local: false,
             alias: None,
             new_roots: Vec::new(),
+            sync: true,
         };
         let client = super::Client {
             name: "c".into(),

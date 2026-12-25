@@ -1,5 +1,6 @@
 //! Board 29, the panel's row menu: drawn by the panel (display-menu does nothing over a popup), its items always there in the same place.
-//! One that cannot be done is dim, with why; its key on the list says why for 1.5 s. Every item's key works on the list too.
+//! One that cannot be done is dim, with why; its key on the list says why for 1.5 s. Every item's key works on the list too. The one exception:
+//! Continue here is left out for a host of `sync = false`, whose sessions are never moved (`hidden`); its key still says why.
 
 use crate::model::{Named, Panel, Then, with_name};
 use crate::rename::{Done, Rename};
@@ -137,8 +138,27 @@ pub(crate) fn label(d: Do, p: &PaneRow, snooze_minutes: i64, shown: &str) -> Cow
 
 impl Panel {
     /// Why a session of `h` cannot be continued here, or `None`: the one reason of the row menu (`pane`, its row) and of the ended list's
-    /// Enter (no pane), so that the two never differ (audit). Built nothing: drawn twice a second.
+    /// Enter (no pane), so that the two never differ (audit). Built nothing but the reason of a host of `sync = false`, whose item is not drawn.
     pub(crate) fn continue_why(
+        &self,
+        h: &HostPanes,
+        id: Option<&daneel_client::SessionId>,
+        pane: Option<&PaneRow>,
+    ) -> Option<Cow<'static, str>> {
+        // after "continuing is off", which says more: no host's session moves then
+        if self.continues && self.hidden(Do::Continue, h) {
+            return Some(Cow::Owned(t::NO_SYNC_THERE.fill(&[&h.name]).to_string()));
+        }
+        self.continue_why_static(h, id, pane).map(Cow::Borrowed)
+    }
+
+    /// Whether `d` is left out of the menu of that host's rows, not dimmed: only Continue here, for a host of `sync = false`.
+    pub(crate) fn hidden(&self, d: Do, h: &HostPanes) -> bool {
+        d == Do::Continue && self.unsynced.contains(&h.name)
+    }
+
+    /// The other reasons, each a text of the table.
+    fn continue_why_static(
         &self,
         h: &HostPanes,
         id: Option<&daneel_client::SessionId>,
@@ -309,9 +329,7 @@ impl Panel {
             // a remote export goes over ssh: not to a host that does not answer (audit D4c: it froze the panel until ssh gave up)
             Do::Export => self.unreachable(h),
             Do::Host => None,
-            Do::Continue => self
-                .continue_why(h, p.claude_session.as_ref(), Some(p))
-                .map(Cow::Borrowed),
+            Do::Continue => self.continue_why(h, p.claude_session.as_ref(), Some(p)),
             // no wake address in the configuration yet (hosts.<n>.wake)
             Do::Wake if here => Some(Cow::Borrowed(t::MACHINE_YOU_ARE_ON.get())),
             Do::Wake if state_of(h, None) == HostState::Online => Some(Cow::Owned(
@@ -1201,6 +1219,49 @@ mod tests {
         p.key(Key::Char('.'));
         assert!(matches!(p.key(Key::Char('c')), Then::Continue { .. }));
         assert!(p.menu.is_none());
+    }
+
+    /// hosts.<name>.sync = false: nothing ever moves that host's sessions, so its rows' menu has no Continue here at all, not even dim (the
+    /// one item board 29 lets go); its key says why, naming the setting, and ↑↓ never land where it was.
+    #[test]
+    fn a_host_that_moves_no_session_offers_no_continue() {
+        const ID: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let answer = format!(
+            r#"{{"hosts":[{{"host":"host-b","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{{"session":"s","window":1,"pane_id":3,"window_name":"w","command":"bash","state":"done","path":"/srv/example","title":"","claude_session":"{ID}"}}]}}]}}"#
+        );
+        let mut p = panel();
+        p.news(
+            from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+            0,
+        );
+        p.cur.meant();
+        assert_eq!(why(&p, Do::Continue), None, "offered while it syncs");
+        p.key(Key::Char('.'));
+        assert!(text(&mut p, 64, 24).contains("Continue here"));
+        p.key(Key::Esc);
+        p.unsynced(vec!["host-b".to_owned()]);
+        let off = "hosts.host-b.sync is false: its sessions are not moved";
+        assert_eq!(why(&p, Do::Continue).as_deref(), Some(off));
+        assert_eq!(p.key(Key::Char('c')), Then::Stay);
+        assert_eq!(
+            p.message.as_deref(),
+            Some(format!("Continue here: {off}").as_str())
+        );
+        p.key(Key::Char('.'));
+        let t = text(&mut p, 64, 24);
+        assert!(!t.contains("Continue here"), "{t}");
+        assert!(t.contains("Rename…") && t.contains("Fork here…"), "{t}");
+        let at = ITEMS.iter().position(|i| *i == Some(Do::Continue));
+        for _ in 0..ITEMS.len() {
+            p.key(Key::Down);
+            assert_ne!(p.menu.as_ref().map(|m| m.at), at);
+        }
+        // in the menu its key says the same and the menu stays
+        assert_eq!(p.key(Key::Char('c')), Then::Stay);
+        assert!(p.menu.is_some());
+        // another host's rows keep it
+        p.unsynced(vec!["host-c".to_owned()]);
+        assert_eq!(why(&p, Do::Continue), None);
     }
 
     /// Every item's key on the list too; a dim one says why, for a while.
