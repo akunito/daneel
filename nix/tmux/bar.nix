@@ -578,7 +578,9 @@ let
   # expanded again. -b: a cancelled prompt drops the rest of the item's list, so without it @rename_from stayed (measured on 3.8a; -I is
   # expanded as the prompt opens, before the unset). Measured there too: tmux itself keeps a `\` in a window's name as two, so accepting such a
   # name unchanged doubles it again, as its own item does.
-  stockRename = ''Rename n { set -gF -t "#{window_id}" @rename_from "##{window_name}" ; command-prompt -b -p "(rename-window)" -I "##{@rename_from}" { set -g -- @rename_to "%1" ; rename-window -t "#{window_id}" -- "##{@rename_to}" ; set -gu @rename_to } ; set -gu @rename_from }'';
+  # @rename_to is the tab's own option (rename-window -t finds it): a tab closed while its prompt is open fails the first command, which drops
+  # the rest of the list, so a global one stayed with what was typed (measured on 3.8a); and two tabs share no slot.
+  stockRename = ''Rename n { set -gF -t "#{window_id}" @rename_from "##{window_name}" ; command-prompt -b -p "(rename-window)" -I "##{@rename_from}" { set -w -t "#{window_id}" -- @rename_to "%1" ; rename-window -t "#{window_id}" -- "##{@rename_to}" ; set -wu -t "#{window_id}" @rename_to } ; set -gu @rename_from }'';
   # tmux's own menu, with Respawn and Rename made safe (bar-check.sh knows the differences)
   stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { kill-pane -a -t "${firstPane}" ; respawn-pane -k -t "${firstPane}" } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } ${stockRename} "" "New After" w { new-window -a } "New At End" W { new-window }'';
 

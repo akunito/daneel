@@ -1033,8 +1033,25 @@ fn renamed(d: &desk::Desk, w: &str) -> String {
     d.out.wait(&SEE, |t| !t.contains("(rename-window)"));
     d.here
         .wait(&["show-options", "-g"], |t| !t.contains("@rename_"));
+    d.here.wait(&["show-options", "-w", "-t", w], |t| {
+        !t.contains("@rename_")
+    });
     d.here
         .ok(&["display-message", "-p", "-t", w, "#{window_name}"])
+}
+
+/// Every `@rename_` option left on the server: global, and each window's.
+fn left(d: &desk::Desk) -> String {
+    let mut all = d.here.ok(&["show-options", "-g"]);
+    for w in d
+        .here
+        .ok(&["list-windows", "-a", "-F", "#{window_id}"])
+        .lines()
+    {
+        all.push('\n');
+        all.push_str(&d.here.ok(&["show-options", "-w", "-t", w]));
+    }
+    all.lines().filter(|l| l.contains("@rename_")).collect()
 }
 
 /// A window's name comes from outside (an agent's title, a cloned folder's name), and a typed one may hold anything: tmux's own Rename item
@@ -1089,6 +1106,13 @@ fn the_stock_menus_rename_takes_a_name_as_data() {
         assert_eq!(renamed(&d, &w), want, "{name}");
         assert!(!planted.exists(), "{name}");
     }
+    // the tab closed while its prompt is open: the rename fails and tmux drops the rest of that list, so nothing may have been set before it
+    d.here.ok(&["rename-window", "-t", &w, "tgt"]);
+    open_rename(&d, "tgt");
+    d.here.ok(&["kill-window", "-t", &w]);
+    d.out.press_when("lab:0", "(rename-window) tgt", &["Enter"]);
+    d.out.wait(&SEE, |t| !t.contains("(rename-window)"));
+    assert_eq!(left(&d), "");
     // and it would be seen: the same words run by a shell
     d.here.ok(&["run-shell", &format!("true $(touch '{p}')")]);
     assert!(planted.exists());

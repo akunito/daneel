@@ -479,7 +479,10 @@ for t in $TMUXES; do
   grep -qF 'Respawn R { respawn-window -k }' <<<"$stock" || { echo "$t: tmux's own Respawn is not what the copy replaced: $stock" >&2; exit 1; }
   if ! grep -qF 'respawn-pane -k' <<<"$back" || grep -qF 'respawn-window' <<<"$back"; then echo "$t: the menu put back respawns a whole window: $back" >&2; exit 1; fi
   grep -qF 'Rename n { command-prompt -F -I "#W"' <<<"$stock" || { echo "$t: tmux's own Rename is not what the copy replaced: $stock" >&2; exit 1; }
-  if ! grep -qF '##{@rename_to}' <<<"$back" || grep -qF '"#W"' <<<"$back"; then echo "$t: the menu put back pastes a tab's name into a command: $back" >&2; exit 1; fi
+  # the copy's Rename, whole, as list-keys prints it (it leaves out the --s): each part of it keeps a name from running (bar.nix stockRename)
+  want='Rename n { set-option -Fg -t "#{window_id}" @rename_from "##{window_name}" ; command-prompt -b -I "##{@rename_from}" -p (rename-window) { set-option -w -t "#{window_id}" @rename_to "%1" ; rename-window -t "#{window_id}" "##{@rename_to}" ; set-option -uw -t "#{window_id}" @rename_to } ; set-option -gu @rename_from }'
+  got=$(sed -E 's/.*(Rename n \{.*\}) \x27\x27 "New After".*/\1/' <<<"$back")
+  [ "$got" = "$want" ] || { echo "$t: the menu put back does not rename as bar.nix's copy does: $got" >&2; exit 1; }
   # a line that tmux refuses fails the load, as it must. Measured on 3.7b: an unterminated "…" at the end of a file loads
   # with rc 0; an unknown command or a bind with too few arguments fails with rc 1.
   printf 'bind -n\n' >"$TMPDIR/bad.conf"
