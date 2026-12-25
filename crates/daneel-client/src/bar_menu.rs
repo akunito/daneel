@@ -410,8 +410,8 @@ pub fn add_menu(tabs: &[Tab], targets: &[&Tab], rows: usize, r: &Reach) -> Menu 
         .map(|(n, (name, window, ids))| {
             let window = format!("@{window}");
             item(
-                // ▸ first: tmux greys an item whose name begins with `-`
-                counted(&format!("▸ {name}"), ids.len(), targets.len()),
+                // no ▸: none opens a submenu (a name that begins with `-` is kept from tmux's grey by argv_for)
+                counted(name, ids.len(), targets.len()),
                 KEYS.get(n).copied().unwrap_or(""),
                 r.run(&["add", &window], &ids),
             )
@@ -454,7 +454,7 @@ fn slot_colour(slot: u8) -> u32 {
     }
 }
 
-/// Colour ▸ of the group `name`: a swatch a slot, ✓ on the one it shows, the other groups' names on theirs. `shown`: each group's slot. The
+/// Colour ▸ of the group `name`: a swatch a slot, each with the names of the groups that show it, this one's first. `shown`: each group's slot. The
 /// items' labels are only places: `styled` writes the swatches into the argv, as a label is plain text to `Menu`.
 pub fn colour_menu(name: &str, member: u32, rows: usize, r: &Reach) -> Menu {
     const KEYS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "7", "8"];
@@ -505,7 +505,7 @@ pub fn styled(argv: &mut [String], name: &str, shown: &[(&str, u8)], width: usiz
         let others = shown.iter().filter(|g| g.1 == slot && g.0 != name);
         let mut left = room;
         // a group's name holds no `#` (group::name_ok), so nothing of it is a format
-        for user in mine.map(|_| "✓").chain(others.map(|g| g.0)) {
+        for user in mine.chain(others).map(|g| g.0) {
             let columns = daneel_term::columns(user) + 1;
             s.push(' ');
             if columns > left {

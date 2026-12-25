@@ -213,7 +213,9 @@ fn the_colours_say_who_has_them() {
             .find(|a| a.contains("■■■■") && a.ends_with(slot))
             .is_some()
     };
-    assert!(of(" ✓") && of(" web"), "{argv:?}");
+    // its own colour by its name, where the others' are by theirs
+    assert!(of(" api") && of(" web"), "{argv:?}");
+    assert!(!argv.iter().any(|a| a.contains('✓')), "{argv:?}");
     assert!(!argv.iter().any(|a| a.starts_with("swatch ")), "{argv:?}");
     // no more lines than there is room for
     assert_eq!(colour_menu("api", 1, 3, &REACH).entries.len(), 3);
@@ -230,7 +232,10 @@ fn a_swatchs_names_are_cut_to_the_clients_width() {
     let of = |end: &str| argv.iter().find(|a| a.contains("■■■■") && a.ends_with(end));
     // this group's mark first, then the others while they fit
     let first = of("…").expect("cut");
-    assert!(first.ends_with(" ✓ a-group-with-a-long-name …"), "{first}");
+    assert!(
+        first.ends_with(" api a-group-with-a-long-name …"),
+        "{first}"
+    );
     // an argument that ends in `;` ends a command for tmux
     assert!(of(" x\\;").is_some(), "{argv:?}");
 }
@@ -247,18 +252,18 @@ fn add_to_lists_the_groups_that_would_take_one_of_them() {
     assert_eq!(m.title, "put 2 tabs in");
     assert_eq!(
         labels(&m),
-        ["▸ api  1 of 2", "▸ web", "-", "New group from these…"]
+        ["api  1 of 2", "web", "-", "New group from these…"]
     );
     // all of them in it already: that group is no choice
     assert_eq!(
         labels(&add_menu(&tabs, &of(&[1, 2]), 9, &REACH)),
-        ["▸ web", "-", "New group from these…"]
+        ["web", "-", "New group from these…"]
     );
     // no more lines than there is room for
     // and the new group keeps its line
     assert_eq!(
         labels(&add_menu(&tabs, &of(&[5]), 2, &REACH)),
-        ["▸ api", "New group from this…"]
+        ["api", "New group from this…"]
     );
 }
 
@@ -354,8 +359,8 @@ fn an_item_carries_only_the_tabs_it_holds_for() {
     assert_eq!(carried(&m, "Fold the groups"), [1, 3]);
     let (targets, _) = of(&[5, 1]);
     let add = add_menu(&tabs, &targets, 9, &REACH);
-    assert_eq!(carried(&add, "▸ api"), [5]);
-    assert_eq!(carried(&add, "▸ web"), [5, 1]);
+    assert_eq!(carried(&add, "api"), [5]);
+    assert_eq!(carried(&add, "web"), [5, 1]);
 }
 
 /// An item is taken as the button comes up, so that a menu it opens does not get that release.

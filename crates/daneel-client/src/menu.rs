@@ -938,7 +938,15 @@ impl Menu {
                         a.push("--".to_owned());
                     }
                     any = true;
-                    let dash = if *grey { "-" } else { "" };
+                    // tmux greys by the first character of what it expanded (3.8a menu.c menu_add_item); a name may begin with `-` (a group's):
+                    // a style that changes nothing goes first then
+                    let dash = if *grey {
+                        "-"
+                    } else if label.starts_with('-') {
+                        "#[nodim]"
+                    } else {
+                        ""
+                    };
                     let shown = format!("{dash}{}", drawn(label, 1));
                     // an alias may end in `;`, where tmux would end the menu: "ambiguous command", and it never opened again (audit of R3)
                     a.push(last_arg(&shown).into_owned());
@@ -1427,6 +1435,24 @@ mod tests {
         for (got, want) in made {
             assert_eq!(got, want);
         }
+    }
+
+    /// tmux greys an item whose expanded name begins with `-`: a name that begins so and is not greyed gets a style before it that changes
+    /// nothing, in the first place too (where a `-` would be read as a flag); a greyed one keeps its own `-`.
+    #[test]
+    fn a_name_that_begins_with_a_minus_is_not_greyed() {
+        let m = Menu {
+            title: "t".to_owned(),
+            entries: vec![item("-x", "1", TmuxLine::default()), grey("-y", "2")],
+        };
+        let a = m.argv("c", "1", "%3");
+        let at = a
+            .iter()
+            .position(|w| w == "#[nodim]-x")
+            .expect("the first item");
+        // no `--` before it: it is no flag, and no greyed item comes first
+        assert!(!a[..at].iter().any(|w| w == "--"), "{a:?}");
+        assert!(a.iter().any(|w| w == "--y"), "{a:?}");
     }
 
     /// A short client: what is greyed for "not built yet" and the rule that only held it go; the rest stays, a rule never doubled or at an end.

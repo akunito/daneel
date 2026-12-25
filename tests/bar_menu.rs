@@ -154,7 +154,7 @@ fn a_right_click_opens_the_menu_of_what_its_title_says() {
     key(&d, "Put in group ▸", "p");
     let seen = opened(&d, "put alpha in");
     assert!(seen.contains("New group from this…"), "{seen}");
-    assert!(seen.contains("▸ web"), "{seen}");
+    assert!(seen.contains("│ web"), "{seen}");
     assert!(!seen.contains("Open here"), "{seen}");
     key(&d, "New group from this…", "Escape");
     d.out.wait(&SEE, |t| !t.contains("New group from this…"));
@@ -262,9 +262,9 @@ fn add_to_joins_the_chosen_tabs_to_a_group() {
     opened(&d, "2 tabs");
     d.click("Put in group ▸", 2);
     let seen = opened(&d, "put 2 tabs in");
-    assert!(seen.contains("▸ api"), "{seen}");
-    assert!(seen.contains("▸ web  1 of 2"), "{seen}");
-    d.click("▸ web  1 of 2", 2);
+    assert!(seen.contains("│ api"), "{seen}");
+    assert!(seen.contains("│ web  1 of 2"), "{seen}");
+    d.click("web  1 of 2", 2);
     wait_groups(
         &d,
         "zulu= alpha=api bravo=api charlie=web delta=web echo=web foxtrot=",
@@ -332,10 +332,10 @@ fn a_groups_menu_selects_folds_colours_and_renames_it() {
     right_click(&d, "▾ web");
     opened(&d, "web group · 2 tabs");
     key(&d, "Colour ▸", "c");
-    // api's swatch names it, web's own is ticked
+    // each swatch names the groups that show it, web's own too
     let seen = opened(&d, "colour of web");
     assert!(
-        seen.contains("■■■■ api") && seen.contains("■■■■ ✓"),
+        seen.contains("■■■■ api") && seen.contains("■■■■ web") && !seen.contains('✓'),
         "{seen}"
     );
     key(&d, "Automatic", "7");
@@ -1755,5 +1755,62 @@ fn a_groups_rename_is_the_tabs_line_on_the_last_line() {
     wait_groups(
         &d,
         "zulu= alpha=core bravo=core charlie=web delta=web echo= foxtrot=",
+    );
+}
+
+/// Put in group ▸ lists the groups by their names alone: no ▸, which is the mark of a folded group or of a submenu, and none of them opens
+/// one. A group whose name begins with `-` is a choice as the others are (tmux greys an item whose name begins so), and takes the tabs.
+#[test]
+fn put_in_group_lists_the_groups_by_their_names() {
+    let Some(d) = tabs("menuputin") else {
+        return;
+    };
+    let foxtrot = d
+        .here
+        .ok(&["display-message", "-p", "-t", ":=foxtrot", "#{window_id}"]);
+    d.here.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        &foxtrot,
+        // no `--`: set-option takes it for a value (too many arguments), and a value after the option's name is no flag
+        "@daneel_group",
+        "-x",
+    ]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.out.wait(&SEE, |t| t.contains("▾ -x"));
+    choose(&d, &["echo", "alpha"]);
+    right_click(&d, "echo");
+    opened(&d, "2 tabs");
+    key(&d, "Put in group ▸", "p");
+    let seen = opened(&d, "put 2 tabs in");
+    let (items, whole) = menu_rows::rows(&seen, "put 2 tabs in");
+    assert!(whole, "{seen}");
+    assert_eq!(
+        items,
+        ["api  1 of 2", "web", "-x", "-", "New group from these…"],
+        "{seen}"
+    );
+    // its key is shown: it is not greyed
+    assert!(
+        seen.lines()
+            .any(|l| l.contains("│ -x") && l.contains("(3)")),
+        "{seen}"
+    );
+    key(&d, "put 2 tabs in", "3");
+    // the tabs of a group stand together: by name, wherever they stand
+    let want = "alpha=-x bravo=api charlie=web delta=web echo=-x foxtrot=-x zulu=";
+    daneel_lab::until(
+        want,
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || {
+            let mut all: Vec<String> = groups(&d).split(' ').map(str::to_owned).collect();
+            all.sort();
+            match all.join(" ") {
+                got if got == want => Ok(()),
+                got => Err(got),
+            }
+        },
     );
 }
