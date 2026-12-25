@@ -19,9 +19,9 @@ set -euo pipefail
 shopt -s inherit_errexit nullglob
 # The tab menu's keys are board 26's (letter table), of what is built: ⏎ v i Space │ r p o x z e @ │ < > t n │ R X (e and @: board 30's submenus; v View only
 # and i Type into it on a view's tab, board 45, one of them at a time; Space Peek, board 45).  p is Put in group ▸ and o Take out (the mockup gives g, which is tmux's own move). Never j k g G q: tmux reads an
-# item's key before its own moves (menu.c). The keys are what follows each item's quoted name. The y after R and X is their question's (its n has no command).
+# item's key before its own moves (menu.c). The keys are what follows each item's quoted name. R's and X's question is not in this menu: `daneel bar-menu` asks it.
 keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{}]+) \{' "$TAB_MENU" | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
-[ "$keys" = "Enter v i Space r p o x z e Y < > t n @ R y X y " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
+[ "$keys" = "Enter v i Space r p o x z e Y < > t n @ R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
 # snooze.minutes reaches the menu: what the service pushed, else the registry's default (nix/settings-defaults.json)
 grep -qF 'Snooze #{?#{!=:#{DANEEL_SNOOZE_M},},#{DANEEL_SNOOZE_M},15} m' "$TAB_MENU" || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
 # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
@@ -214,7 +214,7 @@ for t in $TMUXES; do
   d3=$(tm list-keys -T root | grep ' MouseDragEnd3Status ' || true)
   # the tab menu at the release, and at the release of a hand that slipped, without -O: at the press, or with -O, the submenu that an item
   # opens lies under a button still held (bar.nix)
-  # by its run-shell -C: the questions its Kill and Respawn open are display-menu -O, in the same binding
+  # by its run-shell -C
   for k in "$u3" "$d3"; do
     printf '%s' "$k" | grep -qF 'run-shell -C "display-menu -M ' || { echo "$t: the right release opens no tab menu without -O" >&2; exit 1; }
   done
@@ -413,6 +413,10 @@ for t in $TMUXES; do
   for o in glines gshown bar_top ghidden_any; do tm set -u -t main "@daneel_$o"; done
   # Respawn (the tab menu) leaves one pane and fires no hook (measured): the item turns the row off
   grep -qF 'respawn-pane -k -t "#{W:#{?#{==:#{window_id},#{DANEEL_TAB}},#{s/ .*//:#{P/i:#{pane_id} }},}}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off' "$TAB_MENU" || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
+  # where something would be lost, Restart… and Close… run the question that a selection's and a group's run
+  for act in restart close; do
+    grep -qF "@daneel_barmenu_cmd} ask-tab $act " "$TAB_MENU" || { echo "$t: the tab menu's $act asks no question" >&2; exit 1; }
+  done
   # never respawn-window -k: on 3.8a it ends the server on a tab of two panes that a client looks at (bar.nix firstOfTab)
   ! grep -qF 'respawn-window' "$TAB_MENU" || { echo "$t: the tab menu respawns a whole window" >&2; exit 1; }
   tm split-window -d -t main:0 /bin/sh

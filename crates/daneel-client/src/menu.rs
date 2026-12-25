@@ -197,6 +197,14 @@ pub enum Entry {
         unbuilt: bool,
     },
     Line,
+    /// Says something and cannot be chosen (a question's names and facts): in `ink`, a sign in its own colour before it; `ink` none: dim, as
+    /// what cannot be done.
+    Said {
+        mark: Option<(char, u32)>,
+        /// As `Item`'s label: `argv` escapes it.
+        text: String,
+        ink: Option<u32>,
+    },
 }
 
 /// display-menu's -y for a submenu of the tab menu: its bottom at the top of the menu it comes from, or the menu at the top of the window
@@ -891,6 +899,29 @@ impl Menu {
                 Entry::Line if short => rule = any,
                 Entry::Line => a.push(String::new()),
                 Entry::Item { unbuilt: true, .. } if short => {}
+                Entry::Said { mark, text, ink } => {
+                    if rule {
+                        a.push(String::new());
+                        rule = false;
+                    }
+                    if !any {
+                        a.push("--".to_owned());
+                    }
+                    any = true;
+                    // `-`: cannot be chosen, and tmux draws it dim; `nodim` takes that off what is only said
+                    let mut shown = String::from("-");
+                    if let Some(ink) = ink {
+                        let _ = write!(shown, "#[nodim]");
+                        if let Some((sign, of)) = mark {
+                            let _ = write!(shown, "#[fg={}]{sign} ", c(*of));
+                        }
+                        let _ = write!(shown, "#[fg={}]", c(*ink));
+                    }
+                    shown.push_str(&drawn(text, 1));
+                    a.push(last_arg(&shown).into_owned());
+                    a.push(String::new());
+                    a.push(String::new());
+                }
                 Entry::Item {
                     label,
                     key,
@@ -997,7 +1028,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 Entry::Item { key, grey, .. } => Some((*key, *grey)),
-                Entry::Line => None,
+                Entry::Line | Entry::Said { .. } => None,
             })
             .collect()
     }

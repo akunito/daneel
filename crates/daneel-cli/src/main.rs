@@ -1423,7 +1423,11 @@ fn select(words: &[&str]) -> Result<Output, Error> {
 #[cfg(feature = "client")]
 fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
     use daneel_client::bar_menu as menus;
-    let c = load(a)?;
+    // a tab's Close… and Restart… are tmux's own Kill and Respawn made careful: they work with no configuration, or a broken one
+    let c = match words.first() {
+        Some(&("ask-tab" | "close" | "restart")) => loaded(a).or_else(|_| bare())?,
+        _ => load(a)?,
+    };
     daneel_client::install_bar_theme(&c);
     daneel_client::lang::install(&c);
     let var = |k| {
@@ -1461,10 +1465,16 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["swap", one, other] => daneel_client::group::swap(&c, one, other),
         ["seen", ref windows @ ..] => menus::seen(&c, windows),
         ["ask", what, session, x] => {
-            menus::close::open_ask(&c, &client, what, session, x, None, &program()?)
+            let of = menus::close::Of::Chosen;
+            menus::close::open_ask(&c, &client, what, session, x, of, &program()?)
         }
         ["ask", what, session, x, member] => {
-            menus::close::open_ask(&c, &client, what, session, x, Some(member), &program()?)
+            let of = menus::close::Of::Group(member);
+            menus::close::open_ask(&c, &client, what, session, x, of, &program()?)
+        }
+        ["ask-tab", what, session, window] => {
+            let of = menus::close::Of::Tab(window);
+            menus::close::open_ask(&c, &client, what, session, "C", of, &program()?)
         }
         [what @ ("close" | "restart"), session, server, ref tabs @ ..] => {
             menus::close::act(&c, &client, what, session, server, tabs)

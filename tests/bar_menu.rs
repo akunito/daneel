@@ -801,7 +801,7 @@ fn close_asks_once_and_enter_alone_closes_nothing() {
     for line in [
         "alpha",
         "bravo",
-        "1 working · 0 asking",
+        "1 working: alpha",
         "Keep them",
         "Close 2 tabs",
     ] {
@@ -934,8 +934,8 @@ fn close_over_a_view_takes_the_view_pane_only() {
     d.out.wait(&SEE, |t| t.contains("golf"));
     let seen = question(&d, &["echo", "golf"], "R", "restart 1 tab?");
     assert!(seen.contains("1 view of another machine"), "{seen}");
-    key(&d, "Restart 1 tab", "n");
-    d.out.wait(&SEE, |t| !t.contains("Keep them"));
+    key(&d, "Keep it", "n");
+    d.out.wait(&SEE, |t| !t.contains("Keep it"));
     right_click(&d, "golf");
     opened(&d, "2 tabs");
     key(&d, "Close…", "X");
@@ -1003,23 +1003,95 @@ fn a_second_click_on_the_open_question_closes_nothing() {
     close_clicked_twice("menutwice3", None);
 }
 
-/// The pointer on the yes line, with no button, then Enter: tmux takes a highlighted line on Enter, so the question takes no mouse at all.
+/// The right button on Close… where the question's yes line would be at the client's centre (a short screen): the question opens with the
+/// pointer on none of its lines, so a second press and release there chooses nothing.
 #[test]
-fn a_pointer_over_the_yes_line_and_enter_closes_nothing() {
-    let Some(d) = tabs("menuhover") else {
+fn the_question_does_not_open_under_the_pointer_that_asked_for_it() {
+    let Some(d) = tabs("menuunder") else {
+        return;
+    };
+    d.size(120, 13);
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    choose(&d, &["echo", "foxtrot"]);
+    right_click(&d, "echo");
+    opened(&d, "2 tabs");
+    // 13 rows: centred, the question would have its yes line on the row of the parent's Close…, which is where the pointer is; this column is in both
+    let (_, y) = d.at("Close…");
+    let x = 52;
+    let parent = d.out.ok(&SEE);
+    let row: Vec<char> = parent.lines().nth(y - 1).expect("a row").chars().collect();
+    let edge = |mut at: usize, left: bool| {
+        while row[at] != '│' {
+            at = if left { at - 1 } else { at + 1 };
+        }
+        at
+    };
+    assert!(
+        edge(x - 1, true) < x - 1 && x - 1 < edge(x - 1, false),
+        "{parent}"
+    );
+    let button = |end| format!("\x1b[<2;{};{y}{end}", x);
+    d.out.press_when("lab:0", "Close…", &["-l", &button('M')]);
+    std::thread::sleep(Duration::from_millis(80)); // sleep: a button is held for about that long
+    d.out.press_when("lab:0", "Close…", &["-l", &button('m')]);
+    let seen = opened(&d, "close 2 tabs?");
+    // the board: the screen right after the release, the pointer's cell marked
+    let board: Vec<String> = seen
+        .lines()
+        .enumerate()
+        .map(|(row, l)| {
+            let mark = if row + 1 == y {
+                format!("  <- pointer, column {x}")
+            } else {
+                String::new()
+            };
+            format!("{:>2} {l}{mark}", row + 1)
+        })
+        .collect();
+    let board = board.join("\n");
+    println!("{board}");
+    assert!(seen.contains("echo, foxtrot"), "{board}");
+    let under = seen.lines().nth(y - 1).expect("the pointer's row");
+    // the pointer's cell is outside every answer's line of the question
+    for line in ["Keep them", "Close 2 tabs"] {
+        let Some(at) = under.find(line) else { continue };
+        let start = under[..at].chars().count() - 2;
+        let end = start
+            + under
+                .chars()
+                .skip(start + 1)
+                .position(|c| c == '│')
+                .expect("an edge")
+            + 1;
+        assert!(!(start..=end).contains(&(x - 1)), "{line}:\n{board}");
+    }
+    d.out
+        .press_when("lab:0", "Keep them", &["-l", &button('M')]);
+    std::thread::sleep(Duration::from_millis(80)); // sleep: a button is held for about that long
+    d.out.press_when("lab:0", READY, &["-l", &button('m')]);
+    std::thread::sleep(Duration::from_millis(1500)); // sleep: whatever it chose has run by now
+    assert_eq!(names(&d), NAMES, "{board}");
+}
+
+/// The left button down on the yes line and held: nothing is chosen until it is let go (the question opens without -O).
+#[test]
+fn a_held_click_on_the_yes_line_chooses_nothing_and_its_release_acts() {
+    let Some(d) = tabs("menuheldyes") else {
         return;
     };
     question(&d, &["alpha", "bravo"], "X", "close 2 tabs?");
     let (x, y) = d.at("Close 2 tabs");
-    let motion = format!("\x1b[<35;{};{y}M", x + 2);
-    d.out.press_when("lab:0", "Close 2 tabs", &["-l", &motion]);
-    std::thread::sleep(Duration::from_millis(200)); // sleep: the highlight, where there is one
-    key(&d, READY, "Enter");
-    nothing_closed(&d);
+    let press = format!("\x1b[<35;{0};{y}M\x1b[<0;{0};{y}M", x + 2);
+    d.out.press_when("lab:0", "Close 2 tabs", &["-l", &press]);
+    std::thread::sleep(Duration::from_millis(1500)); // sleep: whatever a press chose has run by now
+    assert_eq!(names(&d), NAMES);
+    let release = format!("\x1b[<0;{};{y}m", x + 2);
+    d.out.press_when("lab:0", "Close 2 tabs", &["-l", &release]);
+    wait_names(&d, "zulu charlie delta echo foxtrot");
 }
 
 #[test]
-fn a_click_on_the_yes_line_closes_nothing() {
+fn a_click_on_the_yes_line_acts() {
     let Some(d) = tabs("menuclickyes") else {
         return;
     };
@@ -1027,7 +1099,70 @@ fn a_click_on_the_yes_line_closes_nothing() {
     let (x, y) = d.at("Close 2 tabs");
     d.out
         .press_when("lab:0", "Close 2 tabs", &["-l", &click_keys(x + 2, y)]);
-    nothing_closed(&d);
+    wait_names(&d, "zulu charlie delta echo foxtrot");
+}
+
+/// Names are in the text's colour with their state's sign, a warning is yellow and names its tab, and who asks is named.
+#[test]
+fn the_question_colours_its_lines_and_names_the_tabs_it_warns_of() {
+    let Some(d) = tabs("menuinks") else {
+        return;
+    };
+    d.here
+        .ok(&["set-option", "-p", "-t", ":1", "@claude", "working"]);
+    d.here
+        .ok(&["set-option", "-p", "-t", ":2", "@claude", "ask"]);
+    d.here
+        .ok(&["new-session", "-d", "-s", "other", "exec sleep 1000"]);
+    d.here
+        .ok(&["link-window", "-d", "-s", "lab:2", "-t", "other:"]);
+    let seen = question(&d, &["alpha", "bravo"], "X", "close 2 tabs?");
+    for line in [
+        "⧗ alpha",
+        "! bravo",
+        "1 working: alpha",
+        "1 asking: bravo",
+        "bravo is in another session too",
+    ] {
+        assert!(seen.contains(line), "{line}:\n{seen}");
+    }
+    let inked = d.out.ok(&["capture-pane", "-p", "-e", "-t", "lab:0"]);
+    let line = |what: &str| {
+        let found = inked.lines().find(|l| l.contains(what));
+        found.expect("the line").to_owned()
+    };
+    let rgb = |c: u32| format!("38;2;{};{};{}", c >> 16, (c >> 8) & 255, c & 255);
+    // dim is SGR 2, on its own or in a list; a colour's own `;2;` follows a 38 or 48
+    let dim = |l: &str| l.contains("\x1b[2m") || l.contains("\x1b[0;2;");
+    let name = line("alpha");
+    assert!(name.contains(&rgb(0xc9_d1dc)) && !dim(&name), "{name:?}");
+    let warns = line("is in another session");
+    assert!(warns.contains(&rgb(0xe6_c07b)) && !dim(&warns), "{warns:?}");
+}
+
+/// A tab menu's Restart… and Close… ask the same question as a selection's, and it names the panes that stay and go.
+#[test]
+fn a_tab_menus_restart_asks_the_same_question_and_names_its_panes() {
+    let Some(d) = tabs("menutab") else {
+        return;
+    };
+    d.here.ok(&["split-window", "-d", "-t", ":1", "exec cat"]);
+    let (x, y) = d.at("alpha");
+    d.right_click_tab(x + 1, y, "Restart…");
+    key(&d, "Restart…", "R");
+    let seen = opened(&d, "restart 1 alpha?");
+    for line in ["stays · sleep", "closes · cat", "Keep it", "Restart"] {
+        assert!(seen.contains(line), "{line}:\n{seen}");
+    }
+    key(&d, "Keep it", "Enter");
+    d.out.wait(&SEE, |t| !t.contains("Keep it"));
+    let panes = ["list-panes", "-t", ":1", "-F", "#{pane_current_command}"];
+    assert_eq!(d.here.ok(&panes).trim(), "sleep\ncat");
+    d.right_click_tab(x + 1, y, "Close…");
+    key(&d, "Close…", "X");
+    opened(&d, "close 1 alpha?");
+    key(&d, "Keep it", "y");
+    wait_names(&d, "zulu bravo charlie delta echo foxtrot");
 }
 
 /// Respawn leaves a tab its first pane only, and the question says how many panes go with that.
@@ -1039,7 +1174,7 @@ fn restart_says_how_many_split_panes_close() {
     d.here
         .ok(&["split-window", "-d", "-t", ":1", "exec sleep 999"]);
     let seen = question(&d, &["alpha", "echo"], "R", "restart 2 tabs?");
-    assert!(seen.contains("1 pane beside them closes"), "{seen}");
+    assert!(seen.contains("1 pane beside them closes: alpha"), "{seen}");
     key(&d, "Restart 2 tabs", "y");
     d.here
         .wait(&["list-panes", "-t", ":1", "-F", "#{pane_id}"], |t| {
@@ -1069,19 +1204,7 @@ fn close_says_when_a_tab_is_in_another_session_too() {
     d.here
         .ok(&["set-option", "-t", "_dnl_1", "@dnl_agent", "1"]);
     let seen = question(&d, &["charlie", "delta"], "X", "close 2 tabs?");
-    assert!(seen.contains("1 is in another session too"), "{seen}");
-}
-
-/// With no mouse in the question, a pointer that moves closes it (where the terminal reports motion): no tab goes.
-#[test]
-fn a_pointer_that_moves_closes_the_question_and_no_tab() {
-    let Some(d) = tabs("menumoves") else {
-        return;
-    };
-    question(&d, &["alpha", "bravo"], "X", "close 2 tabs?");
-    d.out
-        .press_when("lab:0", "Close 2 tabs", &["-l", "\x1b[<35;2;2M"]);
-    nothing_closed(&d);
+    assert!(seen.contains("charlie is in another session too"), "{seen}");
 }
 
 /// Respawn keeps a tab's first pane: an agent in another one ends, and the question says it.
@@ -1107,7 +1230,7 @@ fn restart_says_when_an_agent_is_not_in_its_first_pane() {
         .ok(&["set-option", "-p", "-t", ":5", "@claude", "idle"]);
     let seen = question(&d, &["alpha", "echo"], "R", "restart 2 tabs?");
     assert!(
-        seen.contains("1 agent is not in its first pane: it ends"),
+        seen.contains("alpha: 1 agent is not in its first pane, it ends"),
         "{seen}"
     );
 }

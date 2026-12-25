@@ -470,19 +470,12 @@ let
   # the tab meanwhile went with it, unnamed), or where the question found no tab (it named nothing, and y ended the tab in the session it had gone
   # to); one that ended meanwhile was named. An item's command is expanded as its menu opens, so `late`
   # once is the question's moment and twice y's (the test too: unescaped, it ran as the tab menu opened).
-  sure = { on ? "", is, what, verb, yes, asked ? false }:
-    let
-      came = lib.replaceStrings [ "ASKED" ] [ (late (ofTab "#{P: #{pane_id} }")) ] (late (late "#{||:#{==:ASKED,},${ofTab "#{P:#{?#{m:* #{pane_id} *,ASKED},,x}}"}}"));
-      answer = if asked then ''if -F "${came}" { display-message -d 3000 "${lib.toLower verb}: the tab changed meanwhile, nothing was done" } { ${yes} }'' else yes;
-    in
-    ''if-shell ${on} "${aloneCommand} ${late is}" { ${yes} } { display-menu -O -M ${menuStyle} -T "#[fg=${ui}]#[bold]${late "#{=/${menuRoom}/…:${what}}"}" ${on} -x L -y L "Keep it" n "" "${verb}" y { ${answer} } }'';
+  sure = { on ? "", is, what, verb, yes }:
+    ''if-shell ${on} "${aloneCommand} ${late is}" { ${yes} } { display-menu -O -M ${menuStyle} -T "#[fg=${ui}]#[bold]${late "#{=/${menuRoom}/…:${what}}"}" ${on} -x L -y L "Keep it" n "" "${verb}" y { ${yes} } }'';
   aloneArgs = kind: "'${kind}' '#{s|^/dev/||:pane_tty}' '#{pane_pid}'";
-  sureTab = verb: yes: sure {
-    is = ofTab (aloneArgs "#{?#{==:#{window_panes},1},${alone},}");
-    what = "${lib.toLower verb} ${ofTab "#{window_index} #{=/24/…:#{q/h:window_name}}?#{P:${runs}}"}";
-    asked = true;
-    inherit verb yes;
-  };
+  # A tab's Restart… and Close…: at once where nothing is lost, else the question that a selection's and a group's ask (bar_menu/close.rs:
+  # one kind of question, which reads the tab's panes as it opens and checks them again at the yes).
+  sureTab = act: yes: ''if-shell "${aloneCommand} ${late (ofTab (aloneArgs "#{?#{==:#{window_panes},1},${alone},}"))}" { ${yes} } { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ask-tab ${act} '#{session_id}' '#{DANEEL_TAB}' >/dev/null 2>&1 || :" }'';
   # 19 rows on either (13 items, 4 not built and 2 rules): a view's tab has Host ▸ instead of New tab after this and Respawn, and View only or
   # Type into it, which a tab of this machine has not
   # a tab in a group has one row more (Take out of the group): each of these is one higher for it
@@ -538,7 +531,7 @@ let
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it); none on a tab of this machine (hand check D4)
     ''"#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
-    ''"#{?${ofTab "#{@daneel_host}"},,Respawn}" R { ${sureTab "Respawn" ''kill-pane -a -t "${firstOfTab}" ; respawn-pane -k -t "${firstOfTab}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Kill}" X { if -F "${viewOfTab}" { run-shell -b "${program} close-view '${viewOfTab}' >/dev/null 2>&1; ${pkgs.tmux}/bin/tmux kill-pane -t '${viewOfTab}' >/dev/null 2>&1 || :" } { ${sureTab "Kill" ''kill-window -t "#{DANEEL_TAB}"''} } }''
+    ''"#{?${ofTab "#{@daneel_host}"},,Restart…}" R { ${sureTab "restart" ''kill-pane -a -t "${firstOfTab}" ; respawn-pane -k -t "${firstOfTab}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Close…}" X { if -F "${viewOfTab}" { run-shell -b "${program} close-view '${viewOfTab}' >/dev/null 2>&1; ${pkgs.tmux}/bin/tmux kill-pane -t '${viewOfTab}' >/dev/null 2>&1 || :" } { ${sureTab "close" ''kill-window -t "#{DANEEL_TAB}"''} } }''
   ];
   pressed = ''set-environment -ghF DANEEL_TAB "#{window_id}"'';
   # from a click: at the pointer; from prefix u (the current tab, no pointer): at its tab

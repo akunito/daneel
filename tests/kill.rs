@@ -1,4 +1,4 @@
-//! Kill, Respawn and Close pane ask first where something would be lost (release check of f893cde). The real configuration, on a server whose
+//! A tab's Close… and Restart…, and Close pane, ask first where something would be lost (release check of f893cde). The real configuration, on a server whose
 //! client is in a pane of another one; keys and the screen only.
 #![allow(
     clippy::expect_used,
@@ -18,7 +18,7 @@ fn killing_a_tab_asks_where_something_runs() {
     // a shell alone: at once, as before
     let (w, p) = d.tab("exec sh");
     d.runs(&p, "sh");
-    d.choose("Kill", "X");
+    d.choose("Close…", "X");
     d.gone(&w);
     // an agent behind its wrapper's shell, whatever its state (a dozen that are done are kept for days), and any other program
     for (state, program, says) in [
@@ -38,11 +38,11 @@ fn killing_a_tab_asks_where_something_runs() {
         if let Some(s) = state {
             d.here.ok(&["set-option", "-p", "-t", &p, "@claude", s]);
         }
-        d.choose("Kill", "X");
+        d.choose("Close…", "X");
         let line = d.asks();
         assert!(
-            line.contains("web #[bg=red], #{pid}? ·")
-                && line.contains("kill ")
+            line.contains("web #[bg=red], #{pid}?")
+                && line.contains("close ")
                 && line.contains(says),
             "{line}"
         );
@@ -51,7 +51,7 @@ fn killing_a_tab_asks_where_something_runs() {
             d.out.press_when("lab:0", "Keep it", &[no]);
             d.closed();
             assert!(d.there(&w), "{no}");
-            d.choose("Kill", "X");
+            d.choose("Close…", "X");
             d.asks();
         }
         d.out.press_when("lab:0", "Keep it", &["y"]);
@@ -61,14 +61,14 @@ fn killing_a_tab_asks_where_something_runs() {
     let (w, p) = d.tab("exec sh");
     d.here.ok(&["split-window", "-t", &p, "exec sh"]);
     d.runs(&p, "sh");
-    d.choose("Kill", "X");
-    assert!(d.asks().contains("? · sh · sh"));
+    d.choose("Close…", "X");
+    assert_eq!(d.asks().matches("closes · sh").count(), 2);
     d.out.press_when("lab:0", "Keep it", &["y"]);
     d.gone(&w);
     // and all of them are named
     let (w, p) = d.tab("exec sh");
     d.here.ok(&["split-window", "-t", &p, "exec cat"]);
-    d.choose("Kill", "X");
+    d.choose("Close…", "X");
     let line = d.asks();
     assert!(line.contains("· sh") && line.contains("· cat"), "{line}");
     d.out.press_when("lab:0", "Keep it", &["y"]);
@@ -156,7 +156,7 @@ fn the_question_fits_a_narrow_window() {
     }
     d.here
         .ok(&["resize-window", "-t", &w, "-x", "50", "-y", "30"]);
-    d.choose("Kill", "X");
+    d.choose("Close…", "X");
     let seen = d.out.wait(&SEE, |t| t.contains("Keep it"));
     assert!(
         seen.lines()
@@ -189,11 +189,11 @@ fn the_question_fits_a_client_in_a_wide_window() {
         .wait(&["list-clients", "-F", "#{client_width}"], |t| {
             t.trim() == "50"
         });
-    // the first menu's last row in sight is Respawn
+    // the first menu's last row in sight is Restart…
     d.out.press_when("lab:0", READY, &["C-b", "u"]);
-    d.out.press_when("lab:0", "Respawn", &["X"]);
+    d.out.press_when("lab:0", "Restart…", &["X"]);
     d.out.wait(&SEE, |t| {
-        t.contains("Keep it") && t.contains("kill 1 a rather")
+        t.contains("Keep it") && t.contains("close 1 a rather")
     });
 }
 
@@ -225,7 +225,7 @@ fn a_shell_by_any_name() {
         if !state.is_empty() {
             d.here.ok(&["set-option", "-p", "-t", &p, "@claude", state]);
         }
-        d.choose("Kill", "X");
+        d.choose("Close…", "X");
         if let Some(asks) = asks {
             let line = d.asks();
             assert!(line.contains(asks), "{line}");
@@ -256,12 +256,12 @@ fn the_question_fits_a_narrow_screen() {
         d.here.ok(&["split-window", "-t", &p, "exec sleep 99"]);
         d.here.ok(&["select-layout", "-t", &w, "tiled"]);
     }
-    d.choose("Kill", "X");
+    d.choose("Close…", "X");
     let seen = d.out.wait(&SEE, |t| t.contains("Keep it"));
     let has = |a: &str, b: &str| seen.lines().any(|l| l.contains(a) && l.contains(b));
-    assert!(has("Keep it", "(n) │") && has("Kill ", "(y) │"), "{seen}");
+    assert!(has("Keep it", "(n) │") && has("Close ", "(y) │"), "{seen}");
     assert!(
-        has("kill 1 a rather long name of", "? · cat") && has("kill 1", "…─╮"),
+        has("close 1 a rather long name of", "…─╮") && seen.contains("closes · cat"),
         "{seen}"
     );
     d.out.press_when("lab:0", "Keep it", &["y"]);
@@ -278,9 +278,9 @@ fn the_answer_is_for_the_tab_that_was_asked_about() {
     let elsewhere = ["set-environment", "-gh", "DANEEL_TAB", &other];
     // while the menu is open, and while the question is
     d.out.press_when("lab:0", READY, &["C-b", "u"]);
-    d.out.wait(&SEE, |t| t.contains("Kill"));
+    d.out.wait(&SEE, |t| t.contains("Close…"));
     d.here.ok(&elsewhere);
-    d.out.press_when("lab:0", "Kill", &["X"]);
+    d.out.press_when("lab:0", "Close…", &["X"]);
     let line = d.asks();
     assert!(line.contains("· cat"), "{line}");
     d.here.ok(&elsewhere);
@@ -299,12 +299,12 @@ fn respawning_a_tab_asks_too() {
             .ok(&["display-message", "-p", "-t", &p, "#{pane_pid}"])
     };
     let was = pid();
-    d.choose("Respawn", "R");
-    assert!(d.asks().contains("respawn "));
+    d.choose("Restart…", "R");
+    assert!(d.asks().contains("restart "));
     d.out.press_when("lab:0", "Keep it", &["n"]);
     d.closed();
     assert_eq!(pid(), was);
-    d.choose("Respawn", "R");
+    d.choose("Restart…", "R");
     d.asks();
     d.out.press_when("lab:0", "Keep it", &["y"]);
     daneel_lab::until(
@@ -397,19 +397,23 @@ fn peek_from_the_tab_menu() {
     d.here.ok(&["rename-window", "-t", &now, "current"]);
     d.out.wait(&SEE, |t| t.contains("current"));
     d.out.press_when("lab:0", READY, &["C-b", "u"]);
-    let seen = d.out.wait(&SEE, |t| t.contains("Kill") && t.contains('╰'));
+    let seen = d
+        .out
+        .wait(&SEE, |t| t.contains("Close…") && t.contains('╰'));
     assert!(seen.contains("Peek · it is this tab"), "{seen}");
-    d.out.press_when("lab:0", "Kill", &["Escape"]);
-    d.out.wait(&SEE, |t| !t.contains("Kill"));
+    d.out.press_when("lab:0", "Close…", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("Close…"));
     let (x, y) = d.at("web #[");
-    d.right_click_tab(x + 1, y, "Kill");
-    let seen = d.out.wait(&SEE, |t| t.contains("Kill") && t.contains('╰'));
+    d.right_click_tab(x + 1, y, "Close…");
+    let seen = d
+        .out
+        .wait(&SEE, |t| t.contains("Close…") && t.contains('╰'));
     assert!(
         seen.contains("Peek") && !seen.contains("it is this tab"),
         "{seen}"
     );
-    d.out.press_when("lab:0", "Kill", &["Space"]);
-    d.out.wait(&SEE, |t| !t.contains("Kill"));
+    d.out.press_when("lab:0", "Close…", &["Space"]);
+    d.out.wait(&SEE, |t| !t.contains("Close…"));
     if stub {
         let want = format!("peek {w}");
         daneel_lab::until(
@@ -440,8 +444,8 @@ fn a_click_on_another_tab_asks_about_that_one() {
         .enumerate()
         .find_map(|(y, l)| l.find("web #[").map(|b| (l[..b].chars().count(), y)));
     let (x, y) = at.expect("the tab");
-    d.right_click_tab(x + 2, y + 1, "Kill");
-    d.out.press_when("lab:0", "Kill", &["X"]);
+    d.right_click_tab(x + 2, y + 1, "Close…");
+    d.out.press_when("lab:0", "Close…", &["X"]);
     let line = d.asks();
     assert!(
         line.contains("web #[bg=red]") && line.contains("· cat"),
@@ -473,10 +477,10 @@ fn the_click_that_asks_does_not_answer() {
         );
         let (tab, p) = d.tab("exec cat");
         d.runs(&p, "cat");
-        for (item, says) in [("Kill ", "kill "), ("Respawn ", "respawn ")] {
+        for (item, says) in [("Close…", "close "), ("Restart…", "restart ")] {
             for dx in [0, 8, 20] {
                 let (x, y) = d.at("web #[");
-                d.right_click_tab(x + 1, y, "Kill");
+                d.right_click_tab(x + 1, y, "Close…");
                 d.click(item, dx);
                 assert!(d.asks().contains(says), "{item}{dx}");
                 // still there after the release was read
@@ -491,8 +495,8 @@ fn the_click_that_asks_does_not_answer() {
         }
         // and it is answered by a click too
         let (x, y) = d.at("web #[");
-        d.right_click_tab(x + 1, y, "Kill");
-        d.click("Kill ", 8);
+        d.right_click_tab(x + 1, y, "Close…");
+        d.click("Close…", 8);
         d.asks();
         let (x, y) = d.at("Keep it");
         d.click_at(x, y + 1, 0, "Keep it");
@@ -575,7 +579,7 @@ fn a_script_is_no_idle_shell() {
             d.here.press_when(&p, "open", &["C-z"]);
         }
         d.runs(&p, "sh");
-        d.choose("Kill", "X");
+        d.choose("Close…", "X");
         if asks {
             d.asks();
             d.out.press_when("lab:0", "Keep it", &["y"]);
@@ -611,7 +615,7 @@ fn another_terminal_of_the_same_name_is_none_of_it() {
         .spawn()
         .expect("unshare");
     std::thread::sleep(Duration::from_millis(500 + 80 * n as u64)); // sleep: the other terminals open one after another
-    d.choose("Kill", "X");
+    d.choose("Close…", "X");
     let gone = ["list-windows", "-a", "-F", "#{window_id}"];
     d.here.wait(&gone, |t| !t.lines().any(|l| l == w));
     let _ = other.kill();
@@ -630,14 +634,11 @@ fn it_asks_where_it_cannot_tell() {
     // of a tab that is not the current one: that one takes its menu along
     d.out.wait(&SEE, |t| t.contains("current"));
     let (x, y) = d.at("web #[");
-    d.right_click_tab(x + 1, y, "Kill");
+    d.right_click_tab(x + 1, y, "Close…");
     d.here.ok(&["new-session", "-d", "-s", "other"]);
     d.here.ok(&["move-window", "-s", &w, "-t", "other:"]);
-    d.out.press_when("lab:0", "Kill", &["X"]);
-    d.out.wait(&SEE, |t| t.contains("Keep it"));
-    // it names nothing, and its y ends nothing (re-review: it ended the tab in the other session)
-    d.out.press_when("lab:0", "Keep it", &["y"]);
-    d.out.wait(&SEE, |t| t.contains("changed meanwhile"));
+    d.out.press_when("lab:0", "Close…", &["X"]);
+    d.out.wait(&SEE, |t| t.contains("it had closed"));
     d.closed();
     assert!(d.there(&w));
     d.here.ok(&["kill-session", "-t", "other"]);
@@ -659,7 +660,7 @@ fn it_asks_where_it_cannot_tell() {
         daneel_lab::copy_program(sh.as_ref(), &at);
         let (w, p) = d.tab(&format!("exec '{}' -c 'read x'", at.display()));
         d.runs(&p, name);
-        d.choose("Kill", "X");
+        d.choose("Close…", "X");
         let line = d.asks();
         assert!(line.contains(&format!("· {name}")), "{line}");
         d.out.press_when("lab:0", "Keep it", &["y"]);
@@ -679,7 +680,7 @@ fn what_ends_by_itself_meanwhile_takes_nothing_along() {
         if beside {
             d.here.ok(&["split-window", "-d", "-t", &p, "exec cat"]);
         }
-        d.choose("Kill", "X");
+        d.choose("Close…", "X");
         d.asks();
         // its end of input: cat ends by itself
         d.here.press_when(&p, "open", &["C-d"]);
@@ -702,22 +703,22 @@ fn a_pane_that_came_meanwhile_is_not_in_the_answer() {
     let Some(d) = desk("killlate") else { return };
     let (w, p) = d.tab("exec cat");
     d.runs(&p, "cat");
-    d.choose("Kill", "X");
+    d.choose("Close…", "X");
     assert!(!d.asks().contains("sleep"));
     d.here
         .ok(&["split-window", "-d", "-t", &p, "exec sleep 99"]);
     d.out.press_when("lab:0", "Keep it", &["y"]);
-    d.out.wait(&SEE, |t| t.contains("changed meanwhile"));
+    d.out.wait(&SEE, |t| t.contains("a pane came into it"));
     assert!(d.there(&w));
     // asked again, it names both, and y ends them
-    d.choose("Kill", "X");
+    d.choose("Close…", "X");
     assert!(d.asks().contains("sleep"));
-    d.click("Kill ", 2);
+    d.click("Close ", 2);
     d.gone(&w);
     // by keys, answered by the mouse: Keep it keeps
     let (w, p) = d.tab("exec cat");
     d.runs(&p, "cat");
-    d.choose("Kill", "X");
+    d.choose("Close…", "X");
     d.asks();
     d.click("Keep it", 1);
     d.closed();
@@ -746,13 +747,13 @@ fn view_only_from_the_tab_menu() {
     // a tab of this machine: neither item
     let (_, p) = d.tab("exec cat");
     d.runs(&p, "cat");
-    let seen = menu("Kill");
+    let seen = menu("Close…");
     assert!(
         !seen.contains("View only") && !seen.contains("Type into it"),
         "{seen}"
     );
-    d.out.press_when("lab:0", "Kill", &["Escape"]);
-    d.out.wait(&SEE, |t| !t.contains("Kill"));
+    d.out.press_when("lab:0", "Close…", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("Close…"));
     // a view's tab
     let (w, view) = d.tab("exec sh -c 'exec cat' x view host-b end");
     d.runs(&view, "cat");
@@ -866,7 +867,7 @@ fn respawning_a_tab_of_two_panes_keeps_the_server_and_its_first_pane() {
             .ok(&["display-message", "-p", "-t", &first, "#{pane_pid}"])
     };
     let was = pid();
-    d.choose("Respawn", "R");
+    d.choose("Restart…", "R");
     d.asks();
     d.out.press_when("lab:0", "Keep it", &["y"]);
     daneel_lab::until(
@@ -914,8 +915,8 @@ fn a_respawn_whose_tab_ended_meanwhile_leaves_the_current_window_alone() {
     d.here.ok(&["rename-window", "-t", &w, "gonetab"]);
     d.here.ok(&["select-window", "-t", &other]);
     let (x, y) = d.at("gonetab");
-    d.right_click_tab(x + 1, y, "Respawn");
-    d.out.press_when("lab:0", "Respawn", &["R"]);
+    d.right_click_tab(x + 1, y, "Restart…");
+    d.out.press_when("lab:0", "Restart…", &["R"]);
     d.asks();
     d.here.ok(&["kill-window", "-t", &w]);
     d.gone(&w);
@@ -994,7 +995,7 @@ fn respawning_a_tab_keeps_the_first_pane_of_its_list() {
         &first,
         "exec sleep 999",
     ]);
-    d.choose("Respawn", "R");
+    d.choose("Restart…", "R");
     d.asks();
     d.out.press_when("lab:0", "Keep it", &["y"]);
     d.here

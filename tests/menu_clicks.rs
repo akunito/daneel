@@ -163,7 +163,7 @@ fn window_of(d: &desk::Desk, w: usize, rows: usize) {
 }
 const UNBUILT: [&str; 4] = ["Peek", "Move to", "Fork here", "Swap with"];
 
-/// The tab menu of a client one line under what it needs: no item that is not built, and New session…, Respawn, Kill and the border are on
+/// The tab menu of a client one line under what it needs: no item that is not built, and New session…, Restart…, Close… and the border are on
 /// the screen (measured on 3.8a: at 45x20 the whole menu was cut below its Snooze row and its last rows were out of reach); with the room, as before.
 #[test]
 fn the_tab_menu_drops_what_is_not_built_on_a_short_screen() {
@@ -171,8 +171,8 @@ fn the_tab_menu_drops_what_is_not_built_on_a_short_screen() {
     for (h, built) in [(TAB_ROWS + ROOM - 1, false), (TAB_ROWS + ROOM, true)] {
         window_of(&d, 45, h);
         d.out.press_when("lab:0", READY, &["C-b", "u"]);
-        let seen = d.out.wait(&SEE, |t| t.contains("Kill"));
-        for item in ["New session…", "Respawn", "Kill", "Rename…"] {
+        let seen = d.out.wait(&SEE, |t| t.contains("Close…"));
+        for item in ["New session…", "Restart…", "Close…", "Rename…"] {
             assert!(seen.contains(item), "{h} rows, no {item}:\n{seen}");
         }
         let last = seen.lines().rev().find(|l| l.contains('╰'));
@@ -184,8 +184,8 @@ fn the_tab_menu_drops_what_is_not_built_on_a_short_screen() {
             !seen.contains("View only"),
             "{h} rows, a tab of this machine:\n{seen}"
         );
-        d.out.press_when("lab:0", "Kill", &["Escape"]);
-        d.out.wait(&SEE, |t| !t.contains("Kill"));
+        d.out.press_when("lab:0", "Close…", &["Escape"]);
+        d.out.wait(&SEE, |t| !t.contains("Close…"));
     }
     // a view's tab one line short: View only is built, so it stays, and so do Close view and the border
     let (w, view) = d.tab("exec sh -c 'exec cat' x view host-b end");
@@ -270,7 +270,7 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
         }
         window_of(&d, 45, h);
         for (tab, last, own) in [
-            ("lab:0", "Kill", "New tab after this"),
+            ("lab:0", "Close…", "New tab after this"),
             (w.as_str(), "Close view", "Host host-b"),
         ] {
             d.here.ok(&["select-window", "-t", tab]);

@@ -70,8 +70,8 @@ fn a_program_that_runs_is_no_agent_that_works() {
         );
         d.out.press_when("lab:0", READY, &["C-b", "u"]);
         d.out.wait(&SEE, |t| t.contains(&format!("tab {says}")));
-        d.out.press_when("lab:0", "Kill", &["Escape"]);
-        d.out.wait(&SEE, |t| !t.contains("Kill"));
+        d.out.press_when("lab:0", "Close…", &["Escape"]);
+        d.out.wait(&SEE, |t| !t.contains("Close…"));
         d.here.ok(&["kill-window", "-t", &w]);
     }
 }

@@ -200,14 +200,9 @@ impl Desk {
             });
     }
 
-    /// The line of the question, once it is there.
+    /// The screen with the question on it, once it is there.
     pub fn asks(&self) -> String {
-        let seen = self.out.wait(&SEE, |t| t.contains("Keep it"));
-        let line = seen
-            .lines()
-            .find(|l| l.contains("? ·"))
-            .unwrap_or_else(|| panic!("no question in\n{seen}"));
-        line.to_owned()
+        self.out.wait(&SEE, |t| t.contains("Keep it"))
     }
 
     pub fn closed(&self) {

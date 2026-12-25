@@ -561,10 +561,11 @@ struct Client<'a> {
     pane: String,
     height: u32,
     width: usize,
+    top_bar: bool,
 }
 
 fn client<'a>(config: &Config, name: &'a str) -> Result<Client<'a>, Error> {
-    let format = "#{window_height} #{client_height} #{status} #{pane_id} #{client_width}";
+    let format = "#{window_height} #{client_height} #{status} #{pane_id} #{client_width} #{window_width} #{status-position}";
     let got = tmux(config, &["display-message", "-p", "-c", name, format])?;
     let mut f = got.trim_end().split(' ');
     let height = room(f.next(), f.next(), f.next());
@@ -573,12 +574,17 @@ fn client<'a>(config: &Config, name: &'a str) -> Result<Client<'a>, Error> {
         .filter(|p| p.starts_with('%'))
         .ok_or_else(|| Error::new(Code::PaneGone, "that client is gone"))?
         .to_owned();
-    let width = f.next().and_then(|w| w.parse().ok()).unwrap_or(80);
+    let width: usize = f.next().and_then(|w| w.parse().ok()).unwrap_or(80);
+    // tmux draws a menu in the window, which may be narrower than the client (3.8)
+    let window = f.next().and_then(|w| w.parse().ok()).unwrap_or(width);
+    let width = width.min(window);
+    let top_bar = f.next() == Some("top");
     Ok(Client {
         name,
         pane,
         height,
         width,
+        top_bar,
     })
 }
 

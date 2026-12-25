@@ -130,14 +130,36 @@ crate::texts! {
     RESTART_GROUP_ASK = "restart {0} of {1}?";
     /// after the names that the question lists, where there are more
     AND_MORE = "and {0} more";
-    /// how many of the question's tabs have an agent that works or asks; {0}: working, {1}: asking
-    BUSY_COUNTS = "{0} working · {1} asking";
     /// the same where neither
     NONE_BUSY = "none working or asking";
     /// the question's line where its tabs are all that the session has
     SESSION_ENDS = "the session ends with them";
     /// the question's first item, the one Enter may take
     KEEP_THEM = "Keep them";
+    /// the same where the question is of one tab
+    KEEP_ONE = "Keep it";
+    /// the question's last item over one tab
+    CLOSE_ONE = "Close";
+    /// the same for Restart
+    RESTART_ONE = "Restart";
+    /// a line of a question over one tab, for a pane that a Restart starts again; {0}: what runs in it
+    PANE_STAYS = "stays · {0}";
+    /// the same for a pane that goes
+    PANE_CLOSES = "closes · {0}";
+    /// after a pane's program: its agent's state
+    PANE_ASKS = "asks";
+    /// the same
+    PANE_WORKS = "works";
+    /// the same
+    PANE_DONE = "done";
+    /// the same
+    PANE_ERROR = "error";
+    /// the same
+    PANE_IDLE = "idle";
+    /// the question's line for the tabs that work; {0}: how many, {1}: their names
+    WORKING_TABS = "{0} working: {1}";
+    /// the same for those that ask
+    ASKING_TABS = "{0} asking: {1}";
     /// the question's last item; {0}: how many tabs
     CLOSE_YES = "Close {0}";
     /// the same for Restart
@@ -160,9 +182,9 @@ crate::texts! {
     SERVER_ANEW = "the tmux server restarted since the question";
 
     @plural VIEWS_STAY "the Restart question's line for tabs that show another machine; {0}: how many" = ["{0} view of another machine is not restarted", "{0} views of other machines are not restarted"];
-    @plural PANES_BESIDE "the Restart question's line: panes that go with a restart, beside each tab's first; {0}: how many" = ["{0} pane beside them closes", "{0} panes beside them close"];
-    @plural AGENT_NOT_FIRST "the Restart question's line: tabs whose agent is in a pane that a restart does not keep; {0}: how many" = ["{0} agent is not in its first pane: it ends", "{0} agents are not in their first panes: they end"];
-    @plural LINKED "the question's line for tabs that another session has too; {0}: how many" = ["{0} is in another session too", "{0} are in another session too"];
+    @plural PANES_BESIDE "the Restart question's line: panes that go with a restart, beside each tab's first; {0}: how many" = ["{0} pane beside them closes: {1}", "{0} panes beside them close: {1}"];
+    @plural AGENT_NOT_FIRST "the Restart question's line: tabs whose agent is in a pane that a restart does not keep; {0}: how many" = ["{1}: {0} agent is not in its first pane, it ends", "{1}: {0} agents are not in their first panes, they end"];
+    @plural LINKED "the question's line for tabs that another session has too; {0}: how many" = ["{1} is in another session too", "{1} are in another session too"];
     @plural BAR_TITLE "the bar menu's title: {0} this machine's own name with its leading dot, or empty; {1} the host count; {2} how many are online" = ["daneel{0} · {1} host, {2} online", "daneel{0} · {1} hosts, {2} online"], ["daneel{0} · {1} equipo, {2} en línea", "daneel{0} · {1} equipos, {2} en línea"], ["daneel{0} · {1} komputer, {2} online", "daneel{0} · {1} komputery, {2} online", "daneel{0} · {1} komputerów, {2} online"];
     @plural WORKING_PIECE "the toast's piece after \"nothing needs you\": panes that are working; {0}: how many" = [" · {0} working", " · {0} working"], [" · {0} en curso", " · {0} en curso"], [" · {0} pracuje", " · {0} pracują", " · {0} pracuje"];
     @plural SNOOZED_PIECE "after a host's line in a menu: its snoozed panes; {0}: how many" = [" · {0} snoozed", " · {0} snoozed"], [" · {0} pospuesto", " · {0} pospuestos"], [" · {0} odłożony", " · {0} odłożone", " · {0} odłożonych"];

@@ -47,6 +47,16 @@ fn lines(m: &Menu) -> Vec<String> {
             } => format!("-{label}"),
             Entry::Item { label, key, .. } => format!("{label} [{key}]"),
             Entry::Line => "---".to_owned(),
+            // `-`: dim; a sign stands before its name as it is drawn
+            Entry::Said {
+                ink: None, text, ..
+            } => format!("-{text}"),
+            Entry::Said {
+                mark: Some((sign, _)),
+                text,
+                ..
+            } => format!("{sign} {text}"),
+            Entry::Said { text, .. } => text.clone(),
         })
         .collect()
 }
@@ -71,10 +81,12 @@ fn the_question_names_the_tabs_and_who_is_busy_and_answers_no_first() {
     assert_eq!(
         lines(&m),
         [
-            "-alpha",
-            "-bravo",
-            "-charlie",
-            "-1 working · 1 asking",
+            "⧗ alpha",
+            "! bravo",
+            "charlie",
+            "---",
+            "1 working: alpha",
+            "1 asking: bravo",
             "---",
             "Keep them [n]",
             "Close 3 tabs [y]"
@@ -97,18 +109,26 @@ fn eight_names_and_then_how_many_more_and_fewer_on_a_short_screen() {
     assert_eq!(m.title, "close 11 tabs of web?");
     let all = lines(&m);
     assert_eq!(
-        all[7..11],
+        all[7..12],
         [
-            "-t8",
-            "-and 3 more",
-            "-none working or asking",
-            "-the session ends with them"
+            "t8",
+            "and 3 more",
+            "---",
+            "none working or asking",
+            "the session ends with them"
         ]
     );
     // ten rows: the menu with its border fits them
     let m = asked(Act::Close, None, &tabs, &panes, 10);
     assert!(m.entries.len() + 2 <= 10, "{:?}", lines(&m));
-    assert_eq!(lines(&m)[..3], ["-t1", "-t2", "-and 9 more"]);
+    assert_eq!(
+        lines(&m)[..3],
+        [
+            "t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11",
+            "none working or asking",
+            "the session ends with them"
+        ]
+    );
 }
 
 #[test]
@@ -124,19 +144,24 @@ fn restart_leaves_views_out_and_says_so() {
     view.view = true;
     let panes = [at(1, 1, ""), view, at(3, 3, "")];
     let m = asked(Act::Restart, None, &tabs, &panes, 40);
+    // one tab left to restart of a selection of two: still a selection's question
     assert_eq!(m.title, "restart 1 tab?");
     assert_eq!(
-        lines(&m)[..3],
+        lines(&m),
         [
-            "-alpha",
-            "-none working or asking",
-            "-1 view of another machine is not restarted"
+            "alpha",
+            "---",
+            "none working or asking",
+            "-1 view of another machine is not restarted",
+            "---",
+            "Keep it [n]",
+            "Restart 1 tab [y]"
         ]
     );
     // Close takes it: as the tab menu's Close view
     let m = asked(Act::Close, None, &tabs, &panes, 40);
     assert_eq!(m.title, "close 2 tabs?");
-    assert_eq!(lines(&m)[2], "-0 working · 1 asking");
+    assert_eq!(lines(&m)[3], "1 asking: there");
     let only = [&tabs[1]];
     let ask = Ask {
         act: Act::Restart,
@@ -201,19 +226,19 @@ fn the_question_says_what_else_goes() {
     };
     let said = |a: &Ask| lines(&question(a, &REACH).expect("a question"));
     assert_eq!(
-        said(&ask)[2..5],
+        said(&ask)[3..6],
         [
-            "-none working or asking",
-            "-2 panes beside them close",
-            "-1 is in another session too"
+            "none working or asking",
+            "2 panes beside them close: alpha",
+            "bravo is in another session too"
         ]
     );
     ask.act = Act::Close;
     assert_eq!(
-        said(&ask)[3..5],
+        said(&ask)[4..6],
         [
-            "-the session ends with them",
-            "-1 is in another session too"
+            "the session ends with them",
+            "bravo is in another session too"
         ]
     );
     // a view with a pane split off beside it stays, and the session with it
@@ -221,7 +246,7 @@ fn the_question_says_what_else_goes() {
     view.view = true;
     let panes = [view, at(1, 4, ""), at(2, 2, "")];
     ask.panes = &panes;
-    assert!(!said(&ask).contains(&"-the session ends with them".to_owned()));
+    assert!(!said(&ask).contains(&"the session ends with them".to_owned()));
     assert_eq!(other("@3 $1 ", "$0"), Some((3, 1)));
     assert_eq!(other("@3 $0 ", "$0"), None);
     assert_eq!(other("@4 $2 v", "$0"), None);
@@ -231,7 +256,7 @@ fn the_question_says_what_else_goes() {
     ask.panes = &panes;
     assert!(!said(&ask).iter().any(|l| l.contains("first pane")));
     ask.act = Act::Restart;
-    assert!(said(&ask).contains(&"-1 agent is not in its first pane: it ends".to_owned()));
+    assert!(said(&ask).contains(&"bravo: 1 agent is not in its first pane, it ends".to_owned()));
 }
 
 /// The yes says whose ids it names, and each tab the sessions it was in: what the yes compares with.
@@ -263,4 +288,35 @@ fn the_yes_carries_the_server_and_each_tabs_other_sessions() {
 #[test]
 fn the_check_names_the_ids_asked_and_no_other() {
     assert_eq!(one_of([4, 17].into_iter()), "^.(4|17)$");
+}
+
+/// Over one tab, what stays of it and what goes, by what runs in each: an agent behind a shell is "agent".
+#[test]
+fn a_question_over_one_tab_names_its_panes() {
+    let tabs = [tab(1, "alpha", "", "")];
+    let second = pane("@1|%4|0||cat").expect("a pane");
+    let panes = [at(1, 1, "working"), second, at(2, 2, "")];
+    let m = asked(Act::Restart, None, &tabs, &panes, 40);
+    assert_eq!(
+        lines(&m)[..3],
+        ["⧗ alpha", "  stays · agent works", "  closes · cat"]
+    );
+    let m = asked(Act::Close, None, &tabs, &panes, 40);
+    assert_eq!(
+        lines(&m)[1..3],
+        ["  closes · agent works", "  closes · cat"]
+    );
+}
+
+/// The centre while it ends above the rows of the menu that asked; else the end of the window away from the status line.
+#[test]
+fn the_question_stays_off_the_rows_where_the_pointer_is() {
+    assert_eq!(place(9, 38, false), "C");
+    assert_eq!(place(9, 11, false), "0");
+    assert_eq!(place(26, 38, false), "C");
+    assert_eq!(place(34, 38, false), "0");
+    assert_eq!(place(9, 38, true), "38");
+    assert_eq!(place(9, 60, true), "C");
+    // under a top status line a tab's menu reaches row 22: centred from row 19 would lie on it
+    assert_eq!(place(9, 50, true), "50");
 }

@@ -73,6 +73,7 @@ fn labels(m: &Menu) -> Vec<&str> {
         .map(|e| match e {
             Entry::Item { label, .. } => label.as_str(),
             Entry::Line => "-",
+            Entry::Said { text, .. } => text.as_str(),
         })
         .collect()
 }
