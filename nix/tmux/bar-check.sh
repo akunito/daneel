@@ -7,6 +7,7 @@
 #   BAR_ON, BAR_OFF, BAR_ON_LIGHT       the lines of the bar, those that take it out, and the light theme's
 #   BAR_ON_LIGHT_LOW    a light bar that cannot be read: the contrast check's negative
 #   BAR_NO_SAVE         the drag's lines without a command to save with
+#   PANES_ON, PANES_OFF   the pane titles' lines alone, without the bar's, and what takes them out
 #   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix)
 #   DARK_COLOURS, LIGHT_COLOURS         each theme's, as an SGR writes them
 # Only from the flake: it needs TMPDIR to be its own and ends its servers with it. Every tmux command has -S (CLAUDE.md).
@@ -1553,6 +1554,18 @@ EOF
   left=$({ th_ show -wqv -t main:0 @daneel_border; th_ show -wqv -t main:0 pane-border-status; } | tr '\n' ' ')
   [ -z "${left// /}" ] || { echo "$t: a title hook queued before the undo wrote after it: $left" >&2; exit 1; }
   th_ kill-server; rm -f "$hi"
+  # The pane titles without the bar's lines: a new split gets its title row, and their own undo takes it out.
+  pa=$TMPDIR/pa; tp_() { "$t" -S "$pa" "$@"; }
+  tp_ -f /dev/null new-session -d -s main -x 80 -y 10 /bin/sh; tp_ set -g default-shell /bin/sh
+  tp_ source-file "$PANES_ON"
+  titleRow() { echo "$(tp_ show -wqv -t main:0 @daneel_border)/$(tp_ show -wqv -t main:0 pane-border-status)"; }
+  eq "-/off" titleRow || { echo "$t: the pane titles alone, a window of one pane: $was" >&2; exit 1; }
+  tp_ split-window -d -t main:0 /bin/sh
+  await "a title row on a new split, the pane titles alone" 10 eq "-/top" titleRow
+  tp_ source-file "$PANES_OFF"
+  eq "/" titleRow || { echo "$t: the pane titles' own undo left $was" >&2; exit 1; }
+  [ -z "$(tp_ show -gqv @daneel_panes)" ] || { echo "$t: the pane titles' own undo left their switch" >&2; exit 1; }
+  tp_ kill-server; rm -f "$pa"
   # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
   # attached; how it is measured is at `pairs` below. Measured on a laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after;
   # board 22's 1.4 and the 5 asked for are not reachable with formats (plan d3-motion, "Frame cost (b)"). Bounded by tmux's own bar in the same place, not in µs: CPU time moves with the machine

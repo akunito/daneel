@@ -337,7 +337,8 @@ let
   # Not at once: a run-shell -C in it lets another client's command in between (measured: the flash's E seen with SE still 3), and a
   # press there may start a drag of its own (audit D3d). So, before its first wait, it copies what it needs (FK FS FB FM FT FC) and
   # clears the drag: the other drag keeps its own state, and the move reads the copies. Only while SE is set: a press and the fourth
-  # timer in the same loop turn run it once.
+  # timer in the same loop turn run it once. Past that test when Daneel goes off, its later steps (each a run-shell -C expanded at its own
+  # call) read copies the undo has cleared: move-window fails and ends the list, leaving nothing behind. No test covers it.
   finish = ''if -F "${var "SE"}" { ${lib.concatStringsSep " ; " [
     (set "FK" (var "SK")) (set "FS" (var "S")) (set "FB" (var "B")) (set "FM" (var "SM")) (set "FT" (var "ST")) (set "FC" (var "C")) (set "FG" (var "GT"))
     (unset [ "S" "L" "O" "T" "Z" "A" "J" "AF" "SE" "SK" "SM" "ST" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" ])

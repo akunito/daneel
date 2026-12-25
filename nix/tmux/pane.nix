@@ -176,12 +176,14 @@ let
 in
 {
   lines = [
+    "set -g @daneel_panes 1"
     # a window made from now on has none of its own; -o sets nothing where there is something
     # The hook's commands come after run-shell -C has yielded (measured on 3.8a), and by then Daneel may be off: removing the hook does not
     # take back what it queued, which ran after the undo's restore and left a title row (seen as Daneel went off at load, its status lines
-    # shrinking and the windows with them). So they ask, in tmux's own if, for @daneel_rows, which the undo unsets first (bar.nix undrag).
+    # shrinking and the windows with them). So they ask, in tmux's own if, for @daneel_panes: these lines' own switch, as they are a piece a
+    # configuration may take without the bar's. Both undos unset it before anything that resizes (undo below, bar.nix undrag).
     # A hook that writes after a run-shell -C asks too (the flake's assert); window-linked's below writes at once.
-    ''set-hook -g 'window-layout-changed[12]' '${ofHook ''if -F "#{@daneel_rows}" { ${unview} ; set -woq -t WINDOW @daneel_border - ; set -wF -t WINDOW pane-border-status "${titled}" }''}' ''
+    ''set-hook -g 'window-layout-changed[12]' '${ofHook ''if -F "#{@daneel_panes}" { ${unview} ; set -woq -t WINDOW @daneel_border - ; set -wF -t WINDOW pane-border-status "${titled}" }''}' ''
     # A view tab is made by one list, new-window then set-option -w @daneel_host (own.rs): window-layout-changed does not fire after it, and
     # window-linked runs after the set-option, with the new window as its target (measured on 3.7b and 3.8, 2026-12-15).
     ''set-hook -g 'window-linked[12]' 'set -woq @daneel_border - ; set -wF pane-border-status "${titled}"' ''
@@ -202,6 +204,7 @@ in
     ++ map (k: "bind -n ${k} { ${echo} }") echoed ++ map (k: "bind -n ${k} { ${release} }") releases;
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
   undo = [
+    "set -gu @daneel_panes"
     "set-hook -gu 'window-layout-changed[12]'"
     "set-hook -gu 'window-linked[12]'"
     # Only what Daneel set: the undo may be loaded twice, or where there never was one (audit: that took a person's own away).

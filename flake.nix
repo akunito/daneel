@@ -330,16 +330,22 @@
               off = pkgs.writeText "off.conf" (lib.concatLines offLines);
               # nothing of the undo may come before the line that stops the layout's writes (bar.nix undrag)
               stopsLayoutFirst = lines: builtins.head lines == "set -gu @daneel_rows";
-              # a window's hook whose commands come after a run-shell -C may run them after the undo: it asks for @daneel_rows (pane.nix)
-              asksFirst = lines: builtins.all (l: !(lib.hasPrefix "set-hook -g 'window-" l && lib.hasInfix "run-shell -C" l) || lib.hasInfix "{ if -F \\\"##{@daneel_rows}\\\" {" l) lines;
+              # a window's hook whose commands come after a run-shell -C may run them after the undo: it asks for @daneel_panes (pane.nix),
+              # which the whole off and the panes' own unset before anything that resizes
+              unsetsPanesFirst = off_: unpane: builtins.elemAt off_ 1 == "set -gu @daneel_panes" && builtins.head unpane == "set -gu @daneel_panes";
+              asksFirst = lines: builtins.all (l: !(lib.hasPrefix "set-hook -g 'window-" l && lib.hasInfix "run-shell -C" l) || lib.hasInfix "{ if -F \\\"##{@daneel_panes}\\\" {" l) lines;
               paneStock = ./nix/tmux/pane-stock.conf;
               awayScript = builtins.head (matches "run-shell -b '(/nix/store/[^ ']*-daneel-away) out" (lib.concatLines bar.awayLines));
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
               tabMenu = pkgs.writeText "tab-menu" bar.tabMenu;
               strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";
               noSave = pkgs.writeText "no-save.conf" (lib.concatLines (hm.programs.daneel.tmux.bar { }).drag);
+              # the pane module by itself, as a configuration may take it (docs/configuration.md)
+              panesOn = pkgs.writeText "panes-on.conf" (lib.concatLines bar.paneLines);
+              panesOff = pkgs.writeText "panes-off.conf" (lib.concatLines bar.unpane);
             in
             assert asksFirst bar.paneLines && !(asksFirst [ "set-hook -g 'window-layout-changed[12]' 'run-shell -C \"set @a 1\"'" ]);
+            assert unsetsPanesFirst offLines bar.unpane && !(unsetsPanesFirst (lib.remove "set -gu @daneel_panes" offLines) bar.unpane) && !(unsetsPanesFirst offLines (builtins.tail bar.unpane));
             assert stopsLayoutFirst offLines && !(stopsLayoutFirst ([ "run-shell -C \"set -gu @daneel_tab\"" ] ++ offLines));
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
             assert notUndone used == [ ] && notUndone (used + " DND_QQ ") == [ "QQ" ];
@@ -356,7 +362,7 @@
               TMUXES="${lib.concatMapStringsSep " " lib.getExe tmuxes}" SUPPORTED_TMUX=${lib.getExe tools.tmux} SUPPORTED_VERSION=${tools.tmux.version} \
                 STOCK_TMUX=${lib.getExe (tmuxAt pkgs tmuxSupported.version tmuxSupported.hash [ ])} \
                 STATUS_LINES=${lib.escapeShellArg bar.statusLines} \
-                BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} \
+                BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
                 PANE_STOCK=${paneStock} AWAY_SCRIPT=${awayScript} \
                 DARK_COLOURS="${ownColours "dark"}" LIGHT_COLOURS="${ownColours "light"}" \
