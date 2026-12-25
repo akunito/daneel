@@ -1331,8 +1331,9 @@ impl Panel {
     fn ended_arrange(&mut self) {
         self.ended_rows.clear();
         for (h, host) in self.hosts.iter().enumerate() {
-            // Continue here's list: a host whose sessions are never moved has none in it
-            if self.unsynced.contains(&host.name) {
+            // Continue here's list: a host whose sessions are never moved has none in it, but this machine's own, which are listed and
+            // say "it is here already" as with sync on (as its rows' menu does)
+            if self.unsynced.contains(&host.name) && !self.here(host) {
                 continue;
             }
             self.ended_rows

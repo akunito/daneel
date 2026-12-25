@@ -152,9 +152,10 @@ impl Panel {
         self.continue_why_static(h, id, pane).map(Cow::Borrowed)
     }
 
-    /// Whether `d` is left out of the menu of that host's rows, not dimmed: only Continue here, for a host of `sync = false`.
+    /// Whether `d` is left out of the menu of that host's rows, not dimmed: only Continue here, for a host of `sync = false`. Not this
+    /// machine's own rows: there it says "it is here already", dimmed, as with sync on (it was gone from them).
     pub(crate) fn hidden(&self, d: Do, h: &HostPanes) -> bool {
-        d == Do::Continue && self.unsynced.contains(&h.name)
+        d == Do::Continue && self.unsynced.contains(&h.name) && !self.here(h)
     }
 
     /// The other reasons, each a text of the table.
@@ -203,7 +204,7 @@ impl Panel {
         elsewhere.then_some(t::OPEN_THERE.get())
     }
 
-    fn here(&self, h: &HostPanes) -> bool {
+    pub(crate) fn here(&self, h: &HostPanes) -> bool {
         self.own.name.as_deref() == Some(h.name.as_str())
     }
 
@@ -1155,6 +1156,11 @@ mod tests {
             said(&row("host-a", "claude", None, true)),
             is(&t::HERE_ALREADY)
         );
+        // this machine with sync = false: its own rows say the same, the item dimmed, not gone
+        let mut own = row("host-a", "claude", None, true);
+        own.unsynced(vec!["host-a".to_owned()]);
+        assert_eq!(said(&own), is(&t::HERE_ALREADY));
+        assert!(!own.hidden(Do::Continue, &own.hosts[0]));
         assert_eq!(
             said(&row("host-c", "claude", None, true)),
             is(&t::OFF_MAYBE_OPEN)

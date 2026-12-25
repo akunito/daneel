@@ -994,7 +994,19 @@ impl Panel {
             } else {
                 left.min(24).min(left / 2)
             };
-            let x = f.put(x + 1, y, &e.window_name, head_style(), name_room);
+            // a host that cannot be reached now (off, asleep, not answering, its login to fix): its entries faint (the reason comes with Enter,
+            // as in the row menu)
+            use daneel_client::menu::HostState;
+            let reachable = matches!(
+                daneel_client::menu::state_of(host, self.own.name.as_deref()),
+                HostState::Online | HostState::Here
+            );
+            let name_style = if reachable {
+                head_style()
+            } else {
+                faint_style()
+            };
+            let x = f.put(x + 1, y, &e.window_name, name_style, name_room);
             let (x, y) = if w < 56 { (9, y + 1) } else { (x + 2, y) };
             let room = w.saturating_sub(x);
             // the folder's end says which it is
@@ -3743,6 +3755,48 @@ mod tests {
         assert_eq!(p.key(Key::Char('q')), crate::model::Then::Close);
     }
 
+    /// An off host's entries are drawn faint; a host that answers keeps its names drawn as heads.
+    #[test]
+    fn an_off_hosts_ended_entries_are_faint() {
+        use daneel_term::Key;
+        let off = ended_answer(50_400, true).replacen(
+            r#"{"host":"host-b","current":true,"age_ms":1"#,
+            r#"{"host":"host-b","current":true,"ok":false,"error":{"code":"host_timeout","message":"no"},"age_ms":90000000"#,
+            1,
+        );
+        assert_ne!(
+            off,
+            ended_answer(50_400, true),
+            "host-b's health in the answer"
+        );
+        let style_of = |answer: &str, word: &str| {
+            let mut p = with(answer);
+            p.continues = true;
+            p.key(Key::Char('E'));
+            let f = p.render(100, 30);
+            (0..f.height())
+                .find_map(|y| {
+                    let row: String = f.row(y).iter().map(|c| c.ch).collect();
+                    let x = row.find(&format!(" {word} "))?;
+                    // the first row is the chosen one, on another background: the ink is what says it
+                    let st = f.row(y)[row[..x + 1].chars().count()].style;
+                    Some((st.fg, st.attrs))
+                })
+                .expect("the entry")
+        };
+        assert_eq!(
+            style_of(&ended_answer(50_400, true), "web"),
+            style_of(&ended_answer(50_400, true), "api")
+        );
+        assert_ne!(
+            style_of(&off, "web"),
+            style_of(&off, "api"),
+            "host-b off: faint"
+        );
+        let faint = super::faint_style();
+        assert_eq!(style_of(&off, "web"), (faint.fg, faint.attrs));
+    }
+
     /// hosts.<name>.sync = false: that host's sessions are never moved, so the list of what can be continued leaves them out.
     #[test]
     fn a_host_that_moves_no_session_has_none_in_the_ended_list() {
@@ -3758,6 +3812,13 @@ mod tests {
             "{t}"
         );
         assert!(t.contains("/srv/example/api"), "{t}");
+        // this machine's own (the panel is host-a): kept, Enter says it is here already, as with sync on
+        p.unsynced(vec!["host-a".to_owned()]);
+        let t = text(&mut p, 100, 30);
+        assert!(
+            t.contains("ended · 2") && t.contains("/srv/example/api"),
+            "{t}"
+        );
         p.unsynced(Vec::new());
         assert_eq!(p.ended_rows.len(), 2, "back when it syncs again");
     }
