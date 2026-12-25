@@ -176,17 +176,20 @@ pub(crate) fn read_rids(path: &Path) -> io::Result<String> {
             "the rid file is not a file",
         ));
     }
-    let mut s = String::new();
+    let mut b = Vec::new();
     std::fs::File::open(path)?
         .take(RIDS_MOST + 1)
-        .read_to_string(&mut s)?;
-    if s.len() as u64 > RIDS_MOST {
+        .read_to_end(&mut b)?;
+    // the cap is on the file's bytes: a stray byte becomes three of U+FFFD below
+    if b.len() as u64 > RIDS_MOST {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "the rid file is too large",
         ));
     }
-    Ok(s)
+    // one byte that is not UTF-8 (a disk's or a power loss's) failed the whole read, and the inbox was off at every start: such a line reads
+    // as U+FFFD, which no conversation or id spells, so rid_line skips it and the rest stands
+    Ok(String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// A line of the rid file: conversation, seen, id.
@@ -971,6 +974,22 @@ mod tests {
         let dir = daneel_lab::LabRoot::new(test);
         let r = Rids::load(dir.path().join("state").join("rids")).expect("load");
         (dir, r)
+    }
+
+    /// A line that is not UTF-8 is skipped, the others still read (it turned the inbox off at every start).
+    #[test]
+    fn a_broken_line_of_the_rid_file_is_skipped() {
+        let dir = daneel_lab::LabRoot::new("inbox-rid-bytes");
+        std::fs::create_dir_all(dir.path()).expect("the lab root");
+        let path = dir.path().join("rids");
+        let good = format!("conv-a\t5\t{}\n", "a".repeat(26));
+        let mut bytes = good.clone().into_bytes();
+        bytes.extend_from_slice(b"conv-\xff\t6\t");
+        bytes.extend_from_slice("b".repeat(26).as_bytes());
+        bytes.push(b'\n');
+        std::fs::write(&path, &bytes).expect("write");
+        let text = read_rids(&path).expect("read");
+        assert_eq!(rid_pairs(&text), [("conv-a", "a".repeat(26).as_str())]);
     }
 
     #[test]

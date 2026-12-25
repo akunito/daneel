@@ -86,14 +86,14 @@ fn here_online(status: &Value) -> bool {
             == Some(true)
 }
 
-/// What the peers that are `hostname` say: `Some(false)` all of them offline (`Online: false`), `Some(true)` one of them online, `None` no
-/// such peer (or one that says neither).
+/// What the peers that are `hostname` say: `Some(true)` one of them online, `Some(false)` all of them offline (`Online: false`), `None` no
+/// such peer, or one that says neither and none online.
 fn peer(status: &Value, hostname: &str) -> Option<bool> {
     if hostname.is_empty() {
         return None;
     }
     let is = |v: &str| v.eq_ignore_ascii_case(hostname);
-    let mut found = false;
+    let (mut found, mut unknown) = (false, false);
     let peers = status.get("Peer").and_then(Value::as_object);
     for (_, p) in peers.unwrap_or_default() {
         let text = |k| p.get(k).and_then(Value::as_str);
@@ -107,11 +107,11 @@ fn peer(status: &Value, hostname: &str) -> Option<bool> {
             match p.get("Online").and_then(Value::as_bool) {
                 Some(false) => found = true,
                 Some(true) => return Some(true),
-                None => return None,
+                None => unknown = true,
             }
         }
     }
-    found.then_some(false)
+    (found && !unknown).then_some(false)
 }
 
 #[cfg(test)]
@@ -146,6 +146,23 @@ mod tests {
             assert!(offline(&peers(false), name), "{name}");
             assert!(!offline(&peers(true), name), "online: {name}");
         }
+    }
+
+    /// Two peers of one name: one online is online wherever it stands; one that says neither keeps "all offline" from being said.
+    #[test]
+    fn a_peer_that_says_neither_does_not_end_the_look() {
+        let p = |a: &str, b: &str| {
+            status(&format!(
+                r#"{{"Peer":{{"k":{{"HostName":"host-a"{a}}},"l":{{"HostName":"host-a"{b}}}}}}}"#
+            ))
+        };
+        assert_eq!(peer(&p("", r#","Online":true"#), "host-a"), Some(true));
+        assert_eq!(peer(&p("", r#","Online":false"#), "host-a"), None);
+        assert_eq!(peer(&p(r#","Online":false"#, ""), "host-a"), None);
+        assert_eq!(
+            peer(&p(r#","Online":false"#, r#","Online":false"#), "host-a"),
+            Some(false)
+        );
     }
 
     #[test]
