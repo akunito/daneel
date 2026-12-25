@@ -168,7 +168,8 @@ impl List {
                 .any(|q| q.window_id == p.window_id && q.window_active && q.attached > 0);
             let now = state_word(p);
             let unmarked = e.kind == Kind::Done && now == "idle";
-            if now != kind_word(e.kind) {
+            // gone (an ended agent: Ctrl-Z too) is not a leave: back with the same word, it is the same event
+            if now != kind_word(e.kind) && now != "gone" {
                 e.left = true;
             }
             !(shown || unmarked)
@@ -340,6 +341,23 @@ pub(crate) mod tests {
         assert_eq!(l.items[0].pane, 1, "moved up");
         assert_ne!(Some(l.items[0].id), first, "a new id");
         assert_eq!(l.items[0].at, 40);
+    }
+
+    /// Ctrl-Z then fg: a shell in front meanwhile (believe: ended, "gone") is no leave, and the same ask after it keeps its entry. Negative:
+    /// answered meanwhile (busy, the agent in front), the ask after it is a new entry.
+    #[test]
+    fn an_ask_back_from_ctrl_z_keeps_its_entry() {
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Asks, 10));
+        let id = l.items[0].id;
+        let mut stopped = pane(1, 4, "blocked", false);
+        (stopped.command, stopped.agent_start) = ("bash".into(), Some(false));
+        l.seen("host-a", &reply(100, vec![stopped]));
+        l.add(entry("host-a", 1, Kind::Asks, 40));
+        assert_eq!((l.items[0].id, l.items[0].at), (id, 10));
+        l.seen("host-a", &reply(100, vec![pane(1, 4, "busy", false)]));
+        l.add(entry("host-a", 1, Kind::Asks, 50));
+        assert_ne!(l.items[0].id, id);
     }
 
     fn entry(host: &str, pane: u32, kind: Kind, at: i64) -> Entry {

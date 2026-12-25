@@ -2413,10 +2413,16 @@ fn newly_waiting<'a>(before: Option<&Reply>, now: &'a Reply) -> Vec<&'a daneel_p
         if out.iter().any(|q| q.pane_id == p.pane_id) {
             continue;
         }
+        // back from ended with the word it had (Ctrl-Z, then fg: a shell in front meanwhile, measured with the lab's fake agent) is the
+        // same ask, no news
+        let resumed = |b: &daneel_proto::Pane| {
+            b.state == p.state
+                && daneel_core::state::believe(b).degree == daneel_core::state::Degree::Ended
+        };
         if !before
             .panes
             .iter()
-            .any(|b| b.pane_id == p.pane_id && waits(b) == Some(k))
+            .any(|b| b.pane_id == p.pane_id && (waits(b) == Some(k) || resumed(b)))
         {
             out.push(p);
         }
@@ -3884,6 +3890,27 @@ mod tests {
         }
         assert!(super::newly_waiting(Some(&busy), &ask).is_empty());
         assert_eq!(Counts::of(&ask.panes), Counts::default());
+        // Ctrl-Z then fg: back with the same word is no news; negative: back with a new word is
+        let ask_again = reply(1, 2, "ask");
+        let mut stopped = reply(1, 2, "ask");
+        for p in &mut stopped.panes {
+            p.command = "bash".into();
+            p.agent_start = Some(false);
+        }
+        assert!(super::newly_waiting(Some(&stopped), &ask_again).is_empty());
+        assert_eq!(
+            super::newly_waiting(Some(&stopped), &reply(1, 2, "error")).len(),
+            1
+        );
+        let mut stopped_busy = reply(1, 2, "busy");
+        for p in &mut stopped_busy.panes {
+            p.command = "bash".into();
+            p.agent_start = Some(false);
+        }
+        assert_eq!(
+            super::newly_waiting(Some(&stopped_busy), &ask_again).len(),
+            1
+        );
         // a snooze of the ask it was holds nothing off any more
         let z = Snooze {
             server: (1, 2),
