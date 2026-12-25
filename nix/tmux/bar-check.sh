@@ -809,9 +809,8 @@ for t in $TMUXES; do
     [ -z "$(lost)" ] || { echo "$t: off ($w undo) took what a person set: $(lost | tr '\n' ' ')" >&2; exit 1; }
     # and Daneel's lines beside the person's line 1 are tmux's own again, as on the server that never had them (audit: they stayed, read the
     # bar's options, and were the bar)
-    for k in 0 2; do
-      [ "$(ws wa show -gv "status-format[$k]")" = "$(ws wb show -gv "status-format[$k]")" ] || { echo "$t: off ($w undo) left Daneel's status line $k beside a person's line 1" >&2; exit 1; }
-    done
+    # (the whole array but the person's line: lines 0 and 2 tmux's own, no line 3 to 12 left)
+    [ "$(ws wa show -g status-format | grep -v '^status-format\[1\] ')" = "$(ws wb show -g status-format | grep -v '^status-format\[1\] ')" ] || { echo "$t: off ($w undo) left Daneel's status lines beside a person's line 1: $(ws wa show -g status-format | cut -c1-60 | tr '\n' ' ')" >&2; exit 1; }
   done
   # and so does an upgrade with their Escape, bound over the selection's while a tab was chosen
   for k in $theirKeys; do ws wa unbind -T "${k%:*}" "${k#*:}"; done
