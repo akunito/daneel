@@ -13,7 +13,7 @@ Everything that is heavy, security-sensitive or already solved runs as an **exte
 - **Security updates without rebuilding Daneel** — SSH, TLS and cryptography stay in programs your distribution audits and patches; Daneel does not reimplement them.
 - **Keys and their memory stay outside Daneel's process** — `ssh` and `curl` hold the key material, Daneel never loads it, so a memory-disclosure bug in Daneel cannot leak it. Daneel runs as your Unix user, so this is not a sandbox: a bug that lets someone run code as you can still read your files.
 - **Failures stay isolated** — a crashing model server or a hung connection is a child process with a timeout, not a crash of the bar.
-- **Size** — the `daneel` binary is 4.55 MB (4 550 944 bytes, stripped, fat LTO, x86_64 Linux, `nix build .#full`, measured 2026-12-25), and the thin build is 16 bytes smaller, as the parts it leaves out are still nearly empty. The figures of a small test program in a container, written while designing, are not kept in this repository and are not repeated here.
+- **Size** — the `daneel` binary is about 4.5 MB (4 550 944 bytes, stripped, fat LTO, x86_64 Linux, `nix build .#full`, measured 2026-12-25 on a tree a few commits older than this sentence; it moves a little with every change), and the thin build was 16 bytes smaller, as the parts it leaves out are still nearly empty. The figures of a small test program in a container, written while designing, are not kept in this repository and are not repeated here.
 
 The same code builds two binaries: a **thin client** (for a container, a phone's Linux userland or any machine that hosts no agents) and a **full node** that also hosts sessions and syncs them. Which one runs is set by configuration, never by host name.
 

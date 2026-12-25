@@ -261,7 +261,7 @@ Honest limit: an AI agent in your terminal runs as your Unix user, so the "perso
 
 ## How it is built
 
-- **Rust, standard library only** — no third-party crates in the published binary, `unsafe` in one small crate only, and everything heavy or security-sensitive (`ssh`, `curl`, `tmux`, `git`, bubblewrap, model servers) run as external programs, so SSH, TLS and cryptography stay in programs your distribution patches. The `daneel` binary is 4.55 MB (stripped, x86_64 Linux, `nix build .#full`, measured 2026-12-25).
+- **Rust, standard library only** — no third-party crates in the published binary, `unsafe` in one small crate only, and everything heavy or security-sensitive (`ssh`, `curl`, `tmux`, `git`, bubblewrap, model servers) run as external programs, so SSH, TLS and cryptography stay in programs your distribution patches. The `daneel` binary is about 4.5 MB (stripped, x86_64 Linux, `nix build .#full`, measured 2026-12-25; it moves a little with every change).
 - **tmux upstream first, no fork** — what has to change inside tmux is kept as small patches in [`nix/tmux-patches/`](nix/tmux-patches/README.md), under tmux's ISC licence, that could be proposed upstream; none of ours has been sent (one more is upstream's own fix, carried until its release). Daneel also runs on a tmux without them. Patches are written with an AI agent, and one is sent only after two AI models (one Claude, one DeepSeek) and then the owner have reviewed it.
 - **Verification-first** — tests in layers from static checks to real tmux on private sockets, several fake hosts on one machine, NixOS VMs and real machines; tests never touch a live tmux server.
 
