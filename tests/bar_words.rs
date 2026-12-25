@@ -354,3 +354,36 @@ fn a_narrow_rename_takes_a_name_that_is_a_command_line() {
     assert_eq!(tabs(), want.join("\n"));
     assert_eq!(server(), was);
 }
+
+/// While tabs are chosen the hosts line counts them, and a `·` keeps "esc" apart from the daneel ? chip that follows: "esc daneel ?" read as
+/// one phrase. At 80 columns too, where the line has the room for it.
+#[test]
+fn the_selection_keeps_esc_apart_from_the_daneel_chip() {
+    let Some(d) = desk("barhint") else { return };
+    d.here.ok(&["set-option", "-g", "automatic-rename", "off"]);
+    for name in ["aa", "bb"] {
+        d.here
+            .ok(&["new-window", "-d", "-n", name, "exec sleep 1000"]);
+    }
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    for (n, name) in ["aa", "bb"].iter().enumerate() {
+        let (x, y) = d.at_settled(&format!(" {name}"));
+        let keys = format!("\x1b[<16;{};{y}M\x1b[<16;{};{y}m", x + 1, x + 1);
+        d.out.press_when("lab:0", READY, &["-l", &keys]);
+        d.out
+            .wait(&SEE, |t| t.contains(&format!("{} selected", n + 1)));
+    }
+    for width in [120, 80] {
+        d.size(width, 24);
+        let seen = d
+            .out
+            .wait(&SEE, |t| t.contains("2 selected") && t.contains(READY));
+        let line = seen
+            .lines()
+            .find(|l| l.contains("2 selected"))
+            .expect("just seen");
+        let (_, after) = line.split_once("2 selected · esc").expect("the hint");
+        assert!(after.starts_with(" · "), "{width} columns: {line}");
+        assert!(after.contains("daneel ?"), "{width} columns: {line}");
+    }
+}

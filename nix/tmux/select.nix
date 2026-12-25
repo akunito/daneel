@@ -51,7 +51,8 @@ in
   inherit chosen;
   # on the left of the hosts line while something is chosen; `fits`: the line has room for it
   says = "#{?#{DANEEL_SEL},#{n:${marks}},0}";
-  text = count: "#[fg=${bright}]#[bold]${count}#[nobold]#[fg=${dim}] selected#{?#{DANEEL_ESC}, · esc,}";
+  # ` ·` at its end: the daneel ? chip follows, and "esc daneel ?" read as one phrase
+  text = count: "#[fg=${bright}]#[bold]${count}#[nobold]#[fg=${dim}] selected#{?#{DANEEL_ESC}, · esc,} ·";
   # what a plain press on the bar does first: on a tab, what was chosen is not any more
   plain = ''if -F "#{&&:${has},#{==:#{mouse_status_range},window}}" { ${clear} ; refresh-client -S }'';
   lines = [

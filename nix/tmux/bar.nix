@@ -287,8 +287,8 @@ let
   below = "#{e|-|:#{e|-|:#{@daneel_glines},#{@daneel_bar_top}},#{@daneel_gshown}}";
   marks = "#{?#{@daneel_ghidden_any},#{?#{e|>|:#{@daneel_bar_top},0},#[range=user|scroll-u]#[fg=${markColour above}]▲#{@daneel_bar_top}#[norange] ,}"
     + "#{?#{e|>|:${below},0},#[range=user|scroll-d]#[fg=${markColour under}]▼${below}#[norange] ,},}";
-  # " 12 selected · esc", a blank before it
-  selectedCols = 18;
+  # " 12 selected · esc ·", a blank before it
+  selectedCols = 20;
   # On the hosts line, before the counts: what was at the end of the first line. Room: the counts, the chips (or the words that stand for them
   # while the service is down: formats.nix body), this machine's name, the clock and the marks of the lines scrolled away with a blank, on
   # whichever side they are drawn. Without the last two the clock was cut at 80 columns ("…not running4:16").
