@@ -12,9 +12,10 @@
 //! Opening one takes four calls of tmux before display-menu (the client; the tabs; their groups, one more for each 100 tabs; the selection), as
 //! do Put in group ▸'s three and Colour ▸'s four: processes a click, none a frame. Not timed.
 //!
-//! Still to come, of what the owner asked for: Send a message…, Snooze, Export as ▸, Restart the agents…, Kill…, Show side by side in one tab,
-//! Close…, the same menus by keyboard and in the panel, and a drop of a chosen tab moving the whole selection: a drop (nix/tmux/drag.nix) moves
+//! Still to come, of what the owner asked for: Send a message…, Snooze, Export as ▸, Show side by side in one tab, the same menus by keyboard and in the panel, and a drop of a chosen tab moving the whole selection: a drop (nix/tmux/drag.nix) moves
 //! and joins the dragged tab alone.
+
+pub mod close;
 
 use crate::group::Looks;
 use crate::line::{ShellLine, TmuxLine, Value};
@@ -45,8 +46,8 @@ pub struct Tab {
     pub name: String,
     /// The machine of a view's tab; empty: this one.
     pub machine: String,
-    /// Its agent is done and nobody has looked: what Mark seen holds for.
-    pub done: bool,
+    /// As its pill says it (`@daneel_tab_state`): `ask`, `busy`, `done`, …
+    pub state: String,
 }
 
 /// What was right-clicked.
@@ -331,7 +332,11 @@ pub fn menu(
             r.run(&["out"], &grouped),
         ));
     }
-    let done: Vec<u32> = targets.iter().filter(|t| t.done).map(|t| t.id).collect();
+    let done: Vec<u32> = targets
+        .iter()
+        .filter(|t| t.state == "done")
+        .map(|t| t.id)
+        .collect();
     if !done.is_empty() {
         entries.push(item(
             counted(daneel_i18n::rowmenu::MARK_SEEN.get(), done.len(), ids.len()),
@@ -339,6 +344,27 @@ pub fn menu(
             r.run(&["seen"], &done),
         ));
     }
+    // a view's tab has no Respawn
+    let local = targets.iter().filter(|t| t.machine.is_empty()).count();
+    // no ids on these two: the question reads them anew and counts what it finds, and tmux's one command list is what bounds the menu
+    let member = format!("@{}", ids.first().copied().unwrap_or_default());
+    let of_one = of_group(targets, clicked).is_some();
+    let ask = |what| {
+        let mut words = vec!["ask", what, r.session, r.x];
+        if of_one {
+            words.push(&member);
+        }
+        r.run(&words, &[])
+    };
+    entries.push(Entry::Line);
+    if local > 0 {
+        entries.push(item(
+            counted(text::RESTART_TABS.get(), local, ids.len()),
+            "R",
+            ask("restart"),
+        ));
+    }
+    entries.push(item(text::CLOSE_TABS.get().to_owned(), "X", ask("close")));
     if !chosen.is_empty() {
         entries.push(Entry::Line);
         entries.push(item(
@@ -519,7 +545,7 @@ fn row(line: &str) -> Option<Tab> {
         gi,
         group: None,
         machine: f.next()?.to_owned(),
-        done: f.next()? == "done",
+        state: f.next()?.to_owned(),
         name: f.next()?.to_owned(),
     })
 }

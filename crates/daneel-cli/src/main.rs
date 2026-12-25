@@ -1460,6 +1460,17 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["renamed", ref windows @ ..] => menus::renamed(&c, &var("DANEEL_PROMPTED")?, windows),
         ["swap", one, other] => daneel_client::group::swap(&c, one, other),
         ["seen", ref windows @ ..] => menus::seen(&c, windows),
+        ["ask", what, session, x] => {
+            menus::close::open_ask(&c, &client, what, session, x, None, &program()?)
+        }
+        ["ask", what, session, x, member] => {
+            menus::close::open_ask(&c, &client, what, session, x, Some(member), &program()?)
+        }
+        [what @ ("close" | "restart"), session, ref tabs @ ..] => {
+            menus::close::act(&c, &client, what, session, tabs)
+        }
+        // the question's No
+        ["keep"] => Ok(()),
         _ => {
             return Err(usage(
                 "wrong arguments; `daneel bar-menu` is run by the bar's menus",

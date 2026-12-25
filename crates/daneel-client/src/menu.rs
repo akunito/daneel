@@ -856,7 +856,12 @@ impl Menu {
             "-x",
             x,
             "-y",
-            if x == "W" { "W" } else { "S" },
+            match x {
+                "W" => "W",
+                // the client's centre, with `x` = C (bar_menu/close.rs)
+                "C" => "C",
+                _ => "S",
+            },
             "-T",
         ]
         .iter()

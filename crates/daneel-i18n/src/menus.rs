@@ -116,6 +116,45 @@ crate::texts! {
     /// the same for Fold the groups
     FOLD_SOME = "Folded {0} · {1} not: {2}";
 
+    /// the item that asks, then closes the tabs
+    CLOSE_TABS = "Close…";
+    /// the item that asks, then restarts them
+    RESTART_TABS = "Restart…";
+    /// that question's title; {0}: how many tabs
+    CLOSE_ASK = "close {0}?";
+    /// the same from a group's menu; {0}: how many tabs, {1}: the group
+    CLOSE_GROUP_ASK = "close {0} of {1}?";
+    /// the question's title for Restart
+    RESTART_ASK = "restart {0}?";
+    /// the same from a group's menu
+    RESTART_GROUP_ASK = "restart {0} of {1}?";
+    /// after the names that the question lists, where there are more
+    AND_MORE = "and {0} more";
+    /// how many of the question's tabs have an agent that works or asks; {0}: working, {1}: asking
+    BUSY_COUNTS = "{0} working · {1} asking";
+    /// the same where neither
+    NONE_BUSY = "none working or asking";
+    /// the question's line where its tabs are all that the session has
+    SESSION_ENDS = "the session ends with them";
+    /// the question's first item, the one Enter may take
+    KEEP_THEM = "Keep them";
+    /// the question's last item; {0}: how many tabs
+    CLOSE_YES = "Close {0}";
+    /// the same for Restart
+    RESTART_YES = "Restart {0}";
+    /// a Close that skipped some; {0}: how many closed, {1}: how many not, {2}: why the first of those
+    CLOSED_SOME = "Closed {0} · {1} not: {2}";
+    /// the same for Restart
+    RESTARTED_SOME = "Restarted {0} · {1} not: {2}";
+    /// why a tab was skipped
+    HAD_CLOSED = "it had closed";
+    /// why a tab was skipped: the question did not name what runs in that pane
+    PANE_CAME = "a pane came into it";
+
+    @plural VIEWS_STAY "the Restart question's line for tabs that show another machine; {0}: how many" = ["{0} view of another machine is not restarted", "{0} views of other machines are not restarted"];
+    @plural PANES_BESIDE "the Restart question's line: panes that go with a restart, beside each tab's first; {0}: how many" = ["{0} pane beside them closes", "{0} panes beside them close"];
+    @plural AGENT_NOT_FIRST "the Restart question's line: tabs whose agent is in a pane that a restart does not keep; {0}: how many" = ["{0} agent is not in its first pane: it ends", "{0} agents are not in their first panes: they end"];
+    @plural LINKED "the question's line for tabs that another session has too; {0}: how many" = ["{0} is in another session too", "{0} are in another session too"];
     @plural BAR_TITLE "the bar menu's title: {0} this machine's own name with its leading dot, or empty; {1} the host count; {2} how many are online" = ["daneel{0} · {1} host, {2} online", "daneel{0} · {1} hosts, {2} online"], ["daneel{0} · {1} equipo, {2} en línea", "daneel{0} · {1} equipos, {2} en línea"], ["daneel{0} · {1} komputer, {2} online", "daneel{0} · {1} komputery, {2} online", "daneel{0} · {1} komputerów, {2} online"];
     @plural WORKING_PIECE "the toast's piece after \"nothing needs you\": panes that are working; {0}: how many" = [" · {0} working", " · {0} working"], [" · {0} en curso", " · {0} en curso"], [" · {0} pracuje", " · {0} pracują", " · {0} pracuje"];
     @plural SNOOZED_PIECE "after a host's line in a menu: its snoozed panes; {0}: how many" = [" · {0} snoozed", " · {0} snoozed"], [" · {0} pospuesto", " · {0} pospuestos"], [" · {0} odłożony", " · {0} odłożone", " · {0} odłożonych"];

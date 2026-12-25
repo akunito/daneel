@@ -715,3 +715,532 @@ fn select_its_tabs_redraws_the_picture() {
     d.out.wait(&SEE, |t| !t.contains("selected"));
     redrawn(&m);
 }
+
+/// The names of the session's windows, in the tabs' order.
+fn names(d: &Desk) -> String {
+    let all = d.here.ok(&["list-windows", "-F", "#{window_name}"]);
+    all.lines().collect::<Vec<_>>().join(" ")
+}
+
+fn wait_names(d: &Desk, want: &str) {
+    daneel_lab::until(
+        want,
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || match names(d) {
+            got if got == want => Ok(()),
+            got => Err(format!("{got:?}")),
+        },
+    );
+}
+
+const NAMES: &str = "zulu alpha bravo charlie delta echo foxtrot";
+
+/// Chooses them, opens the selection's menu on the first and takes Close… or Restart…, whose question is on the screen then.
+fn question(d: &Desk, chosen: &[&str], key_of: &str, title: &str) -> String {
+    choose(d, chosen);
+    right_click(d, chosen[0]);
+    opened(d, &format!("{} tabs", chosen.len()));
+    let item = if key_of == "X" {
+        "Close…"
+    } else {
+        "Restart…"
+    };
+    key(d, item, key_of);
+    opened(d, title)
+}
+
+#[test]
+fn close_asks_once_and_enter_alone_closes_nothing() {
+    let Some(d) = tabs("menuask") else {
+        return;
+    };
+    d.here
+        .ok(&["set-option", "-p", "-t", ":1", "@claude", "working"]);
+    let seen = question(&d, &["alpha", "bravo"], "X", "close 2 tabs?");
+    for line in [
+        "alpha",
+        "bravo",
+        "1 working · 0 asking",
+        "Keep them",
+        "Close 2 tabs",
+    ] {
+        assert!(seen.contains(line), "{line}:\n{seen}");
+    }
+    // Enter alone takes the first answer, and the question is gone
+    key(&d, "Close 2 tabs", "Enter");
+    nothing_closed(&d);
+}
+
+#[test]
+fn close_takes_the_counted_tabs_with_the_clients_own_last() {
+    let Some(d) = tabs("menuclose") else {
+        return;
+    };
+    let log = d.here.root().join("closed");
+    // what goes, in the order it goes
+    d.here.ok(&[
+        "set-hook",
+        "-g",
+        "window-unlinked",
+        &format!(
+            "run-shell -b \"echo #{{hook_window_name}} >> '{}'\"",
+            log.display()
+        ),
+    ]);
+    d.here.ok(&["select-window", "-t", ":1"]);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    question(&d, &["alpha", "charlie", "echo"], "X", "close 3 tabs?");
+    key(&d, "Close 3 tabs", "y");
+    wait_names(&d, "zulu bravo delta foxtrot");
+    daneel_lab::until(
+        "three closings",
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || match std::fs::read_to_string(&log).unwrap_or_default() {
+            got if got.lines().count() == 3 => Ok(()),
+            got => Err(got),
+        },
+    );
+    let order = std::fs::read_to_string(&log).expect("log");
+    assert_eq!(order.lines().last(), Some("alpha"), "{order}");
+}
+
+/// A chosen tab closes while the question is open and another window takes its place: it is skipped, said, and nothing else is touched.
+#[test]
+fn a_stale_question_touches_no_tab_it_did_not_count() {
+    let Some(d) = tabs("menustale") else {
+        return;
+    };
+    question(&d, &["alpha", "bravo", "echo"], "X", "close 3 tabs?");
+    d.here.ok(&["kill-window", "-t", ":1"]);
+    d.here.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        ":1",
+        "-n",
+        "golf",
+        "exec sleep 1000",
+    ]);
+    // and one that a pane came into
+    d.here
+        .ok(&["split-window", "-d", "-t", ":2", "exec sleep 1000"]);
+    key(&d, "Close 3 tabs", "y");
+    d.out.wait(&SEE, |t| t.contains("Closed 1 · 2 not:"));
+    wait_names(&d, "zulu golf bravo charlie delta foxtrot");
+}
+
+#[test]
+fn restart_starts_each_counted_tab_again() {
+    let Some(d) = tabs("menuagain") else {
+        return;
+    };
+    let pids = |d: &Desk| {
+        d.here
+            .ok(&["list-windows", "-F", "#{window_name}:#{pane_pid}"])
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let before = pids(&d);
+    question(&d, &["alpha", "echo"], "R", "restart 2 tabs?");
+    key(&d, "Restart 2 tabs", "y");
+    daneel_lab::until(
+        "both started again, the others not",
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || {
+            let now = pids(&d);
+            let changed: Vec<&str> = before
+                .iter()
+                .zip(&now)
+                .filter(|(a, b)| a != b)
+                .filter_map(|(a, _)| a.split(':').next())
+                .collect();
+            match changed == ["alpha", "echo"] && now.len() == before.len() {
+                true => Ok(()),
+                false => Err(format!("{changed:?}")),
+            }
+        },
+    );
+    assert_eq!(names(&d), NAMES);
+}
+
+/// A view of another machine: Close takes the view's pane and leaves what was split off beside it, as the tab menu's Close view; Restart does
+/// not count the tab.
+#[test]
+fn close_over_a_view_takes_the_view_pane_only() {
+    let Some(d) = tabs("menuview") else {
+        return;
+    };
+    let w = d.here.ok(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{window_id}",
+        "-n",
+        "golf",
+        "exec sleep 1000 # view host-b x",
+    ]);
+    d.here
+        .ok(&["set-option", "-w", "-t", &w, "@daneel_host", "host-b"]);
+    d.here
+        .ok(&["set-option", "-w", "-t", &w, "@daneel_target", "host-b/1/2"]);
+    d.here
+        .ok(&["split-window", "-d", "-t", &w, "exec sleep 999"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.out.wait(&SEE, |t| t.contains("golf"));
+    let seen = question(&d, &["echo", "golf"], "R", "restart 1 tab?");
+    assert!(seen.contains("1 view of another machine"), "{seen}");
+    key(&d, "Restart 1 tab", "n");
+    d.out.wait(&SEE, |t| !t.contains("Keep them"));
+    right_click(&d, "golf");
+    opened(&d, "2 tabs");
+    key(&d, "Close…", "X");
+    opened(&d, "close 2 tabs?");
+    key(&d, "Close 2 tabs", "y");
+    wait_names(&d, "zulu alpha bravo charlie delta foxtrot golf");
+    d.here.wait(
+        &["list-panes", "-t", &w, "-F", "#{pane_start_command}"],
+        |t| t.lines().count() == 1 && t.contains("sleep 999"),
+    );
+}
+
+/// The question is gone and nothing closed: had something chosen its yes, that would be done by the time another menu is up, which takes more
+/// processes than the closing does.
+fn nothing_closed(d: &Desk) {
+    d.out.wait(&SEE, |t| !t.contains("Keep them"));
+    right_click(d, "▾ web");
+    opened(d, "web group · 2 tabs");
+    assert_eq!(names(d), NAMES);
+}
+
+/// The left button down and up there, the pointer gone there first.
+fn click_keys(x: usize, y: usize) -> String {
+    format!("\x1b[<35;{x};{y}M\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m")
+}
+
+/// Close… is the last line of a group's menu, and a hand that clicks it twice must not answer the question. `gap`: between the two clicks;
+/// none: the second when the question is there.
+fn close_clicked_twice(name: &str, gap: Option<u64>) {
+    let Some(d) = tabs(name) else {
+        return;
+    };
+    right_click(&d, "▾ web");
+    opened(&d, "web group · 2 tabs");
+    let (x, y) = d.at("Close…");
+    let click = click_keys(x + 2, y);
+    d.out.press_when("lab:0", READY, &["-l", &click]);
+    match gap {
+        Some(gap) => std::thread::sleep(Duration::from_millis(gap)), // sleep: the hand's second click
+        None => {
+            opened(&d, "close 2 tabs of web?");
+        }
+    }
+    d.out.press_when("lab:0", READY, &["-l", &click]);
+    if gap.is_some() {
+        std::thread::sleep(Duration::from_millis(1500)); // sleep: whatever it chose has run by now
+        assert_eq!(names(&d), NAMES);
+    } else {
+        nothing_closed(&d);
+    }
+}
+
+#[test]
+fn a_double_click_on_close_closes_nothing_a_quarter_second_apart() {
+    close_clicked_twice("menutwice1", Some(250));
+}
+
+#[test]
+fn a_double_click_on_close_closes_nothing_half_a_second_apart() {
+    close_clicked_twice("menutwice2", Some(500));
+}
+
+#[test]
+fn a_second_click_on_the_open_question_closes_nothing() {
+    close_clicked_twice("menutwice3", None);
+}
+
+/// The pointer on the yes line, with no button, then Enter: tmux takes a highlighted line on Enter, so the question takes no mouse at all.
+#[test]
+fn a_pointer_over_the_yes_line_and_enter_closes_nothing() {
+    let Some(d) = tabs("menuhover") else {
+        return;
+    };
+    question(&d, &["alpha", "bravo"], "X", "close 2 tabs?");
+    let (x, y) = d.at("Close 2 tabs");
+    let motion = format!("\x1b[<35;{};{y}M", x + 2);
+    d.out.press_when("lab:0", "Close 2 tabs", &["-l", &motion]);
+    std::thread::sleep(Duration::from_millis(200)); // sleep: the highlight, where there is one
+    key(&d, READY, "Enter");
+    nothing_closed(&d);
+}
+
+#[test]
+fn a_click_on_the_yes_line_closes_nothing() {
+    let Some(d) = tabs("menuclickyes") else {
+        return;
+    };
+    question(&d, &["alpha", "bravo"], "X", "close 2 tabs?");
+    let (x, y) = d.at("Close 2 tabs");
+    d.out
+        .press_when("lab:0", "Close 2 tabs", &["-l", &click_keys(x + 2, y)]);
+    nothing_closed(&d);
+}
+
+/// Respawn leaves a tab its first pane only, and the question says how many panes go with that.
+#[test]
+fn restart_says_how_many_split_panes_close() {
+    let Some(d) = tabs("menubeside") else {
+        return;
+    };
+    d.here
+        .ok(&["split-window", "-d", "-t", ":1", "exec sleep 999"]);
+    let seen = question(&d, &["alpha", "echo"], "R", "restart 2 tabs?");
+    assert!(seen.contains("1 pane beside them closes"), "{seen}");
+    key(&d, "Restart 2 tabs", "y");
+    d.here
+        .wait(&["list-panes", "-t", ":1", "-F", "#{pane_id}"], |t| {
+            t.lines().count() == 1
+        });
+}
+
+#[test]
+fn close_says_when_a_tab_is_in_another_session_too() {
+    let Some(d) = tabs("menulinked") else {
+        return;
+    };
+    let ids = d
+        .here
+        .ok(&["list-windows", "-F", "#{window_name} #{window_id}"]);
+    let id = |name: &str| {
+        let line = ids.lines().find_map(|l| l.strip_prefix(name));
+        line.expect("a window").trim().to_owned()
+    };
+    // and a view's own session, by the agent's mark and not by its name, does not count
+    for (session, tab) in [("_dnl_mine", "charlie "), ("_dnl_1", "delta ")] {
+        d.here
+            .ok(&["new-session", "-d", "-s", session, "exec sleep 1000"]);
+        let to = format!("{session}:");
+        d.here.ok(&["link-window", "-d", "-s", &id(tab), "-t", &to]);
+    }
+    d.here
+        .ok(&["set-option", "-t", "_dnl_1", "@dnl_agent", "1"]);
+    let seen = question(&d, &["charlie", "delta"], "X", "close 2 tabs?");
+    assert!(seen.contains("1 is in another session too"), "{seen}");
+}
+
+/// With no mouse in the question, a pointer that moves closes it (where the terminal reports motion): no tab goes.
+#[test]
+fn a_pointer_that_moves_closes_the_question_and_no_tab() {
+    let Some(d) = tabs("menumoves") else {
+        return;
+    };
+    question(&d, &["alpha", "bravo"], "X", "close 2 tabs?");
+    d.out
+        .press_when("lab:0", "Close 2 tabs", &["-l", "\x1b[<35;2;2M"]);
+    nothing_closed(&d);
+}
+
+/// Respawn keeps a tab's first pane: an agent in another one ends, and the question says it.
+#[test]
+fn restart_says_when_an_agent_is_not_in_its_first_pane() {
+    let Some(d) = tabs("menusecond") else {
+        return;
+    };
+    let second = d.here.ok(&[
+        "split-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        ":1",
+        "exec sleep 999",
+    ]);
+    d.here
+        .ok(&["set-option", "-p", "-t", second.trim(), "@claude", "idle"]);
+    // one in its first pane is restarted with its tab: not counted
+    d.here
+        .ok(&["set-option", "-p", "-t", ":5", "@claude", "idle"]);
+    let seen = question(&d, &["alpha", "echo"], "R", "restart 2 tabs?");
+    assert!(
+        seen.contains("1 agent is not in its first pane: it ends"),
+        "{seen}"
+    );
+}
+
+/// The tab the client is looking at, two panes in it: tmux 3.8a's respawn-window ends the whole server there (its issue 5757), and a
+/// kill-window is asked the same. Each leaves the server alive; a restart leaves the first pane.
+fn the_tab_looked_at(name: &str, key_of: &str, title: &str, yes: &str, want: &str) {
+    let Some(d) = tabs(name) else {
+        return;
+    };
+    d.here.ok(&["select-window", "-t", ":1"]);
+    // the split one is the active pane, as after a split by hand
+    d.here.ok(&["split-window", "-t", ":1", "exec sleep 999"]);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let panes = |d: &Desk| {
+        d.here.ok(&[
+            "list-panes",
+            "-s",
+            "-F",
+            "#{window_name}:#{pane_id}:#{pane_pid}",
+        ])
+    };
+    let of_alpha = |all: &str| {
+        all.lines()
+            .filter(|l| l.starts_with("alpha:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let before = of_alpha(&panes(&d));
+    assert_eq!(before.len(), 2, "{before:?}");
+    question(&d, &["alpha", "echo"], key_of, title);
+    key(&d, yes, "y");
+    wait_names(&d, want);
+    if key_of == "X" {
+        return;
+    }
+    let first = before[0].rsplit_once(':').expect("a pid").0;
+    daneel_lab::until(
+        "the first pane alone, started again",
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || match of_alpha(&panes(&d)) {
+            now if now.len() == 1 && now[0].starts_with(first) && now[0] != before[0] => Ok(()),
+            now => Err(format!("{before:?} {now:?}")),
+        },
+    );
+}
+
+#[test]
+fn restart_of_the_tab_looked_at_keeps_the_server_and_its_first_pane() {
+    the_tab_looked_at(
+        "menulooked",
+        "R",
+        "restart 2 tabs?",
+        "Restart 2 tabs",
+        NAMES,
+    );
+}
+
+#[test]
+fn close_of_the_tab_looked_at_keeps_the_server() {
+    the_tab_looked_at(
+        "menulookedx",
+        "X",
+        "close 2 tabs?",
+        "Close 2 tabs",
+        "zulu bravo charlie delta foxtrot",
+    );
+}
+
+/// The same on a server without Daneel's configuration, where tmux 3.8a's `respawn-window -k` on a looked-at tab of two panes ends the
+/// server (the configuration's redraw can hide it): the verb that the question's yes runs. On a tmux with patch 0006 the server would live
+/// either way, so there this holds what is left, not what restarts it: only on a stock 3.8a can it fail for that.
+#[test]
+fn restart_on_a_bare_server_keeps_it() {
+    let here = daneel_lab::Server::start("menubare-in");
+    here.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    let out = daneel_lab::Server::start("menubare-out");
+    out.ok(&["resize-window", "-t", "lab:0", "-x", "100", "-y", "30"]);
+    let attach = format!("exec env -u TMUX tmux -u -S '{}' attach", here.sock());
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    here.wait(&["list-clients", "-F", "#{client_width}"], |t| {
+        t.trim() == "100"
+    });
+    let dir = here.root().join("home/.config/daneel");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let config = format!(r#"{{"tmux":{{"socket":"{}"}}}}"#, here.sock());
+    std::fs::write(dir.join("config.json"), config).expect("write");
+    here.ok(&["respawn-pane", "-k", "-t", "lab:0", "exec sleep 1000"]);
+    here.ok(&["split-window", "-t", "lab:0", "exec sleep 999"]);
+    let list = |f: &str| here.ok(&["list-panes", "-t", "lab:0", "-F", f]);
+    let (window, session) = (list("#{window_id}"), list("#{session_id}"));
+    let (window, session) = (window.lines().next(), session.lines().next());
+    let (window, session) = (window.expect("a window"), session.expect("a session"));
+    let panes = list("#{s/%//:pane_id}")
+        .lines()
+        .collect::<Vec<_>>()
+        .join(",");
+    let before = list("#{pane_id}:#{pane_pid}");
+    let client = here.ok(&["list-clients", "-F", "#{client_name}"]);
+    let daneel = env!("CARGO_BIN_EXE_daneel");
+    here.ok(&[
+        "run-shell",
+        "-b",
+        &format!(
+            "DANEEL_CLIENT='{}' '{daneel}' bar-menu restart '{session}' {window}/{panes}",
+            client.trim()
+        ),
+    ]);
+    let first = before.lines().next().expect("a pane");
+    let id = first.split(':').next().expect("an id");
+    daneel_lab::until(
+        "the first pane alone, started again",
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || match list("#{pane_id}:#{pane_pid}") {
+            now if now.lines().count() == 1 && now.starts_with(id) && now.trim() != first => Ok(()),
+            now => Err(format!("{before:?} {now:?}")),
+        },
+    );
+}
+
+/// Restart keeps the pane that respawn-window keeps, the first in the tab's list, which is not the oldest after a split before it.
+#[test]
+fn restart_keeps_the_first_pane_of_the_list_not_the_oldest() {
+    let Some(d) = tabs("menufirst") else {
+        return;
+    };
+    let new = d.here.ok(&[
+        "split-window",
+        "-b",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        ":1",
+        "exec sleep 999",
+    ]);
+    question(&d, &["alpha", "echo"], "R", "restart 2 tabs?");
+    key(&d, "Restart 2 tabs", "y");
+    d.here
+        .wait(&["list-panes", "-t", ":1", "-F", "#{pane_id}"], |t| {
+            t.trim() == new.trim()
+        });
+}
+
+/// A tab that closes between the check and the restart: tmux answers a format asked of a window that is gone with the current window, so
+/// nothing is asked of it by its window. The hook closes alpha as soon as its panes are listed for the check.
+#[test]
+fn a_tab_that_closes_as_it_is_restarted_leaves_the_current_window_alone() {
+    let Some(d) = tabs("menugone") else {
+        return;
+    };
+    // the current window, two panes: what a mistaken restart would take
+    d.here
+        .ok(&["split-window", "-d", "-t", ":0", "exec sleep 999"]);
+    let current = || {
+        d.here
+            .ok(&["list-panes", "-t", "zulu", "-F", "#{pane_id}:#{pane_pid}"])
+    };
+    let before = current();
+    let alpha = d
+        .here
+        .ok(&["display-message", "-p", "-t", ":1", "#{window_id}"]);
+    // alpha is the first that is acted on: the bar's order
+    question(&d, &["alpha", "bravo"], "R", "restart 2 tabs?");
+    let hook = format!(
+        "set-hook -gu after-list-panes ; kill-window -t '{}'",
+        alpha.trim()
+    );
+    d.here.ok(&["set-hook", "-g", "after-list-panes", &hook]);
+    key(&d, "Restart 2 tabs", "y");
+    d.out.wait(&SEE, |t| t.contains("Restarted 1 · 1 not:"));
+    assert_eq!(current(), before);
+}

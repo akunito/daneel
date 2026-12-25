@@ -19,7 +19,7 @@ fn tabs() -> Vec<Tab> {
         name: name.to_owned(),
         machine: machine.to_owned(),
         // bravo and docs-site
-        done: id == 2 || id == 5,
+        state: if id == 2 || id == 5 { "done" } else { "" }.to_owned(),
     })
     .collect()
 }
@@ -96,7 +96,10 @@ fn shown(chosen: &[u32], clicked: Clicked) -> Vec<String> {
 
 #[test]
 fn an_item_shows_where_it_holds_and_says_for_how_many() {
-    assert_eq!(shown(&[], Clicked::Tab(5)), ["Put in group ▸", "Mark seen"]);
+    assert_eq!(
+        shown(&[], Clicked::Tab(5)),
+        ["Put in group ▸", "Mark seen", "-", "Restart…", "Close…"]
+    );
     assert_eq!(
         shown(&[5, 1, 3], Clicked::Tab(5)),
         [
@@ -104,13 +107,16 @@ fn an_item_shows_where_it_holds_and_says_for_how_many() {
             "Take out of the group  2 of 3",
             "Mark seen  1 of 3",
             "-",
+            "Restart…",
+            "Close…",
+            "-",
             "End the selection"
         ]
     );
     // no group there is to join: the submenu still has the new one
     let mut none = tabs();
     none.iter_mut()
-        .for_each(|t| (t.group, t.gi, t.done) = (None, None, false));
+        .for_each(|t| (t.group, t.gi, t.state) = (None, None, String::new()));
     let targets = acts_on(&none, &[], Clicked::Tab(5));
     let put = add_menu(&none, &targets, 9, &REACH);
     assert_eq!(labels(&put), ["New group from this…"]);
@@ -128,7 +134,10 @@ fn a_groups_menu_has_its_own_items() {
             "Swap the two",
             "Put in group ▸",
             "Take out of the group",
-            "Mark seen  1 of 2"
+            "Mark seen  1 of 2",
+            "-",
+            "Restart…",
+            "Close…"
         ]
     );
     let mut looks = Looks::default();
@@ -283,7 +292,7 @@ fn items_carry_ids_and_no_name() {
 #[test]
 fn a_line_of_the_list_is_read_name_last() {
     let tab = row("@3|2|1|1|host-b|done|a|b").expect("a tab");
-    assert!(tab.done);
+    assert_eq!(tab.state, "done");
     assert_eq!((tab.id, tab.index, tab.gi), (3, 2, Some(1)));
     assert_eq!((tab.machine.as_str(), tab.name.as_str()), ("host-b", "a|b"));
     // a view that the bar leaves out
