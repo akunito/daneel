@@ -1461,14 +1461,488 @@ for t in $TMUXES; do
   arm; th source-file "$BAR_ON"; eq "$all " hooked || { echo "$t: the layout's hooks, loaded again: $was" >&2; exit 1; }
   th source-file "$BAR_OFF"; eq "" hooked || { echo "$t: the undo left the layout's $was" >&2; exit 1; }
   "$t" -S "$ho" kill-server; th kill-server; rm -f "$hi" "$ho"
+  # Foreign text at a parser, rule 1: every string that tmux expands and then parses, by itself or by sh (run-shell, run-shell -C, if-shell
+  # without -F, a menu item's command, a prompt's template with -F, a pipe of copy mode, #() in a format, and the options that hold commands),
+  # lets out only values on a list: tmux's ids, indices, sizes, client names and times; Daneel's own, by name with a reason, and what is put
+  # into one of those is held to the same; #{q/s:…} over a name, standing bare, for one parser; or ## that the next command expands where it
+  # draws or compares. A variable the list does not name fails, and so does an entry of Daneel's own that nothing uses. Read from what the server holds (list-keys, show-hooks, the options), so what tmux understood:
+  # list-keys prints \; between commands (a prototype that read it as a word saw half), and #W, #T, #S are values. A key as a fresh server
+  # has it is tmux's own and only told. The floor: the loaded bar gave 1349 tmux strings and 406 sh ones on 3.8a (2026-12-25).
+  # Not seen: a script's own text, `%%` in a tree's template, and whether an entry of tmux's own on the list is right.
+  foreignAwk=$(cat <<'AWK'
+# Rule 1 of the foreign-text guard: every string that tmux expands and then parses (by tmux or sh) lets out only values on the list.
+# Input: records split by \036, fields by \037: `key LINE` (a line of list-keys), `hook LINE` (of show-hooks), `opt NAME VALUE`.
+# -v cmds=FILE: tmux list-commands (which flags take an argument, and the aliases). -v floor=N: fewer strings read than N fails.
+# -v unused=1: an entry of the list that nothing used fails too (the loaded bar's run; not the small configuration's).
+BEGIN {
+  while ((getline l < cmds) > 0) {
+    n = split(l, w, " "); name = w[1]; i = 2
+    if (w[2] ~ /^\(.*\)$/) { ALIAS[substr(w[2], 2, length(w[2]) - 2)] = name; i = 3 }
+    ARGF[name] = ""
+    for (; i <= n; i++) {
+      if (w[i] ~ /^\[-[A-Za-z0-9]+\]$/) continue
+      if (w[i] ~ /^\[-[A-Za-z0-9]$/) ARGF[name] = ARGF[name] substr(w[i], 3, 1)
+    }
+  }
+  close(cmds)
+  RS = "\036"; FS = "\037"
+  # What tmux itself makes, which nobody else chooses: ids, indices, sizes, a client's tty path, process ids, times, flags of 0 and 1.
+  split("client_name client_pid client_width client_height client_created pid start_time session_id window_id pane_id window_index pane_index " \
+    "active_window_index session_windows window_panes window_width window_height pane_width pane_height pane_pid popup_width popup_mouse_x popup_mouse_y popup_mouse_top popup_mouse_centre_x pane_tty mouse_x mouse_y mouse_status_line " \
+    "hook_client hook_window hook_pane hook_session popup_height window_start_flag window_end_flag window_active pane_active pane_dead " \
+    "client_picture", a, " ")
+  for (k in a) ALLOW[a[k]] = "tmux's own"
+  # Daneel's own, each set by this configuration or its program to what the reason says (bar.nix, drag.nix, select.nix, pane.nix).
+  ALLOW["DANEEL_TAB"] = "a window id: the press sets it from #{window_id}"
+  ALLOW["DANEEL_SEL"] = "client names and window ids: daneel select's records"
+  ALLOW["DANEEL_PANEL_W"] = ALLOW["DANEEL_PANEL_H"] = "a number: the service writes panel.size's integers (bar.rs)"
+  ALLOW["DND_*"] = "the drag's: ids, indices, client names, and a range's name only under a full match (drag.nix)"
+  # …but these four hold what a range or the layout's option says, as it is: compared, or taken under a full match
+  RAW["DND_M"] = RAW["DND_GN"] = RAW["DND_GZ"] = RAW["DND_AF"] = 1
+  ALLOW["DANEEL_SWAP"] = "a pane id: the pane menu's Swap with… sets it (pane.nix)"
+  ALLOW["DPD_*"] = "the pane drag's: pane ids, client names, zones (drag.nix)"
+  ALLOW["@daneel_drag_finish"] = "Daneel's own commands, run by run-shell -C at a drop's end: walked as an option"
+  PROG["@daneel_rows"] = PROG["@daneel_select_cmd"] = PROG["@daneel_group_cmd"] = PROG["@daneel_barmenu_cmd"] = 1
+  for (k in PROG) ALLOW[k] = "Daneel's program and its words, set by this configuration (checked: a path and words, nothing that sh reads)"
+  PROG["@daneel_save"] = 1
+  # options that hold commands: run by run-shell -C, or put in a menu by `daneel menu` (expanded, then parsed)
+  CMDOPT["@daneel_drag_finish"] = CMDOPT["@daneel_esc_on"] = CMDOPT["@daneel_panel_cmd"] = CMDOPT["@daneel_palette_cmd"] = 1
+  split("D pane_id F window_flags H host h host_short I window_index P pane_index S session_name T pane_title W window_name", s, " ")
+  for (k = 1; k < length(s); k += 2) SHORT[s[k]] = s[k + 1]
+  bad = 0
+}
+{ sub(/\n$/, "") }
+$1 == "opt" { OPT[$2] = $3; NOPT++; ORD[NOPT] = $2; next }
+$1 == "stock" { x = $2; gsub(/ +/, " ", x); STOCK[x] = 1; next }
+$1 == "key" { NK++; KEYS[NK] = $2; next }
+$1 == "hook" { NH++; HOOKS[NH] = $2; next }
+END {
+  for (k = 1; k <= NK; k++) {
+    # one of tmux's own, as a fresh server has it: told, but not this configuration's to fail on
+    x = KEYS[k]; gsub(/ +/, " ", x); soft = (x in STOCK)
+    n = tok(KEYS[k], T)
+    # bind-key [-nr] [-T table] [-N note] key command…
+    i = 2; tb = ""
+    while (i <= n && TV[T[i]] ~ /^-/) { if (TV[T[i]] ~ /[TN]$/) { if (TV[T[i]] ~ /T$/) tb = TV[T[i + 1]]; i++ }; i++ }
+    origin = "key " tb " " TV[T[i]]
+    walkToks(T, i + 1, n, "", origin)
+    freeToks(T, n)
+  }
+  soft = 0
+  for (k = 1; k <= NH; k++) {
+    n = tok(HOOKS[k], T)
+    if (n >= 2) walkToks(T, 2, n, "", "hook " TV[T[1]])
+    freeToks(T, n)
+  }
+  for (k = 1; k <= NOPT; k++) {
+    o = ORD[k]
+    if (o in CMDOPT) tmuxPlace(OPT[o], "", "option " o)
+    jobs(OPT[o], "option " o)
+    if (o in PROG && OPT[o] ~ /[^A-Za-z0-9 _\/.,:=@%+-]/) problem("option " o, "a program's option holds more than a path and words: " OPT[o])
+  }
+  printf "read: %d tmux, %d sh, %d menu items, %d prompts; %d unsafe in tmux's own keys, left as they are\n", NT, NS, NI, NP, NSTOCK
+  total = NT + NS
+  if (total < floor) { printf "fewer strings read than the floor: %d < %d\n", total, floor; bad = 1 }
+  if (unused) for (k in ALLOW) if (!(k in USED) && ALLOW[k] != "tmux's own") { printf "an entry of the list that nothing uses: %s\n", k; bad = 1 }
+  exit bad
+}
+function problem(origin, what) { if (soft) { printf "STOCK\t%s\t%s\n", origin, what; NSTOCK++; return }; printf "UNSAFE\t%s\t%s\n", origin, what; bad = 1 }
+# ---- tokens of tmux's command syntax: TY[id] W word, B block, S separator; TV[id] its value (a word unquoted, a block's inner text)
+function tok(s, T,    n, i, c, L, v, q, d, j, any) {
+  n = 0; i = 1; L = length(s)
+  while (i <= L) {
+    c = substr(s, i, 1)
+    if (c == " " || c == "\t" || c == "\n") { i++; continue }
+    if (c == ";") { T[++n] = newTok("S", ";"); i++; continue }
+    if (c == "}") { i++; continue }
+    if (c == "\\" && substr(s, i + 1, 1) == ";" && (i + 2 > L || substr(s, i + 2, 1) ~ /[ \t\n]/)) { T[++n] = newTok("S", ";"); i += 2; continue }
+    if (c == "{") {
+      d = 1; j = i + 1; q = 0
+      while (j <= L && d > 0) {
+        c = substr(s, j, 1)
+        if (q == 1) { if (c == "'") q = 0 }
+        else if (q == 2) { if (c == "\\") j++; else if (c == "\"") q = 0 }
+        else if (c == "'") q = 1
+        else if (c == "\"") q = 2
+        else if (c == "\\") j++
+        else if (c == "{") d++
+        else if (c == "}") d--
+        j++
+      }
+      T[++n] = newTok("B", substr(s, i + 1, j - i - 2)); i = j; continue
+    }
+    v = ""; any = 0
+    while (i <= L) {
+      c = substr(s, i, 1)
+      if (c == " " || c == "\t" || c == "\n" || c == ";") break
+      if (c == "}" ) break
+      any = 1
+      if (c == "'") { j = index(substr(s, i + 1), "'"); if (!j) j = L - i + 1; v = v substr(s, i + 1, j - 1); i += j + 1; continue }
+      if (c == "\"") {
+        i++
+        while (i <= L) {
+          c = substr(s, i, 1)
+          if (c == "\\") { c = substr(s, i + 1, 1); if (c ~ /[0-7uU]/) unread(s, i); v = v (c == "n" ? "\n" : c); i += 2; continue }
+          if (c == "\"") { i++; break }
+          if (c == "$") unread(s, i)
+          v = v c; i++
+        }
+        continue
+      }
+      if (c == "\\") { if (substr(s, i + 1, 1) ~ /[0-7uU]/) unread(s, i); v = v substr(s, i + 1, 1); i += 2; continue }
+      if (c == "$") unread(s, i)
+      if (c == "#" && substr(s, i + 1, 1) == "{") { j = fmtEnd(s, i + 1); v = v substr(s, i, j - i + 1); i = j + 1; continue }
+      v = v c; i++
+    }
+    if (any) T[++n] = newTok("W", v)
+  }
+  return n
+}
+# what tmux puts in while it parses, after the expansion: a variable of its environment, and a character by its number (a # too)
+function unread(s, i,    m) { if (ORG != "" && match(substr(s, i, 40), /^(\$[A-Za-z_{][A-Za-z0-9_]*|\\[0-7uU][0-9A-Fa-f]*)/, m)) problem(ORG, "text that the parser itself puts in: " m[1]) }
+function newTok(ty, v) { NTOK++; TY[NTOK] = ty; TV[NTOK] = v; return NTOK }
+function freeToks(T, n,    k) { for (k = 1; k <= n; k++) { delete TY[T[k]]; delete TV[T[k]] }; delete T }
+# ---- commands
+function walkList(s, narrow, origin,    T, n) { ORG = origin; n = tok(s, T); ORG = ""; walkToks(T, 1, n, narrow, origin); freeToks(T, n) }
+function walkToks(T, a, b, narrow, origin,    i, j) {
+  i = a
+  while (i <= b) {
+    j = i
+    while (j <= b && TY[T[j]] != "S") j++
+    if (j > i) walkCmd(T, i, j - 1, narrow, origin)
+    i = j + 1
+  }
+}
+function walkCmd(T, a, b, narrow, origin,    name, spec, F, P, np, i, v, c, k, ch, nm) {
+  name = TV[T[a]]
+  if (name in ALIAS) name = ALIAS[name]
+  if (!(name in ARGF)) for (nm in ARGF) if (index(nm, name) == 1) { name = nm; break }
+  spec = ARGF[name]; np = 0
+  for (i = a + 1; i <= b; i++) {
+    v = TV[T[i]]
+    if (np == 0 && TY[T[i]] == "W" && v ~ /^-./) {
+      if (v == "--") { np = -1; continue }
+      for (c = 2; c <= length(v); c++) {
+        ch = substr(v, c, 1)
+        if (index(spec, ch)) { F[ch] = (c < length(v)) ? substr(v, c + 1) : TV[T[++i]]; break }
+        F[ch] = 1
+      }
+      continue
+    }
+    if (np < 0) np = 0
+    P[++np] = T[i]
+  }
+  # what most commands do with an argument is to expand it, and a value that q/s brought there whole is read as a format: its #(…) runs from a
+  # key (measured on 3.8a: rename-window). These take it as it is; what sh gets is looked at below.
+  if (!(name == "set-buffer" || (name ~ /^set-(option|window-option|environment)$/ && !("F" in F)))) {
+    for (ch in F) if (index(F[ch], "\001")) problem(origin, "a quoted value that " name " -" ch " expands again")
+    if (name !~ /^(send-keys|new-window|new-session|split-window|respawn-pane|respawn-window|display-popup)$/)
+      for (k = 1; k <= np; k++) if (index(TV[P[k]], "\001")) problem(origin, "a quoted value that " name " expands again: " TV[P[k]])
+  }
+  if (name == "if-shell") {
+    if ("F" in F) { if (np >= 2) walkArg(P[2], narrow narrowOf(TV[P[1]]), origin) }
+    else { shPlace(TV[P[1]], narrow, origin); if (np >= 2) walkArg(P[2], narrow, origin) }
+    if (np >= 3) walkArg(P[3], narrow, origin)
+  } else if (name == "run-shell") {
+    if (np >= 1) { if ("C" in F) tmuxPlace(TV[P[1]], narrow, origin); else shPlace(TV[P[1]], narrow, origin) }
+  } else if (name == "display-menu") {
+    k = 1
+    while (k <= np) {
+      if (TV[P[k]] == "") { k++; continue }
+      if (k + 2 <= np) { NI++; tmuxPlace(TV[P[k + 2]], narrow, origin " (item " TV[P[k + 1]] ")") }
+      k += 3
+    }
+  } else if (name == "command-prompt") {
+    if (np >= 1) { NP++; if ("F" in F) tmuxPlace(TV[P[np]], narrow, origin); else walkArg(P[np], narrow, origin) }
+  } else if (name == "confirm-before" || name ~ /^choose-/) {
+    if (np >= 1) walkArg(P[np], narrow, origin)
+  } else if (name == "bind-key") {
+    if (np >= 2) { if (np == 2) walkArg(P[2], narrow, origin); else walkCmdOf(P, 2, np, narrow, origin) }
+  } else if (name == "set-hook") {
+    if (np >= 2) walkArg(P[2], narrow, origin)
+  } else if (name == "display-panes") {
+    if (np >= 1) walkArg(P[1], narrow, origin)
+  } else if (name == "pipe-pane") {
+    if (np >= 1) shPlace(TV[P[np]], narrow, origin)
+  } else if (name == "send-keys") {
+    # copy mode's pipes expand their command (measured on 3.8a: copy-pipe, pipe)
+    if ("X" in F && np >= 2 && TV[P[1]] ~ /^(copy-)?pipe/) shPlace(TV[P[2]], narrow, origin)
+  } else if (name == "source-file") {
+    if ("F" in F) for (k = 1; k <= np; k++) shPlace(TV[P[k]], narrow, origin)
+  } else if (name ~ /^(new-window|new-session|split-window|respawn-pane|respawn-window|display-popup)$/) {
+    # sh runs one argument and does not expand it (measured on 3.8a); several are a program and its arguments
+    if (np >= 1) taken(TV[P[1]], origin)
+  } else if (name == "set-option" || name == "set-window-option" || name == "set-environment") {
+    # what goes into an option that is run, or into a variable the list trusts
+    v = TV[P[1]]; sub(/\[.*$/, "", v); ch = v; sub(/_.*$/, "_*", ch)
+    if (np >= 2 && name != "set-environment" && v in CMDOPT) tmuxPlace(TV[P[2]], narrow, origin)
+    else if (np >= 2 && name != "set-environment" && v ~ /^(copy-command|default-command|default-shell|editor|lock-command|command-alias)$/) shPlace(TV[P[2]], narrow, origin)
+    else if (np >= 2 && !(v in RAW) && (v in ALLOW || ch in ALLOW)) { taken(TV[P[2]], origin); if ("F" in F) expand(TV[P[2]], narrow, origin " (into " v ")") }
+  }
+  delete F; delete P
+}
+# a command given as several words (bind-key's in a block)
+function walkCmdOf(P, a, b, narrow, origin,    U, i, n) { n = 0; for (i = a; i <= b; i++) U[++n] = P[i]; walkCmd(U, 1, n, narrow, origin) }
+# a command argument: a block, or a string, which is parsed when it runs and not expanded (measured on 3.8a: if-shell's, set-hook's)
+function walkArg(t, narrow, origin) { taken(TV[t], origin); walkList(TV[t], narrow, origin) }
+# ---- what a condition proves of a variable inside its first branch: a full match of letters and digits, or an equality with a word
+function narrowOf(c,    m, A, n, x, y, v, k) {
+  if (match(c, /^#\{m\/r:\^[a-z-]*(\[[a-z]+\])?\[0-9\]\+\$,#\{([A-Za-z_@][A-Za-z0-9_]*)\}\}$/, m)) return " " m[2] " "
+  if (match(c, /^#\{m\/r:\^\([a-z]+\|@\[0-9\]\+\)\$,#\{([A-Za-z_@][A-Za-z0-9_]*)\}\}$/, m)) return " " m[1] " "
+  if (match(c, /^#\{==:#\{([A-Za-z_@][A-Za-z0-9_]*)\},[A-Za-z0-9_-]*\}$/, m)) return " " m[1] " "
+  if (match(c, /^#\{(\|\||&&):(.*)\}$/, m)) {
+    n = splitTop(m[2], ",", A)
+    if (n != 2) return ""
+    x = narrowOf(A[1]); y = narrowOf(A[2])
+    if (m[1] == "&&") return x y
+    v = ""
+    n = split(x, A, " "); for (k = 1; k <= n; k++) if (index(y, " " A[k] " ")) v = v " " A[k] " "
+    return v
+  }
+  return ""
+}
+# ---- places: a string expanded once, then parsed by tmux (its commands walked again) or by sh
+function tmuxPlace(s, narrow, origin) { NT++; taken(s, origin); walkList(expand(s, narrow, origin), narrow, origin) }
+function shPlace(s, narrow, origin) { NS++; taken(s, origin); expand(s, narrow, origin) }
+# q/s holds for one parser: a value it quoted (\001, fmt) that the first one hands on to a second is as it was
+function taken(s, origin) { if (index(s, "\001")) problem(origin, "a value quoted for one parser reaches a second: " s) }
+# #( in a format that is drawn: its text is expanded and then run by sh
+function jobs(s, origin,    i, L, r, d, j, c) {
+  L = length(s); i = 1
+  while (i <= L) {
+    if (substr(s, i, 1) != "#") { i++; continue }
+    r = 0; while (substr(s, i + r, 1) == "#") r++
+    if (r % 2 == 1 && substr(s, i + r, 1) == "(") {
+      d = 1; j = i + r + 1
+      while (j <= L && d > 0) { c = substr(s, j, 1); if (c == "(") d++; else if (c == ")") d--; j++ }
+      shPlace(substr(s, i + r + 1, j - i - r - 2), "", origin " #()")
+      i = j; continue
+    }
+    i += r
+  }
+}
+# One expansion: every value that comes out is checked; the text is given back with ## as #, for the next parser. q: the quote state of the
+# place's own language (tmux's and sh's are alike enough here: '…' with nothing escaped, "…" and bare with \ escaping).
+function expand(s, narrow, origin,    out, i, L, c, q, r, n, j, F) {
+  out = ""; L = length(s); q = 0; i = 1
+  while (i <= L) {
+    c = substr(s, i, 1)
+    if (c == "#") {
+      r = 0; while (substr(s, i + r, 1) == "#") r++
+      if (substr(s, i + r, 1) == "[") { out = out substr(s, i, r + 1); i += r + 1; continue }
+      out = out substr("################################################################", 1, int(r / 2)); i += r - (r % 2)
+      if (r % 2 == 0) continue
+      n = substr(s, i + 1, 1)
+      if (n == "{") { j = fmtEnd(s, i + 1); out = out fmt(substr(s, i + 2, j - i - 2), q, narrow, origin); i = j + 1; continue }
+      if (n == "(") { j = i + 2; r = 1; while (j <= L && r > 0) { c = substr(s, j, 1); if (c == "(") r++; else if (c == ")") r--; j++ }; i = j; continue }
+      if (n in SHORT) { checkName(SHORT[n], narrow, origin, "#" n); out = out "0"; i += 2; continue }
+      out = out n; i += 2; continue
+    }
+    if (q == 1) { if (c == "'") q = 0 }
+    else if (c == "\\") { out = out c; i++; c = substr(s, i, 1) }
+    else if (q == 2) { if (c == "\"") q = 0 }
+    else if (c == "'") q = 1
+    else if (c == "\"") q = 2
+    out = out c; i++
+  }
+  return out
+}
+# the end of the #{…} whose { is at i
+function fmtEnd(s, i,    d, L, c) {
+  d = 0; L = length(s)
+  for (; i <= L; i++) {
+    c = substr(s, i, 1)
+    if (c == "#" && substr(s, i + 1, 1) ~ /[#,}{]/) { if (substr(s, i + 1, 1) == "{") { d++; i++ } else i++; continue }
+    if (c == "{") d++
+    else if (c == "}") { d--; if (d == 0) return i }
+  }
+  return L
+}
+# split s at ch where it stands outside every #{…}
+function splitTop(s, ch, A,    n, d, i, L, c, st) {
+  n = 0; d = 0; st = 1; L = length(s); delete A
+  for (i = 1; i <= L; i++) {
+    c = substr(s, i, 1)
+    if (c == "#" && substr(s, i + 1, 1) == "{") { d++; i++; continue }
+    if (c == "#" && substr(s, i + 1, 1) ~ /[#,}]/) { i++; continue }
+    if (c == "}" && d > 0) { d--; continue }
+    if (c == ch && d == 0) { A[++n] = substr(s, st, i - st); st = i + 1 }
+  }
+  A[++n] = substr(s, st)
+  return n
+}
+# the values in a text of a format (a branch, a loop's body, a replacement): each #{…} and #X in it
+# What it leaves for a second expansion (##W, #{l:…}) is not followed out of it: told.
+function values(s, q, narrow, origin, own,    i, L, j, n, v, w, c) {
+  L = length(s)
+  w = q
+  for (i = 1; i <= L; i++) {
+    c = substr(s, i, 1)
+    # a branch's own quotes; an option's text (own 0) is drawn, and has it's and the like
+    if (own && c != "#") {
+      if (q == 1) { if (c == "'") q = 0 }
+      else if (c == "\\") i++
+      else if (q == 2) { if (c == "\"") q = 0 }
+      else if (c == "'") q = 1
+      else if (c == "\"") q = 2
+    }
+    if (c != "#") continue
+    n = substr(s, i + 1, 1)
+    if (n == "{") {
+      j = fmtEnd(s, i + 1); v = fmt(substr(s, i + 2, j - i - 2), q, narrow, origin); i = j
+      if (v ~ /#/) problem(origin, "a value read late inside a branch or a loop: " v)
+      continue
+    }
+    if (n in SHORT) checkName(SHORT[n], narrow, origin, "#" n)
+    if (n == "#") {
+      j = i; while (substr(s, j, 1) == "#") j++
+      n = substr(s, j, 1)
+      if (n == "{" || n == "(" || n in SHORT) problem(origin, "a value read late inside a branch or a loop: " substr(s, i, 30))
+      i = j - ((j - i) % 2 ? 2 : 1); continue
+    }
+    i++
+  }
+  if (q != w) problem(origin, "a quote that a branch leaves open: " s)
+}
+# One #{F}: what it gives, checked; returns the text it stands for in the parsed result.
+function fmt(F, q, narrow, origin,    A, n, k, c, mods, rest, M, nm, m, sep, P) {
+  if (F ~ /^\?/) { n = splitTop(substr(F, 2), ",", A); for (k = 2; k <= n; k++) if (k == n || k % 2 == 0) values(A[k], q, narrow (k < n ? narrowOf(A[k - 1]) : ""), origin, 1); return "0" }
+  c = colon(F)
+  if (!c) { checkName(F, narrow, origin, "#{" F "}"); return "0" }
+  mods = substr(F, 1, c - 1); rest = substr(F, c + 1)
+  nm = splitTop(mods, ";", M)
+  for (k = 1; k <= nm; k++) {
+    m = M[k]
+    # a number, a comparison, a length, a time, a colour: no text of anybody's comes out
+    if (m ~ /^(==|!=|<=|>=|<|>|\|\||&&|!|m|C|e|n|w|t|c|N)/) return "0"
+    # alone and over a name: over a #{…} it quotes nothing, and =, s and E work on what it quoted (measured on 3.8a)
+    if (m == "q/s") {
+      if (q) problem(origin, "#{q/s:…} inside quotes: #{" F "}")
+      if (nm > 1 || rest !~ /^[A-Za-z_@][A-Za-z0-9_@-]*$/) problem(origin, "q/s with another modifier, or over more than a name: #{" F "}")
+      return "\001"
+    }
+    if (m == "l" && nm == 1) return rest
+  }
+  for (k = 1; k <= nm; k++) {
+    m = M[k]
+    if (m ~ /^s/) { sep = substr(m, 2, 1); split(substr(m, 3), P, sep); values(P[2], q, narrow, origin); continue }
+    # an option's format: its values once (the drag's formats read each other many times over)
+    if (m ~ /^[ET]$/) { if (rest in OPT) { if (!((rest, narrow, q, soft) in DONEOPT)) { DONEOPT[rest, narrow, q, soft] = 1; values(OPT[rest], q, narrow, origin " #{" m ":" rest "}") }; return "0" }; continue }
+    if (m ~ /^[WSPL](\/.*)?$/) { n = splitTop(rest, ",", A); for (k = 1; k <= n; k++) values(A[k], q, narrow, origin, 1); return "0" }
+    if (m ~ /^(=|p|b|d|q|a)/) continue
+    problem(origin, "a modifier this check does not know: #{" F "}"); return "0"
+  }
+  if (rest ~ /#/) values(rest, q, narrow, origin); else checkName(rest, narrow, origin, "#{" F "}")
+  return "0"
+}
+function colon(F,    d, i, L, c) {
+  d = 0; L = length(F)
+  for (i = 1; i <= L; i++) {
+    c = substr(F, i, 1)
+    if (c == "#" && substr(F, i + 1, 1) == "{") { d++; i++; continue }
+    if (c == "}" && d > 0) { d--; continue }
+    if (c == ":" && d == 0) return i
+  }
+  return 0
+}
+function checkName(v, narrow, origin, as,    p) {
+  if (index(narrow, " " v " ")) return
+  if (v in ALLOW) { USED[v] = 1; return }
+  if (v in RAW) { problem(origin, "a value held as it came: " as); return }
+  p = v; sub(/_.*$/, "_*", p)
+  if (p in ALLOW) { USED[p] = 1; return }
+  problem(origin, "a value that is not on the list: " as)
+}
+AWK
+)
+  # foreignRecords SOCKET STOCK: what a server holds, as the guard's records; STOCK: list-keys of a fresh server
+  foreignRecords() {
+    local l o sc
+    while IFS= read -r l; do printf 'stock\037%s\036' "$l"; done <<<"$2"
+    "$t" -S "$1" list-keys | while IFS= read -r l; do printf 'key\037%s\036' "$l"; done
+    { "$t" -S "$1" show-hooks -g; "$t" -S "$1" show-hooks -gw; } | while IFS= read -r l; do printf 'hook\037%s\036' "$l"; done
+    for sc in -g -gw -gs; do
+      for o in $("$t" -S "$1" show "$sc" | sed -E 's/ .*//'); do printf 'opt\037%s\037%s\036' "$o" "$("$t" -S "$1" show "$sc" -qv "$o")"; done
+    done
+  }
+  # foreignGuard SOCKET STOCK FLOOR UNUSED: its report on stdout, its verdict as the exit code
+  foreignGuard() {
+    "$t" -S "$1" list-commands >"$TMPDIR/foreign-cmds"; foreignRecords "$1" "$2" >"$TMPDIR/foreign-records"
+    awk -v cmds="$TMPDIR/foreign-cmds" -v floor="$3" -v unused="$4" "$foreignAwk" "$TMPDIR/foreign-records"
+  }
   # Foreign text at a parser. A client of its own, and x on its server's PATH: a command short enough for a range's name (tmux cuts one at
   # 15 characters) that leaves a witness file, so a name that sh or tmux parses is seen. The steps that close a menu a click may open:
   # `daneel menu` opens one from its run-shell -b, in its own time.
   fs=$TMPDIR/fs fo=$TMPDIR/fo fw=$TMPDIR/foreign-hit; tf() { "$t" -S "$fs" "$@"; }
   mkdir -p "$TMPDIR/fbin"; printf '#!/bin/sh\ntouch %s\n' "$fw" >"$TMPDIR/fbin/x"; chmod +x "$TMPDIR/fbin/x"
   PATH="$TMPDIR/fbin:$PATH" "$t" -S "$fs" -f /dev/null new-session -d -s main -n one -x 140 -y 27 /bin/sh
-  tf set -g default-shell /bin/sh; tf source-file "$BAR_ON"; tf set -g mouse on
+  tf set -g default-shell /bin/sh; fstock=$(tf list-keys); tf source-file "$BAR_ON"; tf set -g mouse on
   tf new-window -d -t main -n two /bin/sh
+  # rule 1 over the loaded bar, before the tests below bind anything of their own
+  foreignGuard "$fs" "$fstock" 1400 1 >"$TMPDIR/foreign-guard" || { echo "$t: foreign text reaches a parser (rule 1):" >&2; grep -v '^STOCK' "$TMPDIR/foreign-guard" >&2; exit 1; }
+  grep -q '^read: ' "$TMPDIR/foreign-guard" || { echo "$t: the guard said nothing: $(head -c 300 "$TMPDIR/foreign-guard")" >&2; exit 1; }
+  # The guard's negatives, in a configuration of their own: a to m must each be found (a title in a menu's command, one after list-keys'
+  # \;, a bare folder, a cut name, a name through s///, in an if inside a menu, with q/h, as a branch of #{?…}, in a #{W:} loop, late but
+  # into the next command, #W, under a glob, q/s inside quotes), n to t must pass (q/s bare for sh and for tmux, ids, ## landing in a drawn
+  # place, under a full match, a drawn title and label, compared and counted), and a program's option with a ; is told. A to M and Q to T got
+  # past the guard's first form: q/s of a value that a second parser gets (A), over a #{…} (B), with a cut (C); a late value in a branch (D);
+  # a $ of tmux's environment (E); a character by its number (F); a pipe of copy mode (G); an option that is run (H); a variable the list
+  # trusts (I), and one it does not (L); display-panes' template (J); a quote a branch leaves open (K); copy-command (M); an option's format
+  # first seen under a full match (P, Q); source-file -F (R); a value quoted for a command that expands it again (S, T). A, B, E to G, M, R, S and T ran x with a text made for each, and H ran it as a command of tmux (measured on 3.8a). N to P
+  # must pass. The same run is under the floor, and leaves the list unused.
+  cat >"$TMPDIR/foreign-neg.conf" <<'NEG'
+bind -T fg a display-menu -x 0 -y 0 t t { display-message "#{pane_title}" }
+bind -T fg b set -g @a 1 \; run-shell "echo #{pane_title}"
+bind -T fg c run-shell "cd #{pane_current_path}"
+bind -T fg d run-shell "echo '#{=5:window_name}'"
+bind -T fg e run-shell "echo '#{s/a/b/:window_name}'"
+bind -T fg f display-menu -x 0 -y 0 t t { if-shell -F 1 { run-shell "echo #{pane_title}" } }
+bind -T fg g run-shell "echo #{q/h:pane_title}"
+bind -T fg h run-shell "echo #{?pane_active,#{pane_title},x}"
+bind -T fg i run-shell "echo #{W:#{window_name} }"
+bind -T fg j run-shell -C "run-shell 'echo ##{pane_title}'"
+bind -T fg k run-shell "echo #W"
+bind -T fg l if-shell -F "#{m:g[0-9]*,#{mouse_status_range}}" { run-shell "echo '#{mouse_status_range}'" }
+bind -T fg m run-shell "echo '#{q/s:pane_title}'"
+bind -T fg n run-shell "echo #{q/s:pane_title}"
+bind -T fg o run-shell -C "set-buffer -- #{q/s:pane_title}"
+bind -T fg p run-shell "echo '#{pane_id}' #{window_index} #{client_name}"
+bind -T fg q run-shell -C "display-message '##{pane_title}'"
+bind -T fg r if-shell -F "#{m/r:^g[0-9]+$,#{mouse_status_range}}" { run-shell "echo '#{mouse_status_range}'" }
+bind -T fg s display-menu -T "#{pane_title}" -x 0 -y 0 "#{window_name}" t { display-message "##{pane_title}" }
+bind -T fg t if-shell -F "#{==:#{pane_title},x}" { run-shell "echo #{e|+|:#{n:pane_title},1}" }
+bind -T fg A run-shell -C "run-shell #{q/s:pane_title}"
+bind -T fg B run-shell "echo #{q/s:#{pane_title}}"
+bind -T fg C run-shell "echo #{=-2;q/s:pane_title}"
+bind -T fg D run-shell -C "run-shell 'echo #{?1,##W,}'"
+bind -T fg E run-shell -C 'run-shell "echo $T"'
+bind -T fg F run-shell "echo #{a:#{pane_title}}"
+bind -T fg G send-keys -X copy-pipe "cat #{pane_title}"
+bind -T fg H set -gF @daneel_esc_on "run-shell 'echo #{pane_title}'"
+bind -T fg I set-environment -ghF DND_ZZ "#{pane_title}"
+bind -T fg J display-panes "run-shell 'echo #{pane_title}'"
+bind -T fg K run-shell "echo #{?pane_active,',}#{q/s:pane_title}'"
+bind -T fg L run-shell "echo '#{DND_GZ}'"
+bind -T fg M set -sF copy-command "cat #{pane_title}"
+bind -T fg R source-file -qF "#{pane_title}"
+bind -T fg S run-shell -C "rename-window -- #{q/s:pane_title}"
+bind -T fg T run-shell -C "new-window -n #{q/s:pane_title}"
+bind -T fg N run-shell "echo '#{?#{m/r:^(none|@[0-9]+)$,#{DND_GZ}},#{DND_GZ},}'"
+bind -T fg O run-shell -C "new-window less #{q/s:pane_title}"
+bind -T fg P if-shell -F "#{m/r:^g[0-9]+$,#{mouse_status_range}}" { run-shell "echo '#{E:@fgrange}'" }
+bind -T fg Q run-shell "echo '#{E:@fgrange}'"
+set -g @fgrange "#{mouse_status_range}"
+set -g @daneel_select_cmd "/bin/true;x"
+NEG
+  fn=$TMPDIR/fn; "$t" -S "$fn" -f /dev/null new-session -d -s main /bin/sh; "$t" -S "$fn" set -g default-shell /bin/sh
+  nstock=$("$t" -S "$fn" list-keys); "$t" -S "$fn" source-file "$TMPDIR/foreign-neg.conf"
+  if foreignGuard "$fn" "$nstock" 0 0 >"$TMPDIR/foreign-neg"; then echo "$t: the guard passed its bad commands" >&2; exit 1; fi
+  found=$({ grep '^UNSAFE' "$TMPDIR/foreign-neg" || :; } | cut -f2 | awk '{ print $3 }' | LC_ALL=C sort -u | tr -d '\n')
+  grep -qF 'option @daneel_select_cmd	a program' "$TMPDIR/foreign-neg" || { echo "$t: the guard let a program's option with a ; through" >&2; exit 1; }
+  [ "$found" = ABCDEFGHIJKLMQRSTabcdefghijklm ] || { echo "$t: the guard found [$found] of its bad (a to m, A to M, Q to T) and good (n to t, N to P) commands:" >&2; cat "$TMPDIR/foreign-neg" >&2; exit 1; }
+  if foreignGuard "$fn" "$nstock" 1400 0 >"$TMPDIR/foreign-neg"; [ "$(grep -c '^UNSAFE' "$TMPDIR/foreign-neg")" -gt 0 ] && grep -q '^fewer strings read than the floor' "$TMPDIR/foreign-neg"; then :; else echo "$t: the guard's floor let a small configuration through" >&2; exit 1; fi
+  grep -q '^an entry of the list that nothing uses' <(foreignGuard "$fn" "$nstock" 0 1 || :) || { echo "$t: the guard did not tell an entry that nothing uses" >&2; exit 1; }
+  "$t" -S "$fn" kill-server; rm -f "$fn"
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/fo.conf"
   "$t" -S "$fo" -f "$TMPDIR/fo.conf" new-session -d -s lab -x 140 -y 30 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $fs attach -t main"
   await "a client" 5 not eq "" tf list-clients -F x
