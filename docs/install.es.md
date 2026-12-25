@@ -44,6 +44,8 @@ let
   t = inputs.daneel.lib.tmux;
 in
 {
+  # tu propio home, como lo pide Home Manager
+  home = { username = "user-a"; homeDirectory = "/h/user-a"; stateVersion = "26.05"; };  # los tres tuyos
   imports = [ inputs.daneel.homeModules.default ];
   programs.daneel = {
     enable = true;
@@ -69,7 +71,7 @@ in
 }
 ```
 
-*Comprobado* el 2026-12-25: con el propio nixpkgs del flake, ese `package` es exactamente la derivación que prueba la puerta (el mismo `.drv`). Con tu nixpkgs son el mismo código y los mismos parches, compilados con la receta de tmux de tu nixpkgs; una receta cuyos propios parches ya no se apliquen a 3.8a hace fallar la compilación. Un tmux nuevo vale desde el siguiente arranque del servidor de tmux, nunca en uno que ya corre. Sin `programs.tmux.enable`, pon las dos líneas de `status-right` de [la barra de estado](configuration.md#in-the-tmux-status-bar) en tu propia configuración de tmux.
+*Comprobado* el 2026-12-25: este `home.nix` se evalúa a una generación de Home Manager con el nixpkgs y el Home Manager del propio flake, y ese `package` es exactamente la derivación que prueba la puerta (el mismo `.drv`). Con tu nixpkgs son el mismo código y los mismos parches, compilados con la receta de tmux de tu nixpkgs; una receta cuyos propios parches ya no se apliquen a 3.8a hace fallar la compilación. Un tmux nuevo vale desde el siguiente arranque del servidor de tmux, nunca en uno que ya corre. Sin `programs.tmux.enable`, pon las dos líneas de `status-right` de [la barra de estado](configuration.md#in-the-tmux-status-bar) en tu propia configuración de tmux.
 
 Con `enable`, el módulo instala `daneel` y `daneel-agent`, escribe `~/.config/daneel/config.json` (comprobado al compilar), arranca el servicio de usuario `daneel` (`daneel client run`) y, en Linux, añade una entrada de escritorio "Daneel". Cada cosa se puede apagar: `service.enable = false`, `window.launcher = false`, `agent.package = null` (`nix/home-manager.nix`).
 
@@ -81,13 +83,13 @@ Sin `ssh.identity`, el servicio entra en los otros equipos con tus propias clave
 ssh-keygen -t ed25519 -N '' -C daneel-poller -f ~/.ssh/daneel_poller
 ```
 
-En cada uno de los otros hosts, pon `~/.ssh/daneel_poller.pub` en el `authorized_keys` de ese usuario como la línea `restrict,command="daneel-agent forced",from="ADDRESS"` de [On each host](configuration.md#on-each-host) (`daneel fix host-b` la imprime), y añade a `settings`:
+En cada uno de los otros hosts, pon `~/.ssh/daneel_poller.pub` en el `authorized_keys` de ese usuario como la línea `restrict,command="daneel-agent forced",from="ADDRESS"` de [On each host](configuration.md#on-each-host), y añade a `settings`:
 
 ```nix
 ssh.identity = "${config.home.homeDirectory}/.ssh/daneel_poller";  # una cadena, nunca una ruta: una ruta copia la clave al store
 ```
 
-Con `ssh.identity`, a ssh se le dice que entre solo con esa clave y sin agente (`IdentitiesOnly=yes`, `IdentityAgent=none`: `crates/daneel-transport/src/ssh.rs`). Así que un archivo que no existe deja al servicio sin ninguna clave, y todos los demás hosts lo rechazan, salvo uno para el que tu configuración de ssh nombre una clave propia.
+Con `ssh.identity`, a ssh se le da esa clave primero y ningún agente (`IdentitiesOnly=yes`, `IdentityAgent=none`: `crates/daneel-transport/src/ssh.rs`). Un archivo que no existe para cada llamada antes de que arranque ssh (`cannot use KEY`): no se intenta ningún host. Una clave que existe pero que un host rechaza (un `from=` que no coincide, por ejemplo) no es el final: una clave que tu propia configuración de ssh nombra para ese host se prueba después y entra, con todo lo que pueda hacer. `daneel doctor` lo advierte (`warn  ssh: HOST: ssh may log in there with … too`), y la fila `ssh.identity` de [Configuration](configuration.md) dice cómo dejar esas claves para tus propios inicios de sesión. Con `ssh.identity` puesto y un host que lo rechaza, `daneel fix host-b` imprime la línea de `authorized_keys` que hay que añadir allí; antes dice que ssh entra con tus propias claves.
 
 ### Los otros equipos
 
@@ -115,6 +117,6 @@ Todavía no hay una forma probada de conseguir el binario `daneel` sin Nix: comp
 ## Desinstalar
 
 - **Con el módulo**: `programs.daneel.enable = false` y un switch. Se van el programa, el agente, el archivo de configuración y la entrada de escritorio, y también el servicio: Home Manager para un servicio que se quita en el switch con su `systemd.user.startServices` por defecto (true en el Home Manager que fija este flake); si no, `systemctl --user stop daneel`. Un servicio parado quita su línea de tmux en tres segundos; un formato de estado que todavía la lee muestra `daneel ?` (la línea de hosts: `daneel is not running`) hasta que lo quitas de tu configuración de tmux.
-- **El tmux en marcha se queda con lo que cargó** hasta que su servidor vuelve a arrancar: quitar una línea de la configuración y volver a cargarla no cambia ninguna opción ni asociación ya puesta. Para la barra de las imágenes, sus líneas de deshacer (`undrag`, `unaway`, `stockMenu`, `unpane` de `config.programs.daneel.tmux.bar`) la sacan de un servidor en marcha; el módulo nunca las ejecuta, lo hace tu configuración. Devuelven las asociaciones **propias de tmux**, no las tuyas: las asociaciones del ratón de los paneles y los menús de tmux 3.8 (`nix/tmux/pane-stock.conf`, `nix/tmux/menu-stock.conf`), su menú del clic derecho en la línea de estado, su rueda sobre la línea de estado; `pane-border-format` se quita y vuelve al valor por defecto de tmux, `status-format[5]` y siguientes se quitan, y las líneas 0 a 4 quedan para que tu configuración las vuelva a poner. El `pane-border-status` de cada ventana vuelve a como estaba. Las teclas de prefijo no recuperan nada ([With Nix](configuration.md#with-nix)). Después, vuelve a cargar tu propia configuración.
+- **El tmux en marcha se queda con lo que cargó** hasta que su servidor vuelve a arrancar: quitar una línea de la configuración y volver a cargarla no cambia ninguna opción ni asociación ya puesta. Para la barra de las imágenes, sus líneas de deshacer (`undrag`, `unaway`, `stockMenu`, `unpane` de `config.programs.daneel.tmux.bar`) la sacan de un servidor en marcha; el módulo nunca las ejecuta, lo hace tu configuración. Devuelven las asociaciones **propias de tmux**, no las tuyas: las asociaciones del ratón de los paneles de tmux 3.8 y sus menús en los otros clics derechos, con el texto propio de tmux y sus agujeros (`nix/tmux/pane-stock.conf`, `nix/tmux/menu-stock.conf`: Alt y un clic derecho en una pestaña, por ejemplo, tiene el Respawn de tmux, `respawn-window -k`, y un Rename que ejecuta lo que dice el nombre); el menú del clic derecho de la línea de estado, que es el propio de tmux con el Respawn seguro de Daneel (`kill-pane -a` y después `respawn-pane -k`) y su Rename (`stockMenu`, `nix/tmux/bar.nix`); su rueda sobre la línea de estado; `pane-border-format` se quita y vuelve al valor por defecto de tmux, `status-format[5]` y siguientes se quitan, y las líneas 0 a 4 quedan para que tu configuración las vuelva a poner. El `pane-border-status` de cada ventana vuelve a como estaba. Las teclas de prefijo no recuperan nada ([With Nix](configuration.md#with-nix)). Después, vuelve a cargar tu propia configuración.
 - **Sin el módulo**: para `daneel client run`, quita los formatos de estado y la tecla del popup de tu configuración de tmux y quítalos también del servidor en marcha (`set -gu status-right`, …), y quita `daneel-agent` de los otros equipos junto con la línea de `authorized_keys` de la clave del servicio.
 - Los archivos propios de Daneel: `~/.config/daneel/` y `~/.local/state/daneel/` (o bajo `$XDG_CONFIG_HOME` y `$XDG_STATE_HOME`); las exportaciones están en `daneel`, en tu carpeta de descargas.

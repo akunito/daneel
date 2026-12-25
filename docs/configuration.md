@@ -223,7 +223,7 @@ The flake has a Home Manager module, `homeModules.default`. It installs `daneel`
     settings = {
       self.name = "host-a";
       hosts.host-b.ssh = "host-b.example.org";
-      # The service's own key (install.md says how to make it); a file that is not there leaves it no key, and every other host refuses it.
+      # The service's own key (install.md says how to make it); a file that is not there stops every call before ssh starts.
       # A string, not a path: a path would copy the key into the store, where everyone can read it.
       ssh.identity = "${config.home.homeDirectory}/.ssh/daneel_poller";
       tmux.push = true;
