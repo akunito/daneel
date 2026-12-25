@@ -21,7 +21,7 @@ const WRITES: &str = "#!/bin/sh\nd=${0%/*}\nprintf '%s\\n' \"$@\" >\"$d/argv\"\n
 const MAPS: [&str; 3] = [
     "mouse_map shift+left press grabbed no_op",
     "mouse_map shift+left click grabbed no_op",
-    "mouse_map ctrl+shift+left press grabbed mouse_selection normal",
+    "mouse_map super+left press grabbed mouse_selection normal",
 ];
 
 /// A lab root with a configuration and a `kitty` of its own first on PATH; the fake that still runs is ended on drop.
@@ -213,6 +213,29 @@ fn a_terminal_that_does_not_open_is_an_error() {
     );
     daneel_lab::assert_fails_with(&f.daneel(&["window"]), "window.terminal");
     assert!(!f.file("argv").exists());
+}
+
+/// kitty's own selection is Super+drag: a map of the Ctrl+Shift+left press takes the press of kitty's Ctrl+Shift+click, which opens a link.
+#[test]
+fn the_window_selects_with_super_and_leaves_ctrl_shift_click_to_links() {
+    let selection = "mouse_map super+left press grabbed mouse_selection normal";
+    let ctrl_shift = |m: &str| m.starts_with("mouse_map ctrl+shift+left press");
+    let f = Fake::new("winsel", "{}", WRITES);
+    daneel_lab::assert_ok(&f.daneel(&["window"]));
+    let argv = f.argv();
+    let maps: Vec<&str> = argv
+        .windows(2)
+        .filter(|w| w[0] == "-o")
+        .map(|w| w[1].as_str())
+        .collect();
+    assert!(maps.contains(&selection), "{maps:?}");
+    assert!(!maps.iter().any(|m| ctrl_shift(m)), "{maps:?}");
+    // the lines it gives for a kitty.conf by hand are the same
+    let h = Fake::new("winselh", r#"{"window":{"terminal":"none"}}"#, WRITES);
+    let o = h.daneel(&["window"]);
+    daneel_lab::assert_ok(&o);
+    assert!(out(&o).lines().any(|l| l.trim() == selection), "{o:?}");
+    assert!(!out(&o).lines().any(|l| ctrl_shift(l.trim())), "{o:?}");
 }
 
 #[test]

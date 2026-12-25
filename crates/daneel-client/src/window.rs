@@ -9,11 +9,11 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Measured with kitty 0.51.1 on a hidden X server, a private tmux inside: without these three lines a Shift+click does not reach tmux (kitty takes it for its own selection); with them as -o options kitty still loads the user's own kitty.conf and the Shift+click reaches tmux as S-MouseDown1Pane, a plain click unchanged; --config instead would stop kitty loading the user's file. Ctrl+Shift+drag keeps kitty's own selection.
+/// Measured with kitty 0.51.1 on a hidden X server, a private tmux inside: without these three lines a Shift+click does not reach tmux (kitty takes it for its own selection); with them as -o options kitty still loads the user's own kitty.conf and the Shift+click reaches tmux as S-MouseDown1Pane, a plain click unchanged; --config instead would stop kitty loading the user's file. Super+drag keeps kitty's own selection: a Ctrl+Shift+left press map took the press of kitty's Ctrl+Shift+click, which opens a link (measured by the session that owns the desktop's kitty configuration: with Super, Shift+click still reached tmux and 12 of 12 links opened). kitty 0.51.1's defaults (kitty/options/definition.py) map that press to discard_event and the release to the link, and bind nothing to super+left.
 pub const MOUSE_MAPS: [&str; 3] = [
     "mouse_map shift+left press grabbed no_op",
     "mouse_map shift+left click grabbed no_op",
-    "mouse_map ctrl+shift+left press grabbed mouse_selection normal",
+    "mouse_map super+left press grabbed mouse_selection normal",
 ];
 
 /// A terminal that ends within this did not open: its first stderr line says why.
