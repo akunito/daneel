@@ -804,7 +804,7 @@ let
 };
   # In one piece they ask once whose the keys are, at the head, while the bar is still drawn: a second ask in the middle keeps the bar without
   # tabs longer at a change of generation (measured on 3.8a, in turns: a change took 502 ms on average with one ask in the recorded undo, 613 ms
-  # with two, at load 18 to 21, 15 changes each; no tab name for 84 to 98 ms with one, 157 to 208 ms with two: docs/tmux-versions.md item 87).
+  # with two, at load 18 to 21, 15 changes each; no tab name for 84 to 98 ms with one, 157 to 208 ms with two: docs/tmux-versions.md item 88).
   ownUndo = lib.remove undoKeys.asked whole.undrag ++ whole.unaway ++ lib.remove undoKeys.ask whole.unpane;
   undoDefined = names.of names.defined ownUndo;
 in

@@ -1,6 +1,6 @@
 # A key back as it was without Daneel, only where its binding is still Daneel's: a person may have bound it since, and an undo that took every
 # key it knows took those too. No format reads a key table and list-keys has no filter (3.8a), so one shell asks tmux once an undo (`ask`,
-# measured on 3.8a: 12 to 13 ms alone, 37 ms a load with the lines around it, docs/tmux-versions.md item 88) and leaves the names
+# measured on 3.8a: 12 to 13 ms alone, 37 ms a load with the lines around it, docs/tmux-versions.md item 89) and leaves the names
 # in a hidden variable, `table:KEY` between blanks; the lines after it are tmux's alone. What a
 # person had on a key BEFORE Daneel's lines bound it is not kept: tmux cannot keep a binding aside.
 # Daneel's are told by a variable or an option of its own in the command: each has one (undoOf refuses a line without).
