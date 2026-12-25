@@ -18,6 +18,8 @@ rec {
   namesOf = line:
     if lib.hasPrefix "if -F \"#{m:* " line then map (k: "key:" + k) (grab "^if -F \"#[{]m:[*] ([a-z]+:[^ ]+) [*],#[{]DANEEL_MINE[}][}]\" " 0 (builtins.substring 0 120 line)) else
     map unquoted (grab "(set|set-environment) -[a-z]*u[a-z]*( -t [^ ]+)? ('[^']+'|[^ ;}\"']+)" 2 line)
+    # a status line given tmux's own text back (bar.nix)
+    ++ map unquoted (grab "set -g ('status-format[[][0-9]+[]]') " 0 line)
     ++ map (t: "table:" + t) (grab "unbind -q -a -T ([^ ]+)" 0 line)
     ++ map (h: "hook:" + h) (grab "set-hook -gu '([^']+)'" 0 line)
     ++ lib.optional (lib.hasInfix "set-environment -gh DANEEL_MINE " line) "DANEEL_MINE"

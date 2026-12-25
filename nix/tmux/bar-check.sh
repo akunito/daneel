@@ -13,7 +13,7 @@
 #   BAR_NO_SAVE         the drag's lines without a command to save with
 #   PANES_ON, PANES_OFF   the pane titles' lines alone, without the bar's, and what takes them out
 #   SAFE_MENUS          the right presses that an undo binds to safe copies of tmux's menus, as lines
-#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, MENU_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix)
+#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, MENU_STOCK, STATUS_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix)
 #   DARK_COLOURS, LIGHT_COLOURS         each theme's, as an SGR writes them
 # Only from the flake: it needs TMPDIR to be its own and ends its servers with it. Every tmux command has -S (CLAUDE.md).
 # Pairs of numbers ("X Y", a pane's place) are split on purpose: set -- $(tcell "$p").
@@ -480,8 +480,11 @@ for t in $TMUXES; do
   if tm list-keys -T root | grep -E "$holes"; then echo "$t: the undo brought back a menu that runs a name, a word or a whole tab's respawn" >&2; exit 1; fi
   "$t" -S "$TMPDIR/p" -f /dev/null new-session -d /bin/sh
   menus "$TMPDIR/p" >"$TMPDIR/own-menus"
+  "$t" -S "$TMPDIR/p" show -g status-format >"$TMPDIR/own-status"
   "$t" -S "$TMPDIR/p" kill-server
   cmp -s "$TMPDIR/own-menus" "$MENU_STOCK" || { echo "$t: $MENU_STOCK is not tmux's own menus" >&2; diff "$TMPDIR/own-menus" "$MENU_STOCK" >&2; exit 1; }
+  # the off gives a status line still Daneel's tmux's own text (bar.nix): that text is this tmux's
+  cmp -s "$TMPDIR/own-status" "$STATUS_STOCK" || { echo "$t: $STATUS_STOCK is not tmux's own status lines" >&2; diff "$TMPDIR/own-status" "$STATUS_STOCK" >&2; exit 1; }
   # negative: a pane key that is not tmux's own is seen
   tm bind -n MouseDown1Pane select-pane -t =; panes >"$TMPDIR/panes"
   if grep -v ' MouseDown3Pane ' "$TMPDIR/panes" | cmp -s - "$ownSafe"; then echo "$t: a changed pane key passed the stock check" >&2; exit 1; fi
@@ -804,6 +807,11 @@ for t in $TMUXES; do
     theirs_; [ "$w" = recorded ] || ws wa set -g @daneel_undo "$gone"
     ws wa source-file "$LIVE_OFF"
     [ -z "$(lost)" ] || { echo "$t: off ($w undo) took what a person set: $(lost | tr '\n' ' ')" >&2; exit 1; }
+    # and Daneel's lines beside the person's line 1 are tmux's own again, as on the server that never had them (audit: they stayed, read the
+    # bar's options, and were the bar)
+    for k in 0 2; do
+      [ "$(ws wa show -gv "status-format[$k]")" = "$(ws wb show -gv "status-format[$k]")" ] || { echo "$t: off ($w undo) left Daneel's status line $k beside a person's line 1" >&2; exit 1; }
+    done
   done
   # and so does an upgrade with their Escape, bound over the selection's while a tab was chosen
   for k in $theirKeys; do ws wa unbind -T "${k%:*}" "${k#*:}"; done

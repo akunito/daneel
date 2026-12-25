@@ -315,6 +315,8 @@ let
   shownLines = "#{?#{@daneel_gshown},#{@daneel_gshown},1}";
   # The most lines of tabs: 13 status lines on our tmux (patch 0001), less the hosts line. A stock tmux has 5, and the layout holds to that
   # (bar_layout.rs ROOM).
+  # tmux's own status lines 0 to 2 (status-stock.conf): the quoted text after `status-format[N] `
+  statusStock = n: let p = "status-format[${toString n}] "; in lib.removePrefix p (lib.findFirst (lib.hasPrefix p) (throw "status-stock.conf has no ${p}") (lib.splitString "\n" (builtins.readFile ./status-stock.conf)));
   tabLines = 12;
   line = n:
     let gridLine = "#[align=left]${tabs n}"; in
@@ -784,9 +786,12 @@ let
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of
     # the undo (undo-names.nix): every generation sets them all, and tmux's own bar between two generations would be seen.
     ++ map (n: ''if -F "${barLine n}" { set -gu 'status-format[${toString n}]' }'') (lib.range 3 tabLines)
-    # -u of one line of an array takes the line out, not back to tmux's (measured on 3.8a); of the option, all are tmux's own again (0 to 2).
+    # -u of one line of an array takes the line out, not back to tmux's (measured on 3.8a), so each of lines 0 to 2 that is still Daneel's gets
+    # tmux's own text back (status-stock.conf, as `show -g status-format` prints it on a fresh 3.8a server; bar-check compares it with the
+    # running tmux's). A person's line among them stays, and Daneel's others no longer stay with it (audit: one line of a person's left
+    # Daneel's two, which read the bar's options, as the bar).
+    ++ map (n: ''if -F "${barLine n}" { set -g 'status-format[${toString n}]' ${statusStock n} }'') (lib.range 0 2)
     ++ [
-      ''if -F "#{&&:${barLine 0},#{&&:${barLine 1},${barLine 2}}}" { set -gu status-format }''
       ''if -F "#{m:*@daneel_*,#{window-status-format}}" { set -gu window-status-format }''
       ''if -F "#{m:*@daneel_*,#{window-status-current-format}}" { set -gu window-status-current-format }''
     ]
@@ -797,9 +802,9 @@ let
   keyStrip = strip;
   keyStripCols = stripCols;
 };
-  # In one piece they ask once whose the keys are, at the head, while the bar is still drawn: a second ask in the middle is some 25 ms more of a
-  # bar without tabs at a change of generation (measured on 3.8a at load 18 to 21, 15 changes each, in turns: 502 ms on average with one ask in
-  # the recorded undo, 613 ms with two).
+  # In one piece they ask once whose the keys are, at the head, while the bar is still drawn: a second ask in the middle keeps the bar without
+  # tabs longer at a change of generation (measured on 3.8a, in turns: a change took 502 ms on average with one ask in the recorded undo, 613 ms
+  # with two, at load 18 to 21, 15 changes each; no tab name for 84 to 98 ms with one, 157 to 208 ms with two: docs/tmux-versions.md item 87).
   ownUndo = lib.remove undoKeys.asked whole.undrag ++ whole.unaway ++ lib.remove undoKeys.ask whole.unpane;
   undoDefined = names.of names.defined ownUndo;
 in

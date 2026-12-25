@@ -372,7 +372,7 @@
             assert undoNames.unsorted undoNames (bar.ownUndo ++ [ "set -gu @daneel_qq" ]) == [ "@daneel_qq" ];
             assert undoNames.unsorted (undoNames // { kept = undoNames.kept ++ [ "@daneel_theme" ]; }) bar.ownUndo == [ "@daneel_theme" ];
             # and every line is in one: no line without a name, none with names of both
-            assert splits bar.ownUndo && !(splits (bar.ownUndo ++ [ "set -gu @daneel_rows ; set -gu @daneel_hint" ]));
+            assert splits bar.ownUndo && !(splits (bar.ownUndo ++ [ "set -gu @daneel_rows ; set -gu @daneel_hint" ])) && !(splits (bar.ownUndo ++ [ "unbind -q -n F9" ]));
             assert endsRecord ownFile.text && !(endsRecord (lib.concatLines own.undo));
             assert records ownFile live.on && !(records (undoOf (own // { lines = [ ]; })) live.on);
             assert renamed { lines = own.lines ++ [ "set -g @daneel_qq 1" ]; } && renamed { undo = own.undo ++ [ "set -gu @daneel_qq" ]; } && !(renamed { });
@@ -396,7 +396,7 @@
                 LIVE_ON=${liveFiles.on} LIVE_NEXT=${liveFiles.next} LIVE_WHOLE=${liveFiles.whole} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} LIVE_OFF_OLD=${liveFiles.offOld} LIVE_NOPANES=${liveFiles.noPanes} OFF_BEFORE=${liveFiles.offBefore} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
-                PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} SAFE_MENUS=${pkgs.writeText "safe-menus.conf" (lib.concatLines bar.safeMenus)} AWAY_SCRIPT=${awayScript} \
+                PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} STATUS_STOCK=${./nix/tmux/status-stock.conf} SAFE_MENUS=${pkgs.writeText "safe-menus.conf" (lib.concatLines bar.safeMenus)} AWAY_SCRIPT=${awayScript} \
                 DARK_COLOURS="${ownColours "dark"}" LIGHT_COLOURS="${ownColours "light"}" \
                 bash ${./nix/tmux/bar-check.sh}
             '');
