@@ -1390,6 +1390,26 @@ fn keep_notify(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Silent {
+    Drop,
+    Wait,
+    Send,
+}
+
+/// What becomes of the alarms of hosts that went silent: notify.on empty sends nothing to the desktop, these included (decided 25 Dec: the
+/// key said nothing of them); away does not hold them, a session working on a host that went silent is told wherever the person is; quiet
+/// hours hold them.
+fn silent_told(settings: &daneel_infra::notify::Settings, minute: u16) -> Silent {
+    if settings.on.is_empty() {
+        Silent::Drop
+    } else if settings.quiet_at(minute) {
+        Silent::Wait
+    } else {
+        Silent::Send
+    }
+}
+
 /// A host that went silent while sessions worked: a notification of its own, without buttons, at once; in quiet hours when they end, if
 /// it is still silent.
 fn tell_silent(
@@ -1405,10 +1425,18 @@ fn tell_silent(
         if silent.is_empty() {
             return;
         }
-        silent.retain(|(at, _)| lock(&states[*at]).asleep.is_some());
-        if settings.quiet_at(minute) {
-            return;
+        match silent_told(settings, minute) {
+            Silent::Drop => {
+                silent.clear();
+                return;
+            }
+            Silent::Wait => {
+                silent.retain(|(at, _)| lock(&states[*at]).asleep.is_some());
+                return;
+            }
+            Silent::Send => {}
         }
+        silent.retain(|(at, _)| lock(&states[*at]).asleep.is_some());
         std::mem::take(&mut *silent)
     };
     for (_, said) in due {
@@ -3199,6 +3227,25 @@ mod tests {
             [true, false, false, false],
             "a count that fell takes nothing back"
         );
+    }
+
+    /// A host gone silent: nothing with notify.on empty, held in quiet hours, else sent, away or not.
+    #[test]
+    fn a_silent_host_is_told_by_notify_on_and_quiet_hours() {
+        use daneel_infra::notify::{Kind, Settings};
+        let mut s = Settings {
+            on: vec![Kind::Asks],
+            delay_s: 10,
+            quiet: Some((22 * 60, 7 * 60)),
+            quiet_allow: Vec::new(),
+            group_s: 30,
+            done_group_s: 300,
+        };
+        assert_eq!(silent_told(&s, 12 * 60), Silent::Send);
+        assert_eq!(silent_told(&s, 23 * 60), Silent::Wait);
+        s.on.clear();
+        assert_eq!(silent_told(&s, 12 * 60), Silent::Drop);
+        assert_eq!(silent_told(&s, 23 * 60), Silent::Drop);
     }
 
     use super::*;

@@ -408,17 +408,20 @@ impl Engine {
                 let needs = listed.iter().filter(|i| i.kind != Kind::Done).count();
                 // what the back lines stand for is counted too, or an ask could be called finished (audit); hosts alone say how many
                 let (mut n, mut d) = (needs, listed.len() - needs);
-                if !listed.is_empty() {
-                    for i in list
-                        .iter()
-                        .filter(|i| backed.iter().any(|(_, ks)| ks.contains(&i.key)))
-                    {
-                        if i.kind == Kind::Done {
-                            d += 1;
-                        } else {
-                            n += 1;
-                        }
+                for i in list
+                    .iter()
+                    .filter(|i| backed.iter().any(|(_, ks)| ks.contains(&i.key)))
+                {
+                    if i.kind == Kind::Done {
+                        d += 1;
+                    } else {
+                        n += 1;
                     }
+                }
+                // back lines alone with nothing that asks say how many hosts are back; one that asks says so, as anywhere (it read "2 hosts
+                // are back" over an ask)
+                if listed.is_empty() && n == 0 {
+                    d = 0;
                 }
                 let title = title(n, d, backs.len());
                 // where not all are named, those this notification is sent for come first in their kind
@@ -621,13 +624,9 @@ fn markup(s: &str) -> String {
     out
 }
 
-/// One item as a notification says it (board 47, hand check f7200f5: "desk-a-lab 0 asks" read as a count): the host, the tab and its
-/// name, what it does. A long name is cut, as the bar cuts it.
-/// The name is another machine's to choose and the title is not escaped (some daemons read markup in it, audit 1): < > & become
-/// lookalikes, which read the same everywhere; an empty name says nothing.
-fn what(i: &Item) -> String {
-    let name: String = i
-        .name
+/// A name another machine chose, for a title: < > & as lookalikes, at most 24 characters and `…`.
+fn plain(name: &str) -> String {
+    let mut out: String = name
         .chars()
         .take(24)
         .map(|c| match c {
@@ -637,21 +636,29 @@ fn what(i: &Item) -> String {
             c => c,
         })
         .collect();
-    let cut = if i.name.chars().count() > 24 {
-        "…"
-    } else {
-        ""
-    };
+    if name.chars().nth(24).is_some() {
+        out.push('…');
+    }
+    out
+}
+
+/// One item as a notification says it (board 47, hand check f7200f5: "desk-a-lab 0 asks" read as a count): the host, the tab and its
+/// name, what it does. A long name is cut, as the bar cuts it.
+/// The name is another machine's to choose and the title is not escaped (some daemons read markup in it, audit 1): < > & become
+/// lookalikes, which read the same everywhere; an empty name says nothing.
+fn what(i: &Item) -> String {
+    let name = plain(&i.name);
     let name = if name.is_empty() {
         String::new()
     } else {
-        format!(" {name}{cut}")
+        format!(" {name}")
     };
     use daneel_core::place::Apart;
     let tab = if i.apart == Apart::Alone || i.session.is_empty() {
         i.window.to_string()
     } else {
-        format!("{}:{}", i.session, i.window)
+        // the session's name is the other machine's too (audit)
+        format!("{}:{}", plain(&i.session), i.window)
     };
     let pane = if i.apart == Apart::Pane {
         format!(" %{}", i.pane)
@@ -1278,6 +1285,56 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Two hosts back whose items all ask: the title says they need the person, not "2 hosts are back"; one host back with an ask and a
+    /// finished session says both.
+    #[test]
+    fn back_lines_alone_say_an_ask() {
+        let stale = ["server".to_owned(), "laptop".to_owned()];
+        let title_of = |two: &[Item]| {
+            let (mut e, s) = (Engine::default(), settings());
+            go(&mut e, &with(two, &stale, 0, 0, true), &s);
+            match go(&mut e, &at(two, 10), &s) {
+                Some(Action::Show { title, .. }) => title,
+                other => panic!("{other:?}"),
+            }
+        };
+        let asks = [
+            item("c", "server", 3, Kind::Asks),
+            item("d", "laptop", 2, Kind::Asks),
+        ];
+        assert_eq!(title_of(&asks), "2 need you");
+        let both = [
+            item("c", "server", 3, Kind::Asks),
+            item("e", "server", 4, Kind::Done),
+            item("d", "laptop", 2, Kind::Asks),
+        ];
+        assert_eq!(title_of(&both), "2 need you · 1 finished");
+        let done = [
+            item("c", "server", 3, Kind::Done),
+            item("d", "laptop", 2, Kind::Done),
+        ];
+        assert_eq!(
+            title_of(&done),
+            "2 finished",
+            "done items are listed, not in the back lines"
+        );
+    }
+
+    /// The session's name is another machine's: lookalikes and the cut, as the window's.
+    #[test]
+    fn a_session_name_is_made_plain() {
+        let mut i = item("k", "host-a", 0, Kind::Asks);
+        i.apart = daneel_core::place::Apart::Session;
+        i.session = "<b>s&".into();
+        assert!(what(&i).contains("‹b›s+:0"), "{}", what(&i));
+        i.session = "s".repeat(30);
+        assert!(
+            what(&i).contains(&format!("{}…:0", "s".repeat(24))),
+            "{}",
+            what(&i)
+        );
     }
 
     /// Hand check f7200f5: the tab's number with its name, so it never reads as a count; a long name is cut.
