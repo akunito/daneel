@@ -323,8 +323,9 @@ pub fn same_words(a: &str, b: &str) -> bool {
 }
 
 /// A binding that the bar made by hand before keys.prefix.* existed: what list-keys prints of the `bind g`, `a`, `b`, `u` and `v` lines of
-/// the last versions of nix/tmux/bar.nix (tests/fixtures/old-prefix-keys; the same in all but for the tab menu's items). The first
-/// load after the upgrade must not keep it as the person's. A person's own begins otherwise: `run-shell -C "display-popup … 'daneel panel'"`.
+/// the last versions of nix/tmux/bar.nix (tests/fixtures/old-prefix-keys; the same in all but for the tab menu's items). No load keeps it
+/// as the person's: not the first after the upgrade, nor the first after a rollback to such a bar and forward again, when this one's records
+/// are still there. A person's own begins otherwise: `run-shell -C "display-popup … 'daneel panel'"`.
 pub fn hand_made(command: &str) -> bool {
     let program =
         |s: &str| s.starts_with('/') && s.ends_with("/bin/daneel") && !s.contains([' ', '"', '\'']);
@@ -436,7 +437,16 @@ pub fn plan(s: &Server, want: &[Option<String>; 5], load: bool) -> Plan {
         } else {
             match slot {
                 Some(Slot::Back(w)) => w.clone().unwrap_or_default(),
-                Some(Slot::Now(b)) if fresh && hand_made(&b.command) => stock_line(key),
+                // an old bar's binding is never the person's, records or not: after a rollback to a bar that binds its keys by hand and
+                // this one again, its records are still there and the key has the old bar's (the dotfiles' switch test, 2026-12-25). What
+                // was there before Daneel is then the record's own, on the key the action had; else tmux's own.
+                Some(Slot::Now(b)) if hand_made(&b.command) => {
+                    if fresh || o.at != key {
+                        stock_line(key)
+                    } else {
+                        o.was.clone()
+                    }
+                }
                 Some(Slot::Now(b)) => b.line(),
                 Some(Slot::Taken) | None => String::new(),
             }
@@ -458,9 +468,9 @@ pub fn plan(s: &Server, want: &[Option<String>; 5], load: bool) -> Plan {
             p.changed.push(i);
         }
     }
-    // The first load after the upgrade: a hand-made binding of the old bar on a key no action takes now gets tmux's own back, or it would
-    // stay bound to Daneel's commands after an off.
-    if load && fresh {
+    // A load: a hand-made binding of an old bar on a key no action takes now gets tmux's own back, or it would stay bound to Daneel's
+    // commands after an off. The first load after the upgrade, and the first after a rollback to such a bar (records then left), alike.
+    if load {
         for (key, slot) in &slots {
             if let Slot::Now(b) = slot
                 && hand_made(&b.command)
@@ -1021,6 +1031,70 @@ mod tests {
             "run-shell -C \"display-popup -E 'daneel panel'\""
         ));
         assert!(!hand_made(&format!("run-shell -b \"{p} next\"")));
+    }
+
+    #[test]
+    fn after_a_rollback_the_old_bars_keys_are_not_kept_as_the_persons() {
+        let old = "/nix/store/9bnx3hirp5bqd730lawj4qrh7fw6j4jk-daneel/bin/daneel";
+        let panel = format!(
+            "if-shell -F \"#{{e|<|:#{{client_width}},140}}\" {{ run-shell -C \"display-popup -E -E -b rounded -w 80 -e DANEEL_CLIENT=#{{client_name}} '{old} panel'\" }}"
+        );
+        let next = format!(
+            "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' {old} next >/dev/null 2>&1 || :\""
+        );
+        assert!(hand_made(&panel) && hand_made(&next));
+        // this pin's records as its load left them, then a rollback to a bar that binds its keys by hand: g had tmux's own, a nothing, and x
+        // (tmux's kill-pane) has an old bar's binding though no action takes it now
+        let server = |g: &str, x: &str| {
+            let mut s = Server {
+                table: vec![bound("g", g), bound("a", &next), bound("x", x)],
+                ..Server::default()
+            };
+            s.options[0] = Options {
+                cmd: "cmd0".into(),
+                at: "g".into(),
+                ours: bound("g", "OURS-panel").ours(),
+                was: stock_line("g"),
+            };
+            s.options[1] = Options {
+                cmd: "cmd1".into(),
+                at: "a".into(),
+                ours: bound("a", "OURS-next").ours(),
+                was: String::new(),
+            };
+            s
+        };
+        let mut want: [Option<String>; 5] = Default::default();
+        want[0] = Some("g".into());
+        want[1] = Some("a".into());
+        let was = |w: &str| {
+            let mut e = String::from("set -g @daneel_key_panel_was ");
+            quoted(&mut e, w);
+            e.push('\n');
+            e
+        };
+        let p = plan(&server(&panel, &next), &want, true);
+        assert!(
+            p.lines.contains(&was(&stock_line("g")))
+                && p.lines.contains("set -gu @daneel_key_next_was\n")
+                && !p.lines.contains("set -g @daneel_key_next_was")
+                && p.lines.contains(&format!("\n{}\n", stock_line("x"))),
+            "{}",
+            p.lines
+        );
+        // negative: a person's own binding on g and on x after the same records is the person's
+        let p = plan(
+            &server("display-message mine", "display-message x"),
+            &want,
+            true,
+        );
+        assert!(
+            p.lines
+                .contains(&was("bind-key -T prefix g display-message mine"))
+                && !p.lines.contains(&stock_line("x")),
+            "{}",
+            p.lines
+        );
     }
 
     #[test]
