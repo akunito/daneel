@@ -1462,20 +1462,41 @@ for t in $TMUXES; do
   th source-file "$BAR_OFF"; eq "" hooked || { echo "$t: the undo left the layout's $was" >&2; exit 1; }
   "$t" -S "$ho" kill-server; th kill-server; rm -f "$hi" "$ho"
   # Foreign text at a parser, rule 1: every string that tmux expands and then parses, by itself or by sh (run-shell, run-shell -C, if-shell
-  # without -F, a menu item's command, a prompt's template with -F, a pipe of copy mode, #() in a format, and the options that hold commands),
-  # lets out only values on a list: tmux's ids, indices, sizes, client names and times; Daneel's own, by name with a reason, and what is put
-  # into one of those is held to the same; #{q/s:…} over a name, standing bare, for one parser; or ## that the next command expands where it
-  # draws or compares. A variable the list does not name fails, and so does an entry of Daneel's own that nothing uses. Read from what the server holds (list-keys, show-hooks, the options), so what tmux understood:
-  # list-keys prints \; between commands (a prototype that read it as a word saw half), and #W, #T, #S are values. A key as a fresh server
-  # has it is tmux's own and only told. The floor: the loaded bar gave 1349 tmux strings and 406 sh ones on 3.8a (2026-12-25).
-  # Not seen: a script's own text, `%%` in a tree's template, and whether an entry of tmux's own on the list is right.
+  # without -F, a menu item's command, a prompt's template with -F, confirm-before's command string, a pipe of copy mode, keys that send-keys -F
+  # types into a pane, #() inside any argument a command expands and inside a drawn option, a hook however it is set (set-hook, set-option
+  # into a hook's name, -F, a monitor hook of set-hook -B, which is expanded when it fires), and the options that hold commands), lets out only
+  # values on a list: tmux's ids, indices, sizes, client names and times; Daneel's own, by name with a reason, and what is put into one of
+  # those is held to the same; #{q/s:…} over a name, standing bare, for one parser; or ## that the next command expands where it draws or
+  # compares. A set -F into an option that is expanded again (tmux's formats as the server holds them, and every name that #{E:} or #{T:} reads
+  # in the server's own texts) is held the same way. A variable the list does not name fails, and so does an entry of Daneel's own that nothing
+  # uses, and a command name that tmux's list-commands does not have. Read from what the server holds (list-keys, show-hooks of every scope,
+  # the options), so what tmux understood: list-keys prints \; between commands (a prototype that read it as a word saw half), and the same
+  # \; for an argument that is a lone ; (arguments.c args_escape), so what follows it is read as a command and fails as an unknown one; #W, #T,
+  # #S are values. A key as a fresh server has it is tmux's own and only told. The floor: the loaded bar gave 1351 tmux strings and 407 sh
+  # ones on 3.8a (2026-12-25).
+  # Judged from tmux 3.8a's cmd-*.c, command by command: expanded and then parsed or run, so walked: run-shell, if-shell, display-menu,
+  # command-prompt -F, confirm-before (a string; a { } block is not expanded), set-hook -F and set -F into a hook, set-hook -B, pipe-pane,
+  # source-file -F, send-keys -X copy-pipe/pipe, send-keys -F. Parsed without expanding: bind-key, if-shell's commands, set-hook and set
+  # into a hook,
+  # choose-tree/-client/-buffer, switch-mode and display-panes templates (%% put in, then parsed), command-alias. Given to sh as they are,
+  # not expanded: new-window, new-session, new-pane, split-window, respawn-pane, respawn-window, display-popup, detach-client -E, and
+  # default-command, default-shell, copy-command, editor, lock-command. Expanded and only drawn, compared or used as a name or path (a #() in
+  # them still runs): display-message, rename-*, select-pane -T, the -F, -f and -T of every command, find-window's match, menu names and
+  # positions, refresh-client -B, wait-for, load-buffer, save-buffer, server-access, attach-session -c and the like. Expanded nowhere: a
+  # target (cmd-find.c), set-buffer's data, keys of send-keys without -F, set-option's value without -F (but a #() in a value of an option
+  # that is drawn runs there).
+  # Not seen: a script's own text, `%%` in a tree's or a prompt's template, command-prompt -I, a set without -F of a format into an option
+  # that a command reads through #{E:} later, and whether an entry of tmux's own on the list is right.
   foreignAwk=$(cat <<'AWK'
 # Rule 1 of the foreign-text guard: every string that tmux expands and then parses (by tmux or sh) lets out only values on the list.
-# Input: records split by \036, fields by \037: `key LINE` (a line of list-keys), `hook LINE` (of show-hooks), `opt NAME VALUE`.
+# Input: records split by \036, fields by \037: `key LINE` (a line of list-keys), `hook LINE SCOPE` (of show-hooks), `mon NAME` (a monitor
+# hook, of show-hooks -B), `opt NAME VALUE`.
 # -v cmds=FILE: tmux list-commands (which flags take an argument, and the aliases). -v floor=N: fewer strings read than N fails.
 # -v unused=1: an entry of the list that nothing used fails too (the loaded bar's run; not the small configuration's).
 BEGIN {
   while ((getline l < cmds) > 0) {
+    # list-commands prints some usages as `[-O order][-t target-session]`
+    gsub(/\]\[/, "] [", l)
     n = split(l, w, " "); name = w[1]; i = 2
     if (w[2] ~ /^\(.*\)$/) { ALIAS[substr(w[2], 2, length(w[2]) - 2)] = name; i = 3 }
     ARGF[name] = ""
@@ -1509,14 +1530,33 @@ BEGIN {
   CMDOPT["@daneel_drag_finish"] = CMDOPT["@daneel_esc_on"] = CMDOPT["@daneel_panel_cmd"] = CMDOPT["@daneel_palette_cmd"] = 1
   split("D pane_id F window_flags H host h host_short I window_index P pane_index S session_name T pane_title W window_name", s, " ")
   for (k = 1; k < length(s); k += 2) SHORT[s[k]] = s[k + 1]
+  # options expanded again where they are drawn: tmux's own drawn formats, in case a configuration sets one to plain text; the rest is read
+  # from the server (END)
+  split("status-left status-right status-format window-status-format window-status-current-format pane-border-format", s, " ")
+  for (k in s) FMTOPT[s[k]] = 1
+  # take what they are given as it is: a key, data, a command given to sh unexpanded (detach-client -E)
+  RAWCMD["bind-key"] = RAWCMD["unbind-key"] = RAWCMD["set-buffer"] = RAWCMD["detach-client"] = 1
   bad = 0
 }
 { sub(/\n$/, "") }
 $1 == "opt" { OPT[$2] = $3; NOPT++; ORD[NOPT] = $2; next }
 $1 == "stock" { x = $2; gsub(/ +/, " ", x); STOCK[x] = 1; next }
 $1 == "key" { NK++; KEYS[NK] = $2; next }
-$1 == "hook" { NH++; HOOKS[NH] = $2; next }
+$1 == "hook" { NH++; HOOKS[NH] = $2; HSC[NH] = $3; next }
+$1 == "mon" { MON[$2] = 1; next }
 END {
+  # hooks by their names: a set-option into one sets the hook; a monitor hook is an option too
+  for (k = 1; k <= NH; k++) { x = HOOKS[k]; sub(/[ [].*$/, "", x); HOOKNAME[x] = 1 }
+  for (x in MON) HOOKNAME[x] = 1
+  # the configuration's command aliases: a string parsed later may use one
+  for (o in OPT) if (o ~ /^command-alias\[/ && (c = index(OPT[o], "=")) > 1) UALIAS[substr(OPT[o], 1, c - 1)] = substr(OPT[o], c + 1)
+  # options expanded again: tmux's own whose value is a format, and every name that #{E:} or #{T:} reads in what the server holds
+  for (o in OPT) {
+    if (o !~ /^@/ && OPT[o] ~ /#[{[(DFHhIPSTW]/) { x = o; sub(/\[.*$/, "", x); FMTOPT[x] = 1 }
+    fmtReads(OPT[o])
+  }
+  for (k = 1; k <= NK; k++) fmtReads(KEYS[k])
+  for (k = 1; k <= NH; k++) fmtReads(HOOKS[k])
   for (k = 1; k <= NK; k++) {
     # one of tmux's own, as a fresh server has it: told, but not this configuration's to fail on
     x = KEYS[k]; gsub(/ +/, " ", x); soft = (x in STOCK)
@@ -1530,13 +1570,15 @@ END {
   }
   soft = 0
   for (k = 1; k <= NH; k++) {
-    n = tok(HOOKS[k], T)
-    if (n >= 2) walkToks(T, 2, n, "", "hook " TV[T[1]])
+    n = tok(HOOKS[k], T); o = TV[T[1]]; x = "hook " HSC[k] o
+    # a hook of tmux's holds commands, a user's hook (@name) a string: parsed when it fires, and a monitor's expanded first (hooks.c hooks_parse)
+    if (n >= 2) { if (o !~ /^@/) walkToks(T, 2, n, "", x); else if (o in MON) tmuxPlace(TV[T[2]], "", x " (a monitor hook)"); else walkArg(T[2], "", x) }
     freeToks(T, n)
   }
   for (k = 1; k <= NOPT; k++) {
     o = ORD[k]
     if (o in CMDOPT) tmuxPlace(OPT[o], "", "option " o)
+    if (o ~ /^command-alias\[/) { x = OPT[o]; sub(/^[^=]*=/, "", x); walkList(x, "", "option " o) }
     jobs(OPT[o], "option " o)
     if (o in PROG && OPT[o] ~ /[^A-Za-z0-9 _\/.,:=@%+-]/) problem("option " o, "a program's option holds more than a path and words: " OPT[o])
   }
@@ -1613,10 +1655,24 @@ function walkToks(T, a, b, narrow, origin,    i, j) {
     i = j + 1
   }
 }
-function walkCmd(T, a, b, narrow, origin,    name, spec, F, P, np, i, v, c, k, ch, nm) {
+function walkCmd(T, a, b, narrow, origin,    name, spec, F, P, H, np, i, v, c, k, ch, nm, x, U, n) {
   name = TV[T[a]]
+  # a value of the list where a name stands (run-shell -C "#{@daneel_drag_finish}"): Daneel's own commands, walked where they are set; only
+  # alone: words after it would go to whatever command the value names (audit: a value set to run-shell ran a title)
+  if (name == "0") { if (b > a) problem(origin, "a value of the list stands for a command and has words after it"); return }
+  # a user alias comes before tmux's own name (cmd-parse.y; measured on 3.8a: command-alias select-layout=display-message made
+  # select-layout -p print)
+  if (name in UALIAS && ALDEPTH < 8) {
+    n = tok(UALIAS[name], U); x = n; for (i = a + 1; i <= b; i++) U[++n] = T[i]
+    ALDEPTH++; walkToks(U, 1, n, narrow, origin); ALDEPTH--; freeToks(U, x); return
+  }
   if (name in ALIAS) name = ALIAS[name]
-  if (!(name in ARGF)) for (nm in ARGF) if (index(nm, name) == 1) { name = nm; break }
+  else if (!(name in ARGF)) {
+    # tmux takes a unique prefix (cmd.c cmd_find); anything else is no command, and fails: what list-keys prints after the \; of a lone ;
+    x = ""; for (nm in ARGF) if (index(nm, name) == 1) { if (x != "") { x = ""; break }; x = nm }
+    if (x == "") { problem(origin, "a command that tmux's list does not have (a word after a \\; of a lone ; is read as one): " name); return }
+    name = x
+  }
   spec = ARGF[name]; np = 0
   for (i = a + 1; i <= b; i++) {
     v = TV[T[i]]
@@ -1636,50 +1692,92 @@ function walkCmd(T, a, b, narrow, origin,    name, spec, F, P, np, i, v, c, k, c
   # key (measured on 3.8a: rename-window). These take it as it is; what sh gets is looked at below.
   if (!(name == "set-buffer" || (name ~ /^set-(option|window-option|environment)$/ && !("F" in F)))) {
     for (ch in F) if (index(F[ch], "\001")) problem(origin, "a quoted value that " name " -" ch " expands again")
-    if (name !~ /^(send-keys|new-window|new-session|split-window|respawn-pane|respawn-window|display-popup)$/)
+    if (name !~ /^(send-keys|new-window|new-session|new-pane|split-window|respawn-pane|respawn-window|display-popup)$/)
       for (k = 1; k <= np; k++) if (index(TV[P[k]], "\001")) problem(origin, "a quoted value that " name " expands again: " TV[P[k]])
   }
+  # H[k]: a positional walked below as a command or a place, or taken as it is
   if (name == "if-shell") {
     if ("F" in F) { if (np >= 2) walkArg(P[2], narrow narrowOf(TV[P[1]]), origin) }
-    else { shPlace(TV[P[1]], narrow, origin); if (np >= 2) walkArg(P[2], narrow, origin) }
+    else { shPlace(TV[P[1]], narrow, origin); H[1] = 1; if (np >= 2) walkArg(P[2], narrow, origin) }
     if (np >= 3) walkArg(P[3], narrow, origin)
+    H[2] = H[3] = 1
   } else if (name == "run-shell") {
-    if (np >= 1) { if ("C" in F) tmuxPlace(TV[P[1]], narrow, origin); else shPlace(TV[P[1]], narrow, origin) }
+    if (np >= 1) { if ("C" in F) tmuxPlace(TV[P[1]], narrow, origin); else shPlace(TV[P[1]], narrow, origin); H[1] = 1 }
   } else if (name == "display-menu") {
     k = 1
     while (k <= np) {
       if (TV[P[k]] == "") { k++; continue }
-      if (k + 2 <= np) { NI++; tmuxPlace(TV[P[k + 2]], narrow, origin " (item " TV[P[k + 1]] ")") }
+      if (k + 2 <= np) { NI++; tmuxPlace(TV[P[k + 2]], narrow, origin " (item " TV[P[k + 1]] ")"); H[k + 2] = 1 }
       k += 3
     }
   } else if (name == "command-prompt") {
-    if (np >= 1) { NP++; if ("F" in F) tmuxPlace(TV[P[np]], narrow, origin); else walkArg(P[np], narrow, origin) }
-  } else if (name == "confirm-before" || name ~ /^choose-/) {
-    if (np >= 1) walkArg(P[np], narrow, origin)
+    if (np >= 1) { NP++; if ("F" in F) tmuxPlace(TV[P[np]], narrow, origin); else walkArg(P[np], narrow, origin); H[np] = 1 }
+  } else if (name == "confirm-before") {
+    # a string is expanded and then parsed (cmd-confirm-before.c: args_make_commands_now(…, 1)); a { } block is taken as it is
+    if (np >= 1) { if (TY[P[np]] == "B") walkArg(P[np], narrow, origin); else tmuxPlace(TV[P[np]], narrow, origin); H[np] = 1 }
+  } else if (name ~ /^choose-/ || name == "switch-mode" || name == "display-panes") {
+    if (np >= 1) { walkArg(P[np], narrow, origin); H[np] = 1 }
   } else if (name == "bind-key") {
     if (np >= 2) { if (np == 2) walkArg(P[2], narrow, origin); else walkCmdOf(P, 2, np, narrow, origin) }
   } else if (name == "set-hook") {
-    if (np >= 2) walkArg(P[2], narrow, origin)
-  } else if (name == "display-panes") {
-    if (np >= 1) walkArg(P[1], narrow, origin)
+    # -B: the command is kept as a string and expanded when the monitor fires, then parsed (hooks.c hooks_parse); -F expands it once before
+    if ("B" in F) { if (np >= 1) { x = TV[P[1]]; if ("F" in F) x = expand(x, narrow, origin); tmuxPlace(x, narrow, origin " (a monitor hook)"); H[1] = 1 } }
+    else if (np >= 2) { hookSet(TV[P[1]], P[2], ("F" in F), narrow, origin); H[2] = 1 }
   } else if (name == "pipe-pane") {
-    if (np >= 1) shPlace(TV[P[np]], narrow, origin)
+    if (np >= 1) { shPlace(TV[P[np]], narrow, origin); H[np] = 1 }
   } else if (name == "send-keys") {
-    # copy mode's pipes expand their command (measured on 3.8a: copy-pipe, pipe)
-    if ("X" in F && np >= 2 && TV[P[1]] ~ /^(copy-)?pipe/) shPlace(TV[P[2]], narrow, origin)
+    # copy mode's pipes expand their command (measured on 3.8a: copy-pipe, pipe); -F expands keys, and without -X types them into the pane
+    if ("X" in F) { if (np >= 2 && TV[P[1]] ~ /^(copy-)?pipe/) { shPlace(TV[P[2]], narrow, origin); H[2] = 1 } }
+    else if ("F" in F) for (k = 1; k <= np; k++) { shPlace(TV[P[k]], narrow, origin " (typed into the pane)"); H[k] = 1 }
+    if (!("F" in F)) for (k = 1; k <= np; k++) H[k] = 1
   } else if (name == "source-file") {
-    if ("F" in F) for (k = 1; k <= np; k++) shPlace(TV[P[k]], narrow, origin)
-  } else if (name ~ /^(new-window|new-session|split-window|respawn-pane|respawn-window|display-popup)$/) {
+    for (k = 1; k <= np; k++) { if ("F" in F) shPlace(TV[P[k]], narrow, origin); H[k] = 1 }
+  } else if (name ~ /^(new-window|new-session|new-pane|split-window|respawn-pane|respawn-window|display-popup)$/) {
     # sh runs one argument and does not expand it (measured on 3.8a); several are a program and its arguments
     if (np >= 1) taken(TV[P[1]], origin)
+    for (k = 1; k <= np; k++) H[k] = 1
+  } else if (name == "detach-client") {
+    if ("E" in F) taken(F["E"], origin)
   } else if (name == "set-option" || name == "set-window-option" || name == "set-environment") {
-    # what goes into an option that is run, or into a variable the list trusts
+    # what goes into an option that is run, or into a variable the list trusts; the name itself is expanded
     v = TV[P[1]]; sub(/\[.*$/, "", v); ch = v; sub(/_.*$/, "_*", ch)
-    if (np >= 2 && name != "set-environment" && v in CMDOPT) tmuxPlace(TV[P[2]], narrow, origin)
-    else if (np >= 2 && name != "set-environment" && v ~ /^(copy-command|default-command|default-shell|editor|lock-command|command-alias)$/) shPlace(TV[P[2]], narrow, origin)
-    else if (np >= 2 && !(v in RAW) && (v in ALLOW || ch in ALLOW)) { taken(TV[P[2]], origin); if ("F" in F) expand(TV[P[2]], narrow, origin " (into " v ")") }
+    if (!("F" in F)) H[2] = 1
+    if (np < 2) ;
+    else if (name != "set-environment" && v in HOOKNAME) { hookSet(v, P[2], ("F" in F), narrow, origin); H[2] = 1 }
+    else if (name != "set-environment" && v in CMDOPT) { tmuxPlace(TV[P[2]], narrow, origin); H[2] = 1 }
+    else if (name != "set-environment" && v == "command-alias") {
+      # NAME=COMMANDS, parsed by tmux where the name is used (cmd-parse.c), expanded first only by -F
+      x = TV[P[2]]; sub(/^[^=]*=/, "", x)
+      if ("F" in F) tmuxPlace(x, narrow, origin); else { taken(x, origin); walkList(x, narrow, origin) }
+      H[2] = 1
+    }
+    else if (name != "set-environment" && v ~ /^(copy-command|default-command|default-shell|editor|lock-command)$/) { shPlace(TV[P[2]], narrow, origin); H[2] = 1 }
+    else if (v in FMTOPT) {
+      # expanded again where it is drawn or read with #{E:} (a window named #(x) ran at the next draw after set -gF status-left "#{window_name}"),
+      # so what -F lets in is held as for a parser, and a #() in what is stored runs there
+      x = TV[P[2]]
+      if ("F" in F) { x = expand(x, narrow, origin " (into " v ", expanded again)"); taken(x, origin " (into " v ")") }
+      jobs(x, origin " (into " v ")"); H[2] = 1
+    }
+    else if (!(v in RAW) && (v in ALLOW || ch in ALLOW)) { taken(TV[P[2]], origin); if ("F" in F) { expand(TV[P[2]], narrow, origin " (into " v ")"); H[2] = 1 } }
   }
-  delete F; delete P
+  # #(…) in an argument that the command expands: its text is expanded and then run by sh (format.c format_job_get)
+  if (!(name in RAWCMD)) {
+    for (ch in F) jobs(F[ch], origin)
+    for (k = 1; k <= np; k++) if (!(k in H)) jobs(TV[P[k]], origin)
+  }
+  delete F; delete P; delete H
+}
+# a command set into a hook: a hook of tmux's parses it when it is set, after -F's expansion; a monitor hook keeps it, expanded when it fires
+function hookSet(h, t, f, narrow, origin,    x) {
+  sub(/\[.*$/, "", h)
+  if (h in MON) { x = TV[t]; if (f) x = expand(x, narrow, origin); tmuxPlace(x, narrow, origin " (a monitor hook)") }
+  else if (f) tmuxPlace(TV[t], narrow, origin)
+  else walkArg(t, narrow, origin)
+}
+# the names that #{E:…} and #{T:…} expand once more, in a text of the server
+function fmtReads(s,    m) {
+  while (match(s, /[{;][ET](;[^:]*)?:([A-Za-z_@][A-Za-z0-9_@-]*)\}/, m)) { FMTOPT[m[2]] = 1; s = substr(s, RSTART + RLENGTH) }
 }
 # a command given as several words (bind-key's in a block)
 function walkCmdOf(P, a, b, narrow, origin,    U, i, n) { n = 0; for (i = a; i <= b; i++) U[++n] = P[i]; walkCmd(U, 1, n, narrow, origin) }
@@ -1734,9 +1832,11 @@ function expand(s, narrow, origin,    out, i, L, c, q, r, n, j, F) {
       if (r % 2 == 0) continue
       n = substr(s, i + 1, 1)
       if (n == "{") { j = fmtEnd(s, i + 1); out = out fmt(substr(s, i + 2, j - i - 2), q, narrow, origin); i = j + 1; continue }
-      if (n == "(") { j = i + 2; r = 1; while (j <= L && r > 0) { c = substr(s, j, 1); if (c == "(") r++; else if (c == ")") r--; j++ }; i = j; continue }
+      # #(…): its text is expanded and then run by sh (format.c format_job_get), in any string tmux expands
+      if (n == "(") { j = i + 2; r = 1; while (j <= L && r > 0) { c = substr(s, j, 1); if (c == "(") r++; else if (c == ")") r--; j++ }; shPlace(substr(s, i + 2, j - i - 3), narrow, origin " #()"); i = j; continue }
       if (n in SHORT) { checkName(SHORT[n], narrow, origin, "#" n); out = out "0"; i += 2; continue }
-      out = out n; i += 2; continue
+      # measured on 3.8a: #, and #} give the character alone, any other # keeps both (a#'b gives a#'b): '#''(…)' is a #() to what parses it
+      out = out (n == "," || n == "}" ? "" : "#") n; i += 2; continue
     }
     if (q == 1) { if (c == "'") q = 0 }
     else if (c == "\\") { out = out c; i++; c = substr(s, i, 1) }
@@ -1773,7 +1873,7 @@ function splitTop(s, ch, A,    n, d, i, L, c, st) {
 }
 # the values in a text of a format (a branch, a loop's body, a replacement): each #{…} and #X in it
 # What it leaves for a second expansion (##W, #{l:…}) is not followed out of it: told.
-function values(s, q, narrow, origin, own,    i, L, j, n, v, w, c) {
+function values(s, q, narrow, origin, own,    i, L, j, n, v, w, c, w2) {
   L = length(s)
   w = q
   for (i = 1; i <= L; i++) {
@@ -1793,6 +1893,7 @@ function values(s, q, narrow, origin, own,    i, L, j, n, v, w, c) {
       if (v ~ /#/) problem(origin, "a value read late inside a branch or a loop: " v)
       continue
     }
+    if (n == "(") { j = i + 2; w2 = 1; while (j <= L && w2 > 0) { c = substr(s, j, 1); if (c == "(") w2++; else if (c == ")") w2--; j++ }; shPlace(substr(s, i + 2, j - i - 3), narrow, origin " #()"); i = j - 1; continue }
     if (n in SHORT) checkName(SHORT[n], narrow, origin, "#" n)
     if (n == "#") {
       j = i; while (substr(s, j, 1) == "#") j++
@@ -1806,7 +1907,13 @@ function values(s, q, narrow, origin, own,    i, L, j, n, v, w, c) {
 }
 # One #{F}: what it gives, checked; returns the text it stands for in the parsed result.
 function fmt(F, q, narrow, origin,    A, n, k, c, mods, rest, M, nm, m, sep, P) {
-  if (F ~ /^\?/) { n = splitTop(substr(F, 2), ",", A); for (k = 2; k <= n; k++) if (k == n || k % 2 == 0) values(A[k], q, narrow (k < n ? narrowOf(A[k - 1]) : ""), origin, 1); return "0" }
+  # a choice whose every value is nothing or "" is a menu's rule that a short room leaves out (bar.nix menu): read as the rule, which takes
+  # one word or none and so moves no item; as "0" it was read as an item's name and every item after it went one word along
+  if (F ~ /^\?/) {
+    n = splitTop(substr(F, 2), ",", A); P = 1
+    for (k = 2; k <= n; k++) if (k == n || k % 2 == 0) { values(A[k], q, narrow (k < n ? narrowOf(A[k - 1]) : ""), origin, 1); if (A[k] !~ /^(""|\\"\\")?$/) P = 0 }
+    return P ? "\"\"" : "0"
+  }
   c = colon(F)
   if (!c) { checkName(F, narrow, origin, "#{" F "}"); return "0" }
   mods = substr(F, 1, c - 1); rest = substr(F, c + 1)
@@ -1857,12 +1964,22 @@ AWK
 )
   # foreignRecords SOCKET STOCK: what a server holds, as the guard's records; STOCK: list-keys of a fresh server
   foreignRecords() {
-    local l o sc
+    local l o sc x
     while IFS= read -r l; do printf 'stock\037%s\036' "$l"; done <<<"$2"
     "$t" -S "$1" list-keys | while IFS= read -r l; do printf 'key\037%s\036' "$l"; done
-    { "$t" -S "$1" show-hooks -g; "$t" -S "$1" show-hooks -gw; } | while IFS= read -r l; do printf 'hook\037%s\036' "$l"; done
+    # hooks of every scope: the global ones, and what a session, a window or a pane holds of its own
+    for sc in -g -gw; do
+      "$t" -S "$1" show-hooks "$sc" | while IFS= read -r l; do printf 'hook\037%s\037\036' "$l"; done
+      "$t" -S "$1" show-hooks "$sc" -B | while IFS= read -r l; do printf 'mon\037%s\036' "${l%%:*}"; done
+    done
+    while read -r sc x; do
+      "$t" -S "$1" show-hooks "$sc" "$x" </dev/null | while IFS= read -r l; do printf 'hook\037%s\037(%s) \036' "$l" "$x"; done
+      "$t" -S "$1" show-hooks -B "$sc" "$x" </dev/null | while IFS= read -r l; do printf 'mon\037%s\036' "${l%%:*}"; done
+    done < <("$t" -S "$1" list-sessions -F '-t #{session_id}'; "$t" -S "$1" list-windows -a -F '-wt #{window_id}'; "$t" -S "$1" list-panes -a -F '-pt #{pane_id}')
+    # by line, not by a for over words: an array option's name (status-format[0], command-alias[31]) is a glob, and under nullglob it was
+    # dropped, so the guard never read one (found 2026-12-25 by a negative of a command alias that it did not see)
     for sc in -g -gw -gs; do
-      for o in $("$t" -S "$1" show "$sc" | sed -E 's/ .*//'); do printf 'opt\037%s\037%s\036' "$o" "$("$t" -S "$1" show "$sc" -qv "$o")"; done
+      "$t" -S "$1" show "$sc" | sed -E 's/ .*//' | while IFS= read -r o; do printf 'opt\037%s\037%s\036' "$o" "$("$t" -S "$1" show "$sc" -qv "$o" </dev/null)"; done
     done
   }
   # foreignGuard SOCKET STOCK FLOOR UNUSED: its report on stdout, its verdict as the exit code
@@ -1889,7 +2006,13 @@ AWK
   # a $ of tmux's environment (E); a character by its number (F); a pipe of copy mode (G); an option that is run (H); a variable the list
   # trusts (I), and one it does not (L); display-panes' template (J); a quote a branch leaves open (K); copy-command (M); an option's format
   # first seen under a full match (P, Q); source-file -F (R); a value quoted for a command that expands it again (S, T). A, B, E to G, M, R, S and T ran x with a text made for each, and H ran it as a command of tmux (measured on 3.8a). N to P
-  # must pass. The same run is under the floor, and leaves the list unused.
+  # must pass. U to Z and u to z got past the second form: #() in a sh place (U) and in an argument that is only expanded (V);
+  # confirm-before's string (W); a hook set by set-option (X), by set -F (y), and a monitor hook (Y, and @fgmon as loaded); set -F into a
+  # drawn format (Z) and into an option a drawn format reads with #{E:} (u); a lone ";" whose \; hides the rest (v, w); a command alias,
+  # parsed by tmux (x); send-keys -F typing a title into the pane (z); and a session's own hook. 3 to 5 got past the third form: words after a
+  # value of the list that stands for a command (3, measured running x), a user alias over tmux's own name in a string parsed later (4; a bound command is parsed, alias and all, at bind time), a #' that tmux keeps (5). An audit measured U, V, W, X, Z, v and w
+  # running x on 3.8a; the rest are read from its source (hooks.c, cmd-set-option.c, cmd-send-keys.c, cmd-parse.c). 0 to 2 and 6 must pass (confirm-before's block, an index into a drawn format, a #() of our own, a menu's rule that a short room leaves out).
+  # The same run is under the floor, and leaves the list unused.
   cat >"$TMPDIR/foreign-neg.conf" <<'NEG'
 bind -T fg a display-menu -x 0 -y 0 t t { display-message "#{pane_title}" }
 bind -T fg b set -g @a 1 \; run-shell "echo #{pane_title}"
@@ -1931,15 +2054,40 @@ bind -T fg N run-shell "echo '#{?#{m/r:^(none|@[0-9]+)$,#{DND_GZ}},#{DND_GZ},}'"
 bind -T fg O run-shell -C "new-window less #{q/s:pane_title}"
 bind -T fg P if-shell -F "#{m/r:^g[0-9]+$,#{mouse_status_range}}" { run-shell "echo '#{E:@fgrange}'" }
 bind -T fg Q run-shell "echo '#{E:@fgrange}'"
+bind -T fg U run-shell "true #(echo #{pane_title})"
+bind -T fg V rename-window "#(echo #{pane_title})"
+bind -T fg W confirm-before -b "display-message '#{pane_title}'"
+bind -T fg X set -g pane-title-changed[9] "run-shell 'echo #{pane_title}'"
+bind -T fg Y set-hook -g -B "@fgm:%0:#{pane_title}" "display-message '#{pane_title}'"
+bind -T fg Z set -gF status-left "#{window_name}"
+bind -T fg u set -gF @fgdrawn "#{pane_title}"
+bind -T fg v { if-shell -F 0 ";" "run-shell 'echo #{pane_title}'" }
+bind -T fg w { display-menu -x 0 -y 0 ";" k "run-shell 'echo #{pane_title}'" }
+bind -T fg x set -g command-alias[30] "fgz=run-shell -C 'run-shell \"echo ##{pane_title}\"'"
+bind -T fg y set -gF client-attached[9] "display-message '#{pane_title}'"
+bind -T fg z send-keys -F "#{pane_title}" Enter
+bind -T fg 3 run-shell -C "#{@daneel_drag_finish} 'echo ##{pane_title}'"
+bind -T fg 4 run-shell -C "select-layout 'echo ##{pane_title}'"
+bind -T fg 5 run-shell -C "display-message '#''(echo ##{pane_title})'"
+bind -T fg 6 run-shell -C "display-menu -x 0 -y 0 t t { display-message ok } #{?#{e|<|:#{client_height},13},,\"\"} u u { display-message ok }"
+bind -T fg 0 confirm-before -b { display-message "#{pane_title}" }
+bind -T fg 1 set -gF status-left "#{window_index}"
+bind -T fg 2 set -g status-left "#(date) #{pane_title}"
+set -g status-right "#{E:@fgdrawn}"
+set -g command-alias[31] "select-layout=run-shell"
+set-hook -g -B "@fgmon:%0:#{pane_title}" "display-message '#{pane_title}'"
+set-hook -t main client-attached "run-shell 'echo #{pane_title}'"
 set -g @fgrange "#{mouse_status_range}"
 set -g @daneel_select_cmd "/bin/true;x"
 NEG
   fn=$TMPDIR/fn; "$t" -S "$fn" -f /dev/null new-session -d -s main /bin/sh; "$t" -S "$fn" set -g default-shell /bin/sh
   nstock=$("$t" -S "$fn" list-keys); "$t" -S "$fn" source-file "$TMPDIR/foreign-neg.conf"
   if foreignGuard "$fn" "$nstock" 0 0 >"$TMPDIR/foreign-neg"; then echo "$t: the guard passed its bad commands" >&2; exit 1; fi
-  found=$({ grep '^UNSAFE' "$TMPDIR/foreign-neg" || :; } | cut -f2 | awk '{ print $3 }' | LC_ALL=C sort -u | tr -d '\n')
+  found=$({ grep '^UNSAFE' "$TMPDIR/foreign-neg" || :; } | cut -f2 | awk '$1 == "key" { print $3 }' | LC_ALL=C sort -u | tr -d '\n')
   grep -qF 'option @daneel_select_cmd	a program' "$TMPDIR/foreign-neg" || { echo "$t: the guard let a program's option with a ; through" >&2; exit 1; }
-  [ "$found" = ABCDEFGHIJKLMQRSTabcdefghijklm ] || { echo "$t: the guard found [$found] of its bad (a to m, A to M, Q to T) and good (n to t, N to P) commands:" >&2; cat "$TMPDIR/foreign-neg" >&2; exit 1; }
+  grep -qF 'UNSAFE	hook @fgmon (a monitor hook)	' "$TMPDIR/foreign-neg" || { echo "$t: the guard let a monitor hook that expands a title through" >&2; exit 1; }
+  grep -qE '^UNSAFE	hook \(\$[0-9]+\) client-attached' "$TMPDIR/foreign-neg" || { echo "$t: the guard did not read a session's own hook" >&2; exit 1; }
+  [ "$found" = 345ABCDEFGHIJKLMQRSTUVWXYZabcdefghijklmuvwxyz ] || { echo "$t: the guard found [$found] of its bad (a to m, u to z, 3 to 5, A to M, Q to Z) and good (n to t, 0 to 2, 6, N to P) commands:" >&2; cat "$TMPDIR/foreign-neg" >&2; exit 1; }
   if foreignGuard "$fn" "$nstock" 1400 0 >"$TMPDIR/foreign-neg"; [ "$(grep -c '^UNSAFE' "$TMPDIR/foreign-neg")" -gt 0 ] && grep -q '^fewer strings read than the floor' "$TMPDIR/foreign-neg"; then :; else echo "$t: the guard's floor let a small configuration through" >&2; exit 1; fi
   grep -q '^an entry of the list that nothing uses' <(foreignGuard "$fn" "$nstock" 0 1 || :) || { echo "$t: the guard did not tell an entry that nothing uses" >&2; exit 1; }
   "$t" -S "$fn" kill-server; rm -f "$fn"
