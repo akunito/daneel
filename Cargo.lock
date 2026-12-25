@@ -9,6 +9,7 @@ dependencies = [
  "daneel-client",
  "daneel-core",
  "daneel-host",
+ "daneel-i18n",
  "daneel-json",
  "daneel-lab",
  "daneel-plugins",

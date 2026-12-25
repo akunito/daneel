@@ -34,6 +34,7 @@ daneel-host = { path = "../daneel-host", optional = true }
 daneel-sync = { path = "../daneel-sync", optional = true }
 
 [dev-dependencies]
+daneel-i18n = { path = "../daneel-i18n" }
 daneel-lab = { path = "../daneel-lab" }
 
 # Here and not in daneel-lab: only a package's own tests get the path of its binaries.
@@ -70,6 +71,11 @@ required-features = ["client"]
 [[test]]
 name = "bar_menu"
 path = "../../tests/bar_menu.rs"
+required-features = ["client"]
+
+[[test]]
+name = "close_race"
+path = "../../tests/close_race.rs"
 required-features = ["client"]
 
 [[test]]
