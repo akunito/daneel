@@ -1,4 +1,4 @@
-use crate::{CAPABILITIES, FIELDS, PANE_FILTER, PROTO, VIEW_COMMAND};
+use crate::{AGENT_START, CAPABILITIES, DEAD_FIELD, FIELDS, PANE_FILTER, PROTO, VIEW_COMMAND};
 use std::fmt::Write;
 
 /// The generated block of `agent/daneel-agent`: the formats as POSIX sh assignments. A test compares it with the script.
@@ -15,6 +15,11 @@ pub fn agent_constants() -> String {
         let _ = write!(s, "\\037#{{=512;s/[\\001-\\037\\177]/_/:{f}}}");
     }
     s.push_str("')\n");
+    // `snapshot2`: the same and two more; an agent of before answers `snapshot` only, and a client asks for what the hello offers
+    let _ = writeln!(
+        s,
+        "PANE_FORMAT2=\"$PANE_FORMAT\"$(printf '\\037#{{=512;s/[\\001-\\037\\177]/_/:{DEAD_FIELD}}}\\037{AGENT_START}')"
+    );
     // `history`'s line for each window of the pane: in the shell's printf, as `history_row` has it for this machine.
     let _ = writeln!(
         s,

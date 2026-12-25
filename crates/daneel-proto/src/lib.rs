@@ -37,7 +37,7 @@ pub const PROTO: u32 = 1;
 
 /// What the agent says it can do, in its hello. A client reads these and ignores the ones it does not know: one more never breaks an older
 /// client (wire.rs header). `new` (board 46) is over the user's own login only, never the forced key.
-pub const CAPABILITIES: &str = "hello,snapshot,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,paste";
+pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,paste";
 
 /// Field separator. tmux prints it raw only with `-u` or a UTF-8 locale: in the C locale it becomes `_` (measured on 3.7b), so the agent always passes `-u`.
 pub const US: char = '\u{1f}';
@@ -66,6 +66,14 @@ pub const FIELDS: [&str; 15] = [
     "pane_current_path",
     "pane_title",
 ];
+
+/// `snapshot2`'s two fields after FIELDS (states a person can believe): whether the pane is dead (kept by remain-on-exit, it still names its program: measured on 3.8a), and
+/// whether its start command names an agent, as a flag, so that no command text crosses the wire. A wrapper pane (`sh -c 'claude; exec sh'`)
+/// shows the shell while the agent runs, so "an agent's program in front" alone would call it ended.
+/// Measured on 3.8a: `sh -c 'claude; exec sh'` 1, a path ending in /claude 1, `claude --resume x` 1, a program named claude-<word> 0, `/bin/sh` 0, `true` 0; and a dead
+/// pane started as `claude …` still says pane_current_command claude with pane_dead 1.
+pub const DEAD_FIELD: &str = "pane_dead";
+pub const AGENT_START: &str = "#{?#{m/r:(^|[^a-zA-Z0-9_.-])(claude|opencode|bwrap)([^a-zA-Z0-9_.-]|$),#{pane_start_command}},1,0}";
 
 /// `list-panes -f`: no views (`_dnl_*`), no bootstrap session, and no pane that is a view of another machine here, told by the command that
 /// daneel-client's `own::join` starts it with, the whole of it: an agent started with a text of those words is listed. Not by the options of its tab:
