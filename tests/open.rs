@@ -688,9 +688,14 @@ fn what_breaks_says_so_and_waits() {
     assert!(t.contains("r tries again"), "{t}");
     off();
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+    // r starts the view again in its pane (an exec), and the screen said these words before: they stay until the old view has read the r,
+    // so seeing them proved nothing, and under load the Enter below came inside the new view's deaf second (red in 2 of 20 slowed rounds,
+    // 2026-12-25). A new view's first act is ESC c and the title off|host-a (tab.rs, before its deaf second starts); its frame comes after
+    // that second has begun. So the title is made something else first: off|host-a again means the new view has started.
+    d.here(&["select-pane", "-t", "main:1", "-T", "restarting"]);
     d.press(0, &["r"]);
+    off();
     shows("view of host-a: not found");
-    // r started it again: a new one takes no key in its first second
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.press(0, &["Enter"]);
     d.wait(&["list-windows", "-F", "#{window_name}"], |w| {
@@ -865,8 +870,17 @@ fn unreachable_at(d: &Desk, ssh_config: &str, at: &str) {
         "for p in {pid} $(pgrep -P {pid}); do pkill -9 -P \"$p\" -x ssh; done; true"
     ));
     assert!(o.status.success());
+    // the frame that the cut ends in first: its deaf second starts as it is drawn, not at the cut (audit)
+    d.sees_after_looking(0, "r tries again");
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+    // r starts the view again in its pane, and its next frame shares words with this one: every caller's configuration fails again, so the
+    // new view writes ESC c and the title off|<host> before its deaf second starts (tab.rs). A marker title before r makes that seen, and
+    // what the callers wait for after it can only be the new view's (audit: three tests waited for words both frames draw)
+    d.here(&["select-pane", "-t", at, "-T", "restarting"]);
     d.out.press_when("lab:0", "r tries again", &["r"]);
+    d.wait(&["display-message", "-p", "-t", at, "#{pane_title}"], |t| {
+        t.starts_with("off|")
+    });
 }
 
 /// Only r starts this view again: its mark taken off by hand, so that the service, which sees the host fail and answer again as its tmux
