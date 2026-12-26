@@ -649,9 +649,20 @@ fn with_reviewer(name: &str) -> Option<Lab> {
     })
 }
 
-/// A pane of this machine (host-c) that carries `conversation` as its Claude session; its id.
+/// A pane of this machine (host-c) that carries `conversation` as its Claude session; its id. The window and its option in one tmux command,
+/// at an index chosen before: a poll between two commands saw a plain pane, which a shell's caller is (a flaky reviewer check, re-audit).
 fn conversation_pane(l: &Lab, conversation: &str) -> String {
-    let p = l.h.tmux(
+    let at =
+        l.h.tmux(
+            "host-c",
+            &["list-windows", "-t", "main", "-F", "#{window_index}"],
+        )
+        .lines()
+        .filter_map(|i| i.trim().parse::<u32>().ok())
+        .max()
+        .map_or(1, |i| i + 1);
+    let target = format!("main:{at}");
+    l.h.tmux(
         "host-c",
         &[
             "new-window",
@@ -660,22 +671,17 @@ fn conversation_pane(l: &Lab, conversation: &str) -> String {
             "-F",
             "#{pane_id}",
             "-t",
-            "main:",
+            &target,
             "sleep 600",
-        ],
-    );
-    l.h.tmux(
-        "host-c",
-        &[
+            ";",
             "set-option",
             "-p",
             "-t",
-            &p,
+            &target,
             "@claude_session",
             conversation,
         ],
-    );
-    p
+    )
 }
 
 /// `daneel --json review ARGS` as run in `pane` of host-c (its `$TMUX` and `$TMUX_PANE`; none: run outside tmux): exit code and envelope.
@@ -1149,7 +1155,8 @@ fn with_private_groups(name: &str, groups: &str) -> Option<Lab> {
 }
 
 /// A private ask, by its window's group (asks.private_groups): the reviewer's `asks` lists the public one and says `1 private`, and nothing of
-/// the private one (its host, pane, window name); outside tmux the same, and another agent's pane too; the person's shell pane gets both. `review` of it is refused exactly as a
+/// the private one (its host, pane, window name); outside tmux the same, and another agent's pane too, one known by its command alone as well;
+/// the person's shell pane gets both. `review` of it is refused exactly as a
 /// pane with no open ask is. The log names neither its host nor its pane. The negative first: before its group is set, the reviewer sees it.
 #[test]
 fn a_private_ask_is_withheld_from_the_reviewer() {
@@ -1257,9 +1264,51 @@ fn a_private_ask_is_withheld_from_the_reviewer() {
         plain.ends_with("\n1 private\n") && !plain.contains("host-a"),
         "{plain:?}"
     );
-    // another agent's pane: withheld too
+    // another agent's pane: withheld too; and one whose command is an agent with no conversation yet, once a poll has seen it
     let agent = conversation_pane(&l, "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
     let (list, private) = asks_from(&l, Some(&agent));
+    assert_eq!((hosts_of(&list), private), (vec!["host-b".to_owned()], 1));
+    let starting = l.h.as_agent("host-c", "while :; do sleep 1; done");
+    let fresh = l.h.tmux(
+        "host-c",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            &starting,
+        ],
+    );
+    daneel_lab::until(
+        "the fresh agent's pane in a poll",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let (_, v) = l.ls();
+            let seen = v
+                .to_string()
+                .contains(&format!("\"pane_id\":{}", fresh.trim_start_matches('%')));
+            if seen { Ok(()) } else { Err(v.to_string()) }
+        },
+    );
+    assert_eq!(
+        l.h.tmux(
+            "host-c",
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                &fresh,
+                "#{pane_current_command} #{@claude_session}"
+            ]
+        ),
+        "claude ",
+        "an agent by its command, with no conversation"
+    );
+    let (list, private) = asks_from(&l, Some(&fresh));
     assert_eq!((hosts_of(&list), private), (vec!["host-b".to_owned()], 1));
     // the person's shell pane: both, nothing withheld
     let (list, private) = asks_from(&l, Some(&person));

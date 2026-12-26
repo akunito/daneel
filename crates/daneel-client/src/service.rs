@@ -2349,12 +2349,23 @@ fn caller_in(pid: &str, pane: &str) -> Option<(u32, u32)> {
 /// Where a request's caller is, by its `$TMUX` and `$TMUX_PANE` against this machine's latest answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
-    /// A pane of that answer whose snapshot carries no Claude Code or OpenCode conversation: the person's shell.
+    /// A pane of that answer that runs no agent (`runs_agent`): the person's shell.
     Plain,
-    /// A pane of that answer that runs an agent (it carries a conversation).
+    /// A pane of that answer that runs an agent, by its conversation, its command or its state (`runs_agent`).
     Agent,
     /// No caller, no answer of this machine yet, another terminal server, or a pane that answer does not list.
     Unplaced,
+}
+
+/// Whether a pane counts as an agent's for `place`: it carries a Claude Code or OpenCode conversation, or its command is one by the rule of
+/// the agent's paste check (agent/daneel-agent `paste_on`: `^(claude|opencode)$`; `bwrap` only with a conversation, which the first test
+/// covers), or its agent state (`@claude`) is set at all. So an agent whose hook has not set its conversation yet, or that a poll caught
+/// before it did, is no shell.
+fn runs_agent(p: &daneel_proto::Pane) -> bool {
+    !p.claude_session.is_empty()
+        || !p.opencode_session.is_empty()
+        || matches!(p.command.as_str(), "claude" | "opencode")
+        || !p.state.is_empty()
 }
 
 /// The caller's place, under this machine's state's lock alone (the inbox's is taken after it is let go).
@@ -2369,7 +2380,7 @@ fn place(hosts: &[&Host], states: &[Mutex<State>], caller: Option<(u32, u32)>) -
         (r.server.as_ref().map(|s| s.pid) == Some(pid))
             .then(|| r.panes.iter().find(|p| p.pane_id == pane))
             .flatten()
-            .map(|p| p.claude_session.is_empty() && p.opencode_session.is_empty())
+            .map(|p| !runs_agent(p))
     });
     match found {
         Some(true) => Place::Plain,
@@ -5542,15 +5553,16 @@ mod tests {
             )
             .expect("config")
         };
-        // pane 5: the reviewer; pane 9: the person's (another conversation); 6 asks with no conversation, 8 asks with one
-        let line = |window: &str, pane: &str, state: &str, conversation: &str| {
+        // pane 5: the reviewer; 9: another agent (its conversation); 6 asks with no conversation, 8 asks with one; 10: the person's shell; 11:
+        // an agent by its command whose conversation no poll has seen yet; 12: a pane whose agent state is set (its command a shell)
+        let line = |window: &str, pane: &str, command: &str, state: &str, conversation: &str| {
             let f = [
                 "s",
                 "3",
                 window,
                 pane,
                 "w",
-                "claude",
+                command,
                 state,
                 conversation,
                 "",
@@ -5564,12 +5576,14 @@ mod tests {
             f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
         };
         let text = format!(
-            "DANEEL 1 0 hello UP 42 99 3.8a\n{}\n{}\n{}\n{}\n{}\nEND n\n",
-            line("@5", "%5", "idle", R),
-            line("@6", "%6", "blocked:permission", ""),
-            line("@8", "%8", "blocked:permission", "c-eight"),
-            line("@9", "%9", "idle", "c-nine"),
-            line("@10", "%10", "idle", "")
+            "DANEEL 1 0 hello UP 42 99 3.8a\n{}\n{}\n{}\n{}\n{}\n{}\n{}\nEND n\n",
+            line("@5", "%5", "claude", "idle", R),
+            line("@6", "%6", "claude", "blocked:permission", ""),
+            line("@8", "%8", "claude", "blocked:permission", "c-eight"),
+            line("@9", "%9", "claude", "idle", "c-nine"),
+            line("@10", "%10", "sh", "", ""),
+            line("@11", "%11", "opencode", "", ""),
+            line("@12", "%12", "sh", "idle", "")
         );
         let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
         let toasting = Toasting {
@@ -5649,6 +5663,9 @@ mod tests {
             ("- - off host-a 42-99 6", "ERR refused\n"),
             ("43 10 off host-a 42-99 6", "ERR refused\n"),
             ("42 77 toggle host-a 42-99 6", "ERR refused\n"),
+            ("42 11 off host-a 42-99 6", "ERR refused\n"),
+            ("42 12 off host-a 42-99 6", "ERR refused\n"),
+            ("42 6 off host-a 42-99 6", "ERR refused\n"),
             ("42 5 off host-a 42-99 77", "ERR refused\n"),
             // and so are what shows or takes off a mark by its line
             ("42 5 list", "ERR refused\n"),
@@ -5661,7 +5678,9 @@ mod tests {
             assert_eq!(said(&config, "private", rest), want, "{rest:?}");
         }
         // withheld from all of those, and from another agent's pane; the shell's pane gets all
-        for rest in ["42 5", "42 8", "42 9", "- -", "", "43 10", "42 77"] {
+        for rest in [
+            "42 5", "42 6", "42 8", "42 9", "42 11", "42 12", "- -", "", "43 10", "42 77",
+        ] {
             let out = said(&config, "asks", rest);
             assert!(!out.contains("\"pane\":6"), "{rest:?}: {out}");
             assert_eq!(shown(&config, rest), (vec![8], 1), "{rest:?}");
