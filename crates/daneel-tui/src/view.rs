@@ -697,25 +697,6 @@ impl Panel {
                 .fill(hosts as u64, &[&hosts, &online])
                 .to_string()
         };
-        // the use columns' shares leave out a machine that gave no numbers: said while some machine gives them, dropped first
-        let counted = self.hosts.iter().filter(|h| h.usage).count();
-        if self.trouble.is_none() && counted > 0 && counted < hosts && self.shows_usage(f.width()) {
-            rest.push_str(
-                &pv::USE_OF
-                    .fill(hosts as u64, &[&counted, &hosts])
-                    .to_string(),
-            );
-        }
-        // esc is the last thing dropped: the counts leave it its three cells and a blank on each side
-        let room = f.width().saturating_sub(6);
-        while x + columns(&rest) > room
-            && let Some(cut) = rest.rfind(" · ")
-        {
-            rest.truncate(cut);
-        }
-        if x + columns(&rest) <= room {
-            x = f.put(x, 0, &rest, faint_style(), f.width());
-        }
         let name = self.own.name.as_deref().unwrap_or_default();
         let here = [
             (pv::YOU_ARE_ON.get(), faint_style()),
@@ -727,6 +708,27 @@ impl Panel {
         let esc = [("  esc ", text_style())];
         let parts = || here.iter().chain(&esc);
         let wide = parts().map(|p| columns(p.0)).sum::<usize>();
+        // the use columns' shares leave out a machine that gave no numbers: said while some machine gives them, and only where it leaves
+        // room for this machine's name (audit: it pushed that out up to about 90 columns)
+        let counted = self.hosts.iter().filter(|h| h.usage).count();
+        if self.trouble.is_none() && counted > 0 && counted < hosts && self.shows_usage(f.width()) {
+            let said = pv::USE_OF
+                .fill(hosts as u64, &[&counted, &hosts])
+                .to_string();
+            if x + columns(&rest) + columns(&said) + 2 + wide <= f.width() {
+                rest.push_str(&said);
+            }
+        }
+        // esc is the last thing dropped: the counts leave it its three cells and a blank on each side
+        let room = f.width().saturating_sub(6);
+        while x + columns(&rest) > room
+            && let Some(cut) = rest.rfind(" · ")
+        {
+            rest.truncate(cut);
+        }
+        if x + columns(&rest) <= room {
+            x = f.put(x, 0, &rest, faint_style(), f.width());
+        }
         if x + 2 + wide <= f.width() {
             let mut x = f.width() - wide;
             for (t, s) in parts() {
@@ -3271,7 +3273,8 @@ mod tests {
     }
 
     /// The header says how many machines' use the shares are over when that is not all of them, and only where the use columns show.
-    /// Negatives: every machine counted, none counted, a panel under 80 columns (no use columns).
+    /// Negatives: every machine counted, none counted, a panel under 80 columns (no use columns), one at 80 where it would push out this
+    /// machine's name.
     #[test]
     fn the_header_says_when_the_shares_leave_a_machine_out() {
         let claude = r#"{"session":"s","window":0,"pane_id":0,"window_name":"w","command":"claude","state":"working","path":"/","title":"","claude_session":"0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3","use":[5000,5000]}"#;
@@ -3319,6 +3322,25 @@ mod tests {
                 "{what}: {h:?}"
             );
         }
+        // at 80 with a host offline the counts are long: the use segment gives way, never "you are on host-a ◆" (audit: it pushed that out
+        // up to about 90 columns); at 100 both fit
+        let offline = some.replacen(
+            r#"{"host":"host-c","#,
+            r#"{"host":"host-c","error":{"code":"host_timeout","message":"no answer"},"#,
+            1,
+        );
+        let h = head(&offline, 80);
+        assert!(
+            h.contains("· 3 hosts · 2 online")
+                && !h.contains("use:")
+                && h.contains("you are on host-a ◆  esc"),
+            "{h:?}"
+        );
+        let h = head(&offline, 100);
+        assert!(
+            h.contains("use: 2 of 3 machines") && h.contains("you are on host-a ◆  esc"),
+            "{h:?}"
+        );
     }
 
     /// F6: at 64×24 the help and the menu's footers have no word cut by …, in either order of hints.
