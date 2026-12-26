@@ -8,7 +8,12 @@ set -eu
 sources=$(find crates/*/src -name '*.rs' ! -path 'crates/daneel-lab/*')
 # the modules that are tests in a file of their own: `#[cfg(test)]` before `mod NAME;`
 # shellcheck disable=SC2086 # paths of this repository, without blanks
-apart=$(awk 'was && /^(pub(\(crate\))? )?mod [a-z_]+;/ { n = $0; sub(/;.*/, "", n); sub(/.* /, "", n); d = FILENAME; sub(/[^\/]*$/, "", d); print d n ".rs" } { was = /^#\[cfg\(test\)\]/ }' $sources)
+# where rustc looks: beside lib.rs, main.rs and mod.rs, else in the folder named after the file (`mod reader;` in osc.rs is osc/reader.rs)
+apart=$(awk 'was && /^(pub(\(crate\))? )?mod [a-z_]+;/ { n = $0; sub(/;.*/, "", n); sub(/.* /, "", n); d = FILENAME; if (d ~ /\/(lib|main|mod)\.rs$/) sub(/[^\/]*$/, "", d); else sub(/\.rs$/, "/", d); print d n ".rs" } { was = /^#\[cfg\(test\)\]/ }' $sources)
+# a test module whose file is not where it was looked for would go unread, silently (osc/reader.rs did, until 26 Dec)
+for f in $apart; do
+	[ -f "$f" ] || { echo "check-test-sleeps: a test module's file is not at $f: the rule that finds it is wrong" >&2; exit 1; }
+done
 tests=$(find tests crates/*/tests crates/daneel-lab/src -name '*.rs' ! -path 'crates/daneel-lab/src/wait.rs')
 # read nothing, found nothing
 [ "$(printf '%s\n' "$sources" "$tests" | wc -l)" -ge 100 ] || { echo "check-test-sleeps: too few sources: not in the root of the repository?" >&2; exit 1; }

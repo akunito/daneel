@@ -497,6 +497,17 @@
             cp crates/daneel-tui/src/props.rs "$TMPDIR/props.rs"; printf '\nfn n() {\n    std::thread::sleep(D);\n}\n' >>crates/daneel-tui/src/props.rs
             if scripts/check-test-sleeps "$TMPDIR/bar.sh" 2>/dev/null; then echo "check-test-sleeps passed with a sleep in a test module's own file" >&2; exit 1; fi
             cp "$TMPDIR/props.rs" crates/daneel-tui/src/props.rs
+            # a test module of a file that is not lib.rs, main.rs or mod.rs lives in that file's folder (osc.rs: osc/reader.rs)
+            # (at its start: from its own `mod tests {` on, the file was read anyway)
+            cp crates/daneel-transport/src/osc/reader.rs "$TMPDIR/reader.rs"
+            { printf 'fn n() {\n    std::thread::sleep(D);\n}\n'; cat "$TMPDIR/reader.rs"; } >crates/daneel-transport/src/osc/reader.rs
+            if scripts/check-test-sleeps "$TMPDIR/bar.sh" 2>/dev/null; then echo "check-test-sleeps passed with a sleep in a test module in a file's folder" >&2; exit 1; fi
+            cp "$TMPDIR/reader.rs" crates/daneel-transport/src/osc/reader.rs
+            # a test module the rule looks for where it is not: refused, not read as empty
+            cp crates/daneel-tui/src/lib.rs "$TMPDIR/tuilib.rs"; printf '\n#[cfg(test)]\nmod not_here;\n' >>crates/daneel-tui/src/lib.rs
+            if scripts/check-test-sleeps "$TMPDIR/bar.sh" 2>"$TMPDIR/err"; then echo "check-test-sleeps passed with a test module it could not find" >&2; exit 1; fi
+            grep -q 'not at crates/daneel-tui/src/not_here.rs' "$TMPDIR/err" || { echo "wrong failure for a missing test module" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+            cp "$TMPDIR/tuilib.rs" crates/daneel-tui/src/lib.rs
             mkdir -p "$TMPDIR/none/crates/x/src" "$TMPDIR/none/crates/x/tests" "$TMPDIR/none/crates/daneel-lab/src" "$TMPDIR/none/tests"
             if (cd "$TMPDIR/none" && ${./scripts/check-test-sleeps} "$TMPDIR/bar.sh") 2>/dev/null; then echo "check-test-sleeps passed with nothing to read" >&2; exit 1; fi
             for bad in 'std::thread::sleep(Duration::from_millis(5));' 'std::thread::sleep(Duration::from_millis(5)); // sleep: '; do
