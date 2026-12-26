@@ -14,9 +14,6 @@ mod support;
 use daneel_lab::Server;
 use support::*;
 
-/// A side of a popup's frame, tmux's default single line (popup-border-lines).
-const POPUP_SIDE: char = '│';
-
 /// A machine with a tmux that somebody is in, and others that it can reach.
 struct Desk {
     lab: Lab,
@@ -212,19 +209,13 @@ impl Desk {
         );
     }
 
-    /// The palette's key (`C-b v`, which the test binds), once no popup frame is on that window's screen, then the palette open. A popup stays up,
-    /// its frame drawn, until its job is reaped, a moment after its program ended: a key sent meanwhile goes to it and is lost (tmux 3.8, measured
-    /// 2026-12-21; the palette never opened once in a loaded gate, 26 Dec, pressed when only the palette's text was gone). The frame is tmux's
-    /// single line, asserted on the palette's own screen so that the wait cannot pass for want of it.
+    /// The palette's key (`C-b v`, which the test binds), once no popup frame is on that window's screen, then the palette open, in a frame
+    /// (Server::press_when_no_popup and popup). The palette never opened once in a loaded gate, 26 Dec, pressed when only its text was gone.
     #[track_caller]
     fn palette(&self, window: usize) {
         let w = format!("lab:{window}");
-        self.out.wait(&["capture-pane", "-p", "-t", &w], |t| {
-            !t.contains(POPUP_SIDE)
-        });
-        self.press(window, &["C-b", "v"]);
-        let open = self.sees(window, "esc close");
-        assert!(open.contains(POPUP_SIDE), "the palette's frame: {open}");
+        self.out.press_when_no_popup(&w, &["C-b", "v"]);
+        self.out.popup(&w, "esc close");
     }
 
     #[track_caller]
@@ -3776,17 +3767,14 @@ fn the_palette_goes_to_a_tab_without_an_agent() {
         let v = v.to_string();
         v.contains("kitchen") && v.contains("garage")
     });
+    // the popup outlives the palette by half a second, as a slow reap makes it: a key pressed before the popup is gone is red here every time
     let popup = format!(
-        "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} '{} palette'",
+        "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} '{} palette; sleep 0.5'",
         env!("CARGO_BIN_EXE_daneel")
     );
     d.here(&["bind-key", "v", "run-shell", "-C", &popup]);
     let ask = |text: &str, rows: &[&str]| {
-        // the popup gone, its frame too (Desk::palette)
-        d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
-            !t.contains("esc close") && !t.contains(POPUP_SIDE)
-        });
-        d.out.press_when("lab:0", "$", &["C-b", "v"]);
+        d.palette(0);
         d.out.press_when("lab:0", "esc close", &["-l", text]);
         for r in rows {
             d.sees(0, r);

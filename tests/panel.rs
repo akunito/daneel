@@ -959,25 +959,17 @@ fn the_panes_of_this_machine() {
             },
         );
     };
-    // no popup on that screen any more (its border's corner)
-    let closed = |i: usize| {
-        let w = format!("lab:{i}");
-        daneel_lab::until(
-            &format!("{w} to have no popup"),
-            std::time::Duration::from_secs(5),
-            std::time::Duration::from_millis(5),
-            || {
-                let t = out.ok(&["capture-pane", "-p", "-t", &w]);
-                if t.contains(['┌', '╭']) {
-                    Err(t)
-                } else {
-                    Ok(())
-                }
-            },
-        );
+    // a popup's screen, in its frame: the frame is what Server::press_when_no_popup waits to see go
+    let in_popup = |i: usize, what: &str| {
+        sees(i, what);
+        out.popup(&format!("lab:{i}"), what);
+    };
+    // keys once no popup is on that screen: one still closing takes them (Server::press_when_no_popup)
+    let press_after_popup = |i: usize, keys: &[&str]| {
+        out.press_when_no_popup(&format!("lab:{i}"), keys);
     };
     press(1, &["C-b", "g"]);
-    sees(1, "NEED YOU");
+    in_popup(1, "NEED YOU");
     // The other one was the last to do anything, which is whom tmux would take.
     press(0, &["x"]);
     sees(0, "x");
@@ -986,7 +978,7 @@ fn the_panes_of_this_machine() {
     at(0, "a:0");
     // Whoever makes a popup that does not say whose it is, is told so.
     press(0, &["C-b", "h"]);
-    sees(0, "NEED YOU");
+    in_popup(0, "NEED YOU");
     press(0, &["Enter"]);
     sees(0, "DANEEL_CLIENT is not set");
     press(0, &["q"]);
@@ -1008,9 +1000,8 @@ fn the_panes_of_this_machine() {
         );
     };
     logged("closed by a key", &[" closed by a key"]);
-    closed(0);
-    press(0, &["C-b", "h"]);
-    sees(0, "NEED YOU");
+    press_after_popup(0, &["C-b", "h"]);
+    in_popup(0, "NEED YOU");
     // Closed from outside, the popup's shell goes too (no "rc" line): the panel's own file says it.
     s.ok(&["display-popup", "-C", "-c", ttys[0].trim()]);
     let end = runtime.join("daneel/panel-end");
@@ -1027,11 +1018,11 @@ fn the_panes_of_this_machine() {
             }
         },
     );
-    closed(0);
-    // In a pane it is whoever looks at that pane.
-    press(0, &["C-u", "clear; ", &bare, "Enter"]);
+    // In a pane it is whoever looks at that pane. Client 1's popup (its Enter above) was waited for nowhere: an x that it took while closing
+    // would be lost, and client 1 not the newest, which is what this x is for.
+    press_after_popup(0, &["C-u", "clear; ", &bare, "Enter"]);
     sees(0, "NEED YOU");
-    press(1, &["x"]);
+    press_after_popup(1, &["x"]);
     press(0, &["Enter"]);
     at(0, "lab:1");
     // In a session that has its windows in common with another, one stays in one's own, whoever was last in the other.
@@ -1039,12 +1030,14 @@ fn the_panes_of_this_machine() {
     s.ok(&["switch-client", "-c", &ttys[0], "-t", "=twin:0"]);
     at(0, "twin:0");
     press(0, &["C-b", "g"]);
-    sees(0, "NEED YOU");
+    in_popup(0, "NEED YOU");
     press(1, &["x"]);
     press(0, &["Enter"]);
     at(0, "twin:1");
     at(1, "lab:1");
-    closed(0);
+    out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        daneel_lab::no_popup(t)
+    });
     // One that somebody looks at from another machine is also in the session of that view, which is not one to be in.
     s.ok(&["switch-client", "-c", &ttys[0], "-t", "=a:"]);
     s.ok(&["new-session", "-d", "-s", "_dnl_1", "exec sleep 1000"]);

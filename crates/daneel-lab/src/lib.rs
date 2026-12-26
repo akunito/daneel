@@ -330,21 +330,66 @@ pub(crate) fn press_when(
     keys: &[&str],
 ) -> String {
     assert!(!when.trim().is_empty(), "press_when waits for nothing");
+    press_once(tmux, pane, &format!("{when:?}"), |t| t.contains(when), keys)
+}
+
+/// The keys once `ready` holds for the pane's screen (`what` says what that is, for a failure); returns that screen.
+#[track_caller]
+fn press_once(
+    tmux: impl Fn(&[&str]) -> String,
+    pane: &str,
+    what: &str,
+    ready: impl Fn(&str) -> bool,
+    keys: &[&str],
+) -> String {
     let seen = until(
-        &format!("{when:?} on {pane}"),
+        &format!("{what} on {pane}"),
         Duration::from_secs(5),
         Duration::from_millis(5),
         || {
             let got = tmux(&["capture-pane", "-p", "-t", pane]);
-            if got.contains(when) {
-                Ok(got)
-            } else {
-                Err(got)
-            }
+            if ready(&got) { Ok(got) } else { Err(got) }
         },
     );
     tmux(&[&["send-keys", "-t", pane], keys].concat());
     seen
+}
+
+/// The top left corner of a popup's frame and the side under it, for each popup-border-lines that draws a line (`display-popup -b`): single,
+/// rounded, heavy, double. `simple` (`+`), `padded`, `none` and `-B` draw none: a popup of those needs another sign that it is gone.
+const POPUP_CORNERS: [(char, char); 4] = [('┌', '│'), ('╭', '│'), ('┏', '┃'), ('╔', '║')];
+
+/// Whether a capture has a popup's frame on it: a top left corner with its side under it, in the same column.
+pub fn popup_frame(screen: &str) -> bool {
+    let mut lines = screen.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some(below) = lines.peek() else {
+            return false;
+        };
+        for (at, c) in line.char_indices() {
+            let Some(&(_, side)) = POPUP_CORNERS.iter().find(|p| p.0 == c) else {
+                continue;
+            };
+            let column = daneel_term::columns(&line[..at]);
+            let mut x = 0;
+            let under = below.chars().find(|ch| {
+                let here = x;
+                x += daneel_term::columns(ch.encode_utf8(&mut [0; 4]));
+                here >= column
+            });
+            if under == Some(side) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether a capture has none of those corners at all: stricter than `!popup_frame`, which a wide character beside the popup could fool. A
+/// popup stays up, its frame drawn, until tmux reaps its job, a moment after its program ended; a key sent meanwhile goes to the popup and is
+/// lost (tmux 3.8a, measured 2026-12-21: red once in a loaded gate, green on retry, with only the program's text waited for).
+pub fn no_popup(screen: &str) -> bool {
+    !screen.contains(|c| POPUP_CORNERS.iter().any(|p| p.0 == c))
 }
 
 impl Server {
@@ -399,6 +444,27 @@ impl Server {
         press_when(|a| self.ok(a), pane, when, keys)
     }
 
+    /// Keys for a client whose screen `pane` shows, once no popup's frame is on it (and something is): the next key after a popup closed,
+    /// which a popup still closing would take. Waiting for the popup's text to go is not enough (its program ends first), nor for something
+    /// beside the popup. Pair it with `popup`, which asserts that the popup draws the frame waited for here.
+    #[track_caller]
+    pub fn press_when_no_popup(&self, pane: &str, keys: &[&str]) -> String {
+        let ready = |t: &str| !t.trim().is_empty() && no_popup(t);
+        press_once(|a| self.ok(a), pane, "no popup frame", ready, keys)
+    }
+
+    /// Waits for `what` on `pane`, in a popup, and asserts that the popup has a frame: the sign that `press_when_no_popup` waits to see go, which
+    /// it would see at once for a popup that draws none. Returns that screen.
+    #[track_caller]
+    pub fn popup(&self, pane: &str, what: &str) -> String {
+        let seen = self.wait(&["capture-pane", "-p", "-t", pane], |t| t.contains(what));
+        assert!(
+            popup_frame(&seen),
+            "no popup frame around {what:?}:\n{seen}"
+        );
+        seen
+    }
+
     /// As `press_when`, for a press that tmux may refuse: its output, once `when` is on the screen.
     #[track_caller]
     pub fn try_press_when(&self, pane: &str, when: &str, keys: &[&str]) -> Output {
@@ -435,6 +501,40 @@ impl Server {
                 }
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod popups {
+    use super::{no_popup, popup_frame};
+
+    #[test]
+    fn each_drawn_frame_is_one() {
+        for (corner, side) in [('┌', '│'), ('╭', '│'), ('┏', '┃'), ('╔', '║')] {
+            let screen = format!("$ ls\n  {corner}──────\n  {side} esc close\n  {side}\n");
+            assert!(popup_frame(&screen), "{screen}");
+            assert!(!no_popup(&screen), "{screen}");
+        }
+        // a wide character beside the popup: the side is in the corner's column, not at its character's place
+        assert!(popup_frame("abcd┌──\n日本│ x\n"));
+        assert!(!popup_frame("ab┌──\n日本│ x\n"));
+    }
+
+    #[test]
+    fn what_is_no_frame_is_none() {
+        // a pane's border, text, a corner whose side is elsewhere or of another kind, a corner on the last line
+        for screen in [
+            "",
+            "$ ls\nfile │ other\n",
+            "a ┌─\nb  │\n",
+            "a ┏─\na │\n",
+            "a\nb ╭─",
+            "+-----+\n| x   |\n",
+        ] {
+            assert!(!popup_frame(screen), "{screen:?}");
+        }
+        assert!(no_popup("$ ls\nfile │ other ├ ┼\n"));
+        assert!(!no_popup("x ╭"));
     }
 }
 
