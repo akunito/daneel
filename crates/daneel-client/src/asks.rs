@@ -14,8 +14,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// An open ask of this machine whose pane printed nothing this long is doubted: after Esc on a permission or plan prompt no hook fires, so the
-/// state stays `ask` (seen with a real Claude Code, 2026-12-26), while a prompt that waits redraws (a Claude at a permission prompt prints
-/// every second, measured on Claude Code 2.1.337: service.rs `Snooze`). Doubted, it stays listed and closes only when the state leaves.
+/// state stays `ask` (seen with a real Claude Code, 2026-12-26). Measured: a Claude at a permission prompt redraws every second (Claude
+/// Code 2.1.337, inline and fullscreen: service.rs `Snooze`), the shape the lab's printing fakes have. NOT measured: question and plan
+/// prompts, OpenCode, and that a real Claude goes quiet within 10 s after Esc. So the doubt only makes `wait` pass the ask over and says so;
+/// it never closes it: an ask closes only when its state leaves `ask`.
 pub(crate) const DOUBT_AFTER: Duration = Duration::from_secs(10);
 
 /// The file's name in the state folder.
