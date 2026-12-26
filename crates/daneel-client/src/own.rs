@@ -2509,6 +2509,7 @@ mod tests {
             why: daneel_core::state::Why::NoAgent,
             last: None,
             group: None,
+            usage: crate::panel::Usage::None,
             session: "s".into(),
             window: 1,
             pane_id: 1,

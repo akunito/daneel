@@ -51,6 +51,7 @@ mod status;
 pub mod terminal;
 pub mod texts;
 pub mod toast;
+mod usage;
 pub mod window;
 
 pub use bar::{

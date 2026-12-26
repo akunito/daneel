@@ -179,6 +179,41 @@ pub struct PaneRow {
     /// Its tab's group (`@daneel_group`): this machine's pane by its tab, another's by a view tab here that shows it (`group::tag_rows`, as
     /// `ls --json` says it); the service never sends one.
     pub group: Option<String>,
+    /// Its session's share of this machine's use (the service's usage.rs); `None` on another machine's row.
+    pub usage: Usage,
+}
+
+/// What the panel says of a row's use: the share of its Claude session in what all of this machine's sessions used, weighted by token kind and
+/// model, in the last 3 and 24 hours. The service sends it on its own machine's rows alone, as `use`: `[H3, H24]` in hundredths of a percent,
+/// or `"wait"` while its first read runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Usage {
+    /// No numbers: another machine's row, an OpenCode session, no transcript in the window, or a service that does not send them.
+    #[default]
+    None,
+    Wait,
+    Share {
+        h3: u16,
+        h24: u16,
+    },
+}
+
+impl Usage {
+    fn from_wire(v: Option<&Value>) -> Usage {
+        let share = |v: &Value| {
+            v.as_i64()
+                .filter(|n| (0..=10_000).contains(n))
+                .map(|n| n as u16)
+        };
+        match v {
+            Some(Value::Str(w)) if w == "wait" => Usage::Wait,
+            Some(Value::Array(a)) if a.len() == 2 => match (share(&a[0]), share(&a[1])) {
+                (Some(h3), Some(h24)) => Usage::Share { h3, h24 },
+                _ => Usage::None,
+            },
+            _ => Usage::None,
+        }
+    }
 }
 
 /// The programs that are an agent by their name (`pane_current_command`): a pane of one is an agent's with no state too (Panel release check
@@ -546,6 +581,7 @@ fn pane(v: &Value) -> Option<PaneRow> {
         last: shown.last,
         // only what the name rule takes, as tmux's own value is read
         group: text(v, "group").filter(|g| crate::group::name_ok(g)),
+        usage: Usage::from_wire(v.get("use")),
     })
 }
 
@@ -554,6 +590,31 @@ mod tests {
     use super::*;
     use daneel_core::Error;
     use daneel_core::state::Block;
+
+    /// A row's use as the service sends it; what does not make sense is no number (never a share made up from it).
+    #[test]
+    fn a_rows_use_crosses_the_wire() {
+        for (sent, want) in [
+            ("", Usage::None),
+            (r#","use":"wait""#, Usage::Wait),
+            (r#","use":[1234,800]"#, Usage::Share { h3: 1234, h24: 800 }),
+            (r#","use":[0,10000]"#, Usage::Share { h3: 0, h24: 10_000 }),
+            (r#","use":[1,10001]"#, Usage::None),
+            (r#","use":[-1,5]"#, Usage::None),
+            (r#","use":[5]"#, Usage::None),
+            (r#","use":"later""#, Usage::None),
+            (r#","use":{"h3":1}"#, Usage::None),
+        ] {
+            let wire = format!(
+                r#"{{"hosts":[{{"host":"host-a","current":true,"panes":[{{"session":"s","window":0,"pane_id":0,"window_name":"w","command":"claude","state":"idle","path":"/","title":""{sent}}}]}}]}}"#
+            );
+            let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON"))
+            else {
+                panic!("{wire}");
+            };
+            assert_eq!(h[0].panes[0].usage, want, "{sent}");
+        }
+    }
 
     /// The first tab of a server is `@0`, and an older service does not say which one it is (audit: both were 0).
     #[test]
@@ -809,6 +870,7 @@ mod tests {
             why: daneel_core::state::Why::NoAgent,
             last: None,
             group: None,
+            usage: Usage::None,
             session: "s".into(),
             window: 0,
             pane_id: 1,
@@ -872,6 +934,7 @@ mod tests {
             why: daneel_core::state::Why::NoAgent,
             last: None,
             group: None,
+            usage: Usage::None,
             session: "s".into(),
             window: 0,
             pane_id: 1,

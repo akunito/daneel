@@ -15,3 +15,4 @@ test:spanish_bar test the_bars_words_are_drawn_in_the_services_language
 # drag.nix or its timers change (decided 2026-12-23: what main's code reaches on the lab machine is not widened for a 17 ms animation)
 measure:tmux-bar-timing by-hand
 script:scripts/check-mutants night-weekly
+test:cost_of_a_usage_read by-hand
