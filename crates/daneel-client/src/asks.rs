@@ -62,6 +62,8 @@ pub(crate) struct Inbox {
     open: Vec<Ask>,
     next: u64,
     file: Option<PathBuf>,
+    /// One more at each change that is to be written: a write of an older one, which lost the race for the writer, is skipped.
+    generation: u64,
 }
 
 fn kind_of(b: Block) -> &'static str {
@@ -98,6 +100,7 @@ impl Inbox {
             open: Vec::new(),
             next: 1,
             file,
+            generation: 0,
         };
         if let Some(text) = inbox.file.as_deref().and_then(read_small) {
             inbox.parse(&text, hosts);
@@ -189,10 +192,17 @@ impl Inbox {
         s
     }
 
-    /// Writes the set, whole or not at all; nothing without a state folder.
-    pub(crate) fn save(&self) -> std::io::Result<()> {
-        match &self.file {
-            Some(f) => write_whole(f, &self.text()),
+    /// What to write after a change, taken under the inbox's lock: its generation, the text and the file (none without a state folder). The
+    /// write itself is `Written::write`, outside that lock: its fsync would hold up the socket's `asks`, which takes the same lock.
+    pub(crate) fn take_write(&mut self) -> Option<(u64, String, PathBuf)> {
+        self.generation += 1;
+        Some((self.generation, self.text(), self.file.clone()?))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn save(&mut self) -> std::io::Result<()> {
+        match self.take_write() {
+            Some((_, text, file)) => write_whole(&file, &text),
             None => Ok(()),
         }
     }
@@ -492,6 +502,24 @@ pub fn wait(
     }
 }
 
+/// The generation last written: writers take turns here, and one older than what is on disk is not written.
+#[derive(Debug, Default)]
+pub(crate) struct Written(u64);
+
+impl Written {
+    pub(crate) fn write(
+        &mut self,
+        (generation, text, file): (u64, String, PathBuf),
+    ) -> std::io::Result<()> {
+        if generation <= self.0 {
+            return Ok(());
+        }
+        write_whole(&file, &text)?;
+        self.0 = generation;
+        Ok(())
+    }
+}
+
 /// A plain file's text, at most MOST bytes.
 fn read_small(file: &Path) -> Option<String> {
     let m = std::fs::metadata(file).ok()?;
@@ -762,6 +790,19 @@ mod tests {
         let i = Inbox::load(Some(file.clone()), &["host-a"]);
         assert_eq!(panes(&i), [("host-a", 3, "permission")]);
         assert_eq!(i.next, 9);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two writers out of order: the older generation is not written over the newer one.
+    #[test]
+    fn an_older_write_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("daneel-asks-w-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join(FILE);
+        let mut w = Written::default();
+        w.write((2, "new\n".into(), file.clone())).expect("write");
+        w.write((1, "old\n".into(), file.clone())).expect("skip");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "new\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -68,6 +68,8 @@ struct Toasting {
     usage: Mutex<crate::usage::Uses>,
     /// The ask inbox (asks.rs): written by the hosts' threads, read by the socket. A leaf lock.
     asks: Mutex<crate::asks::Inbox>,
+    /// Who writes the inbox's file now, and the generation on disk. A leaf lock, taken without `asks`.
+    asks_written: Mutex<crate::asks::Written>,
 }
 
 impl Toasting {
@@ -905,6 +907,7 @@ pub fn serve(
             crate::terminal::state_path(crate::asks::FILE),
             &hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
         )),
+        asks_written: Mutex::default(),
     };
     let restored = lock(&toasting.asks).open().len();
     if restored > 0 {
@@ -2136,11 +2139,13 @@ fn keep_asks(
     host: &str,
     f: impl FnOnce(&mut crate::asks::Inbox) -> (Vec<crate::asks::Event>, bool),
 ) {
-    let (events, saved) = {
+    let (events, write) = {
         let mut inbox = lock(&toasting.asks);
         let (events, changed) = f(&mut inbox);
-        (events, if changed { inbox.save() } else { Ok(()) })
+        (events, if changed { inbox.take_write() } else { None })
     };
+    // outside the inbox's lock: the fsync would hold up the socket's `asks`
+    let saved = write.map_or(Ok(()), |w| lock(&toasting.asks_written).write(w));
     if events.is_empty() && saved.is_ok() {
         return;
     }
@@ -4564,6 +4569,7 @@ mod tests {
             next_at: Mutex::new(String::new()),
             usage: Mutex::default(),
             asks: Mutex::default(),
+            asks_written: Mutex::default(),
         };
         let item = |pane: u32| daneel_infra::notify::Item {
             key: crate::missed::item_key("host-a", (42, 99), pane),
@@ -4643,6 +4649,7 @@ mod tests {
             next_at: Mutex::new(String::new()),
             usage: Mutex::default(),
             asks: Mutex::default(),
+            asks_written: Mutex::default(),
         };
         let states = [Mutex::new(State {
             last: Some((reply(42, 99, "blocked:permission"), since_boot())),
