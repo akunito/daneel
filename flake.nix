@@ -399,10 +399,14 @@
             assert lib.assertMsg (foreign "light" barConf.onLightText == [ ]) "the light bar has colours that are not the light theme's: ${toString (foreign "light" barConf.onLightText)}";
             assert foreign "dark" onText == [ ] && foreign "dark" barConf.onLightText != [ ];
             # a save given as a derivation (a configuration's script) is its store path in @daneel_save, never "expected a string but found a set"
-            # (both without their context: a regex may not name a store path)
-            assert let t = builtins.unsafeDiscardStringContext barConf.onScriptText; in
-              lib.hasInfix (builtins.unsafeDiscardStringContext "set -g @daneel_save \"/bin/sh -c '{ ${barConf.saveScript} ; }") t
-              && !(lib.hasInfix "set -g @daneel_save \"/bin/sh -c '{ /bin/daneel-save-probe ; }" t);
+            # (the match without context: a regex may not name a store path); the bar of the string save is its negative; and the script stays in
+            # the text's context, so the configuration depends on it
+            assert let
+                savesWith = text: lib.hasInfix (builtins.unsafeDiscardStringContext "set -g @daneel_save \"/bin/sh -c '{ ${barConf.saveScript} ; }")
+                  (builtins.unsafeDiscardStringContext text);
+              in
+              savesWith barConf.onScriptText && !(savesWith onText)
+              && builtins.hasAttr (builtins.unsafeDiscardStringContext barConf.saveScript.drvPath) (builtins.getContext barConf.onScriptText);
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
             benchmarked (mkCheck name tmuxes ''

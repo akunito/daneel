@@ -299,9 +299,10 @@ let
   # an option's value in tmux's double quotes, where \ " and $ are tmux's own (measured on 3.8a: set, then show -v gives it back as it was)
   quoted = v: "\"${lib.replaceStrings [ "\\" "\"" "$" ] [ "\\\\" "\\\"" "\\$" ] v}\"";
   rowsRun = "${guarded "daneel: the bar layout failed ($?): load the tmux configuration again" ''PATH=${tmux}/bin "$0" bar layout "$@"''} ${program}";
-  # the save is text (a program, or `cd … && …`) or a derivation (a configuration's writeShellScript: toString gives its path; replaceStrings
-  # alone refuses a set, "expected a string but found a set", which no check saw while they passed a string): in the script's single quotes
-  saveRun = "${guarded "daneel: the save after a move failed ($?)" (lib.replaceStrings [ "'" ] [ "'\\''" ] (toString save))} daneel-save";
+  # the save is text (a program, or `cd … && …`), a derivation (a configuration's writeShellScript) or a path: "${save}" makes each a string,
+  # the derivation's with its context (a dependency of the configuration), a path copied into the store; replaceStrings alone refuses a set,
+  # "expected a string but found a set", which no check saw while they passed a string. In the script's single quotes
+  saveRun = "${guarded "daneel: the save after a move failed ($?)" (lib.replaceStrings [ "'" ] [ "'\\''" ] "${save}")} daneel-save";
   awayRun = "${guarded "daneel: the away note failed ($?): load the tmux configuration again" ''"$0" "$@"''} ${away}";
   layoutNow = ''run-shell -b \"#{@daneel_rows}\"'';
 
