@@ -260,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn a_big_file_is_read_quickly_and_odd_times_do_not_overflow() {
+    fn a_big_file_is_read_in_linear_time_and_odd_times_do_not_overflow() {
         let g = growth(Uses::parse);
         assert!(
             g < LINEAR,
