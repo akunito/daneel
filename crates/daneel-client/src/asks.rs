@@ -65,8 +65,10 @@ pub(crate) struct Inbox {
     open: Vec<Ask>,
     next: u64,
     file: Option<PathBuf>,
-    /// When each host last answered (a poll, or one that found no terminal server), in this service's run: none yet for a host whose asks came from the file.
-    answered: Vec<(String, Instant)>,
+    /// When each host last answered (a poll, or one that found no terminal server), by `since_boot()`, in this service's run: none yet for a
+    /// host whose asks came from the file. Not an Instant: that one stops while the machine sleeps, and after a resume an ask answered
+    /// meanwhile on another host would show fresh until its first poll (audit).
+    answered: Vec<(String, Duration)>,
     /// One more at each change that is to be written: a write of an older one, which lost the race for the writer, is skipped.
     generation: u64,
 }
@@ -220,14 +222,32 @@ impl Inbox {
     }
 
     /// A host's answer: what asks opens or stays, what no longer does closes. Whether anything kept changed (the file is then written again).
-    pub(crate) fn see(&mut self, host: &str, r: &Reply, now: i64) -> (Vec<Event>, bool) {
+    /// `now`: unix seconds; `boot`: `since_boot()`, the clock that freshness is measured on.
+    pub(crate) fn see_at(
+        &mut self,
+        host: &str,
+        r: &Reply,
+        now: i64,
+        boot: Duration,
+    ) -> (Vec<Event>, bool) {
         let server = r.server.as_ref().map(|s| (s.pid, s.start_time));
-        self.see_panes(host, server, &r.panes, r.rejected > 0, now)
+        self.see_panes(host, server, &r.panes, r.rejected > 0, now, boot)
+    }
+
+    /// `see_at` with the boot clock at `now` seconds.
+    #[cfg(test)]
+    pub(crate) fn see(&mut self, host: &str, r: &Reply, now: i64) -> (Vec<Event>, bool) {
+        self.see_at(host, r, now, Duration::from_secs(now.max(0) as u64))
     }
 
     /// No terminal server runs on the host: every ask of its last one has ended.
-    pub(crate) fn server_down(&mut self, host: &str, now: i64) -> (Vec<Event>, bool) {
-        self.see_panes(host, None, &[], false, now)
+    pub(crate) fn server_down(
+        &mut self,
+        host: &str,
+        now: i64,
+        boot: Duration,
+    ) -> (Vec<Event>, bool) {
+        self.see_panes(host, None, &[], false, now, boot)
     }
 
     fn see_panes(
@@ -238,10 +258,11 @@ impl Inbox {
         // lines were left out of the answer (a bad line, past MAX_PANES): a pane it lacks may be there still (ended.rs does the same)
         partial: bool,
         now: i64,
+        boot: Duration,
     ) -> (Vec<Event>, bool) {
         match self.answered.iter_mut().find(|(h, _)| h == host) {
-            Some((_, at)) => *at = Instant::now(),
-            None => self.answered.push((host.to_owned(), Instant::now())),
+            Some((_, at)) => *at = boot,
+            None => self.answered.push((host.to_owned(), boot)),
         }
         let mut events = Vec::new();
         let mut changed = false;
@@ -338,8 +359,8 @@ impl Inbox {
     }
 
     /// The socket's answer: `{"asks":[…],"next":N}`, oldest first. An ask is stale when its host has not answered since this service started,
-    /// or not within `stale_after`.
-    pub(crate) fn wire(&self, stale_after: Duration) -> String {
+    /// or not within `stale_after` by the boot clock (`boot`: `since_boot()` now, which counts a suspend).
+    pub(crate) fn wire(&self, stale_after: Duration, boot: Duration) -> String {
         let asks: Vec<Value> = self
             .open
             .iter()
@@ -348,7 +369,7 @@ impl Inbox {
                     .answered
                     .iter()
                     .find(|(h, _)| *h == a.host)
-                    .map(|(_, at)| at.elapsed());
+                    .map(|(_, at)| boot.saturating_sub(*at));
                 ask_value(a, since, since.is_none_or(|e| e > stale_after))
             })
             .collect();
@@ -727,7 +748,7 @@ mod tests {
                 }
             ]
         );
-        let (ev, _) = i.server_down("host-a", 4);
+        let (ev, _) = i.server_down("host-a", 4, Duration::from_secs(4));
         assert!(matches!(ev[..], [Event::Closed { why: "server", .. }]));
         assert!(i.open().is_empty());
     }
@@ -891,15 +912,20 @@ mod tests {
         i.see("host-a", &reply(7, vec![pane(1, "ask")]), 50);
         i.save().expect("save");
         let back = Inbox::load(Some(file.clone()), &["host-a"]);
-        let stale = |i: &Inbox, limit: Duration| {
-            let v = daneel_json::parse(i.wire(limit).trim_end()).expect("JSON");
+        let stale = |i: &Inbox, limit: Duration, boot: u64| {
+            let v = daneel_json::parse(i.wire(limit, Duration::from_secs(boot)).trim_end())
+                .expect("JSON");
             let (l, _) = from_wire(&v).expect("asks");
             (l[0].stale, l[0].answered_s)
         };
         let day = Duration::from_secs(86400);
-        assert_eq!(stale(&back, day), (true, None));
-        assert_eq!(stale(&i, day), (false, Some(0)));
-        assert_eq!(stale(&i, Duration::ZERO), (true, Some(0)));
+        // answered at boot second 50
+        assert_eq!(stale(&back, day, 50), (true, None));
+        assert_eq!(stale(&i, day, 50), (false, Some(0)));
+        assert_eq!(stale(&i, day, 60), (false, Some(10)));
+        assert_eq!(stale(&i, Duration::from_secs(5), 60), (true, Some(10)));
+        // a suspend of two days and no poll since: the boot clock counts the sleep (an Instant would not), so the ask is stale
+        assert_eq!(stale(&i, day, 50 + 2 * 86400), (true, Some(2 * 86400)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -907,7 +933,11 @@ mod tests {
     fn the_wire_goes_and_comes_back() {
         let mut i = Inbox::load(None, &[]);
         i.see("host-a", &reply(7, vec![pane(1, "ask")]), 100);
-        let v = daneel_json::parse(i.wire(Duration::from_secs(60)).trim_end()).expect("JSON");
+        let v = daneel_json::parse(
+            i.wire(Duration::from_secs(60), Duration::from_secs(100))
+                .trim_end(),
+        )
+        .expect("JSON");
         let (l, next) = from_wire(&v).expect("asks");
         assert_eq!(next, 2);
         assert_eq!(l.len(), 1);

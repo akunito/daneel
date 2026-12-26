@@ -1882,7 +1882,7 @@ fn watch(
                 // before the state is locked, and so before ls can see the change: the line is in the log by then
                 crate::state_log::note(&mut seen, &host.name, &r, now, log);
                 keep_asks(toasting, log, &host.name, |i| {
-                    i.see(&host.name, &r, unix_now())
+                    i.see_at(&host.name, &r, unix_now(), since_boot())
                 });
                 if let Some((moved, cleared)) = follow.as_mut().and_then(|f| f.see(config, &r)) {
                     lock(log).event(
@@ -1952,7 +1952,7 @@ fn watch(
             Err(e) => {
                 if e.code == Code::TmuxDown {
                     keep_asks(toasting, log, &host.name, |i| {
-                        i.server_down(&host.name, unix_now())
+                        i.server_down(&host.name, unix_now(), since_boot())
                     });
                 }
                 let human = e.needs_person();
@@ -2507,7 +2507,7 @@ fn answer(
         g if g == request("asks", config) => {
             // three polls missed, and never less than 5 s: a poll may take a few seconds on a busy machine
             let stale_after = (3 * config.poll_interval).max(Duration::from_secs(5));
-            let text = lock(&toasting.asks).wire(stale_after);
+            let text = lock(&toasting.asks).wire(stale_after, since_boot());
             return peer.write_all(text.as_bytes());
         }
         g if g == request("budget", config) => {
