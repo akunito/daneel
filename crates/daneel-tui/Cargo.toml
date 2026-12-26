@@ -11,6 +11,7 @@ daneel-client = { path = "../daneel-client" }
 daneel-core = { path = "../daneel-core" }
 daneel-i18n = { path = "../daneel-i18n" }
 daneel-json = { path = "../daneel-json" }
+daneel-proto = { path = "../daneel-proto" }
 daneel-term = { path = "../daneel-term" }
 daneel-transport = { path = "../daneel-transport" }
 

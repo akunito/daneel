@@ -47,6 +47,8 @@ pub enum Run {
     New(Option<String>),
     /// Boards 37-40's settings popup, in the place of the palette.
     Settings,
+    /// Send a file's popup for the tab the palette was opened over, in the place of the palette.
+    SendFile,
     /// `daneel panel [STATE] [--host NAME]`, in the place of the palette.
     Panel {
         state: Option<&'static str>,
@@ -68,11 +70,12 @@ pub enum Then {
 }
 
 /// Daneel's own, in the order the board's key list has them: id (`:` and a state for the panel's), label, what it runs.
-const ACTIONS: [(&str, &daneel_i18n::T, &str); 9] = [
+const ACTIONS: [(&str, &daneel_i18n::T, &str); 10] = [
     ("client.next", &t::NEXT_THAT_NEEDS_YOU, ""),
     ("client.back", &t::BACK_TO_PREVIOUS, ""),
     ("panel.show", &t::DANEEL_PANEL_ACTION, ""),
     ("session.new", &t::NEW_SESSION, ""),
+    ("file.send", &t::SEND_A_FILE, ""),
     ("settings.show", &t::SETTINGS, ""),
     ("panel.state", &t::PANEL_ASKS, "asks"),
     ("panel.state", &t::PANEL_FAILED, "error"),
@@ -100,6 +103,9 @@ pub(crate) struct Item {
     also: [String; 2],
     /// A tab without an agent: listed when something is typed, or after `#`.
     pub(crate) tab: bool,
+    /// An action listed only when something is typed, after `>` or when used lately: Send a file… (in the first screen it pushed every
+    /// pane out of it).
+    typed: bool,
     /// Where the name ends in the label, in characters: what comes after it (the pane's number, where two read alike, and the state) is not cut.
     name_end: usize,
     /// Its tab, by numbers alone: what the cursor stays on when an agent begins or ends there, or another pane of it is active.
@@ -289,6 +295,7 @@ impl Palette {
                 "client.next" => (Run::Next, id.to_owned()),
                 "client.back" => (Run::Back, id.to_owned()),
                 "session.new" => (Run::New(None), id.to_owned()),
+                "file.send" => (Run::SendFile, id.to_owned()),
                 "settings.show" => (Run::Settings, id.to_owned()),
                 _ if state.is_empty() => (
                     Run::Panel {
@@ -331,6 +338,7 @@ impl Palette {
                 lately: false,
                 also: Default::default(),
                 tab: false,
+                typed: id == "file.send",
                 of: String::new(),
                 name_end: usize::MAX,
             });
@@ -443,6 +451,7 @@ impl Palette {
                     pane.path.rsplit('/').next().unwrap_or("").to_owned(),
                 ],
                 tab: !pane.agent(),
+                typed: false,
                 of: tab_id,
                 name_end,
                 why_not: None,
@@ -473,6 +482,7 @@ impl Palette {
                 lately: false,
                 also: Default::default(),
                 tab: false,
+                typed: false,
                 of: String::new(),
                 name_end: usize::MAX,
                 why_not: None,
@@ -503,6 +513,7 @@ impl Palette {
                 lately: false,
                 also: Default::default(),
                 tab: false,
+                typed: false,
                 of: String::new(),
                 name_end: usize::MAX,
                 why_not: None,
@@ -561,7 +572,7 @@ impl Palette {
             if kind.is_some_and(|k| k != it.kind) {
                 continue;
             }
-            if needle.is_empty() && kind.is_none() && it.tab && !it.lately {
+            if needle.is_empty() && kind.is_none() && (it.tab || it.typed) && !it.lately {
                 continue;
             }
             let mut best = score(needle, &it.label).map(|(s, mask)| (s, Hit { mask, also: None }));
@@ -1281,6 +1292,17 @@ mod tests {
         assert!(
             matches!(p.key(Key::Enter), Then::Run(Run::New(None), ref id) if id == "session.new")
         );
+    }
+
+    /// Send a file…: for the tab the palette is opened over, its popup in the palette's place.
+    #[test]
+    fn send_a_file_from_the_palette() {
+        let mut p = palette("", r#""ask""#);
+        // not in the first screen, which shows the panes after the actions
+        assert!(!labels(&p).contains(&"Send a file…"), "{:?}", labels(&p));
+        typed(&mut p, ">send a file");
+        assert_eq!(labels(&p).first(), Some(&"Send a file…"));
+        assert!(matches!(p.key(Key::Enter), Then::Run(Run::SendFile, ref id) if id == "file.send"));
     }
 
     /// Board 46: `@host-b › new` opens the dialog for that host; a host that cannot take one has no such line.

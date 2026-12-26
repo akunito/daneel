@@ -524,11 +524,11 @@ let
   # A tab's Restart… and Close…: at once where nothing is lost, else the question that a selection's and a group's ask (bar_menu/close.rs:
   # one kind of question, which reads the tab's panes as it opens and checks them again at the yes).
   sureTab = act: yes: ''if-shell "${aloneCommand} ${late (ofTab (aloneArgs "#{?#{==:#{window_panes},1},${alone},}"))}" { ${yes} } { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ask-tab ${act} '#{session_id}' '#{DANEEL_TAB}' >/dev/null 2>&1 || :" }'';
-  # 19 rows on either (13 items, 4 not built and 2 rules): a view's tab has Host ▸ instead of New tab after this and Respawn, and View only or
-  # Type into it, which a tab of this machine has not
+  # 20 rows on either (14 items, 4 not built and 2 rules; Send a file… the 14th): a view's tab has Host ▸ instead of New tab after this and
+  # Respawn, and View only or Type into it, which a tab of this machine has not
   # a tab in a group has one row more (Take out of the group): each of these is one higher for it
   inGroup = need: "#{e|+|:${need},#{?#{!=:${ofTab "#{@daneel_group}"},},1,0}}";
-  tabNeed = inGroup "21";
+  tabNeed = inGroup "22";
   # Without them, 13 items and 2 rules on either: whole from 17 lines. At 16 Copy target id goes (copyLeast), under that the two swaps too, and
   # under 14 Put in group ▸ and Take out (groupLeast), with which the menu is whole down to 13 as before them. Measured before Put in group ▸: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
   # cut at 15). Under that its least used go too (Copy target id, Swap left, Swap right: Panel release check F4), whole down to 13; the rules
@@ -562,6 +562,9 @@ let
     # Peek (board 45): what that tab shows, in a popup (`daneel peek @W`); none of the tab that is on the screen. Left out where the menu is
     # short, as what is not built: the room was measured without it
     ''"#{?${short tabNeed},,#{?#{==:#{DANEEL_TAB},#{window_id}},-Peek · it is this tab,Peek}}" Space { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} peek #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
+    # Send a file…: its popup for what that tab shows (`daneel send-file --popup @W`), on this machine's tab too (its own path is pasted);
+    # left out where the menu is short, as Peek
+    ''"#{?${short tabNeed},,Send a file…}" S { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} send-file --popup #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     '' ${unbuilt tabNeed "Move to ▸ · not built yet"} m "" ${unbuilt tabNeed "Fork here… · not built yet"} f ""''
     ''"${at 5 pView "Rename…"}" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
     # this one tab's, chosen or not (the menus of a chosen tab and of a group's name are bar-menu's own, at the release)

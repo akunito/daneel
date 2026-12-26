@@ -522,8 +522,13 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.missed && (a.host.is_some() || words.len() > 1) {
         return Err(usage("--missed goes with panel alone"));
     }
-    if a.popup && !matches!(words.as_slice(), ["fix" | "new", ..]) {
-        return Err(usage("--popup goes with fix or new"));
+    if a.popup && !matches!(words.as_slice(), ["fix" | "new" | "send-file", ..]) {
+        return Err(usage("--popup goes with fix, new or send-file"));
+    }
+    if a.popup && a.no_paste {
+        return Err(usage(
+            "send-file --popup pastes the path: --no-paste goes without it",
+        ));
     }
     if a.from.is_some() && !(a.popup && words.first() == Some(&"fix")) {
         return Err(usage("--from goes with fix --popup"));
@@ -740,6 +745,16 @@ fn run(a: &Args) -> Result<Output, Error> {
                     daneel_tui::new_popup(&c, host.as_deref(), "~/", Some(&runtime))?;
                     return Ok(Output::ok(String::new(), Value::Null));
                 }
+                // Send a file: its popup for the tab the palette was opened over, in the palette's place
+                Some(daneel_tui::Run::SendFile) => {
+                    let at = daneel_client::own::current_tab(&c)
+                        .and_then(|w| daneel_client::own::tab_pane(&c, &w))
+                        .map_err(usage)?;
+                    let (host, server, pane) = at;
+                    let h = any_host(&c, &host)?;
+                    daneel_tui::send_popup(&c, h, &server, pane)?;
+                    return Ok(Output::ok(String::new(), Value::Null));
+                }
                 // boards 37-40: the settings popup in the palette's place
                 Some(daneel_tui::Run::Settings) => {
                     let (offers, unread) = ssh_offers(&dir()?);
@@ -801,9 +816,39 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["paste", name, server, pane] => paste(a, name, server, pane),
         // A file to that machine, by the agent's put; its path there is printed
         #[cfg(feature = "client")]
-        ["send-file", name, file] => send_file(a, name, None, file),
+        ["send-file", name, file] if !a.popup => send_file(a, name, None, file),
         #[cfg(feature = "client")]
-        ["send-file", name, server, pane, file] => send_file(a, name, Some((server, pane)), file),
+        ["send-file", name, server, pane, file] if !a.popup => {
+            send_file(a, name, Some((server, pane)), file)
+        }
+        // The tab menu's Send a file…: its popup for what that tab shows, on the client that chose it; what went wrong said to it.
+        #[cfg(feature = "client")]
+        ["send-file", window] if a.popup && !a.json && window.starts_with('@') => {
+            let c = load(a)?;
+            daneel_client::lang::install(&c);
+            let done = daneel_client::own::send_tab(&c, window);
+            if let (Err(why), Some(client)) = (&done, daneel_client::own::whose(&c)) {
+                use daneel_client::toast::Kind;
+                daneel_client::own::tell(&c, &client, Kind::Failure, "send a file", why);
+            }
+            done.map_err(usage)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        // Send a file's popup (the row menu's, the tab menu's and the palette's): one path field, then the file there and its path pasted.
+        #[cfg(feature = "client")]
+        ["send-file", name, server, pane] if a.popup && !a.json => {
+            let pane = pane_number(pane)?;
+            server_id(server)?;
+            let c = load(a)?;
+            daneel_client::lang::install(&c);
+            let h = any_host(&c, name)?;
+            daneel_tui::send_popup(&c, h, server, pane)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "client")]
+        ["send-file", ..] if a.popup => Err(usage(
+            "send-file --popup NAME SERVER PANE opens its popup for that pane (send-file --popup @WINDOW: for what that tab shows)",
+        )),
         // What is in that tab.
         #[cfg(feature = "client")]
         ["view", name, server, pane] if !a.json => {
@@ -1841,7 +1886,14 @@ fn send_file(a: &Args, name: &str, at: Option<(&str, &str)>, file: &str) -> Resu
             .map_err(|_| usage("its path has a character that cannot be shown or pasted"))?;
         (real, m.len())
     } else {
-        let sent = daneel_client::own::send_file(&c, h, std::path::Path::new(file), |_, _| {})?;
+        let sent = daneel_client::own::send_file(
+            &c,
+            h,
+            std::path::Path::new(file),
+            |_, _| {},
+            &std::sync::atomic::AtomicBool::new(false),
+            None,
+        )?;
         (sent.path, sent.size)
     };
     let mut v = vec![

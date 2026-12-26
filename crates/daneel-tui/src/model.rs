@@ -48,6 +48,13 @@ pub enum Then {
         pane: i64,
         title: String,
     },
+    /// Send a file…: its popup for a pane of any host, once the panel's has gone; `title` the popup's, plain text.
+    SendAt {
+        host: String,
+        server: ServerId,
+        pane: i64,
+        title: String,
+    },
     /// View only (board 45): a view of a pane of another one whose keys reach nothing there.
     Look {
         host: String,
@@ -636,6 +643,7 @@ impl Panel {
             | Do::Snooze
             | Do::View
             | Do::Peek
+            | Do::SendFile
             | Do::Move
             | Do::Fork
             | Do::Continue

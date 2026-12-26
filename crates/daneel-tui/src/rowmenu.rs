@@ -14,10 +14,11 @@ use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 /// In the board's order; `None` is a line between groups.
-pub(crate) const ITEMS: [Option<Do>; 17] = [
+pub(crate) const ITEMS: [Option<Do>; 18] = [
     Some(Do::Open),
     Some(Do::View),
     Some(Do::Peek),
+    Some(Do::SendFile),
     None,
     Some(Do::Move),
     Some(Do::Fork),
@@ -120,6 +121,7 @@ pub(crate) fn label(d: Do, p: &PaneRow, snooze_minutes: i64, shown: &str) -> Cow
         Do::Open => t::OPEN_HERE.get(),
         Do::View => t::VIEW_ONLY.get(),
         Do::Peek => t::PEEK.get(),
+        Do::SendFile => t::SEND_FILE.get(),
         Do::Move => t::MOVE_TO.get(),
         Do::Fork => t::FORK_HERE.get(),
         Do::Continue => t::CONTINUE_HERE.get(),
@@ -285,26 +287,34 @@ impl Panel {
             Do::View if self.typing_view(h, p) == Some(true) => {
                 Some(Cow::Borrowed(t::TYPING_VIEW_OPEN.get()))
             }
+            // this machine's own path is pasted, nothing is copied
+            Do::SendFile if local => None,
+            // the agent's put: one sent along with every call has none to run
+            Do::SendFile if self.streamed.contains(&h.name) => {
+                Some(Cow::Borrowed(t::AGENT_SENT_SEND.get()))
+            }
             // board 44: its ssh holds the terminal, so the agent cannot come along on stdin (own::join says the same)
             Do::Open | Do::View | Do::Peek if self.streamed.contains(&h.name) => {
                 Some(Cow::Borrowed(t::AGENT_SENT_SHOW.get()))
             }
-            Do::Open | Do::View | Do::Peek => match state_of(h, self.own.name.as_deref()) {
-                HostState::Here => Some(Cow::Borrowed(t::THIS_DOES_NOT_ANSWER.get())),
-                HostState::Online => no_server(),
-                HostState::Off => Some(Cow::Owned(
-                    t::IS_OFF.fill(&[&self.label(&h.name)]).to_string(),
-                )),
-                HostState::Asleep => Some(Cow::Owned(
-                    t::IS_ASLEEP.fill(&[&self.label(&h.name)]).to_string(),
-                )),
-                HostState::Reconnecting => Some(Cow::Owned(
-                    t::IS_RECONNECTING.fill(&[&self.label(&h.name)]).to_string(),
-                )),
-                HostState::Auth => Some(Cow::Owned(
-                    t::MUST_FIX.fill(&[&self.label(&h.name)]).to_string(),
-                )),
-            },
+            Do::Open | Do::View | Do::Peek | Do::SendFile => {
+                match state_of(h, self.own.name.as_deref()) {
+                    HostState::Here => Some(Cow::Borrowed(t::THIS_DOES_NOT_ANSWER.get())),
+                    HostState::Online => no_server(),
+                    HostState::Off => Some(Cow::Owned(
+                        t::IS_OFF.fill(&[&self.label(&h.name)]).to_string(),
+                    )),
+                    HostState::Asleep => Some(Cow::Owned(
+                        t::IS_ASLEEP.fill(&[&self.label(&h.name)]).to_string(),
+                    )),
+                    HostState::Reconnecting => Some(Cow::Owned(
+                        t::IS_RECONNECTING.fill(&[&self.label(&h.name)]).to_string(),
+                    )),
+                    HostState::Auth => Some(Cow::Owned(
+                        t::MUST_FIX.fill(&[&self.label(&h.name)]).to_string(),
+                    )),
+                }
+            }
             // panel item 5: another machine's over the person's own ssh, as Export
             Do::Rename | Do::Seen if local => (d == Do::Seen && p.state != Some(AgentState::Done))
                 .then_some(Cow::Borrowed(t::NOT_DONE.get())),
@@ -366,6 +376,17 @@ impl Panel {
                 title: format!(
                     "peek {} {} {}",
                     self.label(&h.name),
+                    p.window,
+                    p.window_name
+                ),
+            }),
+            Do::SendFile => then(Then::SendAt {
+                host: h.name.clone(),
+                server: server?,
+                pane: p.pane_id,
+                title: format!(
+                    "{}{} {}",
+                    daneel_i18n::menus::SEND_TITLE.fill(&[&self.label(&h.name)]),
                     p.window,
                     p.window_name
                 ),
@@ -1270,6 +1291,34 @@ mod tests {
         assert_eq!(why(&p, Do::Continue), None);
     }
 
+    /// Send a file… (S, in the menu and on the list): its popup for the row's pane, titled by where it goes; this machine's too; dim for a
+    /// host whose agent is sent along with every call, which has no put.
+    #[test]
+    fn s_sends_a_file_to_the_rows_pane() {
+        let mut b = on("host-b", 5);
+        let server = b.selected().and_then(|(h, _)| h.server).expect("a server");
+        let want = Then::SendAt {
+            host: "host-b".to_owned(),
+            server,
+            pane: 5,
+            title: "send a file to host-b 4 mobile".to_owned(),
+        };
+        assert_eq!(b.key(Key::Char('S')), want);
+        b.key(Key::Char('.'));
+        assert_eq!(b.key(Key::Char('S')), want, "from the menu");
+        let mut a = on("host-a", 1);
+        assert!(
+            matches!(a.key(Key::Char('S')), Then::SendAt { ref host, pane: 1, .. } if host == "host-a")
+        );
+        let mut s = on("host-b", 5);
+        s.streamed(vec!["host-b".to_owned()]);
+        assert_eq!(
+            why(&s, Do::SendFile).as_deref(),
+            Some(t::AGENT_SENT_SEND.get())
+        );
+        assert_eq!(s.key(Key::Char('S')), Then::Stay);
+    }
+
     /// Every item's key on the list too; a dim one says why, for a while.
     #[test]
     fn the_keys_work_on_the_list() {
@@ -2075,12 +2124,12 @@ mod tests {
         // 60 columns: a queue row is one line there. 50: it is two (board 48), so the selected row is a row taller and the box below it
         // needs one more row of height: the group separators from 27 rows, the detail line from 26. The box under the row and its detail
         // line (hand check D4: it covered it) is the title and rule (the search row only while a filter is set, board 48), NEED YOU, the row, its detail, the box, the footer.
-        for (w, sep, detail) in [(60, 25, 24), (50, 25, usize::MAX)] {
+        for (w, sep, detail) in [(60, 26, 24), (50, 26, usize::MAX)] {
             for h in [3, 6, 12, 17, 19, 24, 25, 26, 27, 40] {
                 let mut p = on("host-a", 1);
                 p.key(Key::Char('.'));
-                // Peek, Rename, then Snooze (Mark seen is dim)
-                for _ in 0..3 {
+                // Peek, Send a file…, Rename, then Snooze (Mark seen is dim)
+                for _ in 0..4 {
                     p.key(Key::Down);
                 }
                 let t = text(&mut p, w, h);

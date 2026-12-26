@@ -17,6 +17,23 @@ const STALL: Duration = Duration::from_secs(20);
 /// After the last byte, this long for the agent's answer.
 const ANSWER: Duration = Duration::from_secs(60);
 
+/// The file a person confirmed (the popup's second Enter), by its device and inode: the file opened to be sent must be that one, or nothing is
+/// sent. A path checked once and then opened again by name can meanwhile be another file, a link to a key say (audit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pin {
+    pub dev: u64,
+    pub ino: u64,
+}
+
+impl Pin {
+    pub fn of(m: &std::fs::Metadata) -> Self {
+        Pin {
+            dev: m.dev(),
+            ino: m.ino(),
+        }
+    }
+}
+
 /// What `put` answered: where the file is there, and how big it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
@@ -87,13 +104,16 @@ pub fn put_path_ok(path: &str, name: &str) -> bool {
         && rest.ends_with("/daneel/files")
 }
 
-/// Sends the file at `path` to `host` with `put`. `progress(read, size)` is told how far ssh has read, every tenth of a second. Never tries
-/// again by itself: after a cut nobody knows whether `OK` was lost on the way, and a new try gets a new folder (the old one goes by age).
+/// Sends the file at `path` to `host` with `put`. `progress(read, size)` is told how far ssh has read, every tenth of a second; `stop` set
+/// (the popup's Esc) ends ssh within that tenth, and the far side, its input ended, removes what it had. Never tries again by itself: after
+/// a cut nobody knows whether `OK` was lost on the way, and a new try gets a new folder (the old one goes by age).
 pub fn send_file(
     config: &Config,
     host: &Host,
     path: &Path,
     mut progress: impl FnMut(u64, u64),
+    stop: &std::sync::atomic::AtomicBool,
+    pin: Option<Pin>,
 ) -> Result<Sent, Error> {
     if host.streamed {
         let m = "its agent is sent along with every call: to send a file there it has to be installed there";
@@ -121,6 +141,12 @@ pub fn send_file(
     let before = file
         .metadata()
         .map_err(|e| refuse(format!("{}: {e}", path.display())))?;
+    if pin.is_some_and(|p| p != Pin::of(&before)) {
+        return Err(refuse(format!(
+            "{} is not the file that was shown any more: nothing is sent",
+            path.display()
+        )));
+    }
     if !before.is_file() {
         return Err(not_a_file());
     }
@@ -226,6 +252,18 @@ pub fn send_file(
         } else {
             (now - moved > STALL).then_some("nothing went for 20 s: not sent")
         };
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            daneel_sys::kill_group(child.id());
+            let _ = child.wait();
+            // before its last byte went, the far side sees its input end short and removes what it had; after it, the answer may be
+            // on its way: then nobody knows (audit)
+            let m = if all_read.is_some() {
+                "stopped after its last byte went: not confirmed, it may be there or not"
+            } else {
+                "stopped: not sent, and nothing of it stays there"
+            };
+            return Err(Error::new(Code::NotPasted, m));
+        }
         if let Some(why) = gone {
             daneel_sys::kill_group(child.id());
             let _ = child.wait();
@@ -281,6 +319,84 @@ pub fn send_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The popup's Esc: `stop` set ends an ssh that is still at it (here one that reads nothing and sleeps) within a moment, as not sent.
+    #[test]
+    fn stop_ends_it_at_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("daneel-send-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let ssh = dir.join("ssh");
+        std::fs::write(&ssh, "#!/bin/sh\nexec sleep 30\n").expect("write");
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let conf = dir.join("config.toml");
+        std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", ssh.display())).expect("write");
+        let config = daneel_core::config::load_file(&conf).expect("config");
+        let host = Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+            sync: true,
+        };
+        let file = dir.join("a.txt");
+        std::fs::write(&file, b"hello").expect("write");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let set = std::sync::Arc::clone(&stop);
+        let setter = std::thread::Builder::new()
+            .spawn(move || {
+                std::thread::sleep(Duration::from_millis(300)); // sleep: the stop comes while ssh is at it, as a person's Esc does
+                set.store(true, std::sync::atomic::Ordering::Relaxed);
+            })
+            .expect("thread");
+        let t = Instant::now();
+        let got = send_file(&config, &host, &file, |_, _| {}, &stop, None);
+        let took = t.elapsed();
+        let _ = setter.join();
+        std::fs::remove_dir_all(&dir).expect("rm");
+        let e = got.expect_err("stopped");
+        assert_eq!(e.code, Code::NotPasted, "{e:?}");
+        assert!(e.message.contains("stopped"), "{e:?}");
+        assert!(took < Duration::from_secs(3), "took {took:?}");
+    }
+
+    /// A pinned file that is another one by now (renamed over the confirmed one) is refused before any ssh.
+    #[test]
+    fn a_pin_refuses_another_file() {
+        let dir = std::env::temp_dir().join(format!("daneel-send-pin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let a = dir.join("a.txt");
+        std::fs::write(&a, b"shown").expect("write");
+        let pin = Pin::of(&std::fs::metadata(&a).expect("stat"));
+        let b = dir.join("b.txt");
+        std::fs::write(&b, b"other").expect("write");
+        std::fs::rename(&b, &a).expect("rename");
+        let conf = dir.join("config.toml");
+        std::fs::write(&conf, "[ssh]\nprogram = \"/nonexistent/ssh\"\n").expect("write");
+        let config = daneel_core::config::load_file(&conf).expect("config");
+        let host = Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+            sync: true,
+        };
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let got = send_file(&config, &host, &a, |_, _| {}, &stop, Some(pin));
+        std::fs::remove_dir_all(&dir).expect("rm");
+        let e = got.expect_err("refused");
+        assert!(e.message.contains("not the file that was shown"), "{e:?}");
+    }
 
     #[test]
     fn put_name_keeps_letters_and_the_extension() {

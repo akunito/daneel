@@ -139,6 +139,14 @@ pub static ACTIONS: &[Action] = &[
         panel: false,
     },
     Action {
+        id: "file.send",
+        args: &["host", "server", "pane"],
+        risk: Risk::Confirm,
+        // Send a file's popup, from the palette (the tab it is opened over), the tab menu and the panel's row menu
+        summary: "a file to the machine of the tab you are on, its path into that tab's prompt, never sent",
+        panel: false,
+    },
+    Action {
         id: "init.detect",
         args: &[],
         risk: Risk::None,
@@ -325,6 +333,13 @@ pub static ACTIONS: &[Action] = &[
         args: &[],
         risk: Risk::Confirm,
         summary: "a pane that is done no longer waits",
+        panel: true,
+    },
+    Action {
+        id: "panel.send_file",
+        args: &[],
+        risk: Risk::Confirm,
+        summary: "a file to the pane's machine, its path into the pane's prompt, never sent",
         panel: true,
     },
     Action {

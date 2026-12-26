@@ -9,6 +9,8 @@ crate::texts! {
     DANEEL_PANEL_ACTION = "Daneel panel", "Tablero de daneel", "Tablica daneela";
     NEW_SESSION = "New session…", "Nueva sesión…", "Nowa sesja…";
     SETTINGS = "Settings…", "Ajustes…", "Ustawienia…";
+    /// the action that sends a file to the machine of the tab the palette was opened over, and pastes its path into that tab's prompt
+    SEND_A_FILE = "Send a file…", "Enviar un archivo…", "Wyślij plik…";
     PANEL_ASKS = "Panel: only what asks", "Tablero: solo lo que pregunta", "Tablica: tylko to, co pyta";
     PANEL_FAILED = "Panel: only what failed", "Tablero: solo lo que ha fallado", "Tablica: tylko to, co się nie udało";
     PANEL_DONE = "Panel: only what is done", "Tablero: solo lo hecho", "Tablica: tylko to, co zrobione";

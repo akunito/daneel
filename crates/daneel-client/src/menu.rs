@@ -523,6 +523,40 @@ pub(crate) fn peek_popup(
     }
 }
 
+/// Send a file's popup: 80 % × 60 %, `title` plain text (`send a file to HOST N name`), cut with `…` to the popup's top border (tmux draws a
+/// title from x=2 in nx-4 cells, as Peek's); its own keys are drawn inside. `daneel send-file --popup` closes it when it ends well, and an
+/// error stays to be read (-E -E).
+pub(crate) fn send_popup(
+    program: &str,
+    host: &str,
+    server: &str,
+    pane: i64,
+    title: &str,
+    columns: u32,
+) -> Popup {
+    let pane = pane.to_string();
+    let wide = if columns < 80 {
+        columns
+    } else {
+        columns * 80 / 100
+    } as usize;
+    let room = wide.saturating_sub(6);
+    let (n, cut) = daneel_term::fits(title, room);
+    let mut said = String::with_capacity(title.len() + 3);
+    said.push_str(&title[..n]);
+    if cut {
+        said.push('…');
+    }
+    Popup {
+        closes: true,
+        wide: 80,
+        height: 60,
+        title: Some(std::borrow::Cow::Owned(said)),
+        named: true,
+        line: ShellLine::new([program, "send-file", "--popup", host, server, &pane]),
+    }
+}
+
 /// Boards 37-40's settings popup (80% × 84%, board 37), at a section or the first.
 pub(crate) fn settings_popup(program: &str, section: &str) -> Popup {
     let at = (!section.is_empty()).then_some(section);

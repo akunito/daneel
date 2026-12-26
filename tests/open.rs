@@ -4503,3 +4503,379 @@ fn closing_a_view_runs_no_save_there() {
         "the other view of that pane was closed too"
     );
 }
+
+/// Send a file's tests: an agent as tmux names it on host-b, bracketed paste on, at its prompt, whose tty echoes what reaches it; -icrnl, so
+/// that an Enter would show as ^M where it can be seen (tests/client.rs send_file_pastes_its_path_into_an_agent_and_never_sends).
+const AN_AGENT: &str = "exec bash -c 'stty -icrnl; printf \"\\033[?2004hREADY\"; exec -a claude bash -c \"while :; do sleep 100; done\"'";
+
+impl Desk {
+    /// A window of host-b at `at` that runs `program`, once `command` is in front there: its pane's number.
+    fn pane_running(&self, at: &str, program: &str, command: &str) -> String {
+        self.lab
+            .h
+            .tmux("host-b", &["new-window", "-d", "-t", at, program]);
+        daneel_lab::until(
+            &format!("{command} in front at {at}"),
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let c = self.lab.h.tmux(
+                    "host-b",
+                    &["display-message", "-p", "-t", at, "#{pane_current_command}"],
+                );
+                if c.trim() == command { Ok(()) } else { Err(c) }
+            },
+        );
+        let id = self
+            .lab
+            .h
+            .tmux("host-b", &["display-message", "-p", "-t", at, "#{pane_id}"]);
+        id.trim().trim_start_matches('%').to_owned()
+    }
+
+    /// The folders of Daneel's files on host-b, each a send's.
+    fn files_there(&self) -> Vec<std::path::PathBuf> {
+        let dir = self.lab.h.path("host-b/homedir/.local/state/daneel/files");
+        let mut all: Vec<_> = std::fs::read_dir(dir)
+            .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
+            .unwrap_or_default();
+        all.sort();
+        all
+    }
+
+    #[track_caller]
+    fn files_become(&self, n: usize) -> Vec<std::path::PathBuf> {
+        daneel_lab::until(
+            &format!("{n} folders of files on host-b"),
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(20),
+            || {
+                let f = self.files_there();
+                if f.len() == n {
+                    Ok(f)
+                } else {
+                    Err(format!("{f:?}"))
+                }
+            },
+        )
+    }
+
+    /// Send a file's popup for host-b's pane `pane`, in the pane of `here` that this terminal shows, until its field asks for a file.
+    fn send_popup(&self, pane: &str) {
+        let line = format!(
+            "clear; {} send-file --popup host-b {} {pane}; echo rc $?",
+            env!("CARGO_BIN_EXE_daneel"),
+            self.server("host-b").trim(),
+        );
+        self.lab
+            .h
+            .press_when("here", "main:0", "$", &[&line, "Enter"]);
+        self.sees(0, "drop a file here");
+    }
+
+    /// What a terminal does with a drop (kitty pastes the paths as text): a bracketed paste into the terminal of `here`, once `when` shows.
+    fn drop_in(&self, when: &str, text: &str) {
+        let pasted = format!("\x1b[200~{text}\x1b[201~");
+        self.out.press_when("lab:0", when, &["-l", &pasted]);
+    }
+
+    /// host-b's pane at `at` as its tty echoed it, wrapped lines joined.
+    fn shows_there(&self, at: &str) -> String {
+        self.lab
+            .h
+            .tmux("host-b", &["capture-pane", "-p", "-J", "-t", at])
+    }
+
+    /// The path of a send's file there ends that pane's last line, between the paste's markers, and nothing after it: no Enter (^M).
+    #[track_caller]
+    fn pasted_last(&self, at: &str, folder: &std::path::Path, name: &str) {
+        let hex = folder.file_name().expect("name").to_str().expect("UTF-8");
+        let end = format!("/daneel/files/{hex}/{name}^[[201~");
+        daneel_lab::until(
+            "the path in the prompt, its markers closed",
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(10),
+            || {
+                let t = self.shows_there(at);
+                if t.contains(&end) { Ok(()) } else { Err(t) }
+            },
+        );
+        let shown = self.shows_there(at);
+        assert_eq!(
+            shown.trim_end().lines().last().map(str::trim_end),
+            shown.lines().find(|l| l.contains(&end)).map(str::trim_end),
+            "something came after the path: {shown:?}"
+        );
+        assert!(
+            shown.trim_end().ends_with("^[[201~"),
+            "an Enter after it: {shown:?}"
+        );
+    }
+}
+
+/// A file with a blank in its name, dropped on Send a file's popup as it is and quoted as a shell prompt's drop is: ⏎ says what would be
+/// sent (its name there, its size, the machine), ⏎ again sends it, and its path there alone goes into the agent's prompt, no Enter after it.
+#[test]
+fn send_a_file_pastes_a_dropped_path_and_never_sends() {
+    let Some(d) = Desk::new("osend") else { return };
+    let pane = d.pane_running("main:7", AN_AGENT, "claude");
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:7", "@claude", "idle"],
+    );
+    let dir = d.lab.h.path("drop");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let file = dir.join("report 1.txt");
+    std::fs::write(&file, b"hello there").expect("write");
+    let f = file.to_str().expect("UTF-8");
+    for (n, dropped) in [(1, f.to_owned()), (2, format!("'{f}'"))] {
+        let before = d.files_there();
+        d.send_popup(&pane);
+        d.drop_in("drop a file here", &dropped);
+        d.out.press_when("lab:0", "report 1.txt", &["Enter"]);
+        d.out.press_when(
+            "lab:0",
+            "report 1.txt → report_1.txt · 11 B · to host-b",
+            &["Enter"],
+        );
+        d.sees(0, "rc 0");
+        let all = d.files_become(n);
+        let newest = all
+            .iter()
+            .find(|p| !before.contains(p))
+            .expect("a new folder");
+        assert_eq!(
+            std::fs::read(newest.join("report_1.txt")).expect("read there"),
+            b"hello there",
+            "{dropped}"
+        );
+        d.pasted_last("main:7", newest, "report_1.txt");
+    }
+}
+
+/// The negatives of the paste: into a pane that runs a shell nothing goes, the file is there and the popup says where, c copies the path
+/// and p is not offered (Daneel types nothing into a shell); into an agent that works nothing goes either, and p pastes once it is at its
+/// prompt again.
+#[test]
+fn send_a_file_pastes_nothing_into_a_shell_or_an_agent_that_works() {
+    let Some(d) = Desk::new("osendno") else {
+        return;
+    };
+    let shell = d.pane_running("main:8", "exec sh", "sh");
+    let agent = d.pane_running("main:7", AN_AGENT, "claude");
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:7", "@claude", "working"],
+    );
+    let file = d.lab.h.path("note.txt");
+    std::fs::write(&file, b"hello there").expect("write");
+    let f = file.to_str().expect("UTF-8");
+    d.send_popup(&shell);
+    d.drop_in("drop a file here", f);
+    d.out.press_when("lab:0", "note.txt", &["Enter"]);
+    d.out.press_when("lab:0", "to host-b", &["Enter"]);
+    let seen = d.sees(0, "c copy the path");
+    assert!(
+        seen.contains("not pasted: it runs no agent") && !seen.contains("p try again"),
+        "{seen}"
+    );
+    let folder = d.files_become(1).remove(0);
+    assert!(folder.join("note.txt").is_file());
+    let there = d.shows_there("main:8");
+    assert!(
+        !there.contains("note.txt") && !there.contains("daneel"),
+        "something reached the shell: {there:?}"
+    );
+    d.out.press_when("lab:0", "c copy the path", &["c"]);
+    // (a long path there is wrapped: its words are not on one line)
+    d.sees(0, "copied:");
+    let hex = folder.file_name().expect("name").to_str().expect("UTF-8");
+    let copied = d.here(&["show-buffer"]);
+    assert!(
+        copied.ends_with(&format!("/daneel/files/{hex}/note.txt")),
+        "{copied:?}"
+    );
+    d.out.press_when("lab:0", "copied:", &["Escape"]);
+    d.sees(0, "rc 0");
+    // an agent that works: nothing pasted, p offered; at its prompt again p pastes it
+    d.send_popup(&agent);
+    d.drop_in("drop a file here", f);
+    d.out.press_when("lab:0", "note.txt", &["Enter"]);
+    d.out.press_when("lab:0", "to host-b", &["Enter"]);
+    let seen = d.sees(0, "p try again");
+    assert!(seen.contains("not pasted: it is working"), "{seen}");
+    let all = d.files_become(2);
+    let newest = all.iter().find(|p| **p != folder).expect("the second");
+    assert!(
+        !d.shows_there("main:7").contains("daneel/files"),
+        "something reached the agent that works"
+    );
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:7", "@claude", "idle"],
+    );
+    d.out.press_when("lab:0", "p try again", &["p"]);
+    d.sees(0, "rc 0");
+    d.pasted_last("main:7", newest, "note.txt");
+}
+
+/// A drop on a tab itself is never a wish to send a file: a path dropped on a view of host-b's pane arrives there as text, and no
+/// file goes.
+#[test]
+fn a_path_dropped_on_a_tab_sends_no_file() {
+    let Some(d) = Desk::new("osendtab") else {
+        return;
+    };
+    let file = d.lab.h.path("note.txt");
+    std::fs::write(&file, b"hello there").expect("write");
+    d.open("host-b");
+    d.sees(0, "THIS IS host-b");
+    d.drop_in("THIS IS host-b", file.to_str().expect("UTF-8"));
+    daneel_lab::until(
+        "the path there as text",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let t = d.shows_there("main:1");
+            if t.contains("note.txt") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
+    assert!(d.files_there().is_empty(), "{:?}", d.files_there());
+}
+
+/// Esc while a file is sent: ssh ends at once (the stop flag), and the far side, its input cut, leaves nothing there. Here ssh is given one
+/// block of the file and then nothing for 30 s, so that the send is caught with its folder made there.
+#[test]
+fn esc_while_a_file_is_sent_leaves_nothing_there() {
+    let Some(d) = Desk::new("osendesc") else {
+        return;
+    };
+    let agent = d.pane_running("main:7", AN_AGENT, "claude");
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:7", "@claude", "idle"],
+    );
+    let slow = "#!/bin/sh\ncase \"$*\" in *' put '*) { dd bs=4096 count=1 2>/dev/null; sleep 30; cat; } | ssh \"$@\"; exit $? ;; esac\nexec ssh \"$@\"\n";
+    daneel_lab::write_program(&d.lab.h.path("ssh"), slow);
+    let file = d.lab.h.path("big.bin");
+    std::fs::write(&file, vec![b'x'; 1_000_000]).expect("write");
+    d.send_popup(&agent);
+    d.drop_in("drop a file here", file.to_str().expect("UTF-8"));
+    d.out.press_when("lab:0", "big.bin", &["Enter"]);
+    d.out.press_when("lab:0", "to host-b", &["Enter"]);
+    d.sees(0, "sending");
+    // its folder is made there before a byte is read: the send is under way
+    d.files_become(1);
+    d.out.press_when("lab:0", "sending", &["Escape"]);
+    d.sees(0, "rc 0");
+    d.files_become(0);
+    assert!(
+        !d.shows_there("main:7").contains("daneel/files"),
+        "a path reached the agent"
+    );
+}
+
+/// The file confirmed is the one sent: another put at its path between the confirm and its ⏎ (renamed over it) is refused, and nothing goes.
+#[test]
+fn a_file_swapped_after_its_confirm_is_not_sent() {
+    let Some(d) = Desk::new("osendswap") else {
+        return;
+    };
+    let agent = d.pane_running("main:7", AN_AGENT, "claude");
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:7", "@claude", "idle"],
+    );
+    let shown = d.lab.h.path("shown.txt");
+    std::fs::write(&shown, b"hello there").expect("write");
+    let other = d.lab.h.path("other.txt");
+    std::fs::write(&other, b"a secret!!!").expect("write");
+    d.send_popup(&agent);
+    d.drop_in("drop a file here", shown.to_str().expect("UTF-8"));
+    d.out.press_when("lab:0", "shown.txt", &["Enter"]);
+    let confirm = "shown.txt → shown.txt · 11 B · to host-b";
+    d.sees(0, confirm);
+    std::fs::rename(&other, &shown).expect("rename");
+    d.out.press_when("lab:0", confirm, &["Enter"]);
+    d.sees(0, "not the file that was shown");
+    assert!(d.files_there().is_empty(), "{:?}", d.files_there());
+    assert!(!d.shows_there("main:7").contains("daneel/files"));
+    d.out
+        .press_when("lab:0", "not the file that was shown", &["Escape"]);
+    d.sees(0, "rc 0");
+}
+
+impl Desk {
+    /// A window of `here` at `at` that runs `program`, once `command` is in front: its pane's number.
+    fn here_running(&self, at: &str, program: &str, command: &str) -> String {
+        self.here(&["new-window", "-d", "-t", at, program]);
+        self.wait(
+            &["display-message", "-p", "-t", at, "#{pane_current_command}"],
+            |c| c.trim() == command,
+        );
+        let id = self.here(&["display-message", "-p", "-t", at, "#{pane_id}"]);
+        id.trim().trim_start_matches('%').to_owned()
+    }
+}
+
+/// On this machine nothing is copied: the popup pastes the file's own path, a blank in it, into an agent's prompt here, no Enter after it;
+/// into a shell here nothing goes.
+#[test]
+fn send_a_file_on_this_machine_pastes_its_own_path() {
+    let Some(d) = Desk::with("osendhere", true) else {
+        return;
+    };
+    let agent = d.here_running("main:7", AN_AGENT, "claude");
+    d.here(&["set-option", "-p", "-t", "main:7", "@claude", "idle"]);
+    let shell = d.here_running("main:8", "exec sh", "sh");
+    let dir = d.lab.h.path("drop");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let file = dir.join("report 1.txt");
+    std::fs::write(&file, b"hello there").expect("write");
+    let real = std::fs::canonicalize(&file).expect("real");
+    let real = real.to_str().expect("UTF-8");
+    let server = d.here(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let popup = |pane: &str| {
+        let line = format!(
+            "clear; {} send-file --popup here {} {pane}; echo rc $?",
+            env!("CARGO_BIN_EXE_daneel"),
+            server.trim(),
+        );
+        d.lab.h.press_when("here", "main:0", "$", &[&line, "Enter"]);
+        d.sees(0, "drop a file here");
+        d.drop_in("drop a file here", file.to_str().expect("UTF-8"));
+        d.out.press_when("lab:0", "report 1.txt", &["Enter"]);
+        d.out
+            .press_when("lab:0", "report 1.txt · 11 B · on this machine", &["Enter"]);
+    };
+    popup(&agent);
+    d.sees(0, "rc 0");
+    let end = format!("{real}^[[201~");
+    d.wait(&["capture-pane", "-p", "-J", "-t", "main:7"], |t| {
+        t.contains(&end)
+    });
+    let shown = d.here(&["capture-pane", "-p", "-J", "-t", "main:7"]);
+    assert!(
+        shown.trim_end().ends_with(&end),
+        "something came after the path: {shown:?}"
+    );
+    popup(&shell);
+    // (wrapped where the path is long)
+    d.sees(0, "not pasted: it runs");
+    assert!(
+        !d.here(&["capture-pane", "-p", "-t", "main:8"])
+            .contains("report"),
+        "something reached the shell"
+    );
+    d.out.press_when("lab:0", "c copy the path", &["Escape"]);
+    d.sees(0, "rc 0");
+    assert!(
+        d.files_there().is_empty(),
+        "nothing is copied: {:?}",
+        d.files_there()
+    );
+}

@@ -10,6 +10,8 @@ crate::texts! {
     VIEW_ONLY = "View only", "Solo ver", "Tylko podgląd";
     /// the item that shows the pane live in a popup, read-only (a noun)
     PEEK = "Peek", "Vistazo", "Zerknij";
+    /// the item that opens the popup which sends a file to the pane's machine and pastes its path into the pane's prompt
+    SEND_FILE = "Send a file…", "Enviar un archivo…", "Wyślij plik…";
     /// item, dim beside "not built yet": would move the session to another machine
     MOVE_TO = "Move to ▸", "Mover a ▸", "Przenieś do ▸";
     /// item, dim beside "not built yet": would start a copy of the agent's conversation on this machine
@@ -79,6 +81,8 @@ crate::texts! {
     RUNS_HERE = "it runs here: Enter goes to it", "se ejecuta aquí: Intro va a él", "działa tu: Enter tam przenosi";
     TYPING_VIEW_OPEN = "a view to type into is open for it: Enter goes to it", "ya tiene abierta una vista para escribir: Intro te lleva a ella", "ma otwarty widok do pisania: Enter tam przenosi";
     AGENT_SENT_SHOW = "its agent is sent along with every call: to show a pane it has to be installed there", "su agente va con cada llamada: para mostrar un panel tiene que estar instalado allí", "agent jest wysyłany z każdym wywołaniem: by pokazać panel, musi być tam zainstalowany";
+    /// why Send a file… is dim: the host's agent is not installed there
+    AGENT_SENT_SEND = "its agent is sent along with every call: to send a file there it has to be installed there", "su agente va con cada llamada: para enviar un archivo allí tiene que estar instalado allí", "agent jest wysyłany z każdym wywołaniem: by wysłać tam plik, musi być tam zainstalowany";
     AGENT_SENT_CHANGE = "its agent is sent along with every call: to change a pane there it has to be installed there", "su agente va con cada llamada: para cambiar un panel allí tiene que estar instalado allí", "agent jest wysyłany z każdym wywołaniem: by zmienić tam panel, musi być tam zainstalowany";
     /// why Mark seen is dim: the agent has not finished
     NOT_DONE = "it is not done", "no ha terminado", "nie skończył";

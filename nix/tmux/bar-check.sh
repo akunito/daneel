@@ -22,11 +22,11 @@
 set -euo pipefail
 # as nixpkgs' setup has them, under which this was written
 shopt -s inherit_errexit nullglob
-# The tab menu's keys are board 26's (letter table), of what is built: ⏎ v i Space │ r p o x z e @ │ < > t n │ R X (e and @: board 30's submenus; v View only
-# and i Type into it on a view's tab, board 45, one of them at a time; Space Peek, board 45).  p is Put in group ▸ and o Take out (the mockup gives g, which is tmux's own move). Never j k g G q: tmux reads an
+# The tab menu's keys are board 26's (letter table), of what is built: ⏎ v i Space S │ r p o x z e @ │ < > t n │ R X (e and @: board 30's submenus; v View only
+# and i Type into it on a view's tab, board 45, one of them at a time; Space Peek, board 45; S Send a file…, the letter table's send to).  p is Put in group ▸ and o Take out (the mockup gives g, which is tmux's own move). Never j k g G q: tmux reads an
 # item's key before its own moves (menu.c). The keys are what follows each item's quoted name. R's and X's question is not in this menu: `daneel bar-menu` asks it.
 keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{}]+) \{' "$TAB_MENU" | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
-[ "$keys" = "Enter v i Space r p o x z e Y < > t n @ R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
+[ "$keys" = "Enter v i Space S r p o x z e Y < > t n @ R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
 # snooze.minutes reaches the menu: what the service pushed, else the registry's default (nix/settings-defaults.json)
 # The tab menu's command goes into tmux through `source-file -` only (crates/daneel-client/src/prefix_keys.rs): as an argument one of about
 # 16 KB or more is refused (measured on 3.8a). Bounded all the same, with room, so that its growth is seen; and the bound can fail.

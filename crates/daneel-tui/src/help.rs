@@ -94,6 +94,7 @@ pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
         &[
             e(D(Do::View), &t::VIEW_ONLY_I_TYPES, true),
             e(D(Do::Peek), &t::PEEK_NO_TAB, true),
+            e(D(Do::SendFile), &t::SEND_FILE_HELP, true),
             e(D(Do::Move), &t::MOVE_TO_HELP, false),
             e(D(Do::Fork), &t::FORK_HERE_HELP, false),
             e(D(Do::Continue), &t::CONTINUE_HERE_HELP, true),

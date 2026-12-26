@@ -130,8 +130,8 @@ fn the_menu_of_split_stays_open() {
 }
 
 /// Rows that the tab menu has with every item (and rules), and the pane menu: the window's lines beyond them are `ROOM` (bar.nix `room`).
-/// A tab of this machine has no View only (a view's tab has it or Type into it: 19 either way, bar.nix tabNeed).
-const TAB_ROWS: usize = 19;
+/// A tab of this machine has no View only (a view's tab has it or Type into it: 20 either way, bar.nix tabNeed).
+const TAB_ROWS: usize = 20;
 const PANE_ROWS: usize = 7;
 const ROOM: usize = 2;
 /// The client of `w` columns whose window is `rows` lines tall: the bar takes its own lines from the client's.
@@ -161,7 +161,7 @@ fn window_of(d: &desk::Desk, w: usize, rows: usize) {
         },
     );
 }
-const UNBUILT: [&str; 4] = ["Peek", "Move to", "Fork here", "Swap with"];
+const UNBUILT: [&str; 5] = ["Peek", "Send a file", "Move to", "Fork here", "Swap with"];
 
 /// The tab menu of a client one line under what it needs: no item that is not built, and New session…, Restart…, Close… and the border are on
 /// the screen (measured on 3.8a: at 45x20 the whole menu was cut below its Snooze row and its last rows were out of reach); with the room, as before.

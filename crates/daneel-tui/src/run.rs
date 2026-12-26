@@ -435,6 +435,20 @@ pub fn run(
                                 None => panel.say(errors::NOT_IN_CONFIG.get()),
                             }
                         }
+                        Then::SendAt {
+                            host,
+                            server,
+                            pane,
+                            title,
+                        } => {
+                            let found = mine.enabled_hosts().find(|h| h.name == host);
+                            let server = format!("{}-{}", server.pid, server.start_time);
+                            match found.map(|h| own::send_later(&mine, h, &server, pane, &title)) {
+                                Some(Ok(())) => return Ok(()),
+                                Some(Err(why)) => panel.say(why),
+                                None => panel.say(errors::NOT_IN_CONFIG.get()),
+                            }
+                        }
                         Then::Look { host, server, pane } => {
                             let found = mine.enabled_hosts().find(|h| h.name == host);
                             let server = format!("{}-{}", server.pid, server.start_time);
@@ -996,7 +1010,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                     Then::Close => return Ok(None),
                     Then::Run(run, id) => {
                         let done = match &run {
-                            Run::Panel { .. } | Run::New(_) | Run::Settings => {
+                            Run::Panel { .. } | Run::New(_) | Run::Settings | Run::SendFile => {
                                 save(&mut p, &id);
                                 return Ok(Some(run));
                             }

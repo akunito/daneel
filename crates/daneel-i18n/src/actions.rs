@@ -50,6 +50,10 @@ crate::texts! {
     PANEL_PAGE_UP = "a page up", "una página arriba", "strona w górę";
     /// peek: read-only, no tab
     PANEL_PEEK = "a glance at the pane, read-only, no tab", "un vistazo al panel, solo lectura, sin pestaña", "zerknij na panel, tylko do odczytu, bez karty";
+    /// drawn: under the palette's list, when this action is selected
+    FILE_SEND = "a file to the machine of the tab you are on, its path into that tab's prompt, never sent", "un archivo al equipo de la pestaña en la que estás, su ruta en el prompt de esa pestaña, sin enviarla", "plik na komputer karty, na której jesteś, jego ścieżka w prompcie tej karty, nigdy niewysłana";
+    /// the panel's Send a file…
+    PANEL_SEND_FILE = "a file to the pane's machine, its path into the pane's prompt, never sent", "un archivo al equipo del panel, su ruta en el prompt del panel, sin enviarla", "plik na komputer panelu, jego ścieżka w prompcie panelu, nigdy niewysłana";
     PANEL_PREV_GROUP = "the first pane of the machine before", "el primer panel del equipo anterior", "pierwszy panel poprzedniego komputera";
     /// the tab is this machine's: the pane may be another's
     PANEL_RENAME = "rename the pane's tab (this machine's)", "renombrar la pestaña del panel (la de este equipo)", "zmień nazwę karty panelu (karty na tym komputerze)";
@@ -91,6 +95,7 @@ pub static BY_ACTION: &[(&str, &crate::T)] = &[
     ("config.validate", &CONFIG_VALIDATE),
     ("doctor.run", &DOCTOR_RUN),
     ("error.list", &ERROR_LIST),
+    ("file.send", &FILE_SEND),
     ("init.detect", &INIT_DETECT),
     ("palette.show", &PALETTE_SHOW),
     ("panel.close", &PANEL_CLOSE),
@@ -118,6 +123,7 @@ pub static BY_ACTION: &[(&str, &crate::T)] = &[
     ("panel.prev_group", &PANEL_PREV_GROUP),
     ("panel.rename", &PANEL_RENAME),
     ("panel.seen", &PANEL_SEEN),
+    ("panel.send_file", &PANEL_SEND_FILE),
     ("panel.show", &PANEL_SHOW),
     ("panel.snooze", &PANEL_SNOOZE),
     ("panel.state", &PANEL_STATE),

@@ -178,6 +178,7 @@ dependencies = [
  "daneel-i18n",
  "daneel-json",
  "daneel-lab",
+ "daneel-proto",
  "daneel-term",
  "daneel-transport",
 ]

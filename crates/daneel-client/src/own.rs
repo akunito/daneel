@@ -582,6 +582,73 @@ pub fn peek_later(
     popup_on_later(config, &popup, &client.name, w)
 }
 
+/// Send a file's popup (`daneel send-file --popup`) on the client this runs for, once the panel's popup or the tab menu is gone (one popup a
+/// client); `title` plain text. At least 30×8 or none: the line that says what would be sent is not to be cut.
+pub fn send_later(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: i64,
+    title: &str,
+) -> Result<(), &'static str> {
+    let client = client(config)?;
+    let (w, h) = (client.width, client.height);
+    let wide = if w < 80 { w } else { w * 80 / 100 };
+    if wide < 30 || h * 60 / 100 < 8 {
+        return Err("too small to send a file from: 30×8 at least");
+    }
+    let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
+    let program = program.to_str().ok_or("cannot tell where daneel is")?;
+    let popup = crate::menu::send_popup(program, &host.name, server, pane, title, w);
+    popup_on_later(config, &popup, &client.name, w)
+}
+
+/// The tab menu's Send a file…: its popup for what that tab shows (`tab_pane`: a view's pane of another machine, or this machine's pane of
+/// the tab), on the client that chose it, named as the tab is here.
+pub fn send_tab(config: &Config, window: &str) -> Result<(), &'static str> {
+    let (host, server, pane) = tab_pane(config, window)?;
+    let found = config.enabled_hosts().find(|h| h.name == host);
+    let found = found.ok_or("that machine is not in this configuration")?;
+    send_later(
+        config,
+        found,
+        &server,
+        pane.into(),
+        &send_title(config, &host, window)?,
+    )
+}
+
+/// Send a file's title: `send a file to HOST N name`, the tab named as its pill names it (a view's: the other machine's window).
+pub fn send_title(config: &Config, host: &str, window: &str) -> Result<String, &'static str> {
+    let named = format!("#{{window_index}} {SHOWN_NAME}");
+    let named = ["display-message", "-p", "-t", window, &named];
+    let named = local_tmux(config, &named, DEADLINE).ok_or(NO_ANSWER)?;
+    Ok(format!(
+        "{}{}",
+        daneel_i18n::menus::SEND_TITLE.fill(&[&host]),
+        named.trim_end_matches('\n')
+    ))
+}
+
+/// The tab that the client this runs for is on (`@N`): the palette's Send a file… is for it. By the client's session, whose current window
+/// is the one the client shows (display-message -c alone judges in the session used last: `place`).
+pub fn current_tab(config: &Config) -> Result<String, &'static str> {
+    let c = client(config)?;
+    let args = ["display-message", "-p", "-t", &c.session, "#{window_id}"];
+    let w = local_tmux(config, &args, DEADLINE).ok_or(NO_ANSWER)?;
+    let w = w.trim_end_matches('\n');
+    if w.starts_with('@') {
+        Ok(w.to_owned())
+    } else {
+        Err("that client is on no tab")
+    }
+}
+
+/// The name a file gets on another machine (daneel_transport::send::put_name), for the popup's line before it is sent.
+pub fn put_name(own: &str) -> String {
+    daneel_transport::send::put_name(own)
+}
+
 /// Whether a client of that size has room for Peek's popup: 40×10 with its border, sized as Popup::command does it (all of a client under 80
 /// columns, else 80 %; 80 % of its height).
 fn fits_a_peek(width: u32, height: u32) -> bool {
@@ -1207,14 +1274,17 @@ pub fn paste(config: &Config, server: &str, pane: u32, text: &str) -> Result<Pas
     )
 }
 
-/// A file to another machine by its agent's `put` (daneel_transport::send): where it is there. `progress(read, size)` hears how far ssh read.
+/// A file to another machine by its agent's `put` (daneel_transport::send): where it is there. `progress(read, size)` hears how far ssh read;
+/// `stop` set ends it.
 pub fn send_file(
     config: &Config,
     host: &Host,
     path: &std::path::Path,
     progress: impl FnMut(u64, u64),
+    stop: &std::sync::atomic::AtomicBool,
+    pin: Option<daneel_transport::send::Pin>,
 ) -> Result<daneel_transport::send::Sent, Error> {
-    daneel_transport::send::send_file(config, host, path, progress)
+    daneel_transport::send::send_file(config, host, path, progress, stop, pin)
 }
 
 /// The paste for every caller (the CLI, dictation, groups, the inbox): this machine by its own tmux call ([`paste`]), another over the

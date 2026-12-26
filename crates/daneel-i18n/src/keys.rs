@@ -112,6 +112,8 @@ crate::texts! {
     PANEL_KEYS_VIEW_UNSET = "the preset's", "las del preajuste", "z presetu";
     /// settings: what an unset panel.keys.peek amounts to
     PANEL_KEYS_PEEK_UNSET = "the preset's", "las del preajuste", "z presetu";
+    /// settings: what an unset panel.keys.send_file amounts to
+    PANEL_KEYS_SEND_FILE_UNSET = "the preset's", "las del preajuste", "z presetu";
     /// settings, poll: how often the hosts are asked
     POLL_INTERVAL_MS = "how often the hosts are asked", "cada cuánto se pregunta a los equipos", "jak często komputery są pytane";
     /// settings, poll: how long an answer may take

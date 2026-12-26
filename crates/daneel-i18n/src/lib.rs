@@ -29,6 +29,7 @@ pub mod panel;
 pub mod panelview;
 pub mod rowmenu;
 pub mod send;
+pub mod sendfile;
 pub mod settings;
 pub mod setup;
 pub mod tmux;
@@ -37,6 +38,7 @@ pub mod tmux;
 pub static SURFACES: &[&Surface] = &[
     &rowmenu::ROWMENU,
     &send::SEND,
+    &sendfile::SENDFILE,
     &help::HELP,
     &palette::PALETTE,
     &common::COMMON,

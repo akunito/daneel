@@ -512,6 +512,15 @@ pub const ALL: &[Key] = &[
         Open,
         &daneel_i18n::keys::PANEL_KEY,
     ),
+    key(
+        "panel.keys.send_file",
+        Keys,
+        None,
+        Some(&daneel_i18n::keys::PANEL_KEYS_SEND_FILE_UNSET),
+        Machine,
+        Open,
+        &daneel_i18n::keys::PANEL_KEY,
+    ),
     // Peek's typing: the key that stops it (its value is checked as the agent checks it: keymap::peek_stop_key)
     key(
         "peek.keys.stop",

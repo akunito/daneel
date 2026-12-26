@@ -428,6 +428,52 @@ fn peek_from_the_tab_menu() {
     }
 }
 
+/// The tab menu's Send a file…: of any tab, this one's included (its own path is pasted there), `S` runs `daneel send-file --popup @W` for
+/// what that tab shows (crates/daneel-client/src/own.rs send_tab), which opens its popup on the client that chose it.
+#[test]
+fn send_a_file_from_the_tab_menu() {
+    let Some(d) = desk("tabsend") else { return };
+    let log = d.here.root().join("stub.log");
+    d.here.ok(&[
+        "set-environment",
+        "-g",
+        "DANEEL_STUB_LOG",
+        log.to_str().expect("UTF-8"),
+    ]);
+    let stub = std::env::var_os("DANEEL_TMUX_CONF_STUB").is_some();
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    let (now, _) = d.tab("exec sh");
+    d.here.ok(&["rename-window", "-t", &now, "current"]);
+    d.out.wait(&SEE, |t| t.contains("current"));
+    // the tab on the screen has it too, lit
+    d.out.press_when("lab:0", READY, &["C-b", "u"]);
+    let seen = d
+        .out
+        .wait(&SEE, |t| t.contains("Close…") && t.contains('╰'));
+    assert!(seen.contains("Send a file…"), "{seen}");
+    d.out.press_when("lab:0", "Close…", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("Close…"));
+    let (x, y) = d.at("web #[");
+    d.right_click_tab(x + 1, y, "Close…");
+    d.out
+        .wait(&SEE, |t| t.contains("Send a file…") && t.contains('╰'));
+    d.out.press_when("lab:0", "Send a file…", &["S"]);
+    d.out.wait(&SEE, |t| !t.contains("Close…"));
+    if stub {
+        let want = format!("send-file --popup {w}");
+        daneel_lab::until(
+            "the menu ran send-file",
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let ran = std::fs::read_to_string(&log).unwrap_or_default();
+                ran.lines().any(|l| l == want).then_some(()).ok_or(ran)
+            },
+        );
+    }
+}
+
 /// A right click on a tab that is not the current one: the question opens on the current one, and is of the tab that was clicked.
 #[test]
 fn a_click_on_another_tab_asks_about_that_one() {

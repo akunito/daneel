@@ -183,7 +183,8 @@ impl Panel {
         } else if !self.missed_open && !self.ended_open {
             self.row_menu(&mut f, head);
         }
-        if foot > 0 {
+        // the row menu may take the footer's row (row_menu): then it is not drawn over the box
+        if foot > 0 && self.menu_box.is_none_or(|b| b.1 < h - 1) {
             f.paint(h - 1, on(text_style(), theme::status()));
             match &self.renaming {
                 Some((_, edit)) => {
@@ -329,22 +330,36 @@ impl Panel {
         let gone_n = (0..all.len()).filter(|&i| gone(i)).count();
         let full = all.len() - gone_n + 2;
         let compact = all.iter().flatten().count() - gone_n + 2;
-        // (with the lines between groups, the first row of the box); None: over its row (audit D4b: at 64×24 it covered its row)
-        let (lines, at_y) = if full <= below {
-            (true, Some(last + 1))
+        // (with the lines between groups, where it goes, the items it has room for); over its row only where neither side has room (at
+        // 64×24 it once covered its row). Every item stays: a box too tall for the room below takes the footer's row as well, whose keys
+        // it hides while it is open, and then the row's detail line, never the row (Send a file… made the menu a row taller: at 80×24 under
+        // a banner it covered its row, and cutting an item instead hid Close view with no sign).
+        enum Place {
+            Below,
+            Above,
+            /// From this row down to the footer's.
+            Low(usize),
+            Over,
+        }
+        let footer = usize::from(f.height() >= 2);
+        let (lines, place, room) = if full <= below {
+            (true, Place::Below, below - 2)
         } else if full <= sel {
-            (true, Some(sel - full))
+            (true, Place::Above, sel - 2)
         } else if compact <= below {
-            (false, Some(last + 1))
+            (false, Place::Below, below - 2)
         } else if compact <= sel {
-            (false, Some(sel - compact))
+            (false, Place::Above, sel - 2)
+        } else if compact <= below + footer {
+            (false, Place::Below, below + footer - 2)
+        } else if compact <= rows + footer - (sel + 1) {
+            (false, Place::Low(rows + footer - compact), compact - 2)
         } else {
-            (false, None)
+            (false, Place::Over, rows.saturating_sub(2))
         };
         let mut shown: Vec<usize> = (0..all.len())
             .filter(|&i| (lines || all[i].is_some()) && !gone(i))
             .collect();
-        let room = rows.saturating_sub(2);
         if room == 0 {
             return;
         }
@@ -394,7 +409,12 @@ impl Panel {
         }
         let x0 = if w >= width + 4 { 2 } else { w - width };
         let height = shown.len() + 2;
-        let y0 = at_y.unwrap_or(rows.saturating_sub(height));
+        let y0 = match place {
+            Place::Below => last + 1,
+            Place::Above => sel - height,
+            Place::Low(y) => y,
+            Place::Over => rows.saturating_sub(height),
+        };
         let end = x0 + width - 1;
         self.menu_box = Some((y0, y0 + height - 1, x0, end));
         self.rows_of = m.sub.map(|s| s.0);
@@ -3085,9 +3105,21 @@ mod tests {
         let (top, bottom, _, _) = p.menu_box.expect("the menu is drawn");
         assert!(
             at < top || at > bottom,
-            "row {at} under the box {top}..{bottom}"
+            "row {at} under the box {top}..{bottom}:\n{}",
+            (0..f.height())
+                .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>() + "\n")
+                .collect::<String>()
         );
         drop(f);
+        // and every item is there, the first and the last (a cut one was gone with no sign): the box takes the footer's row
+        let t = text(&mut p, 80, 24);
+        for item in ["Open here", "Send a file…", "Close view"] {
+            assert!(t.contains(item), "{item}:\n{t}");
+        }
+        assert!(
+            !t.contains("esc back to the list"),
+            "the footer under the box:\n{t}"
+        );
         // a long filter and its count (the shells shown: of none listed the count is 0 of 0, F7)
         let mut p = with(&answer);
         p.show_shells(true);

@@ -10,6 +10,8 @@ crate::texts! {
     NOWHERE = "no place to go back to · the chain starts at the next jump", "no hay adónde volver · la cadena empieza en el siguiente salto", "nie ma dokąd wrócić · łańcuch zaczyna się od następnego skoku";
     /// Peek's popup title, before the window's name: {0} the host as shown
     PEEK_TITLE = "peek {0} ", "vistazo {0} ", "zerknij {0} ";
+    /// Send a file's popup title, before the window's name: {0} the host as shown
+    SEND_TITLE = "send a file to {0} ", "enviar un archivo a {0} ", "wyślij plik do {0} ";
 
     /// the counts menu's title, before its counts
     COUNTS_HEAD = "needs you", "te necesita", "potrzebuje cię";
