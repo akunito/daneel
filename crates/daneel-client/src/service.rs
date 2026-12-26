@@ -66,7 +66,8 @@ struct Toasting {
     next_at: Mutex<String>,
     /// What the panel's rows' shares of the use are made of: this machine's sums and the other machines' (usage.rs). A leaf lock.
     usage: Mutex<crate::usage::Uses>,
-    /// The ask inbox (asks.rs): written by the hosts' threads, read by the socket. A leaf lock.
+    /// The ask inbox (asks.rs): written by the hosts' threads, read by the socket. It takes `log` under it (keep_asks), never the reverse;
+    /// nothing else is taken under it.
     asks: Mutex<crate::asks::Inbox>,
     /// Who writes the inbox's file now, and the generation on disk. A leaf lock, taken without `asks`.
     asks_written: Mutex<crate::asks::Written>,

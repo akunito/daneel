@@ -1502,14 +1502,36 @@ fn pane_writes(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The body of `fn NAME(` at the start of a line in `text`, to its closing brace at the start of a line; empty when there is none.
+/// The body of `fn NAME(` (or `pub fn`, `pub(crate) fn`) at the start of a line in `text`, to its first closing brace at the start of a line
+/// that ends the line or the file; empty when there is none.
 fn fn_body<'t>(text: &'t str, name: &str) -> &'t str {
-    let head = format!("\nfn {name}(");
-    let Some(at) = text.find(&head) else {
+    // at the start of the file, or of a line
+    let Some(at) = ["", "pub ", "pub(crate) "].iter().find_map(|v| {
+        let head = format!("{v}fn {name}(");
+        if text.starts_with(&head) {
+            Some(0)
+        } else {
+            text.find(&format!("\n{head}")).map(|i| i + 1)
+        }
+    }) else {
         return "";
     };
-    let rest = &text[at + 1..];
-    rest.find("\n}\n").map_or("", |end| &rest[..end + 2])
+    let rest = &text[at..];
+    let mut from = 0;
+    while let Some(i) = rest[from..].find("\n}") {
+        let end = from + i + 2;
+        if matches!(rest.as_bytes().get(end), None | Some(b'\n')) {
+            return &rest[..end];
+        }
+        from = end;
+    }
+    ""
+}
+
+/// Whether `body`, a slice of `text`, is followed by a newline or the end of the file: a body cut inside a line is not whole.
+fn ends_a_line(text: &str, body: &str) -> bool {
+    let end = body.as_ptr() as usize - text.as_ptr() as usize + body.len();
+    matches!(text.as_bytes().get(end), None | Some(b'\n'))
 }
 
 /// The ask inbox only watches (the hard limit of the feature): no agent answers another's prompt through it. Its own file names nothing
@@ -1526,11 +1548,16 @@ fn the_ask_inbox_only_watches() {
     let mut scanned = vec![("asks.rs", inbox.as_str())];
     for (file, text, name) in [
         ("service.rs", &service, "keep_asks"),
+        ("service.rs", &service, "asks_now"),
         ("main.rs", &cli, "asks"),
         ("main.rs", &cli, "wait"),
     ] {
         let body = fn_body(text, name);
         assert!(body.lines().count() > 5, "{file}: no fn {name}: {body:?}");
+        assert!(
+            ends_a_line(text, body),
+            "{file}: fn {name} cut inside a line"
+        );
         scanned.push((name, body));
     }
     let found: Vec<String> = scanned
@@ -1581,4 +1608,11 @@ fn the_ask_inbox_only_watches() {
         "fn keep_asks(\n    x,\n) {\n    a;\n}"
     );
     assert_eq!(fn_body(text, "missing"), "");
+    // pub fn too; a brace that does not end its line is not the end; the end of the file ends it
+    let text = "pub fn asks_now(\n    x,\n) {\n}),\n    a;\n}";
+    assert_eq!(fn_body(text, "asks_now"), text);
+    assert!(ends_a_line(text, fn_body(text, "asks_now")));
+    let text = "pub(crate) fn y() {\n    b;\n}\nfn z() {}\n";
+    assert_eq!(fn_body(text, "y"), "pub(crate) fn y() {\n    b;\n}");
+    assert!(!ends_a_line(text, &text[..5]));
 }
