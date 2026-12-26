@@ -38,7 +38,11 @@ const KEEP_MIN: i64 = H24 + 10;
 /// The folder is walked at most this often (new files); the files found recent are read this often (what was appended).
 const WALK_EVERY: Duration = Duration::from_secs(60);
 const READ_EVERY: Duration = Duration::from_secs(15);
-const SAVE_EVERY: Duration = Duration::from_secs(60);
+/// Every five minutes (once a minute rewrote about 1 MB for most of the day: compaction marks it changed as old ids expire; audit): offsets and
+/// ids are one snapshot, so a restart reads at most that much again and counts nothing twice.
+const SAVE_EVERY: Duration = Duration::from_secs(300);
+/// A line stamped later than now by more than this is refused: it would stay in both windows until its time (a clock that ran ahead; audit).
+const AHEAD_MIN: i64 = 10;
 const CHUNK: usize = 1 << 20;
 /// A longer line is skipped (a tool's result of that size is a user line, never an answer).
 const MAX_LINE: usize = 64 << 20;
@@ -352,6 +356,10 @@ impl<'a> Scan<'a> {
         }
         loop {
             let k = self.string()?;
+            // a key written with an escape (`t\u0079pe`) is refused: a strict reader would see the key it spells (audit)
+            if k.contains(&b'\\') {
+                return None;
+            }
             if self.peek()? != b':' {
                 return None;
             }
@@ -639,7 +647,10 @@ impl Tally {
             return;
         };
         let minute = t.div_euclid(60);
-        if minute < now.div_euclid(60) - KEEP_MIN || l.id.is_empty() {
+        if minute < now.div_euclid(60) - KEEP_MIN
+            || minute > now.div_euclid(60) + AHEAD_MIN
+            || l.id.is_empty()
+        {
             return;
         }
         let Ok(minute) = u32::try_from(minute) else {
@@ -806,6 +817,7 @@ impl Tally {
     pub(crate) fn shares(&self, now: i64, ready: bool) -> Shares {
         let m3 = (now - H3 * 60).div_euclid(60);
         let m24 = (now - H24 * 60).div_euclid(60);
+        let m_now = now.div_euclid(60);
         let sums: Vec<(u128, u128)> = self
             .buckets
             .iter()
@@ -813,7 +825,7 @@ impl Tally {
                 let (mut s3, mut s24) = (0u128, 0u128);
                 for &(m, w) in b {
                     let m = i64::from(m);
-                    if m >= m24 {
+                    if m >= m24 && m <= m_now {
                         s24 += u128::from(w);
                         if m >= m3 {
                             s3 += u128::from(w);
@@ -966,6 +978,8 @@ fn walk(root: &Path, now: SystemTime) -> Vec<(PathBuf, (u64, u64))> {
             if kind.is_file() && name.as_encoded_bytes().ends_with(b".jsonl") {
                 recent(e.path(), &mut found);
             } else if kind.is_dir()
+                // a `subagents` that is a link is not followed out of the tree (audit)
+                && std::fs::symlink_metadata(e.path().join("subagents")).is_ok_and(|m| m.is_dir())
                 && let Ok(subs) = std::fs::read_dir(e.path().join("subagents"))
             {
                 for s in subs.flatten() {
@@ -1190,6 +1204,8 @@ mod tests {
             good.replace(r#""id":"msg_1""#, r#""id":"msg\"1""#),
             // trailing text
             format!("{good} x"),
+            // a key spelled with an escape, which a strict reader takes for `type` (here: a user's line)
+            good.replace(r#""parentUuid":null"#, r#""t\u0079pe":"user""#),
             // no usage
             good.replace(r#""usage":{"input_tokens""#, r#""usagf":{"input_tokens""#),
         ] {
@@ -1398,6 +1414,33 @@ mod tests {
         assert_eq!(s.of("3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3"), None);
     }
 
+    #[test]
+    fn a_line_stamped_ahead_of_now_is_refused() {
+        let mut t = Tally::default();
+        let lines = [
+            answer(A, NOW, "a", "claude-opus-5-5", &usage(0, 1, 0, 0, 0)),
+            // a clock far ahead: refused
+            answer(
+                B,
+                NOW + 76 * 365 * 86_400,
+                "b",
+                "claude-opus-5-5",
+                &usage(0, 1, 0, 0, 0),
+            ),
+            // a minute ahead (two clocks): kept, counted once its minute has come
+            answer(C, NOW + 60, "c", "claude-opus-5-5", &usage(0, 1, 0, 0, 0)),
+        ]
+        .join("\n");
+        t.feed(format!("{lines}\n").as_bytes(), NOW);
+        let s = t.shares(NOW, true);
+        assert_eq!(s.of(A), Some((10_000, 10_000)));
+        assert_eq!(s.of(B), None);
+        assert_eq!(s.of(C), None);
+        let s = t.shares(NOW + 60, true);
+        assert_eq!(s.of(B), None);
+        assert_eq!(s.of(C), Some((5_000, 5_000)));
+    }
+
     fn lab(name: &str) -> daneel_lab::LabRoot {
         let l = daneel_lab::LabRoot::new(name);
         std::fs::create_dir_all(l.path()).unwrap();
@@ -1561,6 +1604,17 @@ mod tests {
                 format!("proj-a/{A}/subagents/agent-x.jsonl")
             ]
         );
+        // a `subagents` that links out of the tree is not followed
+        let out = root.path().join("outside");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("agent-y.jsonl"), "").unwrap();
+        std::fs::create_dir_all(p.join("proj-b").join(A)).unwrap();
+        std::os::unix::fs::symlink(&out, p.join("proj-b").join(A).join("subagents")).unwrap();
+        let again: Vec<String> = walk(&p, SystemTime::now())
+            .into_iter()
+            .map(|(f, _)| f.strip_prefix(&p).unwrap().display().to_string())
+            .collect();
+        assert!(!again.iter().any(|f| f.contains("agent-y")), "{again:?}");
         // the negative: from a day and a half later none is recent
         let later = SystemTime::now() + Duration::from_secs(36 * 3600);
         assert!(walk(&p, later).is_empty());
