@@ -1528,10 +1528,45 @@ fn fn_body<'t>(text: &'t str, name: &str) -> &'t str {
     ""
 }
 
-/// Whether `body`, a slice of `text`, is followed by a newline or the end of the file: a body cut inside a line is not whole.
-fn ends_a_line(text: &str, body: &str) -> bool {
+/// Whether what follows `body`, a slice of `text`, begins another item: its next line that is not blank starts with a comment, an
+/// attribute, `fn`, `pub`, `impl`, another item's word or a module's `}`, or the file ends. A body cut early (a `}` at the start of a line
+/// inside a string literal) is followed by the rest of that body instead.
+fn next_is_an_item(text: &str, body: &str) -> bool {
     let end = body.as_ptr() as usize - text.as_ptr() as usize + body.len();
-    matches!(text.as_bytes().get(end), None | Some(b'\n'))
+    let Some(line) = text[end..].lines().skip(1).find(|l| !l.trim().is_empty()) else {
+        return true;
+    };
+    let l = line.trim_start();
+    [
+        "///", "//", "#[", "fn ", "pub", "impl", "}", "const ", "static ", "struct ", "enum ",
+        "use ", "mod ", "type ",
+    ]
+    .iter()
+    .any(|w| l.starts_with(w))
+}
+
+/// What the service's read of the output counts may hold: the one `list-panes`, by one local call, and nothing that writes into a pane.
+fn reads_only(body: &str) -> Result<(), String> {
+    let call = ["local_", "tm", "ux"].concat();
+    let writes = [
+        ["pas", "te"].concat(),
+        ["se", "nd"].concat(),
+        ["lo", "adb"].concat(),
+        ["se", "tb"].concat(),
+        ["lo", "ad-buffer"].concat(),
+        ["se", "t-buffer"].concat(),
+    ];
+    if !body.contains("list-panes") {
+        return Err("no list-panes".to_owned());
+    }
+    let calls = body.matches(call.as_str()).count();
+    if calls != 1 {
+        return Err(format!("{calls} local calls"));
+    }
+    match writes.iter().find(|w| body.contains(w.as_str())) {
+        Some(w) => Err(format!("names {w}")),
+        None => Ok(()),
+    }
 }
 
 /// The ask inbox only watches (the hard limit of the feature): no agent answers another's prompt through it. Its own file names nothing
@@ -1555,8 +1590,8 @@ fn the_ask_inbox_only_watches() {
         let body = fn_body(text, name);
         assert!(body.lines().count() > 5, "{file}: no fn {name}: {body:?}");
         assert!(
-            ends_a_line(text, body),
-            "{file}: fn {name} cut inside a line"
+            next_is_an_item(text, body),
+            "{file}: fn {name} cut early: {body}"
         );
         scanned.push((name, body));
     }
@@ -1611,8 +1646,33 @@ fn the_ask_inbox_only_watches() {
     // pub fn too; a brace that does not end its line is not the end; the end of the file ends it
     let text = "pub fn asks_now(\n    x,\n) {\n}),\n    a;\n}";
     assert_eq!(fn_body(text, "asks_now"), text);
-    assert!(ends_a_line(text, fn_body(text, "asks_now")));
-    let text = "pub(crate) fn y() {\n    b;\n}\nfn z() {}\n";
+    assert!(next_is_an_item(text, fn_body(text, "asks_now")));
+    let text = "pub(crate) fn y() {\n    b;\n}\n\nfn z() {}\n";
     assert_eq!(fn_body(text, "y"), "pub(crate) fn y() {\n    b;\n}");
-    assert!(!ends_a_line(text, &text[..5]));
+    assert!(next_is_an_item(text, fn_body(text, "y")));
+    // a `}` at the start of a line inside a string literal cuts the body early: what follows is no item
+    let text = "fn keep_asks() {\n    let s = \"a\n}\nmore text\";\n    b;\n}\n\nfn after() {}\n";
+    let cut = fn_body(text, "keep_asks");
+    assert_eq!(cut, "fn keep_asks() {\n    let s = \"a\n}");
+    assert!(!next_is_an_item(text, cut));
+    // the service's one read: list-panes by one local call, writing nothing
+    let read = fn_body(&service, "output_counts");
+    assert!(
+        next_is_an_item(&service, read),
+        "output_counts cut early: {read}"
+    );
+    assert_eq!(reads_only(read), Ok(()), "{read}");
+    let call = ["local_", "tm", "ux"].concat();
+    let ok = format!("fn r() {{\n    {call}(c, &[\"list-panes\", \"-a\"], d)\n}}");
+    assert_eq!(reads_only(&ok), Ok(()));
+    for bad in [
+        ok.replace("list-panes", "list-windows"),
+        format!("{ok}\n{call}(c, &[\"x\"], d)"),
+        ok.replace("\"-a\"", &format!("\"{}\"", ["sen", "d-keys"].concat())),
+        ok.replace("\"-a\"", &format!("\"{}\"", ["lo", "ad-buffer"].concat())),
+        ok.replace("\"-a\"", &format!("\"{}\"", ["se", "t-buffer"].concat())),
+        ok.replace("\"-a\"", &format!("\"{}\"", ["pas", "teb"].concat())),
+    ] {
+        assert!(reads_only(&bad).is_err(), "{bad}");
+    }
 }
