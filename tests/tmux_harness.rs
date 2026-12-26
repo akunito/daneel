@@ -121,6 +121,70 @@ fn refused_lab_roots_are_never_created() {
     }
 }
 
+/// The guard's check of the layout's lock pairs (bar_layout.rs `lock_dir`, in the runtime dir's `daneel/s`): one there fails unless it is the
+/// pair of a socket in the live tmux dir. DTL_LIVE_ROOT puts the check's /run and /tmp in a folder of the test's; nothing real is read.
+#[test]
+fn a_stray_layout_lock_is_found() {
+    let uid = std::fs::metadata("/proc/self").map_or(0, |m| m.uid());
+    let lab = LabRoot::new("laylock");
+    let live = lab.path().join("live");
+    let run = live.join(format!("run/user/{uid}"));
+    let socks = run.join(format!("tmux-{uid}"));
+    let locks = run.join("daneel/s");
+    std::fs::create_dir_all(&socks).expect("mkdir");
+    std::fs::create_dir_all(&locks).expect("mkdir");
+    std::fs::write(socks.join("default"), "").expect("write");
+    // bar_layout.rs `lock_name`
+    let name = |socket: &Path, ext: &str| {
+        let hash = socket
+            .as_os_str()
+            .as_encoded_bytes()
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            });
+        format!("layout-{hash:016x}.{ext}")
+    };
+    let check = || {
+        Command::new("sh")
+            .arg("-c")
+            .arg(". \"$DTL_LIB\"\ndtl_check_live_dir")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("DTL_LIB", LIB)
+            .env("DTL_LIVE_ROOT", &live)
+            .output()
+            .expect("spawn sh")
+    };
+    let default = socks.join("default");
+    for ext in ["lock", "wait"] {
+        std::fs::write(locks.join(name(&default, ext)), "").expect("write");
+    }
+    let out = check();
+    assert_ok(&out);
+    for (socket, ext) in [
+        ("/elsewhere/s.abcdef", "wait"),
+        ("/elsewhere/s.abcdef", "lock"),
+    ] {
+        let stray = locks.join(name(Path::new(socket), ext));
+        std::fs::write(&stray, "").expect("write");
+        let out = check();
+        assert_eq!(out.status.code(), Some(1));
+        assert_fails_with(
+            &out,
+            &format!(
+                "check-live-tmux-dir: stray layout lock: {}",
+                stray.display()
+            ),
+        );
+        std::fs::remove_file(stray).expect("remove");
+    }
+    // the live server's pair alone again, and that of the server once its socket is gone
+    assert_ok(&check());
+    std::fs::remove_file(&default).expect("remove");
+    assert_fails_with(&check(), "stray layout lock");
+}
+
 /// Whatever name it goes by, a server outside the lab is not stopped.
 #[test]
 fn only_the_labs_own_servers_are_stopped() {

@@ -2417,6 +2417,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(top);
     }
 
+    /// lab/tmux-lab.sh's `dtl_fnv1a` (its check of stray layout locks) names a socket as `lock_name` does: a comma, a space, a glob's
+    /// characters and a byte past ASCII (é in UTF-8) too, with a UTF-8 locale set.
+    #[test]
+    fn the_lab_names_a_lock_as_a_layout_does() {
+        let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lab/tmux-lab.sh");
+        for socket in [
+            "/run/user/1000/tmux-1000/default",
+            "/tmp/tmux-501/a,b",
+            "/a b/*?[x]",
+            "/tmp/caf\u{e9}/s",
+        ] {
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(". \"$1\"; dtl_fnv1a \"$2\"")
+                .args(["sh", lib, socket])
+                .env("LANG", "C.UTF-8")
+                .output()
+                .expect("spawn sh");
+            let want = lock_name(Path::new(socket));
+            let got = format!(
+                "layout-{}.lock",
+                String::from_utf8_lossy(&out.stdout).trim_end()
+            );
+            assert_eq!(
+                got,
+                want,
+                "{socket}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        assert_eq!(
+            lock_name(Path::new("/run/user/1000/tmux-1000/default")),
+            "layout-a10b369955cf3d60.lock"
+        );
+    }
+
     /// bar.nix's undo takes out the names of this file, which are the ones written here.
     #[test]
     fn the_undo_of_the_bar_lists_every_option() {

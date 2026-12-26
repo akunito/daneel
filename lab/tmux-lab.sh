@@ -116,23 +116,47 @@ dtl_stop() (
 	rm -f "$sock"
 )
 
-# Fails on sockets left in the live tmux dirs (anything but `default`) and on tmux *.lock files in the runtime dir not belonging to the `default` server.
+# dtl_fnv1a STRING: FNV-1a 64 of its bytes in 16 hex digits, as bar_layout.rs `lock_name` names a server's lock pair. Signed 64-bit arithmetic
+# that wraps, byte by byte in the C locale: measured equal to Rust 2026-12-26 in bash 5.3 (also as sh), dash 0.5.13, busybox sh and zsh, with a
+# comma, a space, glob characters and UTF-8 bytes past ASCII (each gave 195 for the byte 0xc3; the `& 255` is for a shell whose char is signed).
+dtl_fnv1a() (
+	LC_ALL=C
+	[ $((4294967296 * 4294967295)) = -4294967296 ] || dtl_die "this sh has no wrapping 64-bit arithmetic" || exit 1
+	s=$1
+	h=-3750763034362895579
+	while [ -n "$s" ]; do
+		r=${s#?}
+		c=${s%"$r"}
+		s=$r
+		h=$(((h ^ ($(printf %d "'$c") & 255)) * 1099511628211))
+	done
+	printf '%016x\n' "$h"
+)
+
+# Fails on sockets left in the live tmux dirs (anything but `default`), on tmux *.lock files in the runtime dir not belonging to the `default`
+# server, and on the layout's lock pairs in the runtime dir's daneel/s of a server whose socket is not in the live tmux dirs.
+# DTL_LIVE_ROOT: a folder put before /run and /tmp, only for the guard's own tests (tests/tmux_harness.rs).
 dtl_check_live_dir() (
 	uid=$(id -u)
+	r=${DTL_LIVE_ROOT:-}
 	bad=0
 	seen=' '
-	for d in "/run/user/$uid/tmux-$uid" "${TMUX_TMPDIR:-/tmp}/tmux-$uid" "/tmp/tmux-$uid"; do
+	live=
+	for d in "$r/run/user/$uid/tmux-$uid" "${TMUX_TMPDIR:-$r/tmp}/tmux-$uid" "$r/tmp/tmux-$uid"; do
 		case $seen in *" $d "*) continue ;; esac
 		seen="$seen$d "
 		[ -d "$d" ] || continue
 		for s in "$d"/* "$d"/.[!.]*; do
 			[ -e "$s" ] || [ -L "$s" ] || continue
+			live="$live$s
+"
 			[ "${s##*/}" = default ] && continue
 			printf 'check-live-tmux-dir: stray entry in live tmux dir: %s\n' "$s" >&2
 			bad=1
 		done
 	done
-	for d in "/run/user/$uid" "${XDG_RUNTIME_DIR:-}"; do
+	names=
+	for d in "$r/run/user/$uid" "${XDG_RUNTIME_DIR:-}"; do
 		[ -n "$d" ] && [ -d "$d" ] || continue
 		case $seen in *" $d "*) continue ;; esac
 		seen="$seen$d "
@@ -140,6 +164,23 @@ dtl_check_live_dir() (
 			[ -e "$l" ] || continue
 			case ${l##*/} in *.default.lock) continue ;; esac
 			printf 'check-live-tmux-dir: stray tmux lock: %s\n' "$l" >&2
+			bad=1
+		done
+		for l in "$d"/daneel/s/layout-*.lock "$d"/daneel/s/layout-*.wait; do
+			[ -e "$l" ] || [ -L "$l" ] || continue
+			# the names of the live sockets' pairs, worked out at the first lock found (a fork a byte of each path)
+			if [ -z "$names" ]; then
+				names=' '
+				while IFS= read -r s; do
+					[ -n "$s" ] || continue
+					n=$(dtl_fnv1a "$s") || exit 1
+					names="${names}layout-$n.lock layout-$n.wait "
+				done <<EOF
+$live
+EOF
+			fi
+			case $names in *" ${l##*/} "*) continue ;; esac
+			printf 'check-live-tmux-dir: stray layout lock: %s\n' "$l" >&2
 			bad=1
 		done
 	done
