@@ -48,9 +48,10 @@ pub(crate) struct Ask {
     /// A poll found the pane shown while it asked: its session has a client, its window is the session's current one and it is the active
     /// pane. A toast alone is not seen. On another machine a client there counts too (the poll does not say whose client it is).
     pub(crate) seen: bool,
-    /// This machine's asks only: the pane's output count as last read, and when (boot clock) it last moved. Not kept in the file: a restart
-    /// reads it again.
-    pub(crate) out: Option<(u64, Duration)>,
+    /// This machine's asks only: the pane's output count as last read, when (boot clock) it last moved, and when a read last showed the
+    /// pane. The quiet time is from the move to that read, never to now: a read that failed, or did not list the pane, is no time quiet.
+    /// Not kept in the file: a restart reads it again.
+    pub(crate) out: Option<(u64, Duration, Duration)>,
 }
 
 /// What a poll changed, for the log: no name of anything in it.
@@ -236,15 +237,16 @@ impl Inbox {
     }
 
     /// The output counts of `host`'s panes (this machine's), read at `boot`: an ask whose count moved, or was not read before, starts its
-    /// quiet time again. A pane not in the list keeps what it had.
+    /// quiet time again; one whose count stayed is quiet up to this read. A pane not in the list keeps what it had (no time is added).
     pub(crate) fn see_output(&mut self, host: &str, counts: &[(u32, u64)], boot: Duration) {
         for a in self.open.iter_mut().filter(|a| a.host == host) {
             let Some(&(_, n)) = counts.iter().find(|c| c.0 == a.pane) else {
                 continue;
             };
-            if a.out.is_none_or(|(was, _)| was != n) {
-                a.out = Some((n, boot));
-            }
+            a.out = match a.out {
+                Some((was, moved, _)) if was == n => Some((n, moved, boot)),
+                _ => Some((n, boot, boot)),
+            };
         }
     }
 
@@ -400,7 +402,7 @@ impl Inbox {
                     .map(|(_, at)| boot.saturating_sub(*at));
                 let doubted = a
                     .out
-                    .is_some_and(|(_, at)| boot.saturating_sub(at) >= DOUBT_AFTER);
+                    .is_some_and(|(_, moved, read)| read.saturating_sub(moved) >= DOUBT_AFTER);
                 ask_value(a, since, since.is_none_or(|e| e > stale_after), doubted)
             })
             .collect();
@@ -986,15 +988,23 @@ mod tests {
         // no count read: never doubted, however long
         assert_eq!(doubted(&i, 10_000), both(false, false));
         assert!(i.asks_on("host-a") && !i.asks_on("host-c"));
-        i.see_output("host-a", &[(1, 5), (9, 1)], Duration::from_secs(100));
+        // each poll reads the counts; the quiet time runs from the last move to the last read
+        let read = |i: &mut Inbox, n: u64, at: u64| {
+            i.see_output("host-a", &[(1, n), (9, 1)], Duration::from_secs(at))
+        };
+        read(&mut i, 5, 100);
+        read(&mut i, 5, 109);
         assert_eq!(doubted(&i, 109), both(false, false));
+        read(&mut i, 5, 110);
         assert_eq!(doubted(&i, 110), both(true, false));
         // the same count read again: the quiet time goes on
-        i.see_output("host-a", &[(1, 5)], Duration::from_secs(111));
+        read(&mut i, 5, 111);
         assert_eq!(doubted(&i, 111), both(true, false));
         // it printed: undoubted, and doubted again after another quiet DOUBT_AFTER
-        i.see_output("host-a", &[(1, 6)], Duration::from_secs(112));
+        read(&mut i, 6, 112);
+        read(&mut i, 6, 121);
         assert_eq!(doubted(&i, 121), both(false, false));
+        read(&mut i, 6, 122);
         assert_eq!(doubted(&i, 122), both(true, false));
         // another host's counts are not this pane's
         i.see_output("host-b", &[(1, 7)], Duration::from_secs(122));
@@ -1015,6 +1025,30 @@ mod tests {
             Duration::from_secs(131),
         );
         assert!(matches!(ev[..], [Event::Closed { why: "left", .. }]));
+    }
+
+    /// Only a read that shows the pane counts its quiet time: reads that fail (no call), or a list without the pane, are no time quiet.
+    #[test]
+    fn a_failed_read_is_no_quiet_time() {
+        let mut i = Inbox::load(None, &[]);
+        i.see("host-a", &reply(7, vec![pane(1, "ask")]), 100);
+        let doubted = |i: &Inbox, boot: u64| {
+            let v = daneel_json::parse(
+                i.wire(Duration::from_secs(86400), Duration::from_secs(boot))
+                    .trim_end(),
+            )
+            .expect("JSON");
+            from_wire(&v).expect("asks").0[0].doubted
+        };
+        i.see_output("host-a", &[(1, 5)], Duration::from_secs(100));
+        // the server did not answer for a minute: nothing read, nothing quiet
+        assert!(!doubted(&i, 160));
+        // a read without the pane: still nothing
+        i.see_output("host-a", &[(9, 1)], Duration::from_secs(161));
+        assert!(!doubted(&i, 161));
+        // a read that shows it with the same count: it printed nothing since the first read, quiet
+        i.see_output("host-a", &[(1, 5)], Duration::from_secs(165));
+        assert!(doubted(&i, 170));
     }
 
     #[test]
