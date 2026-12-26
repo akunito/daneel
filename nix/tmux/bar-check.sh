@@ -3059,7 +3059,8 @@ EOF
   # The bar over tmux's own: 8.028 to 8.079 (0.6 % wide) in ten tries at load 17 to 44 and one at load 7, the best of 3 rounds in each
   # (2026-12-25, this check's own code, a Zen 3 laptop; in µs of CPU time it was 20 % wide). The heavier format below, same tries: 8.955 to
   # 9.005. 8.500 is between them, 5 % over the highest and 5 % under the lowest heavier one: not the ratio + 25 % of the CPU-time bounds,
-  # which the heavier one would pass. A compiler or a tmux that moves the ratio: measured again then.
+  # which the heavier one would pass. A compiler or a tmux that moves the ratio: measured again then. After the cut of 2026-12-26 (below) the bar
+  # reads 7.875 to 7.915, some 7 % under 8.500: a growth of that much would pass here; re-setting it is its own decision (backlog).
   within main us own 8500 || { echo "$t: a redraw of the bar takes ${perfBest[main.us]} instructions, $(ratio "${perfBest[main.us]}" "${perfBest[main.own]}") times tmux's own (${perfBest[main.own]}), over 8.500" >&2; exit 1; }
   us=${perfBest[main.us]} own=${perfBest[main.own]}
   # And it counts the work: the tabs' formats several times over are over the bound by the same path, and take more than 1.8 times as many
@@ -3089,7 +3090,7 @@ EOF
   else
     pairs "worst worst own60" "worstheavy worstheavy own60"
   fi
-  # 6.257 to 6.323 (1.1 % wide) in the same eleven tries, best of 3; 6.500 is 2.7 % over the highest seen (6.328, another run's), not 5 %: the
+  # Before the cut of 2026-12-26 (history; the bound now is below): 6.257 to 6.323 (1.1 % wide) in the same eleven tries, best of 3; 6.500 was 2.7 % over the highest seen (6.328, another run's), not 5 %: the
   # spread is 1.1 %, and the resting tabs' format expanded once more (the 30-tab negative: 6.631 to 6.661 times here) must be red. The negative
   # here is heavier in what only this form draws (worstheavy,
   # perfStart): 6.615 to 6.644 in three runs, about 2 % over the bound, the form itself 6.299 to 6.317 in them. Twelve lines of tabs (bar.rows_max 12, the same 60 tabs, lines still hidden; on the supported
@@ -3103,10 +3104,23 @@ EOF
   # redraw (the denominator) moved up to 0.58 % between runs, and 6.516 plus the known 1.1 % spread is 6.59: 6.500 flipped on that noise for
   # every landing. No licence to grow: the next step cuts the worst form (the doubt, hover and remote parts per tab at 60 tabs) to 6.3 or less
   # and sets the bound to that measure plus 1.5 %. worstheavy (6.809 that day) stays red against it.
-  within worst worst own60 6600 || { echo "$t: the worst form at 60 tabs takes $worst instructions, $(ratio "$worst" "$own60") times tmux's own ($own60), over 6.600" >&2; exit 1; }
+  # 2026-12-26, the cut (bar.nix pillOf and @daneel_tab_rest): each pill and the resting tab are read from options, so that a line's loop
+  # scans an option's name for every window of another line, and strftime a shorter tab format. Nothing drawn changed (each status line
+  # compared, old against new, at 60, 30 and 6 tabs: at rest, a choice, a pulse, a rename, a hover, a drag, a view tab, window names with #,
+  # }, #[..], #{..}, %H and #(..), bare pills, each group form, folded groups, a 40-column client, 40 remote pills, and a doubt and a hidden
+  # machine that match a client: the audit's run; the first script's doubt and hidden machine drew nothing different and proved nothing).
+  # The form here 6.165 and 6.172 in two runs (worstheavy 6.468 to 6.493); the bound is the highest plus 1.5 %: 6.265, worstheavy some 3.6 %
+  # over it. The bar's own count is steady (0.2 %); tmux's own moves 1.2 % between runs. What the parts cost a frame
+  # at 60 tabs, each taken out of the format, before -> after the cut (a lab copy of this harness, best of 3, million instructions of
+  # 105.3 -> 100.1, tmux's own 16.3): the doubt's test 0.45 -> 0.47; the hover's hidden test 2.23 -> 1.35 (the bar's own hidden test
+  # before the hover: 1.99 -> 0.98); the remote parts (@daneel_gr<k>, DANEEL_RMT_S<k>) 0.85 -> 0.67; each tab's chosen test
+  # (@daneel_chosen) 1.37 -> 1.36; the four together 4.84 -> 3.21. The 30 tabs above went from 8.333 to 8.413 (four earlier runs) to 7.890
+  # and 7.915 (their heavier one 8.849 and 8.841, still red at 8.500). The remote bound's denominator, that bar at 12 lines, is cheaper
+  # too: the same 40 pills read 1.125 times it (1.095 before), against 1.150.
+  within worst worst own60 6265 || { echo "$t: the worst form at 60 tabs takes $worst instructions, $(ratio "$worst" "$own60") times tmux's own ($own60), over 6.265" >&2; exit 1; }
   heavy=$(ratio "${perfBest[worstheavy.worstheavy]}" "${perfBest[worstheavy.own60]}")
-  if within worstheavy worstheavy own60 6600; then echo "$t: the bound at 60 tabs does not see a heavier format: $heavy times tmux's own, within 6.600" >&2; exit 1; fi
-  echo "$t: the grid's worst at 60 tabs: a redraw $worst instructions, tmux's own $own60: $(ratio "$worst" "$own60") (bound 6.600; the heavier one $heavy, red against it); with twelve lines of tabs $tall (no bound)"
+  if within worstheavy worstheavy own60 6265; then echo "$t: the bound at 60 tabs does not see a heavier format: $heavy times tmux's own, within 6.265" >&2; exit 1; fi
+  echo "$t: the grid's worst at 60 tabs: a redraw $worst instructions, tmux's own $own60: $(ratio "$worst" "$own60") (bound 6.265; the heavier one $heavy, red against it); with twelve lines of tabs $tall (no bound)"
   perfStop own60 worst worstheavy
   # Other machines' sessions (crates/daneel-client/src/remote.rs), on the tmux that draws twelve lines of tabs (patch 0001).
   if [ "$t" = "$SUPPORTED_TMUX" ]; then
@@ -3152,7 +3166,9 @@ EOF
     # laptop (2026-12-26, 3.8a, load 1) 1.095 times it, and the flag ignored (remoteheavy: each of those lines walks the 30 windows) 1.339.
     # Over tmux's own that is 9.45 times, over the 8.500 of four lines: the 7 lines more cost about 0.67 million instructions each to draw
     # whatever they hold (lines of 160 plain x's: 82.4 million against 77.7 without them), the pills' styles 0.6 and their names and marks
-    # by lookup 2.1 (67 thousand a pill, as the plan's audit measured). 1.150 is 5 % over the highest seen, 14 % under the negative.
+    # by lookup 2.1 (67 thousand a pill, as the plan's audit measured). 1.150 was 5 % over the highest seen, 14 % under the negative. After
+    # the bar's cut of 2026-12-26 its denominator is cheaper: 1.120 to 1.125, 2.2 % under 1.150 (spread 0.45 %); each further cut of the bar
+    # raises this ratio, so re-measure it with the next one.
     pairs "rem rtall rem remheavy rown"
     within rem rem rtall 1150 || { echo "$t: 40 remote pills take ${perfBest[rem.rem]} instructions, $(ratio "${perfBest[rem.rem]}" "${perfBest[rem.rtall]}") times the bar without them (${perfBest[rem.rtall]}), over 1.150" >&2; exit 1; }
     if within rem remheavy rtall 1150; then echo "$t: the remote bound does not see the line flag ignored: $(ratio "${perfBest[rem.remheavy]}" "${perfBest[rem.rtall]}") times, within 1.150" >&2; exit 1; fi

@@ -88,7 +88,7 @@ let
   # under that).
   options = { tab = one bar.resting; current = one bar.current; aim = targetPill; arm = preArmPill; inherit says; held = heldPill; ghost = line hintLeft " ${bar.hosts}"; };
   # E: expands with the flags of the line around it, strftime too: the ctx chip's %% is one % here as well (measured on 3.7b)
-  tabs = k: "#{W:${bar.item k "#{E:@daneel_drag_tab}"},${bar.item k "#{E:@daneel_drag_current}"}}";
+  tabs = k: "#{W:${bar.item k "@daneel_gpill_dr"},${bar.item k "@daneel_gpill_dc"}}";
 
   # the hosts line, with the tab under the pointer over it
   zoneMark = "#{?${same (var "Z") "left"},◧,#{?${same (var "Z") "right"},◨,#{?${same (var "Z") "above"},⬒,#{?${same (var "Z") "below"},⬓,⇄}}}}";

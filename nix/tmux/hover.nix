@@ -7,7 +7,7 @@
 #
 # How it is drawn: a move onto a cut name sets the hover's state in hidden global environment variables (DANEEL_HV_*: which client, which
 # layout line, the columns covered, the width), and each pill of that line on that client is drawn by @daneel_hv_tab instead of as itself. A
-# pill's hidden test and a head are read through DANEEL_HV_TABH and DANEEL_HV_HEAD (bar.nix pillOf, headOf), which hold the bar's
+# pill's hidden test and a head are read through DANEEL_HV_TABH and DANEEL_HV_HEAD (bar.nix pillBody, headOf), which hold the bar's
 # @daneel_tab_hidden and @daneel_ghead while no hover is on and the hover's own while one is. The hovered pill becomes a text of its own
 # background (`panel`, as a message's: it covers the picture under the bar) as wide as the cells it covers; the covered pills are not drawn,
 # and the line's leftmost one, whose blank before it holds the side column and the line's fill, keeps that blank and loses its pill. A side name
@@ -148,11 +148,11 @@ let
 in
 {
   inherit reset moveKeys;
-  # what bar.nix pillOf and headOf read
+  # what bar.nix pillBody and headOf read
   tabHidden = "#{E:DANEEL_HV_TABH}";
   headOf = "#{E:DANEEL_HV_HEAD}";
   lines = enabled: [
-    # what a pill's hidden branch reads (bar.nix pillOf): nothing while no hover is on, where it is hidden for good
+    # what a pill's hidden branch reads (bar.nix pillBody): nothing while no hover is on, where it is hidden for good
     ''set -g @daneel_hv "#{?${v "T"},#{E:@daneel_hv_tab},}"''
     ''set -g @daneel_hv_tab "${tab}"''
     ''set -g @daneel_hv_head "${head}"''

@@ -324,8 +324,14 @@ let
   # once for every window that is not on it, and a conditional around the body made a redraw 1.8 % dearer, one in the hidden option 1.1 %
   # (checks.tmux-bar on 3.8a: 8.416 and 8.369 times tmux's own against main's 8.265). So nothing is asked while no hover is on, and here is
   # only the option's name.
-  pillOf = k: body: "#{?#{==:#{@daneel_gline},${lineOf k}},#{?#{@daneel_gfold},,#{?${hidden},#{E:@daneel_hv},${body}}},}";
-  item = k: body: headOf k + pillOf k body;
+  # The pill itself is in an option too (@daneel_gpill_<r|c|dr|dc>: a resting or current tab, the drag's resting or current one), so that a
+  # line's loop scans only its name for the windows of other lines: written out there, the grid's worst form at 60 tabs took 4.4 % more (6.427
+  # times tmux's own against 6.159; checks.tmux-bar's count of instructions in a lab copy of it, 3.8a, 2026-12-26, a laptop).
+  pillBody = body: "#{?#{@daneel_gfold},,#{?${hidden},#{E:@daneel_hv},${body}}}";
+  pillOf = k: opt: "#{?#{==:#{@daneel_gline},${lineOf k}},#{E:${opt}},}";
+  # `opt` is an option's NAME (@daneel_gpill_*), never text: its value is read by #{E:} in the loop, per window
+  item = k: opt: headOf k + pillOf k opt;
+  drawn = f: "#{E:@daneel_gpre}#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange]";
   # the colours of the tab's group, and the ground of its line (bar.group.background)
   bySlot = colours: "#{s/${lib.concatStringsSep ";s/" (lib.imap1 (i: c: "^${toString i}$/${c}/") colours)}:@daneel_gslot}";
   groupColour = "#{?#{@daneel_gslot},${bySlot groups},${dim}}";
@@ -364,10 +370,8 @@ let
   # @daneel_gr<k>: it has nothing of this machine's, only other machines' sessions: no window is walked at all (a line's #{W:} is about 4
   # million instructions at 30 tabs, the plan's audit on 3.8a; the layout's flag, and the wheel's)
   tabs = k:
-    let
-      drawn = f: "#{E:@daneel_gpre}#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange]";
-      loop = one: "#{W:${one "window-status-format"},${one "window-status-current-format"}}";
-    in "#{?#{@daneel_gr${toString k}},,#{?${drag.on},${drag.tabs k},#{?#{@daneel_gh${toString k}},${loop (f: item k (drawn f))},${loop (f: pillOf k (drawn f))}}}}";
+    let loop = one: "#{W:${one "@daneel_gpill_r"},${one "@daneel_gpill_c"}}";
+    in "#{?#{@daneel_gr${toString k}},,#{?${drag.on},${drag.tabs k},#{?#{@daneel_gh${toString k}},${loop (item k)},${loop (pillOf k)}}}}";
   # Other machines' sessions (crates/daneel-client/src/remote.rs): the text the layout wrote for the layout line this status line shows, by
   # the session's DANEEL_RMT_S<k> (`#{E:}` of a value `#{E:X}` expands X, measured on 3.8a by the plan); only while the service's lease
   # runs, as the host chips (after a stop or a crash no pill stays). Nothing is asked while the session has none: the empty lookup is all a
@@ -882,6 +886,10 @@ let
     ''set -g @daneel_gcolour "${groupColour}"''
     ''set -g @daneel_gbg "${groupGround}"''
     ''set -g @daneel_gpre "${pre " "}"''
+    ''set -g @daneel_gpill_r "${pillBody (drawn "window-status-format")}"''
+    ''set -g @daneel_gpill_c "${pillBody (drawn "window-status-current-format")}"''
+    ''set -g @daneel_gpill_dr "${pillBody "#{E:@daneel_drag_tab}"}"''
+    ''set -g @daneel_gpill_dc "${pillBody "#{E:@daneel_drag_current}"}"''
     # drawn through DANEEL_HV_HEAD (hover.nix), as @daneel_tab_hidden through DANEEL_HV_TABH
     ''set -g @daneel_ghead "${head}"''
     ''set -g @daneel_gmarks "${marks}"''
@@ -914,7 +922,11 @@ let
     "set -g @daneel_palette_cmd { ${paletteCommand} }"
     # both tabs in options: a conditional around the tab itself would scan all of it once more (8.4 ms a frame against 7.0, measured)
     # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
-    ''setw -g window-status-format "#{?#{E:@daneel_chosen},#{E:@daneel_tab_picked},#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},${restingEither}},${restingEither}}}"''
+    # the resting tab by its option: written out twice here, the one of the pulse's branch was scanned for each tab while no pulse is on, and
+    # the line went through strftime for each tab (written out, the worst form at 60 tabs 1.2 to 1.3 % dearer; a lab copy of checks.tmux-bar's
+    # count, 3.8a, 2026-12-26)
+    ''set -g @daneel_tab_rest "${restingEither}"''
+    ''setw -g window-status-format "#{?#{E:@daneel_chosen},#{E:@daneel_tab_picked},#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},#{E:@daneel_tab_rest}},#{E:@daneel_tab_rest}}}"''
     ''setw -g window-status-current-format "#{?#{&&:#{E:@daneel_chosen},#{!:${pic}}},#{E:@daneel_tab_picked_current},${tab current}}"''
   ] ++ select.lines ++ [ renameGone ] ++ wheel ++ hover.lines (enabled "HOVER" "bar.hover") ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
@@ -956,7 +968,7 @@ let
     ++ map (k: undoKeys.back { } "root:${k}") hover.moveKeys ++ hover.undo
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
-    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "gpill_r" "gpill_c" "gpill_dr" "gpill_dc" "tab_rest" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of
