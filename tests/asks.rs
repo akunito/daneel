@@ -740,6 +740,13 @@ fn the_reviewer_reviews_an_open_ask() {
     let reviewer = conversation_pane(&l, REVIEWER);
     let other = conversation_pane(&l, "2f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
     let a0 = pane_id(&l, "host-a", "main:0");
+    // a short title that the shell's prompt does not set again: the row's words leave the review its room (the panel draws a review whole
+    // or not at all; a title of the clone's path took it, 2026-12-26)
+    l.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:0", "allow-set-title", "off"],
+    );
+    l.h.tmux("host-a", &["select-pane", "-t", "main:0", "-T", "t"]);
     l.set_state("host-a", "blocked:permission");
     let mut service = l.service();
     l.wait("every host", |v| served(v) && ok(v, "host-c"));
