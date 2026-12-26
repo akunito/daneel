@@ -1686,3 +1686,119 @@ fn send_file_does_not_wait_for_what_ssh_left_behind() {
         "waited {took:?} for what ssh left behind"
     );
 }
+
+/// `daneel send-file HOST SERVER PANE -- FILE`: sent, then its path alone goes into the prompt of an agent there, between the paste's markers
+/// and with no Enter after it; into a pane that runs no agent nothing goes, and the message says where the file is, which stays there.
+#[test]
+fn send_file_pastes_its_path_into_an_agent_and_never_sends() {
+    let Some(h) = hosts("sendp") else { return };
+    configure(&h, "");
+    let file = h.path("note.txt");
+    std::fs::write(&file, b"hello there").expect("write");
+    let f = file.to_str().expect("utf-8");
+    // an agent as tmux names it, bracketed paste on, at its prompt; and a pane that is no agent
+    // -icrnl: an Enter would show as ^M where its echo can be seen (as a newline it only moved the cursor to an empty line: audit)
+    let agent = "exec bash -c 'stty -icrnl; printf \"\\033[?2004hREADY\"; exec -a claude bash -c \"while :; do sleep 100; done\"'";
+    h.tmux("host-b", &["new-window", "-d", "-t", "main:7", agent]);
+    h.tmux("host-b", &["new-window", "-d", "-t", "main:8", "exec cat"]);
+    let until = |what: &str, f: &dyn Fn() -> bool| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(5),
+            Duration::from_millis(10),
+            || if f() { Ok(()) } else { Err(String::new()) },
+        )
+    };
+    until("claude in front", &|| {
+        h.tmux(
+            "host-b",
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                "main:7",
+                "#{pane_current_command} #{bracket_paste_flag}",
+            ],
+        )
+        .trim()
+            == "claude 1"
+    });
+    h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:7", "@claude", "idle"],
+    );
+    let server = h.tmux("host-b", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let pane = |w: &str| {
+        h.tmux("host-b", &["display-message", "-p", "-t", w, "#{pane_id}"])
+            .trim()
+            .trim_start_matches('%')
+            .to_owned()
+    };
+    let (code, v) = json(
+        &h,
+        &[
+            "send-file",
+            "host-b",
+            server.trim(),
+            &pane("main:7"),
+            "--",
+            f,
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    let data = v.get("data").expect("data");
+    assert_eq!(
+        data.get("result").and_then(Value::as_str),
+        Some("pasted"),
+        "{v}"
+    );
+    let path = data
+        .get("path")
+        .and_then(Value::as_str)
+        .expect("path")
+        .to_owned();
+    assert_eq!(std::fs::read(&path).expect("read there"), b"hello there");
+    // the tty there echoes what reached it: the markers, the path, and no line end after it (-J: a long path wraps)
+    until("the path in the prompt, its markers closed", &|| {
+        h.tmux("host-b", &["capture-pane", "-p", "-J", "-t", "main:7"])
+            .contains(&format!("{path}^[[201~"))
+    });
+    let shown = h.tmux("host-b", &["capture-pane", "-p", "-J", "-t", "main:7"]);
+    let line = shown.lines().find(|l| l.contains(&path)).expect("line");
+    assert!(line.trim_end().ends_with("^[[201~"), "{line:?}");
+    assert_eq!(
+        shown.trim_end().lines().last(),
+        Some(line),
+        "something came after the path: {shown:?}"
+    );
+    let (code, v) = json(
+        &h,
+        &[
+            "send-file",
+            "host-b",
+            server.trim(),
+            &pane("main:8"),
+            "--",
+            f,
+        ],
+    );
+    // a refusal: its own exit and code, not any failure
+    assert_eq!(code, 3, "{v}");
+    assert!(v.to_string().contains("\"code\":\"not_pasted\""), "{v}");
+    let said = v.to_string();
+    assert!(
+        said.contains("there: /") && said.contains("runs no agent"),
+        "{said}"
+    );
+    let files = h.path("host-b/homedir/.local/state/daneel/files");
+    assert_eq!(
+        std::fs::read_dir(&files).map(|r| r.count()).unwrap_or(0),
+        2,
+        "the refused paste's file is not there"
+    );
+    assert!(
+        !h.tmux("host-b", &["capture-pane", "-p", "-t", "main:8"])
+            .contains("daneel"),
+        "something reached the pane that is no agent"
+    );
+}

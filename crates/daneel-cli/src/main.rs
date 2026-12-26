@@ -801,7 +801,9 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["paste", name, server, pane] => paste(a, name, server, pane),
         // A file to that machine, by the agent's put; its path there is printed
         #[cfg(feature = "client")]
-        ["send-file", name, file] => send_file(a, name, file),
+        ["send-file", name, file] => send_file(a, name, None, file),
+        #[cfg(feature = "client")]
+        ["send-file", name, server, pane, file] => send_file(a, name, Some((server, pane)), file),
         // What is in that tab.
         #[cfg(feature = "client")]
         ["view", name, server, pane] if !a.json => {
@@ -1800,16 +1802,27 @@ fn paste(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Error
     ))
 }
 
-/// `daneel send-file --no-paste NAME -- FILE`: the file to that machine (the agent's `put`, over the person's own login), and where it is there,
-/// once its agent said so; on this machine nothing is copied, its real path is the answer. Putting the path into a pane is not done here:
-/// without --no-paste it is refused, so that nobody takes the printed path for a paste.
+/// `daneel send-file [--no-paste] NAME SERVER PANE -- FILE`: the file to that machine (the agent's `put`, over the person's own login), and
+/// where it is there, once its agent said so; on this machine nothing is copied, its real path is the answer. Then that path alone goes into
+/// the pane's prompt by `paste`, with all of paste's checks, and is never sent (no Enter). A paste refused leaves the file there, and the
+/// message says where. `--no-paste`, with or without SERVER PANE: only sent.
 #[cfg(feature = "client")]
-fn send_file(a: &Args, name: &str, file: &str) -> Result<Output, Error> {
-    if !a.no_paste {
-        return Err(usage(
-            "send-file needs --no-paste: it sends the file and prints where it is there, and puts nothing into a pane",
-        ));
-    }
+fn send_file(a: &Args, name: &str, at: Option<(&str, &str)>, file: &str) -> Result<Output, Error> {
+    let at = if a.no_paste {
+        None
+    } else {
+        Some(at.ok_or_else(|| {
+        usage("send-file NAME SERVER PANE -- FILE sends it and pastes its path there; with --no-paste, NAME -- FILE only sends it")
+    })?)
+    };
+    // both checked before anything is sent: a typo would leave the file there and then fail (audit)
+    let pane = match at {
+        Some((server, pane)) => {
+            server_id(server)?;
+            Some(pane_number(pane)?)
+        }
+        None => None,
+    };
     let c = load(a)?;
     let h = any_host(&c, name)?;
     let (path, size) = if h.local {
@@ -1831,12 +1844,31 @@ fn send_file(a: &Args, name: &str, file: &str) -> Result<Output, Error> {
         let sent = daneel_client::own::send_file(&c, h, std::path::Path::new(file), |_, _| {})?;
         (sent.path, sent.size)
     };
-    let v = Value::Object(vec![
+    let mut v = vec![
         ("path".to_owned(), Value::Str(path.clone())),
         ("size".to_owned(), Value::Int(size as i64)),
-    ]);
+    ];
+    if let (Some((server, _)), Some(pane)) = (at, pane) {
+        // the paste's own error, its help kept, with where the file is in front; a timeout's words say it may still be pasted, so no
+        // "not pasted" before them (audit)
+        let got = daneel_client::own::paste_to(&c, h, server, pane, &path).map_err(|mut e| {
+            e.message = if e.code == Code::HostTimeout {
+                format!("there: {path} · {}", e.message)
+            } else {
+                format!("there: {path} · not pasted: {}", e.message)
+            };
+            e
+        })?;
+        if got != daneel_proto::Pasted::Pasted {
+            return Err(Error::new(
+                Code::NotPasted,
+                format!("there: {path} · {} ({})", got.says(), got.word()),
+            ));
+        }
+        v.push(("result".to_owned(), Value::Str(got.word().into())));
+    }
     // one line: `| while read -r p` takes a last line only with its newline (audit)
-    Ok(Output::ok(format!("{path}\n"), v))
+    Ok(Output::ok(format!("{path}\n"), Value::Object(v)))
 }
 
 /// A text from stdin (never argv, which `ps` shows), at most PASTE_MAX bytes.
