@@ -43,13 +43,16 @@ pub fn desk(name: &str) -> Option<Desk> {
     here.ok(&["set-option", "-g", "prefix", "C-b"]);
     let out = Server::start(&format!("{name}-out"));
     out.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "40"]);
-    let attach = format!("exec env -u TMUX tmux -u -S '{}' attach", here.sock());
-    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach(&here)]);
     here.wait(&["list-clients", "-F", "#{client_width}"], |t| {
         t.trim() == "120"
     });
     out.wait(&SEE, |t| t.contains(READY));
     Some(Desk { out, here })
+}
+
+fn attach(here: &Server) -> String {
+    format!("exec env -u TMUX tmux -u -S '{}' attach", here.sock())
 }
 
 impl Desk {
@@ -162,12 +165,48 @@ impl Desk {
     /// Two clicks there within tmux's 300 ms, after a pause longer than that.
     #[allow(dead_code, reason = "used by some of the files that include this one")]
     pub fn double_click(&self, x: usize, y: usize) {
+        self.double_click_in("lab:0", x, y);
+    }
+
+    /// The same in another pane of the outer server that shows a client (`second_client`).
+    #[allow(dead_code, reason = "used by some of the files that include this one")]
+    pub fn double_click_in(&self, pane: &str, x: usize, y: usize) {
         std::thread::sleep(Duration::from_millis(350)); // sleep: what came before is no first click of this one
         let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m");
         let first = format!("\x1b[<35;{x};{y}M{click}");
-        self.out.press_when("lab:0", READY, &["-l", &first]);
+        self.out.press_when(pane, READY, &["-l", &first]);
         std::thread::sleep(Duration::from_millis(60)); // sleep: a hand's second click comes this long after the first
-        self.out.press_when("lab:0", READY, &["-l", &click]);
+        self.out.press_when(pane, READY, &["-l", &click]);
+    }
+
+    /// The command that attaches a client of `here`, as the desk's own.
+    pub fn attach(&self) -> String {
+        attach(&self.here)
+    }
+
+    /// Another client of `here`, of the first one's size, in the outer server's window 1: that pane and the client's name.
+    #[allow(dead_code, reason = "used by some of the files that include this one")]
+    pub fn second_client(&self) -> (String, String) {
+        let first = self.here.ok(&["list-clients", "-F", "#{client_name}"]);
+        self.out
+            .ok(&["new-window", "-d", "-t", "lab:1", &self.attach()]);
+        self.out
+            .ok(&["resize-window", "-t", "lab:1", "-x", "120", "-y", "40"]);
+        let both = self.here.wait(
+            &["list-clients", "-F", "#{client_width} #{client_name}"],
+            |t| t.lines().filter(|l| l.starts_with("120 ")).count() == 2,
+        );
+        self.out.wait(&["capture-pane", "-p", "-t", "lab:1"], |t| {
+            t.contains(READY)
+        });
+        let name = both
+            .lines()
+            .filter_map(|l| l.strip_prefix("120 "))
+            .find(|n| *n != first.trim());
+        (
+            "lab:1".to_owned(),
+            name.expect("the second client").to_owned(),
+        )
     }
 
     /// A notch of the wheel there.

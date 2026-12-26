@@ -33,8 +33,8 @@ const DEADLINE: Duration = Duration::from_secs(3);
 const AROUND_NAMES: usize = 14;
 /// The variable, with the client's pid after it, that the new group's prompt leaves the typed name in.
 const NAMED: &str = "DANEEL_MNAME_";
-/// The client that renames a tab or a group (bar.nix `rename`).
-const RENAMER: &str = "DANEEL_RENAMER";
+/// Who renames what, a record a client (bar.nix `renames`): a group's is ` NAME^ID`.
+const RENAMES: &str = "DANEEL_RENAMES";
 
 /// A tab of the session that the bar draws.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -781,9 +781,10 @@ pub fn open_add(
 }
 
 /// A group's Rename… on a client of `EDITOR_COLUMNS` and more: the line editor of a tab's (`daneel bar-menu rename-group`) in a popup of one
-/// line over the hosts line, as bar.nix `rename` opens it for a tab, and as there the client is the renamer while it is open (DANEEL_RENAMER:
-/// toasts wait for it, bar.rs). One command list, as bar.nix's: display-popup -E holds what follows it until it closes (3.8a: CMD_RETURN_WAIT),
-/// so this waits for it too. -y is a format to display-popup, and its bottom row: the client's height is its last line (3.8a cmd-display-menu.c).
+/// line over the hosts line, as bar.nix `rename` opens it for a tab, and as there the client has a mark while it is open (` NAME^ID` in
+/// DANEEL_RENAMES: toasts wait for it, bar.rs). One command list, as bar.nix's: display-popup -E holds what follows it until it closes (3.8a:
+/// CMD_RETURN_WAIT), so this waits for it too, and goes on when the client goes (measured on 3.8a: after client-detached, whose hook takes the
+/// mark out first). -y is a format to display-popup, and its bottom row: the client's height is its last line (3.8a cmd-display-menu.c).
 pub fn open_rename(
     config: &Config,
     client_name: &str,
@@ -791,16 +792,19 @@ pub fn open_rename(
     program: &str,
 ) -> Result<(), Error> {
     let id = number(member).ok_or_else(|| Error::new(Code::Usage, "bar-menu rename @WINDOW"))?;
+    crate::select::checked(client_name)?;
     let member = format!("@{id}");
+    let mark = format!("#{{?#{{{RENAMES}}},#{{{RENAMES}}}, }}{client_name}^{id} ");
+    let unmark = unmarked(client_name);
     let line = ShellLine::new([program, "bar-menu", "rename-group", member.as_str()]);
     let panel = format!("bg=#{:06x}", theme::panel());
     let client = format!("DANEEL_CLIENT={client_name}");
     let line = line.into_arg();
     let argv = [
         "set-environment",
-        "-gh",
-        RENAMER,
-        client_name,
+        "-ghF",
+        RENAMES,
+        &mark,
         ";",
         "display-popup",
         "-B",
@@ -821,10 +825,19 @@ pub fn open_rename(
         &panel,
         &line,
         ";",
-        "set-environment",
-        "-gu",
-        RENAMER,
     ];
+    let unmark = [
+        "set-environment",
+        "-ghF",
+        RENAMES,
+        &unmark,
+        ";",
+        "if-shell",
+        "-F",
+        UNMARKED,
+        "set-environment -gu DANEEL_RENAMES",
+    ];
+    let argv = [&argv[..], &unmark[..]].concat();
     let open = local_tmux_opened_child(config, &argv, Duration::from_millis(200));
     let ended = match open {
         Ok(Some(mut child)) => match child.wait() {
@@ -837,13 +850,23 @@ pub fn open_rename(
     };
     // a list that failed on the way leaves the rest of it undone
     if let Err(e) = ended {
-        let _ = tmux(config, &["set-environment", "-gu", RENAMER]);
+        let _ = tmux(config, &unmark);
         return Err(Error::new(
             Code::Unknown,
             format!("tmux did not open the popup: {e}"),
         ));
     }
     Ok(())
+}
+
+/// Nothing left of DANEEL_RENAMES but the blank it begins with: no variable.
+const UNMARKED: &str = "#{==:#{DANEEL_RENAMES}, }";
+
+/// DANEEL_RENAMES without the client's records, as a format the server evaluates against the value as it is then; a `.` in the name is only a
+/// `.` (select.nix).
+fn unmarked(client_name: &str) -> String {
+    let name = client_name.replace('.', "[.]");
+    format!("#{{s| {name}[@^][0-9]*||:{RENAMES}}}")
 }
 
 /// The Colour ▸ submenu of the group that `member` is in.

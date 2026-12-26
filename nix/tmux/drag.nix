@@ -522,7 +522,9 @@ in
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # tmux's own press on a tab shows it
   undo = map (undoKeys.back { "root:MouseDown1Status" = "switch-client -t ="; }) (map (k: "root:${k}") presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
-    ++ map (v: "set-environment -gu DND_${v}") all ++ [ "set-hook -gu 'client-detached[11]'" ] ++ [ "set-environment -gu DANEEL_PRESSED" "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
+    ++ map (v: "set-environment -gu DND_${v}") all ++ [ "set-hook -gu 'client-detached[11]'" ] ++ [ "set-environment -gu DANEEL_PRESSED" "set-environment -gu DANEEL_RENAMES" ]
+    # the one mark of the whole server of before the marks were a client's (bar.nix renames): a server that had it loses it at an off too
+    ++ [ "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
   inherit shadowCommand flashCommand borderless;
   # the pane drag's keys (bar.nix paneLines: only where the titles are), and what takes them out
   inherit paneLines;

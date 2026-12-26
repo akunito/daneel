@@ -162,7 +162,7 @@ fn written(client: &str, sel: &Selection) -> String {
 }
 
 /// A client's name as it can stand in a format and in the variable: a tty's path, or a control client's name.
-fn checked(client: &str) -> Result<(), Error> {
+pub(crate) fn checked(client: &str) -> Result<(), Error> {
     let ok = !client.is_empty()
         && client
             .bytes()

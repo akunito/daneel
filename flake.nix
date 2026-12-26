@@ -193,9 +193,12 @@
         in
         { inherit hm bar onText on onLightText onLight linesOf generation live liveFiles; };
 
-      # what a driven test of the bar ran, where it names a file for it: a popup of the stub ends at once, so what it was for is seen there
+      # what a driven test of the bar ran, where it names a file for it: a popup of the stub ends at once, so what it was for is seen there;
+      # where DANEEL_STUB_HOLD is set, once a line is typed into it, saying `stub` and its words meanwhile (a rename line that stays open until
+      # its client's Enter)
       stubDaneel = pkgs: pkgs.writeShellScriptBin "daneel" ''
         [ -z "''${DANEEL_STUB_LOG:-}" ] || printf '%s\n' "$*" >> "$DANEEL_STUB_LOG"
+        [ -z "''${DANEEL_STUB_HOLD:-}" ] || { printf 'stub %s' "$*"; read -r _; }
         exit 0
       '';
 

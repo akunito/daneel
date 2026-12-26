@@ -546,3 +546,49 @@ fn too_many_chosen_tabs_are_said_as_tabs() {
         "a group's click: nobody chose them"
     );
 }
+
+/// A group's Rename… takes out its client's records of DANEEL_RENAMES and no other client's: a name that another begins with, or that a `.`
+/// would match, keeps its own; the blank left alone is no variable (bar.nix `renames` writes the same records for a tab).
+#[test]
+fn a_clients_unmark_takes_its_own_records_alone() {
+    assert_eq!(
+        unmarked("/dev/pts/1.b"),
+        "#{s| /dev/pts/1[.]b[@^][0-9]*||:DANEEL_RENAMES}"
+    );
+    if !daneel_lab::tmux_present() {
+        return;
+    }
+    let t = daneel_lab::Server::start("unmark");
+    let after = |value: &str, client: &str| {
+        t.ok(&["set-environment", "-gh", RENAMES, value]);
+        let unmark = unmarked(client);
+        let words = [
+            "set-environment",
+            "-ghF",
+            RENAMES,
+            &unmark,
+            ";",
+            "if-shell",
+            "-F",
+            UNMARKED,
+            "set-environment -gu DANEEL_RENAMES",
+        ];
+        t.ok(&words);
+        t.ok(&["show-environment", "-gh"])
+            .lines()
+            .find_map(|l| l.strip_prefix("DANEEL_RENAMES="))
+            .map(str::to_owned)
+    };
+    let all = " /dev/pts/1^7 a.b@2 axb@3 /dev/pts/10@4 /dev/pts/1@5 ";
+    assert_eq!(
+        after(all, "/dev/pts/1").as_deref(),
+        Some(" a.b@2 axb@3 /dev/pts/10@4 ")
+    );
+    assert_eq!(
+        after(all, "a.b").as_deref(),
+        Some(" /dev/pts/1^7 axb@3 /dev/pts/10@4 /dev/pts/1@5 ")
+    );
+    assert_eq!(after(" /dev/pts/1^7 ", "/dev/pts/1"), None);
+    // a client with no record changes nothing
+    assert_eq!(after(all, "/dev/pts/2").as_deref(), Some(all));
+}

@@ -535,8 +535,9 @@ for t in $TMUXES; do
   [ "$(bs main:0)" != off ] || { echo "$t: a title row on one pane passed the check" >&2; exit 1; }
   [ -n "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: a window's option left passed the check" >&2; exit 1; }
   tm set -uw -t main:0 pane-border-status
-  # nothing in the hidden environment, nor of the layout on a session (what a service pushed: set here by hand)
-  for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE ESC; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
+  # nothing in the hidden environment, nor of the layout on a session (what a service pushed, and the rename marks, the old ones of the
+  # whole server too: set here by hand)
+  for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE ESC RENAMES RENAMER RENAMING; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
   tm set -w -t main:0 @daneel_gline 1; tm set -w -t main:0 @daneel_gct 1
   traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; tm show -w -t main:0 | grep -E '^@daneel_g' || true; }
   [ "$(traces | wc -l)" -ge 11 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }

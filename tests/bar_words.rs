@@ -8,7 +8,8 @@
 #[path = "support/desk.rs"]
 mod desk;
 
-use desk::{READY, SEE, desk};
+use desk::{Desk, READY, SEE, desk};
+use std::time::Duration;
 
 /// What stands at the right end of the pill of tab 1, named "tab": its mark, after the name padded to the cell.
 fn pill_end(seen: &str) -> Option<&str> {
@@ -247,7 +248,7 @@ fn a_narrow_double_click_renames_the_tab_clicked() {
         assert_eq!(name(), typed);
         assert_eq!(left(), "");
     }
-    // 24 columns and more: Daneel's own editor, for the tab clicked (DANEEL_RENAMING is what the bar marks; no test drove this before). The
+    // 24 columns and more: Daneel's own editor, for the tab clicked (the client's record in DANEEL_RENAMES is what the bar marks; no test drove this before). The
     // checks' daneel is a stub that ends at once and says what it was run for where DANEEL_STUB_LOG names a file. With the configuration of
     // a real daneel (.#tmux-conf) this part is red: in the lab its rename finds no configuration, or with one no server (Daneel's tmux
     // is the default socket or tmux.socket, never $TMUX), and ends at once. Given a configuration and tmux.socket, the popup opens and
@@ -269,7 +270,8 @@ fn a_narrow_double_click_renames_the_tab_clicked() {
     ]);
     let (x, y) = d.at_settled(" dd");
     d.double_click(x + 1, y);
-    let renaming = format!("DANEEL_RENAMING={w}");
+    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    let renaming = format!("DANEEL_RENAMES= {client}{w} ");
     let ran = format!("rename {w}");
     d.here.wait(&["show-environment", "-gh"], |t| {
         t.lines().any(|l| l == renaming)
@@ -278,13 +280,189 @@ fn a_narrow_double_click_renames_the_tab_clicked() {
     let _ = std::fs::remove_file(&log);
     d.out.press_when("lab:0", READY, &["Escape"]);
     d.here.wait(&["show-environment", "-gh"], |t| {
-        !t.contains("DANEEL_RENAMING")
+        !t.contains("DANEEL_RENAMES")
     });
     assert_eq!(name(), "dd");
     assert_eq!(
         d.here
             .ok(&["display-message", "-p", "-t", &other, "#{window_name}"]),
         "cc"
+    );
+}
+
+/// Whether each client is held now (bar.rs: its toasts and layout changes wait), by the service's own listing: `PID HELD SHOWS NAME`.
+fn held(d: &Desk) -> Vec<(String, bool)> {
+    let listed = d
+        .here
+        .ok(&["list-clients", "-F", daneel_client::BAR_CLIENTS]);
+    listed
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(4, ' ');
+            let held = f.nth(1)? == "1";
+            Some((f.nth(1)?.to_owned(), held))
+        })
+        .collect()
+}
+
+#[track_caller]
+fn wait_held(d: &Desk, want: &[(&str, bool)]) {
+    daneel_lab::until(
+        &format!("held {want:?}"),
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let got = held(d);
+            let all = want
+                .iter()
+                .all(|(n, h)| got.iter().any(|(g, gh)| g == n && gh == h));
+            if all { Ok(()) } else { Err(format!("{got:?}")) }
+        },
+    );
+}
+
+/// A desk with a tab `dd`, current, and the configuration's daneel (a stub) holding its rename line open until a line is typed into it
+/// (flake.nix stubDaneel): the tab and where it is on the screen.
+fn renaming_desk(name: &str) -> Option<(Desk, String, (usize, usize))> {
+    let d = desk(name)?;
+    let (w, _) = d.tab("exec cat");
+    d.here.ok(&["rename-window", "-t", &w, "dd"]);
+    d.here
+        .ok(&["set-environment", "-g", "DANEEL_STUB_HOLD", "1"]);
+    let at = d.at_settled(" dd");
+    assert!(!looks_renamed(&d, &w), "{}", look(&d, &w));
+    Some((d, w, at))
+}
+
+/// The current tab's own text as the bar draws it (bar.nix `tab current`).
+fn look(d: &Desk, w: &str) -> String {
+    d.here.ok(&[
+        "display-message",
+        "-p",
+        "-t",
+        w,
+        "#{E:window-status-current-format}",
+    ])
+}
+
+/// The tab has its rename look (bar.nix `renaming`): its ends another colour than its paper, `#[fg=ENDS]#[bg=default]…#[bg=PAPER]`. Not the
+/// whole text against itself at rest: its padding and its mark move with the layout and the program (seen: `1 dd` padded after the first look).
+fn looks_renamed(d: &Desk, w: &str) -> bool {
+    let t = look(d, w);
+    let ends = t.strip_prefix("#[fg=").and_then(|r| r.split(']').next());
+    let paper = t.split("#[bg=").nth(2).and_then(|r| r.split(']').next());
+    assert!(ends.is_some() && paper.is_some(), "not a tab's text: {t}");
+    ends != paper
+}
+
+#[track_caller]
+fn wait_look(d: &Desk, w: &str, renamed: bool) {
+    daneel_lab::until(
+        &format!("the tab renamed: {renamed}"),
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || match looks_renamed(d, w) {
+            r if r == renamed => Ok(()),
+            _ => Err(look(d, w)),
+        },
+    );
+}
+
+/// Two clients rename one tab at once (board Rename, by a double click): each is held by its own line alone, and the tab keeps its rename look
+/// until the last line closes. With one mark for the whole server the first Enter took the other client's too: it was no longer held, and the
+/// tab looked renamed no more while its line was still open (audit).
+#[test]
+fn two_clients_rename_at_once_each_by_its_own_mark() {
+    let Some((d, w, (x, y))) = renaming_desk("barrenametwo") else {
+        return;
+    };
+    let a = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    let (pane, b) = d.second_client();
+    wait_held(&d, &[(&a, false), (&b, false)]);
+    d.double_click(x + 1, y);
+    wait_held(&d, &[(&a, true), (&b, false)]);
+    assert!(looks_renamed(&d, &w), "{}", look(&d, &w));
+    d.double_click_in(&pane, x + 1, y);
+    wait_held(&d, &[(&a, true), (&b, true)]);
+    // the first client's Enter ends its own line alone
+    d.out.press_when("lab:0", "stub rename", &["Enter"]);
+    wait_held(&d, &[(&a, false)]);
+    assert_eq!(
+        held(&d).into_iter().find(|(n, _)| *n == b),
+        Some((b.clone(), true)),
+        "the other client's line is open"
+    );
+    assert!(
+        looks_renamed(&d, &w),
+        "the tab's rename look went with a line still open: {}",
+        look(&d, &w)
+    );
+    d.out.press_when(&pane, "stub rename", &["Enter"]);
+    wait_held(&d, &[(&a, false), (&b, false)]);
+    wait_look(&d, &w, false);
+    assert!(
+        !d.here
+            .ok(&["show-environment", "-gh"])
+            .contains("DANEEL_RENAMES")
+    );
+}
+
+/// A client that goes with its rename line open leaves no mark behind: nothing after its popup runs then (bar.nix `renames`, measured on
+/// 3.8a), so with one mark for the whole server the tab kept its rename look, and the client's name its hold, for good: a new client on the
+/// same tty was held from its first moment (audit). Detached, with another client on its tty at once (the same name), and killed.
+#[test]
+fn a_client_that_goes_while_renaming_leaves_no_mark() {
+    let Some((d, w, (x, y))) = renaming_desk("barrenamegone") else {
+        return;
+    };
+    let a = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    d.double_click(x + 1, y);
+    wait_held(&d, &[(&a, true)]);
+    assert!(looks_renamed(&d, &w), "{}", look(&d, &w));
+    // detach-client -E: the client's process runs the command in its place, on its tty; the file says the old client has gone
+    let gone = d.here.root().join("gone");
+    let again = format!("touch '{}' ; {}", gone.display(), d.attach());
+    d.here.ok(&["detach-client", "-t", &a, "-E", &again]);
+    daneel_lab::until(
+        "the client detached",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            if gone.exists() {
+                Ok(())
+            } else {
+                Err(String::new())
+            }
+        },
+    );
+    d.here
+        .wait(&["list-clients", "-F", "#{client_name}"], |t| t == a);
+    d.out
+        .wait(&SEE, |t| t.contains(READY) && !t.contains("detached"));
+    wait_held(&d, &[(&a, false)]);
+    assert!(
+        !looks_renamed(&d, &w),
+        "the tab looks renamed with no line open: {}",
+        look(&d, &w)
+    );
+    // killed: SIGKILL, so its client sends nothing at all
+    let (pane, b) = d.second_client();
+    d.double_click_in(&pane, x + 1, y);
+    wait_held(&d, &[(&a, false), (&b, true)]);
+    assert!(looks_renamed(&d, &w), "{}", look(&d, &w));
+    let pid = d
+        .here
+        .ok(&["display-message", "-p", "-c", &b, "#{client_pid}"]);
+    let killed = d.here.sh(&format!("kill -KILL {pid}"));
+    assert!(killed.status.success(), "{killed:?}");
+    d.here
+        .wait(&["list-clients", "-F", "#{client_name}"], |t| t == a);
+    wait_look(&d, &w, false);
+    wait_held(&d, &[(&a, false)]);
+    assert!(
+        !d.here
+            .ok(&["show-environment", "-gh"])
+            .contains("DANEEL_RENAMES")
     );
 }
 

@@ -480,6 +480,8 @@ mod tests {
                 r#""set-environment -gu DANEEL_FRAME","#,
                 // select.rs, the value of its if-shell: a constant
                 r#""set-environment -gu DANEEL_SEL","#,
+                // bar_menu.rs, open_rename's if-shell: a constant
+                r#""set-environment -gu DANEEL_RENAMES","#,
                 // select.rs, `clear`: the layout for the picture, a constant
                 r##""run-shell -b \"#{@daneel_rows} wheel\"","##,
                 r#""unbind-key -q -n Escape ; set-environment -gu DANEEL_ESC","#,

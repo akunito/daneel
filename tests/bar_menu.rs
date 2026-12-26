@@ -1732,18 +1732,29 @@ fn a_groups_rename_is_the_tabs_line_on_the_last_line() {
         rows.iter().any(|l| l.contains("zulu")) && !seen.contains(READY),
         "the first line of tabs is covered, or the hosts line is not:\n{seen}"
     );
-    // while it is open the client is held, as a tab's rename holds it (DANEEL_RENAMER: bar.rs, toasts wait for it)
-    let renamer = format!("DANEEL_RENAMER={}", client(&d));
+    // while it is open the client is held, as a tab's rename holds it (its record ` NAME^ID` in DANEEL_RENAMES: bar.rs, toasts wait for it)
+    let renamer = format!("DANEEL_RENAMES= {}^", client(&d));
     d.here.wait(&["show-environment", "-gh"], |t| {
-        t.lines().any(|l| l == renamer)
+        t.lines().any(|l| {
+            l.strip_prefix(&renamer)
+                .is_some_and(|id| id.trim_end().parse::<u32>().is_ok() && id.ends_with(' '))
+        })
     });
+    let held = d
+        .here
+        .ok(&["list-clients", "-F", daneel_client::BAR_CLIENTS]);
+    assert_eq!(held.split(' ').nth(1), Some("1"), "{held}");
     d.out.press_when("lab:0", "rename api group", &["Escape"]);
     d.out.wait(&SEE, |t| {
         !t.contains("rename api group") && t.contains(READY)
     });
     d.here.wait(&["show-environment", "-gh"], |t| {
-        !t.contains("DANEEL_RENAMER")
+        !t.contains("DANEEL_RENAMES")
     });
+    let held = d
+        .here
+        .ok(&["list-clients", "-F", daneel_client::BAR_CLIENTS]);
+    assert_eq!(held.split(' ').nth(1), Some("0"), "{held}");
     assert_eq!(groups(&d), AS_MADE);
     // and ↵ saves
     right_click(&d, "▾ api");

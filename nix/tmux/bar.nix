@@ -138,8 +138,10 @@ let
     "#[fg=${caps}]#[bg=default]${lcap}#[bg=${paper}]${lib.optionalString (name == null) (machine paper)}#[fg=${ink}]${lib.optionalString (mark dim != ink || doneBold) (prefixChain mark doneBold)}${bold}${if name != null then name else shown}"
     + lib.optionalString marks (marked mark plate)
     + "${after}#[nobold]#[fg=${caps}]#[bg=default]${rcap}";
-  # the tab being renamed has purple ends (board Rename)
-  renaming = "#{==:#{window_id},#{DANEEL_RENAMING}}";
+  # the tab being renamed has purple ends (board Rename): while any client's rename line is open on it (renames, below). The glob only while
+  # some line is open: the grid's worst at 60 tabs was 6.451 times tmux's own with it at rest, 6.439 so, 6.438 with the one id compared of
+  # before (checks.tmux-bar, 3.8a, 2026-12-26, one run each; bound 6.500).
+  renaming = "#{?#{DANEEL_RENAMES},#{m:*#{window_id} *,#{DANEEL_RENAMES}},0}";
   # A resting tab while DANEEL_PULSE names one (` @ID:K `, pushed by the service): its paper the pulse's tint or the pill. The tab format
   # asks once whether DANEEL_PULSE is set and reads this one (an option) only then: the paper in an option read three times a tab cost
   # 1.1 ms a frame at 30 tabs, the test of DANEEL_PULSE at each of the three 0.6 (measured, 3.7b and 3.8a).
@@ -446,8 +448,25 @@ let
   # tmux puts it in for the template's first `%%` or `%%%` only. A backslash is stored as two, by any rename, and so doubles each time a name
   # with one is kept (docs/tmux-versions.md, 5): tmux's own Rename does the same.
   # Both are given formats that a menu has expanded already or that a key binding expands: escaped as ## in a menu.
-  rename = id: index: old: lib.concatStringsSep " ; " [
-    ''if -F "#{e|>=|:#{client_width},24}" { set-environment -ghF DANEEL_RENAMING "${id}" ; set-environment -ghF DANEEL_RENAMER "#{client_name}" ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; set-environment -gu DANEEL_RENAMING ; set-environment -gu DANEEL_RENAMER ; refresh-client -S } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} "set-option -w -t '${id}' -- @daneel_rename \"%%%\" ; rename-window -t '${id}' -- '##{@daneel_rename}' ; set-option -wu -t '${id}' @daneel_rename" }''
+  # Who renames what, a mark a client: DANEEL_RENAMES, records ` NAME@ID` (a tab's line) and ` NAME^ID` (a group's, bar_menu.rs
+  # open_rename), NAME being #{client_name}, the value ending in a blank, as DANEEL_SEL's (select.rs says why by name: a client-detached hook
+  # knows #{hook_client} alone, and no format builds a variable's name, so DANEEL_NEXT_'s one variable a pid would not do). One for the whole
+  # server let one client's close take another's mark, and a client that went with its line open kept its mark for good, for whatever came
+  # next on its tty: measured on 3.8a, what follows display-popup -E in a client's own list never runs when that client goes (detach-client,
+  # SIGKILL, SIGHUP alike), and client-detached fires each time with #{hook_client} its tty; a list of a command client's (display-popup -c)
+  # goes on after it. Each write is evaluated against the value as it is then, so another client's in between is not undone. `esc`: ## in
+  # a menu, whose items are expanded as it opens, # in a key binding.
+  renames = esc: rec {
+    mark = what: ''set-environment -ghF DANEEL_RENAMES "${esc}{?${esc}{DANEEL_RENAMES},${esc}{DANEEL_RENAMES}, }#{client_name}${what} "'';
+    # the records of the client named by `who` out; a `.` in the name is only a `.` (select.nix); nothing left but the blank: no variable
+    unmark = who: ''set-environment -ghF DANEEL_RENAMES "${esc}{s| #{s/[.]/[.]/:${who}}[@^][0-9]*||:DANEEL_RENAMES}" ; if -F "${esc}{==:${esc}{DANEEL_RENAMES}, }" { set-environment -gu DANEEL_RENAMES }'';
+    # every client's bar: another one may show the tab
+    redraw = ''run-shell -C "${esc}{L:refresh-client -S -t '${esc}{client_name}' ; }"'';
+  };
+  # a client that goes with its line open takes its marks with it
+  renameGone = let r = renames "#"; in ''set-hook -g 'client-detached[16]' { if -F "#{m:* #{hook_client}[@^]*,#{DANEEL_RENAMES}}" { ${r.unmark "hook_client"} ; ${r.redraw} } }'';
+  rename = esc: id: index: old: let r = renames esc; in lib.concatStringsSep " ; " [
+    ''if -F "#{e|>=|:#{client_width},24}" { ${r.mark id} ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; ${r.unmark "client_name"} ; ${r.redraw} } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} "set-option -w -t '${id}' -- @daneel_rename \"%%%\" ; rename-window -t '${id}' -- '##{@daneel_rename}' ; set-option -wu -t '${id}' @daneel_rename" }''
   ];
   # the panel's Y (target id): a view tab's @daneel_target, or this machine's HOST/PID-START/PANE
   target = "#{?#{@daneel_target},#{@daneel_target},#{DANEEL_SELF}/#{pid}-#{start_time}/#{s/%//:pane_id}}";
@@ -566,7 +585,7 @@ let
     # left out where the menu is short, as Peek
     ''"#{?${short tabNeed},,Send a file…}" S { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} send-file --popup #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     '' ${unbuilt tabNeed "Move to ▸ · not built yet"} m "" ${unbuilt tabNeed "Fork here… · not built yet"} f ""''
-    ''"${at 5 pView "Rename…"}" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
+    ''"${at 5 pView "Rename…"}" r { ${rename "##" "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
     # this one tab's, chosen or not (the menus of a chosen tab and of a group's name are bar-menu's own, at the release)
     ''"#{?${short groupLeast},,Put in group ▸}" p { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} add-menu '#{session_id}' W '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
     ''"#{?#{||:${short groupLeast},#{==:${ofTab "#{@daneel_group}"},}},,Take out of the group}" o { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} out '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
@@ -737,7 +756,7 @@ let
   # the bar moves a tab that becomes current to another line, so there it is the tab clicked as a rule and another one where the bar moved
   # in between (measured on 3.8a, tabs not current: 24 of 26 the one clicked, 1 another, 1 none; on other layouts 0 of 10).
   # The prompt says which: `rename N ›` and the name to change (coordinator: the 1 in 26 is acceptable so).
-  doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "${ofTab "#{window_name}"}"'')} } }'';
+  doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#" "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "${ofTab "#{window_name}"}"'')} } }'';
   lines = [
     # @daneel_status_style and _message_style: what these two are when Daneel has set them, for the undo to know its own by
     ''set -g status-style "bg=${picPaper status},fg=${text}"''
@@ -799,7 +818,7 @@ let
     # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
     ''setw -g window-status-format "#{?#{E:@daneel_chosen},#{E:@daneel_tab_picked},#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},${restingEither}},${restingEither}}}"''
     ''setw -g window-status-current-format "#{?#{&&:#{E:@daneel_chosen},#{!:${pic}}},#{E:@daneel_tab_picked_current},${tab current}}"''
-  ] ++ select.lines ++ wheel ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
+  ] ++ select.lines ++ [ renameGone ] ++ wheel ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
   # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
@@ -835,7 +854,7 @@ let
     ++ undoKeys.undoOf stockKeys (wheel ++ [ whole.menu whole.doubleClick ])
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
-    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" ] ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of

@@ -53,7 +53,8 @@ pub mod toast;
 pub mod window;
 
 pub use bar::{
-    COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS, SEEN_HOOKS, VIEW_HEADER,
+    COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS, LISTING as BAR_CLIENTS,
+    SEEN_HOOKS, VIEW_HEADER,
 };
 pub use clock::{utc_offset, utc_offset_cached};
 pub use daneel_proto::SessionId;

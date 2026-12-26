@@ -284,11 +284,12 @@ pub(crate) struct Client {
     pub shows: bool,
 }
 
-/// `PID HELD SHOWS NAME` a client. HELD: this client's drag or any drop flash, this client's rename (DANEEL_RENAMER), its session's away line.
+/// `PID HELD SHOWS NAME` a client. HELD: this client's drag or any drop flash, this client's rename (a record of its own in DANEEL_RENAMES,
+/// ` NAME@ID` or ` NAME^ID`: bar.nix `renames`), its session's away line.
 /// SHOWS: a status line that is on (`status` is on, 2 to 13 or off; `e|>=|` reads on as 0) and has DANEEL_TOAST in it, as written (an option is
 /// not expanded by `#{status-format[n]}`: measured on 3.7b and 3.8a).
-const LISTING: &str = "#{client_pid} \
-#{?#{||:#{&&:#{DND_L},#{==:#{DND_C},#{client_name}}},#{||:#{DND_E},#{||:#{==:#{DANEEL_RENAMER},#{client_name}},#{@away}}}},1,0} \
+pub const LISTING: &str = "#{client_pid} \
+#{?#{||:#{&&:#{DND_L},#{==:#{DND_C},#{client_name}}},#{||:#{DND_E},#{||:#{m:* #{client_name}[@^]*,#{DANEEL_RENAMES}},#{@away}}}},1,0} \
 #{?#{&&:#{!=:#{status},off},#{||:#{m:*DANEEL_TOAST*,#{status-format[0]}#{status-left}#{status-right}},#{||:#{&&:#{e|>=|:#{status},2},#{m:*DANEEL_TOAST*,#{status-format[1]}}},#{||:#{&&:#{e|>=|:#{status},3},#{m:*DANEEL_TOAST*,#{status-format[2]}}},#{||:#{&&:#{e|>=|:#{status},4},#{m:*DANEEL_TOAST*,#{status-format[3]}}},#{&&:#{e|>=|:#{status},5},#{m:*DANEEL_TOAST*,#{status-format[4]}}}}}}}},1,0} \
 #{client_name}";
 

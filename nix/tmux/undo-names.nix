@@ -34,7 +34,7 @@ rec {
     # give-back would describe bindings no longer there (a rollback to a bar that binds g by hand, and the next load would keep Daneel's
     # binding as the person's).
     ++ [ "script:keys-undo.sh" ]
-    ++ each "DANEEL_" "PRESSED RENAMING RENAMER SEL ESC TAB SWAP RDOWN MINE"
+    ++ each "DANEEL_" "PRESSED RENAMES RENAMING RENAMER SEL ESC TAB SWAP RDOWN MINE"
     ++ each "@daneel_" "rows panes arrow_l arrow_r gname gshown_r gshown_c gslow_r gslow_c dpaper tab_filled tab_grouped tab_tinted tab_picked tab_picked_current gcolour gbg gpre ghead gmarks gtight gleft gasked gpbg group_cmd barmenu_cmd khint kstrip kstrip_cols theme save tab_state tab_hidden state panel_cmd palette_cmd paper rpaper rpaper_tinted tab_pulsed tab pic lcap rcap esc_on chosen select_cmd";
   kept =
     # pushed by the service, or set by it and the CLI for a client
