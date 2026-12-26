@@ -246,8 +246,9 @@ fn decide(
         .collect();
     loop {
         let mut fewer = false;
-        for (k, &(_, w)) in cands.iter().enumerate() {
-            if !moving[k] || seen.group(w).is_empty() {
+        for (k, &(i, w)) in cands.iter().enumerate() {
+            // a tab that carries the line's group already (a list that failed after its set, audit) is no obstacle: the clear still goes
+            if !moving[k] || seen.group(w).is_empty() || seen.group(w) == lines[i].group {
                 continue;
             }
             if !(0..cands.len()).any(|j| j != k && moving[j] && clears[j] == Some(w)) {
@@ -289,7 +290,7 @@ fn decide(
     // at its set) then leaves the recorded place its group rather than no tab with it (measured on 3.8a by the audit: clear, set of a gone
     // window, rest of the list not run)
     for (k, &(i, w)) in cands.iter().enumerate() {
-        if moving[k] {
+        if moving[k] && seen.group(w) != lines[i].group {
             acts.push(Act::Set(w, i));
         }
     }
@@ -350,7 +351,14 @@ impl Follow {
             return None;
         }
         let cands = candidates(&self.lines, &mut self.settled, &r.panes);
-        if cands.is_empty() || (cands == self.asked && self.again.is_none_or(|t| now < t)) {
+        if cands.is_empty() {
+            // lines settled in place leave the list here too (no index of `cands` to keep)
+            let settled = &self.settled;
+            self.lines.retain(|l| !settled.contains(&l.text));
+            self.asked.clear();
+            return None;
+        }
+        if cands == self.asked && self.again.is_none_or(|t| now < t) {
             return None;
         }
         let mut windows: Vec<u32> = Vec::with_capacity(cands.len() * 2);
@@ -709,6 +717,21 @@ mod tests {
         };
         let (acts, _) = decide(&lines, &[], &[(0, 13)], &panes, &seen);
         assert_eq!(acts, [Act::Set(13, 0)]);
+    }
+
+    #[test]
+    fn a_target_that_has_the_group_already_still_frees_the_recorded_place() {
+        // a list that failed after its set: main:3 carries infra already, main:1 (the restore's) too
+        let lines = [line("main\t1\tinfra\tc:x")];
+        let panes = [pane("main", 1, 11, 5, ""), pane("main", 3, 13, 6, "x")];
+        let g = [(11, "infra".to_owned()), (13, "infra".to_owned())];
+        let seen = Seen {
+            groups: &g,
+            from: None,
+        };
+        let (acts, done) = decide(&lines, &[], &[(0, 13)], &panes, &seen);
+        assert_eq!(acts, [Act::Clear(11)]);
+        assert_eq!(done, [0]);
     }
 
     #[test]
