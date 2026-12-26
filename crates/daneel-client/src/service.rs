@@ -903,6 +903,17 @@ pub fn serve(
         "client.start",
         &[("hosts", Value::Int(hosts.len() as i64))],
     );
+    let removed = crate::group::path_from(|k| std::env::var_os(k))
+        .as_deref()
+        .and_then(Path::parent)
+        .map_or(0, remove_old_layout_locks);
+    if removed > 0 {
+        lock(&log).event(
+            Level::Info,
+            "layout.locks.removed",
+            &[("count", Value::Int(removed as i64))],
+        );
+    }
     let changed = Changed::default();
     let toasting = Toasting {
         start: Instant::now(),
@@ -2577,6 +2588,35 @@ fn socket_path(runtime: &Path) -> PathBuf {
     runtime.join("daneel/s/client")
 }
 
+/// The layout's lock pairs that versions before kept in the state dir, one pair a tmux server that ever ran (bar_layout.rs `lock_dir`): removed
+/// once at the start. Only an empty plain file of exactly that name goes; nothing else, nothing below.
+fn remove_old_layout_locks(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let old = |name: &[u8]| {
+        name.len() == 28
+            && name.starts_with(b"layout-")
+            && (name.ends_with(b".lock") || name.ends_with(b".wait"))
+            && name[7..23]
+                .iter()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+    };
+    let mut removed = 0;
+    for e in entries.flatten() {
+        if !old(e.file_name().as_encoded_bytes()) {
+            continue;
+        }
+        let path = e.path();
+        // lstat: a link of that name is not followed and stays
+        let plain = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0);
+        if plain && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// The lock is held for as long as the file is open: one service at a time, however it ends.
 fn listen(runtime: &Path) -> Result<(UnixListener, File), Error> {
     let dir = private_dir(runtime, "s")?;
@@ -3724,6 +3764,45 @@ pub fn status_line(config: &Config, runtime: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Of a state dir with two old lock files, only those two go: not a link of that name, not one with something in it, not another name,
+    /// not the groups' files.
+    #[test]
+    fn the_old_layout_locks_go_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("daneel-old-locks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let (a, b) = (
+            "layout-a10b369955cf3d60.lock",
+            "layout-0123456789abcdef.wait",
+        );
+        let kept = [
+            "layout-1111111111111111.lock",
+            "layout-2222222222222222.wait",
+            "layout-xyz.lock",
+            "layout-A10B369955CF3D60.lock",
+            "layout-a10b369955cf3d60.lock.x",
+            "groups",
+            "groups.lock",
+        ];
+        for name in [a, b, kept[2], kept[3], kept[4], kept[5], kept[6]] {
+            std::fs::write(dir.join(name), "").expect("write");
+        }
+        std::os::unix::fs::symlink(dir.join("groups"), dir.join(kept[0])).expect("symlink");
+        std::fs::write(dir.join(kept[1]), "x").expect("write");
+        assert_eq!(remove_old_layout_locks(&dir), 2);
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .expect("read")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort_unstable();
+        let mut want = kept.map(str::to_owned).to_vec();
+        want.sort_unstable();
+        assert_eq!(left, want);
+        assert_eq!(remove_old_layout_locks(&dir), 0);
+        assert_eq!(remove_old_layout_locks(&dir.join("none")), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A host is asked `usage` only while its last poll answered, is current and its agent lists the verb. Negatives: an agent of before
     /// (no `usage` in its hello), a host whose last poll failed, one that is down, one whose answer is too old, one that never answered.
     #[test]

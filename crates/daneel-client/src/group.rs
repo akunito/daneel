@@ -236,15 +236,14 @@ fn save(looks: &Looks, file: &Path) -> std::io::Result<()> {
     written
 }
 
-/// A lock of that name beside the groups' file, held until dropped; an error after `DEADLINE`.
-pub(crate) fn lock_at(name: &str) -> std::io::Result<File> {
-    lock(&path().ok_or(std::io::ErrorKind::NotFound)?, name)
-}
-
 /// Held until dropped, over the read and the write: without it writers at once lose changes (measured: 20 of them kept 1). An advisory lock on a file of its own, as the
 /// state file is replaced by each write.
 pub(crate) fn lock(file: &Path, name: &str) -> std::io::Result<File> {
-    let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    lock_in(file.parent().ok_or(std::io::ErrorKind::InvalidInput)?, name)
+}
+
+/// A lock of that name in `dir`, held until dropped; an error after `DEADLINE`.
+pub(crate) fn lock_in(dir: &Path, name: &str) -> std::io::Result<File> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -254,7 +253,7 @@ pub(crate) fn lock(file: &Path, name: &str) -> std::io::Result<File> {
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .open(file.with_file_name(name))?;
+        .open(dir.join(name))?;
     let end = Instant::now() + DEADLINE;
     loop {
         match held.try_lock() {
@@ -269,9 +268,7 @@ pub(crate) fn lock(file: &Path, name: &str) -> std::io::Result<File> {
 }
 
 /// That lock if no one holds it, at once: `None` while another has it.
-pub(crate) fn try_lock_at(name: &str) -> std::io::Result<Option<File>> {
-    let file = path().ok_or(std::io::ErrorKind::NotFound)?;
-    let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+pub(crate) fn try_lock_in(dir: &Path, name: &str) -> std::io::Result<Option<File>> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -281,7 +278,7 @@ pub(crate) fn try_lock_at(name: &str) -> std::io::Result<Option<File>> {
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .open(file.with_file_name(name))?;
+        .open(dir.join(name))?;
     match held.try_lock() {
         Ok(()) => Ok(Some(held)),
         Err(TryLockError::WouldBlock) => Ok(None),

@@ -1342,6 +1342,38 @@ fn lock_name(socket: &Path) -> String {
     format!("layout-{hash:016x}.lock")
 }
 
+/// Where a server's lock pair is kept: the runtime dir's `s`, beside the prefix keys' lock (prefix_keys.rs `lock`), gone with the session.
+/// In the state dir one pair a server stayed for good: 117 in three days on one machine, of test and probe servers. A runtime dir that is
+/// not private gives no lock (the run goes on without one).
+fn lock_dir(
+    runtime: Option<&Path>,
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    match runtime {
+        Some(r) => daneel_transport::private_dir(r, "s").ok(),
+        // no runtime dir: the state dir, as before
+        None => crate::group::path_from(get).and_then(|f| f.parent().map(Path::to_path_buf)),
+    }
+}
+
+/// The server's lock, as a layout takes it: `None` where a notch's run leaves its line to the run already waiting; `Some(None)` with no lock
+/// to be had.
+fn hold(dir: Option<&Path>, socket: &Path, wheel: bool) -> Option<Option<std::fs::File>> {
+    let waiting = if wheel {
+        match dir.map(|d| crate::group::try_lock_in(d, &wait_name(socket))) {
+            Some(Ok(Some(slot))) => Some(slot),
+            Some(Ok(None)) => return None,
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let held = dir.and_then(|d| crate::group::lock_in(d, &lock_name(socket)).ok());
+    // given up only once this one has the lock: a notch from now on waits behind it, and one before it found it waiting
+    drop(waiting);
+    Some(held)
+}
+
 /// The verb. Nothing is printed and nothing fails: run-shell draws either over the active pane. `runtime`: where this user's private
 /// files go; without one, no picture. `wheel`: a notch's run (the picture follows the lines), coalesced: one run lays out, at most one waits
 /// for it, and a notch that finds one waiting leaves its line to it. Its position is in tmux before its run starts, and the waiting run reads
@@ -1374,18 +1406,13 @@ fn pass(runtime: Option<&Path>, wheel: bool) -> bool {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // over the read and the writes: a run that read before a change would else write its older values after a later run's (two hooks of one
     // change run two of these). With no lock to be had it runs all the same.
-    let waiting = if wheel {
-        match crate::group::try_lock_at(&wait_name(&socket)) {
-            Ok(Some(slot)) => Some(slot),
-            Ok(None) => return true,
-            Err(_) => None,
-        }
-    } else {
-        None
+    let Some(_held) = hold(
+        lock_dir(runtime, |k| std::env::var_os(k)).as_deref(),
+        &socket,
+        wheel,
+    ) else {
+        return true;
     };
-    let _held = crate::group::lock_at(&lock_name(&socket)).ok();
-    // given up only once this one has the lock: a notch from now on waits behind it, and one before it found it waiting
-    drop(waiting);
     // no answer: an error (no server, a command it refused) or not done in time, told apart by how long it took
     let call = |args: &[&str]| {
         let from = std::time::Instant::now();
@@ -2356,6 +2383,38 @@ mod tests {
         drop(held);
         assert!(second.join().expect("it ran") >= released);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A layout's lock pair is in the runtime dir's `s`, beside the prefix keys' lock, and nothing in the state dir: there one pair a server
+    /// was left behind, 117 in three days on one machine. Without a runtime dir, the state dir as before.
+    #[test]
+    fn the_lock_pair_is_in_the_runtime_dir() {
+        let top = std::env::temp_dir().join(format!("daneel-layout-place-{}", std::process::id()));
+        let (state, run) = (top.join("state"), top.join("run"));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&run).expect("mkdir");
+        let get = |k: &str| (k == "XDG_STATE_HOME").then(|| state.clone().into_os_string());
+        let socket = Path::new("/a/s");
+        let held = hold(lock_dir(Some(&run), get).as_deref(), socket, true);
+        assert!(matches!(held, Some(Some(_))), "the lock is taken");
+        assert!(!state.exists(), "nothing in the state dir");
+        let mut names: Vec<String> = std::fs::read_dir(run.join("daneel/s"))
+            .expect("the runtime dir's s")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, [lock_name(socket), wait_name(socket)]);
+        // a notch that finds the slot taken leaves its line to that one
+        let slot = crate::group::try_lock_in(&run.join("daneel/s"), &wait_name(socket))
+            .expect("open")
+            .expect("free once the first has the lock");
+        assert!(hold(lock_dir(Some(&run), get).as_deref(), socket, true).is_none());
+        drop((slot, held));
+        assert_eq!(lock_dir(None, get), Some(state.join("daneel")));
+        let held = hold(lock_dir(None, get).as_deref(), socket, false);
+        assert!(matches!(held, Some(Some(_))));
+        assert!(state.join("daneel").join(lock_name(socket)).is_file());
+        let _ = std::fs::remove_dir_all(top);
     }
 
     /// bar.nix's undo takes out the names of this file, which are the ones written here.
