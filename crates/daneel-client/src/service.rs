@@ -3033,7 +3033,7 @@ fn panel_text(
         o.push(("ended".to_owned(), ended));
     }
     let local = hosts.iter().find(|h| h.local).map(|h| h.name.as_str());
-    crate::usage::on_rows(&mut wire, local, &lock(&toasting.usage), Instant::now());
+    crate::usage::on_rows(&mut wire, local, &lock(&toasting.usage), since_boot());
     wire.to_string()
 }
 
