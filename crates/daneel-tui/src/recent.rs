@@ -197,19 +197,76 @@ mod tests {
         assert_eq!(left.len(), 1, "{left:?}");
     }
 
+    fn lines(n: i64) -> String {
+        let mut big = String::new();
+        for i in 0..n {
+            let _ = writeln!(big, "i{i} 1 {}", NOW - i);
+        }
+        big
+    }
+
+    /// How much longer one `parse` of 8 times the lines takes than 8 of the lines: 1 where it is linear. The least of 9 turns of each, taken in
+    /// turns. What is guarded is no quadratic trim (before 2b057288: a scan of every id for each one dropped), not a time: a bound of 200 ms on
+    /// 9000 lines was red at a load of ~40 (303 ms, 2026-12-26). Both sides do the same work and take as long, so a loaded machine takes its
+    /// share of both alike: one parse of each size against each other, the big one (25 ms) never ran a whole time slice undisturbed where the
+    /// small one (1.5 ms) did, and linear measured 8.9-18.0 for 8 times the lines at load ~30 on two busy CPUs, over 24 once in 20 (quadratic
+    /// 57-98). This way, on a debug build, 20 runs each: linear 1.01-1.35 calm and 0.82-1.32 on two busy CPUs (where the 200 ms bound was red
+    /// twice, 233 and 367 ms), the old quadratic trim 9.5-11.3 calm and 8.3-18.7 loaded.
+    fn growth(parse: fn(&str) -> Uses) -> f64 {
+        let (small, big) = (lines(400), lines(3200));
+        let least = |text: &str, times: u32, best: &mut std::time::Duration| {
+            let t = std::time::Instant::now();
+            for _ in 0..times {
+                std::hint::black_box(parse(std::hint::black_box(text)));
+            }
+            *best = (*best).min(t.elapsed());
+        };
+        let (mut s, mut b) = (std::time::Duration::MAX, std::time::Duration::MAX);
+        for _ in 0..9 {
+            least(&small, 8, &mut s);
+            least(&big, 1, &mut b);
+        }
+        b.as_secs_f64() / s.as_secs_f64().max(1e-9)
+    }
+
+    /// Linear is about 1, the old quadratic trim about 10: the line between them, with room of over twice either way of what was measured.
+    const LINEAR: f64 = 3.5;
+
+    /// The trim as it was before 2b057288 (one scan of every id for each one dropped): `growth`'s negative.
+    fn quadratic_parse(text: &str) -> Uses {
+        let mut by_id = HashMap::new();
+        for l in text.lines() {
+            let mut f = l.split(' ');
+            if let (Some(id), Some(n), Some(t)) = (f.next(), f.next(), f.next())
+                && let (Ok(n), Ok(t)) = (n.parse::<u32>(), t.parse::<i64>())
+            {
+                by_id.insert(id.to_owned(), (n, t));
+            }
+        }
+        let mut u = Uses { by_id };
+        while u.by_id.len() > KEEP {
+            u.drop_oldest();
+        }
+        u
+    }
+
+    #[test]
+    fn a_quadratic_trim_is_seen_as_one() {
+        let g = growth(quadratic_parse);
+        assert!(
+            g > LINEAR,
+            "8 times the lines took {g:.2} times as long as 8 parses"
+        );
+    }
+
     #[test]
     fn a_big_file_is_read_quickly_and_odd_times_do_not_overflow() {
-        let mut big = String::new();
-        for i in 0..9000 {
-            big.push_str(&format!("i{i} 1 {}\n", NOW - i));
-        }
-        let t = std::time::Instant::now();
-        let u = Uses::parse(&big);
+        let g = growth(Uses::parse);
         assert!(
-            t.elapsed() < std::time::Duration::from_millis(200),
-            "{:?}",
-            t.elapsed()
+            g < LINEAR,
+            "8 times the lines took {g:.2} times as long as 8 parses"
         );
+        let u = Uses::parse(&lines(9000));
         assert_eq!(u.by_id.len(), KEEP);
         assert!(u.weight("i0", NOW) > 0 && u.weight("i8999", NOW) == 0);
         let u = Uses::parse(&format!("a 1 {}\nb 1 {}\n", i64::MIN, i64::MAX));
