@@ -3090,10 +3090,14 @@ EOF
   # a bare #{W:} of the 60 windows is about 100 µs a line, about 240 µs with the line test each pill's format starts with (measured alone,
   # formats only).
   worst=${perfBest[worst.worst]} own60=${perfBest[worst.own60]}
-  within worst worst own60 6500 || { echo "$t: the worst form at 60 tabs takes $worst instructions, $(ratio "$worst" "$own60") times tmux's own ($own60), over 6.500" >&2; exit 1; }
+  # 2026-12-26: 6.500 -> 6.600, decided. The measured forms were 6.463 to 6.516 on three trees whose bar draws the same instructions; tmux's own
+  # redraw (the denominator) moved up to 0.58 % between runs, and 6.516 plus the known 1.1 % spread is 6.59: 6.500 flipped on that noise for
+  # every landing. No licence to grow: the next step cuts the worst form (the doubt, hover and remote parts per tab at 60 tabs) to 6.3 or less
+  # and sets the bound to that measure plus 1.5 %. worstheavy (6.809 that day) stays red against it.
+  within worst worst own60 6600 || { echo "$t: the worst form at 60 tabs takes $worst instructions, $(ratio "$worst" "$own60") times tmux's own ($own60), over 6.600" >&2; exit 1; }
   heavy=$(ratio "${perfBest[worstheavy.worstheavy]}" "${perfBest[worstheavy.own60]}")
-  if within worstheavy worstheavy own60 6500; then echo "$t: the bound at 60 tabs does not see a heavier format: $heavy times tmux's own, within 6.500" >&2; exit 1; fi
-  echo "$t: the grid's worst at 60 tabs: a redraw $worst instructions, tmux's own $own60: $(ratio "$worst" "$own60") (bound 6.500; the heavier one $heavy, red against it); with twelve lines of tabs $tall (no bound)"
+  if within worstheavy worstheavy own60 6600; then echo "$t: the bound at 60 tabs does not see a heavier format: $heavy times tmux's own, within 6.600" >&2; exit 1; fi
+  echo "$t: the grid's worst at 60 tabs: a redraw $worst instructions, tmux's own $own60: $(ratio "$worst" "$own60") (bound 6.600; the heavier one $heavy, red against it); with twelve lines of tabs $tall (no bound)"
   perfStop own60 worst worstheavy
   # Other machines' sessions (crates/daneel-client/src/remote.rs), on the tmux that draws twelve lines of tabs (patch 0001).
   if [ "$t" = "$SUPPORTED_TMUX" ]; then
