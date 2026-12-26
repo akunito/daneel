@@ -1374,6 +1374,15 @@ fn hold(dir: Option<&Path>, socket: &Path, wheel: bool) -> Option<Option<std::fs
     Some(held)
 }
 
+/// `hold` in the place `lock_dir` finds from this process's environment.
+fn lock_here(runtime: Option<&Path>, socket: &Path, wheel: bool) -> Option<Option<std::fs::File>> {
+    hold(
+        lock_dir(runtime, |k| std::env::var_os(k)).as_deref(),
+        socket,
+        wheel,
+    )
+}
+
 /// The verb. Nothing is printed and nothing fails: run-shell draws either over the active pane. `runtime`: where this user's private
 /// files go; without one, no picture. `wheel`: a notch's run (the picture follows the lines), coalesced: one run lays out, at most one waits
 /// for it, and a notch that finds one waiting leaves its line to it. Its position is in tmux before its run starts, and the waiting run reads
@@ -1406,11 +1415,7 @@ fn pass(runtime: Option<&Path>, wheel: bool) -> bool {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // over the read and the writes: a run that read before a change would else write its older values after a later run's (two hooks of one
     // change run two of these). With no lock to be had it runs all the same.
-    let Some(_held) = hold(
-        lock_dir(runtime, |k| std::env::var_os(k)).as_deref(),
-        &socket,
-        wheel,
-    ) else {
+    let Some(_held) = lock_here(runtime, &socket, wheel) else {
         return true;
     };
     // no answer: an error (no server, a command it refused) or not done in time, told apart by how long it took
@@ -2395,6 +2400,7 @@ mod tests {
         std::fs::create_dir_all(&run).expect("mkdir");
         let get = |k: &str| (k == "XDG_STATE_HOME").then(|| state.clone().into_os_string());
         let socket = Path::new("/a/s");
+        assert_eq!(lock_dir(Some(&run), get), Some(run.join("daneel/s")));
         let held = hold(lock_dir(Some(&run), get).as_deref(), socket, true);
         assert!(matches!(held, Some(Some(_))), "the lock is taken");
         assert!(!state.exists(), "nothing in the state dir");
@@ -2414,6 +2420,57 @@ mod tests {
         let held = hold(lock_dir(None, get).as_deref(), socket, false);
         assert!(matches!(held, Some(Some(_))));
         assert!(state.join("daneel").join(lock_name(socket)).is_file());
+        let _ = std::fs::remove_dir_all(top);
+    }
+
+    /// What `pass` takes, with XDG_STATE_HOME and HOME of its environment set to empty folders of the test's: nothing lands in either. In a
+    /// child of this test binary, the environment being the process's.
+    #[test]
+    fn a_layout_writes_nothing_in_the_state_dir_of_its_environment() {
+        const RUN: &str = "DANEEL_TEST_LAYOUT_RUN";
+        if let Some(run) = std::env::var_os(RUN) {
+            let held = lock_here(Some(Path::new(&run)), Path::new("/a/s"), true);
+            assert!(matches!(held, Some(Some(_))), "the lock is taken");
+            return;
+        }
+        let top = std::env::temp_dir().join(format!("daneel-layout-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let (state, home, run) = (top.join("state"), top.join("home"), top.join("run"));
+        for d in [&state, &home, &run] {
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        let out = std::process::Command::new(std::env::current_exe().expect("own path"))
+            .args([
+                "bar_layout::tests::a_layout_writes_nothing_in_the_state_dir_of_its_environment",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .env(RUN, &run)
+            .env("XDG_STATE_HOME", &state)
+            .env("HOME", &home)
+            .output()
+            .expect("spawn");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && text.contains("1 passed"),
+            "{text}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let names = |d: &Path| -> Vec<String> {
+            let mut v: Vec<String> = std::fs::read_dir(d)
+                .expect("read")
+                .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(&state), Vec::<String>::new(), "the state dir");
+        assert_eq!(names(&home), Vec::<String>::new(), "HOME");
+        let socket = Path::new("/a/s");
+        assert_eq!(
+            names(&run.join("daneel/s")),
+            [lock_name(socket), wait_name(socket)]
+        );
         let _ = std::fs::remove_dir_all(top);
     }
 

@@ -3789,6 +3789,8 @@ mod tests {
         }
         std::os::unix::fs::symlink(dir.join("groups"), dir.join(kept[0])).expect("symlink");
         std::fs::write(dir.join(kept[1]), "x").expect("write");
+        let folder = "layout-3333333333333333.lock";
+        std::fs::create_dir(dir.join(folder)).expect("mkdir");
         assert_eq!(remove_old_layout_locks(&dir), 2);
         let mut left: Vec<String> = std::fs::read_dir(&dir)
             .expect("read")
@@ -3796,6 +3798,7 @@ mod tests {
             .collect();
         left.sort_unstable();
         let mut want = kept.map(str::to_owned).to_vec();
+        want.push(folder.to_owned());
         want.sort_unstable();
         assert_eq!(left, want);
         assert_eq!(remove_old_layout_locks(&dir), 0);
