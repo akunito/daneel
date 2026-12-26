@@ -7,19 +7,19 @@
   │ ⏎   Open here                                           │ow |
   │ v   View only       it runs here: Enter goes to it      │   |
   │ spc Peek                                                │ow |
-  │ m   Move to ▸       not built yet                       │ow |
-  │ f   Fork here…      not built yet                       │   |
- h│ c   Continue here   continuing is off: set sync.command │⧗1 |
-  │ r   Rename…                                             │ow |
-  │ x   Mark seen       it is not done                      │   |
- h│ z   Snooze 15 m                                         │ 5…|
-  │ e   Export as ▸                                         │ow |
+  │ S   Send a file…                                        │ow |
+  │ m   Move to ▸       not built yet                       │   |
+ h│ f   Fork here…      not built yet                       │⧗1 |
+  │ c   Continue here   continuing is off: set sync.command │ow |
+  │ r   Rename…                                             │   |
+ h│ x   Mark seen       it is not done                      │ 5…|
+  │ z   Snooze 15 m                                         │ow |
+ h│ e   Export as ▸                                         │   |
  h│ Y   Copy target id                                      │   |
- h│ @   Host host-a ▸                                       │   |
- h│ w   Wake host-a     it is the machine you are on        │✓1 |
+ h│ @   Host host-a ▸                                       │✓1 |
+  │ w   Wake host-a     it is the machine you are on        │   |
   │ X   Close view      it is no view: it runs here         │   |
   ╰─────────────────────────────────────────────────────────╯   |
-                                                                |
                                                                 |
  ⏎ do it   ↑↓ choose   esc back to the list                     |
 
@@ -32,19 +32,19 @@ eemmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmmmmmmmmmmmmmmmmmmmmmmeee|
 eemooooooooooooooooooooooooooooooooooooooooooooooooooooooooomgge|
 eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrppppppmeee|
 eempnnnpppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
-eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrpppppppppppppppppppppppmgge|
-eempqpppqqqqqqqqqqpppppprrrrrrrrrrrrrpppppppppppppppppppppppmeee|
-esmpqpppqqqqqqqqqqqqqppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmtte|
 eempnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
-eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrrppppppppppppppppppppppmeee|
-esmpnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmggg|
+eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrpppppppppppppppppppppppmeee|
+esmpqpppqqqqqqqqqqpppppprrrrrrrrrrrrrpppppppppppppppppppppppmtte|
+eempqpppqqqqqqqqqqqqqppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmgge|
+eempnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmeee|
+esmpqpppqqqqqqqqqppppppprrrrrrrrrrrrrrppppppppppppppppppppppmggg|
 eempnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
 esmpnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmeee|
 esmpnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmeee|
-esmpqpppqqqqqqqqqqqppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrppppppppmuue|
+esmpnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmuue|
+eempqpppqqqqqqqqqqqppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrppppppppmeee|
 eempqpppqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrrrrrrrrrpppppppppmeee|
 eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeee|
-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 pvpqqqqqpppvvpqqqqqqpppvvvpqqqqqqqqqqqqqqqqppppppppppppppppppppp|
 

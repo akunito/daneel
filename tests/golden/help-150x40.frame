@@ -4,22 +4,23 @@
  every list and menu                              a session                                        copy mode · on a selection                         |
  ↑↓        move                                   v         view only · i types into it            gy        copy as Markdown                         |
  Home End  first · last                           ␣         peek, no tab                           gt gi     translate · improve                      |
- ←→        other host                             m         move to ▸                              gs        send to a session…                       |
- ⏎         do it · open here                      f         fork here                              go        preview the path                         |
- esc       close, back · q, C-c                   c         continue here                          gg        top · tmux's g                           |
- /         filter                                 T         take it over here                                                                         |
- .         menu of this row                       r         rename                                 a viewer                                           |
- :         command palette                        x         mark seen                              o O       open outside · via tunnel                |
- 1-9       pick a host, pane, link…               z         snooze 15 m · unsnooze                 E         edit in $EDITOR                          |
- ?         this screen                            e         export as ▸                            = L W F   raw · lines · wrap · follow              |
-                                                  y         copy                                                                                      |
- find                                             Y         copy its id                            prefix · anywhere                                  |
- !         asks → errors → done → working → all   s         swap with…                             g         daneel panel                             |
- a         next that needs you (prefix a)         < >       swap left · right (tab menu)           a         next that needs you                      |
- b         back where it began (prefix b)         t         new tab (tab menu)                     b         back                                     |
- N         missed notifications                   | -       split beside · below                   u         menu of this tab                         |
- E         ended sessions                         M         clicks go to the app                   v         command palette                          |
- u         undo the last snooze, seen, rename     R         respawn (tab menu)                     g?        this screen                              |
+ ←→        other host                             S         send a file, its path into the prompt  gs        send to a session…                       |
+ ⏎         do it · open here                      m         move to ▸                              go        preview the path                         |
+ esc       close, back · q, C-c                   f         fork here                              gg        top · tmux's g                           |
+ /         filter                                 c         continue here                                                                             |
+ .         menu of this row                       T         take it over here                      a viewer                                           |
+ :         command palette                        r         rename                                 o O       open outside · via tunnel                |
+ 1-9       pick a host, pane, link…               x         mark seen                              E         edit in $EDITOR                          |
+ ?         this screen                            z         snooze 15 m · unsnooze                 = L W F   raw · lines · wrap · follow              |
+                                                  e         export as ▸                                                                               |
+ find                                             y         copy                                   prefix · anywhere                                  |
+ !         asks → errors → done → working → all   Y         copy its id                            g         daneel panel                             |
+ a         next that needs you (prefix a)         s         swap with…                             a         next that needs you                      |
+ b         back where it began (prefix b)         < >       swap left · right (tab menu)           b         back                                     |
+ N         missed notifications                   t         new tab (tab menu)                     u         menu of this tab                         |
+ E         ended sessions                         | -       split beside · below                   v         command palette                          |
+ u         undo the last snooze, seen, rename     M         clicks go to the app                   g?        this screen                              |
+                                                  R         respawn (tab menu)                                                                        |
                                                   X         close view · kill · close pane                                                            |
                                                                                                                                                       |
                                                   a host · daneel                                                                                     |
@@ -30,7 +31,6 @@
                                                   D         doctor                                                                                    |
                                                   H         hide from bar · show                                                                      |
                                                   ,         settings                                                                                  |
-                                                                                                                                                      |
                                                                                                                                                       |
                                                                                                                                                       |
                                                                                                                                                       |
@@ -45,22 +45,23 @@ hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 diiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddiiiiiiiiiddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddd|
 deedddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
 deeeeeeeedddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjjjjdddddjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddd|
-deedddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
+deedddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
-deeeddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjddddddddddddddddddddddddddd|
-deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddiiiiiiiiddddddddddddddddddddddddddddddddddddddddddd|
+deeeddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjddddddddddddddddddddddiiiiiiiiddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjjdddddddjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddddddd|
 djjjdddddddjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjdddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjjjjjjdddjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-diiiidddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiiidddddddddddddddddddddddddddddddddd|
-deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjdddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+diiiidddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjdddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiiidddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddjdddddddddjjjjjjjjjjdddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeeeddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
-djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeddddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddjjjdddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
-deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
-deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddeeddddddddddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddeeddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
@@ -71,7 +72,6 @@ ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddd
 ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
