@@ -16,6 +16,27 @@ pub fn socket(config: &Config) -> Option<PathBuf> {
     socket_from(config, |k| std::env::var_os(k))
 }
 
+/// The person's tmux prefix (Peek's stop key, when nothing else is set): read from the server this process runs in ($TMUX, the one the person
+/// presses keys in), checked as `socket_from` checks it (absolute, a socket, this user's), else from the configured one; read-only, 2 s at
+/// most. As tmux prints it: one line (measured on 3.8a: `C-\`, and `Escape` for C-[), `None` for none.
+pub fn person_prefix(config: &Config) -> Option<String> {
+    let uid = daneel_sys::uid();
+    let inside = std::env::var_os("TMUX")
+        .as_deref()
+        .and_then(inside)
+        .filter(|p| {
+            std::fs::metadata(p)
+                .is_ok_and(|m| p.is_absolute() && m.file_type().is_socket() && m.uid() == uid)
+        });
+    let socket = inside.or_else(|| config.tmux_socket.as_ref().map(PathBuf::from))?;
+    let out = tmux_at(
+        &socket,
+        &["show-options", "-gv", "prefix"],
+        std::time::Duration::from_secs(2),
+    )?;
+    Some(out.trim().to_owned())
+}
+
 /// The socket in a $TMUX (`SOCKET,PID,SESSION`), bytes as they are: all before the last two fields, which are numbers. tmux 3.8a's own client
 /// cuts at the first comma (tmux.c, main), so a server whose path has one is not reached by it, and is here. An empty path (an empty $TMUX,
 /// or one that begins with its comma) is not inside a tmux, as for tmux.
@@ -106,7 +127,11 @@ pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
 
 /// Peek of a pane of this machine (board 45): the built-in agent's `peek`, attached to this terminal as it is to another machine's. TMUX
 /// unset, or tmux will not attach from inside one of its own panes; `named` as for a view (`view_number`).
-pub fn peek(config: &Config, server: &str, pane: &str, named: &str) -> crate::Ended {
+/// `stop` as for `view`.
+pub fn peek(config: &Config, server: &str, pane: &str, named: &str, stop: &str) -> crate::Ended {
+    if let Err(e) = crate::ssh::stop_word(crate::How::Peek, stop) {
+        return crate::Ended::Gone(e);
+    }
     let mut c = Command::new("/bin/sh");
     c.args([
         "-c",
@@ -117,8 +142,11 @@ pub fn peek(config: &Config, server: &str, pane: &str, named: &str) -> crate::En
         pane,
         "where",
         named,
-    ])
-    .env(
+    ]);
+    if !stop.is_empty() {
+        c.arg(stop);
+    }
+    c.env(
         "DANEEL_TMUX_SOCKET",
         socket(config).unwrap_or_else(|| "/dev/null".into()),
     )

@@ -305,7 +305,13 @@ pub fn view_number() -> std::io::Result<String> {
 
 /// Shows a window of the host in this terminal, for as long as it lasts. `server` is `<pid>-<start time>`; `named`, the view's session number
 /// there (`view_number`), which an agent of before ignores. `login` hears `true` when the login is through (r1b-2c): the first bytes from the
-/// other side, or an ending only the agent there gives (never one by a signal: ssh may have been killed before its login).
+/// other side, or an ending only the agent there gives (never one by a signal: ssh may have been killed before its login). `stop`: Peek's stop
+/// key, sent as its fifth word, with which `i` types (empty: a Peek that never types; an agent of before ignores the word); checked here as
+/// the agent checks it, so that a key it would refuse never goes over ssh.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a view is of and how it is shown, each given once"
+)]
 pub fn view(
     config: &Config,
     host: &Host,
@@ -313,8 +319,12 @@ pub fn view(
     pane: &str,
     named: &str,
     how: How,
+    stop: &str,
     login: Option<std::sync::mpsc::Sender<bool>>,
 ) -> Ended {
+    if let Err(e) = stop_word(how, stop) {
+        return Ended::Gone(e);
+    }
     if host.streamed {
         let m =
             "its agent is sent along with every call: to show a pane it has to be installed there";
@@ -360,7 +370,20 @@ pub fn view(
         How::Look => "look",
         How::Peek => "peek",
     };
-    let call = quote::join([host.agent.as_str(), verb, server, pane, "where", named]);
+    let stop = if how == How::Peek { stop } else { "" };
+    let call = if stop.is_empty() {
+        quote::join([host.agent.as_str(), verb, server, pane, "where", named])
+    } else {
+        quote::join([
+            host.agent.as_str(),
+            verb,
+            server,
+            pane,
+            "where",
+            named,
+            stop,
+        ])
+    };
     c.arg("--").arg(&host.ssh).arg(call);
     // Its own words only: what it asks for goes to the terminal, and what is at the other end writes there too, through osc::Strip (no clipboard
     // write, no passthrough). ssh keeps the terminal on stdin: raw mode and the window's size are read there (OpenSSH 10.5p1: sshtty.c
@@ -422,6 +445,20 @@ pub fn view(
         return Ended::Broken(failure(&words));
     }
     ended_by(status.code(), how)
+}
+
+/// Peek's stop key as the agent takes it, or why not (refused before any ssh); none for a view that is not Peek.
+pub(crate) fn stop_word(how: How, stop: &str) -> Result<(), Error> {
+    if how != How::Peek || stop.is_empty() {
+        return Ok(());
+    }
+    daneel_core::keymap::peek_stop_key(stop).map_err(|why| {
+        Error::new(
+            Code::ConfigInvalid,
+            format!("{stop:?} cannot stop typing in Peek: {why}"),
+        )
+        .at("peek.keys.stop")
+    })
 }
 
 /// How a view ended, by the exit status of its agent (that of ssh, which passes it on; or of this machine's own agent).
@@ -1436,13 +1473,14 @@ mod offered_tests {
             new_roots: Vec::new(),
             sync: true,
         };
-        let ended = |c: &str, how: How| {
+        let ended_stop = |c: &str, how: How, stop: &str| {
             std::fs::write(&code, c).expect("write");
-            let e = view(&config, &host, "1-2", "3", "4", how, None);
+            let e = view(&config, &host, "1-2", "3", "4", how, stop, None);
             let text =
                 std::fs::read_to_string(&said).unwrap_or_else(|x| panic!("said: {x}; {e:?}"));
             (e, text)
         };
+        let ended = |c: &str, how: How| ended_stop(c, how, "");
         let (e, call) = ended("24", How::Look);
         assert!(matches!(e, Ended::Typing), "{e:?}");
         assert_eq!(call, "daneel-agent look 1-2 3 where 4");
@@ -1468,6 +1506,28 @@ mod offered_tests {
             }
         }
         assert!(matches!(ended("24", How::Peek).0, Ended::Broken(_)));
+        // Peek's stop key: its fifth word, for Peek only; one the agent would refuse never goes over ssh
+        assert_eq!(
+            ended_stop("25", How::Peek, "C-b").1,
+            "daneel-agent peek 1-2 3 where 4 C-b"
+        );
+        assert_eq!(
+            ended_stop("24", How::Look, "C-b").1,
+            "daneel-agent look 1-2 3 where 4"
+        );
+        for bad in ["C-b;kill-server", "Escape", "C-[", "Any", "-x", "`"] {
+            let _ = std::fs::remove_file(&said);
+            std::fs::write(&code, "25").expect("write");
+            let e = view(&config, &host, "1-2", "3", "4", How::Peek, bad, None);
+            let Ended::Gone(e) = e else {
+                panic!("{bad}: {e:?}")
+            };
+            assert!(
+                e.message.contains("cannot stop typing in Peek"),
+                "{bad}: {e:?}"
+            );
+            assert!(!said.exists(), "{bad}: ssh ran");
+        }
     }
 
     /// rename refuses such a name before ssh runs at all (the ssh here leaves a file when it does), and sends a good one.

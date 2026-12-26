@@ -108,7 +108,7 @@ impl Section {
     pub fn of(key: &str) -> Section {
         let mut parts = key.split('.');
         match (parts.next().unwrap_or(""), parts.next().unwrap_or("")) {
-            ("panel", "keys" | "preset") | ("keys", _) => Section::Keys,
+            ("panel", "keys" | "preset") | ("keys" | "peek", _) => Section::Keys,
             ("ui", "motion") | ("motion", _) => Section::Motion,
             ("self" | "ui" | "log" | "next" | "snooze" | "stale" | "panel" | "window", _) => {
                 Section::General

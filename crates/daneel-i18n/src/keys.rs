@@ -44,6 +44,10 @@ crate::texts! {
     PANEL_KEY = "a key of the panel, or a list of them", "una tecla del tablero, o una lista de ellas", "klawisz tablicy lub ich lista";
     /// settings, keys: keys.prefix.panel
     KEYS_PREFIX_PANEL = "the key after tmux's prefix that opens the panel, or none";
+    /// settings, keys: peek.keys.stop
+    PEEK_KEYS_STOP = "the key that stops typing into a pane from Peek (Peek is read-only again), or none for a Peek that never types";
+    /// settings, keys: peek.keys.stop when unset
+    PEEK_KEYS_STOP_UNSET = "your tmux prefix (C-] when it has none)";
     /// settings, keys: keys.prefix.next
     KEYS_PREFIX_NEXT = "the key after tmux's prefix that goes to the next pane that asks for somebody, or none";
     /// settings, keys: keys.prefix.back

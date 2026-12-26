@@ -2202,6 +2202,181 @@ fn peek_shows_it_live_and_its_keys_close_or_open_it() {
     assert_eq!(views().len(), 1, "{:?}", views());
 }
 
+/// Peek types: `daneel peek` sends the person's tmux prefix as the stop key (read from the server it runs in), and with an agent there `i`
+/// lets the person's own keys through: `1` arrives, Esc arrives and Peek stays; the prefix makes it read-only again ("i types again"),
+/// what is typed then reaches nothing, and Esc closes it with nothing left there and no tab made. Here Peek runs in a pane of the person's
+/// tmux, which takes the first C-b as its own prefix: C-b C-b sends it on (tmux's send-prefix); in the panel's popup the key goes straight
+/// to Peek.
+#[test]
+fn peek_types_into_an_agent_until_the_prefix() {
+    let Some(d) = Desk::new("opktyp") else { return };
+    // an agent as tmux names it (the lab's fake runs `printf …; cat`, and bash execs that last cat, which is then in front): a bash named
+    // claude that waits, whose tty echoes what reaches it
+    d.lab.h.tmux(
+        "host-b",
+        &[
+            "respawn-pane",
+            "-k",
+            "-t",
+            "main:1",
+            "exec bash -c 'printf \"THIS IS host-b\"; exec -a claude bash -c \"while :; do sleep 100; done\"'",
+        ],
+    );
+    daneel_lab::until(
+        "claude in front there",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let c = d.lab.h.tmux(
+                "host-b",
+                &[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    "main:1",
+                    "#{pane_current_command}",
+                ],
+            );
+            if c.trim() == "claude" { Ok(()) } else { Err(c) }
+        },
+    );
+    let line = format!(
+        "clear; {} peek host-b {} {}; echo rc $?",
+        env!("CARGO_BIN_EXE_daneel"),
+        d.server("host-b").trim(),
+        d.pane("host-b"),
+    );
+    let there = || {
+        d.lab
+            .h
+            .tmux("host-b", &["capture-pane", "-p", "-t", "main:1"])
+            .replace("THIS IS host-b", "")
+            .split_whitespace()
+            .collect::<String>()
+    };
+    let reached = |want: &str| {
+        daneel_lab::until(
+            &format!("{want:?} there"),
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let t = there();
+                if t == want { Ok(()) } else { Err(t) }
+            },
+        )
+    };
+    d.lab.h.press_when("here", "main:0", "$", &[&line, "Enter"]);
+    d.sees(0, "i types");
+    d.out.press_when("lab:0", "i types", &["x"]);
+    d.out.press_when("lab:0", "i types", &["i"]);
+    d.sees(0, "C-b stops");
+    d.out.press_when("lab:0", "C-b stops", &["1"]);
+    reached("1");
+    d.out.press_when("lab:0", "C-b stops", &["Escape"]);
+    reached("1^[");
+    assert!(
+        !d.here(&["capture-pane", "-p", "-t", "main:0"])
+            .contains("rc "),
+        "Esc closed Peek"
+    );
+    d.out.press_when("lab:0", "C-b stops", &["C-b", "C-b"]);
+    d.sees(0, "i types again");
+    d.out.press_when("lab:0", "i types again", &["y"]);
+    d.out.press_when("lab:0", "i types again", &["Escape"]);
+    d.sees(0, "rc 0");
+    d.no_view("host-b");
+    assert_eq!(
+        there(),
+        "1^[",
+        "only what was typed after i reached the pane"
+    );
+    assert!(
+        d.tabs().iter().all(|t| !t.ends_with(" host-b")),
+        "{:?}",
+        d.tabs()
+    );
+}
+
+/// Peek of this machine's pane types too, and its stop key is the person's prefix as their tmux has it now: with prefix C-a it is C-a (`1`
+/// arrives, C-a makes it read-only, `y` then reaches nothing), with no prefix it is C-]. Peek runs in a pane of the person's tmux, whose own
+/// prefix takes the first key: C-a C-b sends C-a on (tmux's built-in `C-b send-prefix` sends the prefix that is set); in the panel's popup
+/// the key goes straight to Peek.
+#[test]
+fn peek_here_types_and_stops_by_the_prefix_tmux_has() {
+    let Some(d) = Desk::with("opkhty", true) else {
+        return;
+    };
+    d.here(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:2",
+        "exec bash -c 'printf \"THIS IS here\"; exec -a claude bash -c \"while :; do sleep 100; done\"'",
+    ]);
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:2",
+            "#{pane_current_command}",
+        ],
+        |c| c.trim() == "claude",
+    );
+    let pane = d.here(&["display-message", "-p", "-t", "main:2", "#{pane_id}"]);
+    let line = format!(
+        "clear; {} peek here {} {}; echo rc $?",
+        env!("CARGO_BIN_EXE_daneel"),
+        d.here(&["display-message", "-p", "#{pid}-#{start_time}"])
+            .trim(),
+        pane.trim().trim_start_matches('%'),
+    );
+    let reached = || {
+        d.here(&["capture-pane", "-p", "-t", "main:2"])
+            .replace("THIS IS here", "")
+            .split_whitespace()
+            .collect::<String>()
+    };
+    d.here(&["set-option", "-g", "prefix", "C-a"]);
+    d.lab.h.press_when("here", "main:0", "$", &[&line, "Enter"]);
+    d.sees(0, "i types");
+    d.out.press_when("lab:0", "i types", &["i"]);
+    d.sees(0, "C-a stops");
+    d.out.press_when("lab:0", "C-a stops", &["1"]);
+    d.wait(&["capture-pane", "-p", "-t", "main:2"], |t| t.contains('1'));
+    d.out.press_when("lab:0", "C-a stops", &["C-a", "C-b"]);
+    d.sees(0, "i types again");
+    d.out.press_when("lab:0", "i types again", &["y"]);
+    d.out.press_when("lab:0", "i types again", &["Escape"]);
+    d.wait(&["capture-pane", "-p", "-t", "main:0"], |t| {
+        t.contains("rc 0")
+    });
+    assert_eq!(
+        reached(),
+        "1",
+        "only what was typed after i reached the pane"
+    );
+    // no prefix: C-]
+    d.here(&["set-option", "-g", "prefix", "None"]);
+    d.lab.h.press_when("here", "main:0", "$", &[&line, "Enter"]);
+    d.sees(0, "i types");
+    d.out.press_when("lab:0", "i types", &["i"]);
+    d.sees(0, "C-] stops");
+    d.out.press_when("lab:0", "C-] stops", &["2"]);
+    d.wait(&["capture-pane", "-p", "-t", "main:2"], |t| t.contains('2'));
+    d.out.press_when("lab:0", "C-] stops", &["C-]"]);
+    d.sees(0, "i types again");
+    d.out.press_when("lab:0", "i types again", &["Escape"]);
+    d.wait(&["capture-pane", "-p", "-t", "main:0"], |t| {
+        t.contains("rc 0")
+    });
+    assert_eq!(
+        reached(),
+        "12",
+        "only what was typed after i reached the pane"
+    );
+}
+
 /// The panel's ␣ (board 45): the panel goes and Peek's popup comes, its header and keys in its border; Escape closes it with nothing left
 /// there, and from the next one Enter opens the pane in a tab.
 #[test]

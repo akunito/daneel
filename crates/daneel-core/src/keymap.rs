@@ -378,6 +378,30 @@ pub fn tmux_key(key: &str) -> Result<String, &'static str> {
     Ok(out)
 }
 
+/// Whether `key` (as tmux writes it) can be Peek's stop key, by the agent's own rule (agent/daneel-agent `view`): at most 16 of
+/// `A-Za-z0-9^[]\-`, not a leading `-`, not Any, a mouse key, Escape (Esc must reach the agent) or a name ending in `[` (Escape by another
+/// name), nor a code; in any case, as tmux reads key names. The client checks it before ssh, so an agent that would refuse it is never asked.
+pub fn peek_stop_key(key: &str) -> Result<(), &'static str> {
+    let ok_char =
+        |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'^' | b'[' | b']' | b'\\' | b'-');
+    if key.is_empty() || key.len() > 16 || key.starts_with('-') || !key.bytes().all(ok_char) {
+        return Err(
+            "Peek's stop key is one key name of letters, digits, ^ [ ] \\ and -, at most 16, not starting with -",
+        );
+    }
+    let lower = key.to_ascii_lowercase();
+    if lower == "any"
+        || lower.starts_with("0x")
+        || ["mouse", "wheel", "drag"].iter().any(|w| lower.contains(w))
+    {
+        return Err("Peek's stop key has to be a key you press");
+    }
+    if lower == "escape" || lower.ends_with('[') {
+        return Err("Esc has to reach the agent: take another key to stop typing");
+    }
+    Ok(())
+}
+
 /// The five prefix keys as tmux writes them, in `PREFIX`'s order; `None`: Daneel binds nothing for that action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrefixKeys([Option<String>; 5]);
@@ -436,6 +460,34 @@ pub(crate) fn unfit(key: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The agent's rule, word for word: what it refuses is refused here first; what a prefix usually is passes.
+    #[test]
+    fn peek_stop_key_takes_what_the_agent_takes() {
+        for k in ["C-b", "C-a", "C-]", "C-Space", "M-a", "F12", "C-\\"] {
+            assert_eq!(peek_stop_key(k), Ok(()), "{k}");
+        }
+        for k in [
+            "",
+            "C-b;kill-server",
+            "-x",
+            "`",
+            "C-b C-c",
+            "Any",
+            "any",
+            "MouseDown1Pane",
+            "wheeluppane",
+            "Escape",
+            "ESCAPE",
+            "C-[",
+            "^[",
+            "C-M-[",
+            "0x1b",
+            "C-bbbbbbbbbbbbbbbb",
+        ] {
+            assert!(peek_stop_key(k).is_err(), "{k:?} passed");
+        }
+    }
 
     /// The letter table: one meaning per key on every surface. `!` is the state filter everywhere (`s` is swap).
     #[test]

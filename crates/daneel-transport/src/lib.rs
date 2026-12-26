@@ -9,9 +9,10 @@ mod ssh;
 
 pub use local::peek as peek_here;
 pub use local::{
-    inside as tmux_inside, last_arg, literal, socket as local_socket, tmux as local_tmux,
-    tmux_at as local_tmux_at, tmux_bytes as local_tmux_bytes, tmux_input as local_tmux_input,
-    tmux_opened as local_tmux_opened, tmux_opened_child as local_tmux_opened_child,
+    inside as tmux_inside, last_arg, literal, person_prefix, socket as local_socket,
+    tmux as local_tmux, tmux_at as local_tmux_at, tmux_bytes as local_tmux_bytes,
+    tmux_input as local_tmux_input, tmux_opened as local_tmux_opened,
+    tmux_opened_child as local_tmux_opened_child,
 };
 pub use run::{Finished, RunError, run, run_with};
 pub use ssh::{

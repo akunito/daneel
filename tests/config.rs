@@ -1002,6 +1002,43 @@ fn a_bad_prefix_key_is_refused() {
     }
 }
 
+/// peek.keys.stop: a key as keys.prefix.* takes it and one the agent takes as Peek's stop key; Esc and its other names (Esc reaches the agent),
+/// a sign tmux gives a meaning, and a value made to end a command are refused, naming the key; `none` and a prefix are kept.
+#[test]
+fn a_bad_peek_stop_key_is_refused() {
+    let a = Home::new("peek-stop");
+    let run = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(args)
+            .env_clear()
+            .env("HOME", &a.0)
+            .env("XDG_CONFIG_HOME", a.0.join("c"))
+            .output()
+            .expect("spawn");
+        let err = String::from_utf8(o.stderr).expect("utf-8");
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).expect("utf-8") + &err,
+        )
+    };
+    a.put("config.toml", "[peek.keys]\nstop = \"C-b;kill-server\"\n");
+    let (rc, text) = run(&["config", "validate"]);
+    assert_eq!(rc, Some(1), "{text}");
+    assert!(text.contains("peek.keys.stop"), "{text}");
+    a.put("config.toml", "");
+    for bad in ["Esc", "C-[", "`", ";", "Foo", ""] {
+        let (rc, text) = run(&["config", "set", "peek.keys.stop", bad]);
+        assert_eq!(rc, Some(1), "{bad:?}: {text}");
+        assert!(text.contains("peek.keys.stop"), "{bad:?}: {text}");
+    }
+    for good in ["C-a", "C-]", "none", "M-F12"] {
+        let (rc, text) = run(&["config", "set", "peek.keys.stop", good]);
+        assert_eq!(rc, Some(0), "{good}: {text}");
+        let (_, got) = run(&["config", "get", "peek.keys.stop"]);
+        assert!(got.contains(good), "{good}: {got}");
+    }
+}
+
 /// Board 39: `daneel theme check` is green on a preset and says how many tokens are own; a low token is a line each, and rc stays 0.
 #[test]
 fn theme_check_says_what_is_low() {

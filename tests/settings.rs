@@ -722,8 +722,8 @@ fn the_capture_names_the_action_whose_default_key_it_takes() {
     }
     let p = Pop::new("setkeytake", "keys", plain);
     p.sees("daneel settings › keys");
-    // the last panel key: the five keys.prefix.* rows come after it
-    p.send(&["End", "Up", "Up", "Up", "Up", "Up"]);
+    // the last panel key: peek.keys.stop and the five keys.prefix.* rows come after it
+    p.send(&["End", "Up", "Up", "Up", "Up", "Up", "Up"]);
     p.send(&["Enter"]);
     p.sees("capturing · press the new key");
     p.text("w");

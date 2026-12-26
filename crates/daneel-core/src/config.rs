@@ -44,6 +44,8 @@ pub struct Config {
     pub keys_preset: keymap::Preset,
     /// `keys.prefix.*`: what the bar binds in tmux's prefix table.
     pub prefix_keys: keymap::PrefixKeys,
+    /// peek.keys.stop: `None` unset (the person's tmux prefix, else C-]); `Some(None)` none (Peek never types); else the key as tmux writes it.
+    pub peek_stop: Option<Option<String>>,
     /// `stale.after_s`: a host silent for this long is off; until then what it said holds.
     pub stale_after: Duration,
     /// `counts.stale_hosts`: what a host that is stale last said is in the counts.
@@ -573,6 +575,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
 
     let (keys, keys_preset) = keys(&t.table("panel")?)?;
     let prefix_keys = prefix_keys(&t.table("keys")?)?;
+    let peek_stop = peek_stop(&t.table("peek")?)?;
 
     let st = t.table("stale")?;
     st.only(&keys::under("stale"))?;
@@ -891,6 +894,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         keys,
         keys_preset,
         prefix_keys,
+        peek_stop,
         stale_after: Duration::from_secs(stale_after),
         count_stale,
         snooze_minutes: snooze_minutes as i64,
@@ -947,6 +951,25 @@ fn keys(p: &Table) -> Result<(Keymap, keymap::Preset), Error> {
         map.set(name, list);
     }
     Ok((map, keymap::Preset(named)))
+}
+
+/// peek.keys.stop: a key as keys.prefix.* takes it, and one the agent takes as Peek's stop key, or none.
+fn peek_stop(t: &Table) -> Result<Option<Option<String>>, Error> {
+    t.only(&keys::under("peek"))?;
+    let k = t.table("keys")?;
+    k.only(&keys::under("peek.keys"))?;
+    let path = k.at("stop");
+    match k.str("stop")? {
+        None => Ok(None),
+        Some("none") => Ok(Some(None)),
+        Some(key) => {
+            let word =
+                keymap::tmux_key(key).map_err(|why| invalid(&path, &format!("{key:?}: {why}")))?;
+            keymap::peek_stop_key(&word)
+                .map_err(|why| invalid(&path, &format!("{key:?}: {why}")))?;
+            Ok(Some(Some(word)))
+        }
+    }
 }
 
 fn prefix_keys(k: &Table) -> Result<keymap::PrefixKeys, Error> {

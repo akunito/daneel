@@ -76,7 +76,8 @@ The same in JSON:
 | `panel.keys.new` | `n` | a new session on the host of the selected row |
 | `panel.keys.undo` | `u` | undoes the last snooze, seen or rename done in the panel, for 30 s after it |
 | `panel.keys.view` | `v` | View only: a view of another machine's pane whose keys reach nothing there; `i` in it types into it |
-| `panel.keys.peek` | `Space` | Peek: the pane in a popup, live and read-only, no tab; Esc or q closes it, Enter opens it, v opens it View only |
+| `panel.keys.peek` | `Space` | Peek: the pane in a popup, live and read-only, no tab; Esc or q closes it, Enter opens it, v opens it View only; `i` types into an agent's pane, with the agent of this version there |
+| `peek.keys.stop` | your tmux prefix | the key that stops typing in Peek (`C-]` when tmux has no prefix, or one Peek cannot stop by); `none`: Peek never types. A key as `keys.prefix.*` takes it, of letters, digits, `]` and `-` (a tmux prefix of `C-\` works without the setting); not Esc or `C-[`, which reach the agent |
 | `keys.prefix.panel` | `g` | the key after tmux's prefix that opens the panel |
 | `keys.prefix.next` | `a` | the next pane that asks for somebody |
 | `keys.prefix.back` | `b` | back to where `next` began |
