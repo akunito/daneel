@@ -42,6 +42,10 @@ name = "guards"
 path = "../../tests/guards.rs"
 
 [[test]]
+name = "state_day"
+path = "../../tests/state_day.rs"
+
+[[test]]
 name = "hosts"
 path = "../../tests/hosts.rs"
 

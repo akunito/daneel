@@ -1,0 +1,260 @@
+#!/bin/sh
+# Sums one day of the service's state lines (docs/configuration.md, "The service's log"), read on stdin; reads nothing else, writes nothing.
+#   journalctl --user -u daneel -o cat --since today | scripts/state-day [--busy-minutes N]
+# Output holds only counts, durations and the fixed words of the docs' table: a host is host-1, host-2… in order of first appearance (its key
+# is a machine's name), panes are never printed, and any value outside those words is counted as `other`. POSIX sh and awk only: it runs on
+# a machine with neither jq nor python.
+set -eu
+export LC_ALL=C
+
+busy=30
+while [ $# -gt 0 ]; do
+	case $1 in
+	--busy-minutes)
+		[ $# -ge 2 ] || { echo "state-day: --busy-minutes needs a number of minutes" >&2; exit 2; }
+		busy=$2
+		shift 2
+		;;
+	-h | --help)
+		echo "usage: journalctl --user -u daneel -o cat --since today | state-day [--busy-minutes N]"
+		exit 0
+		;;
+	*)
+		echo "state-day: unknown argument (usage: state-day [--busy-minutes N], the log on stdin)" >&2
+		exit 2
+		;;
+	esac
+done
+case $busy in
+'' | *[!0-9]* | 0 | 0*) echo "state-day: --busy-minutes must be a whole number of minutes, 1 or more" >&2; exit 2 ;;
+esac
+[ ${#busy} -le 6 ] || { echo "state-day: --busy-minutes is too large" >&2; exit 2; }
+
+exec awk -v busy_min="$busy" '
+BEGIN {
+	split("idle working done error blocked blocked:question blocked:permission blocked:auth -", a, " ")
+	for (i in a) STATE[a[i]] = 1
+	split("confirmed unconfirmed ended no_state none", a, " ")
+	for (i in a) DEGREE[a[i]] = 1
+	# Why::Ended is written as `shell` (state_log.rs `rule`)
+	split("in_front wrapper not_said not_in_front dead shell no_state no_agent", a, " ")
+	for (i in a) WHY[a[i]] = 1
+	# the words a hook writes, plus what the service writes for any other (`unknown`) and for none (`-`)
+	split("wait idle busy working done error ask blocked blocked:question blocked:permission blocked:auth unknown -", a, " ")
+	for (i in a) HOOK[a[i]] = 1
+	busy_us = busy_min * 60000000
+	lines = 0; skipped = 0; nhost = 0; nchange = 0; nfirst = 0; nraw = 0; nmuted = 0; dropped = 0
+	ask_unanswered = 0; ask_answered = 0; ask_cut = 0; nask = 0
+	busy_long = 0; busy_cut = 0; nbusy = 0
+	tmin = -1; tmax = -1
+}
+
+# One JSON object a line, the form daneel_core::log writes. Fills T (top-level scalars) and K (the scalars of `k`); a string keeps its
+# escapes, so a value with one matches no known word. 0: not such an object.
+function parse(s,    depth, expect, key, parent, c, tok) {
+	split("", T); split("", K)
+	depth = 0; expect = "value"; key = ""; parent = ""
+	sub(/^[ \t\r]+/, "", s)
+	if (substr(s, 1, 1) != "{") return 0
+	while (1) {
+		sub(/^[ \t\r]+/, "", s)
+		if (s == "") return 0
+		c = substr(s, 1, 1)
+		if (expect == "value") {
+			if (c == "{") {
+				depth++
+				if (depth > 2) return 0
+				if (depth == 2) parent = key
+				s = substr(s, 2); expect = "key_or_close"; continue
+			}
+			if (c == "\"") {
+				if (!match(s, /^"([^"\\]|\\.)*"/)) return 0
+				tok = substr(s, 2, RLENGTH - 2)
+			} else if (match(s, /^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?/) || match(s, /^(true|false|null)/)) {
+				tok = substr(s, 1, RLENGTH)
+			} else return 0
+			s = substr(s, RLENGTH + 1)
+			if (depth == 1) T[key] = tok
+			else if (parent == "k") K[key] = tok
+			expect = "comma_or_close"; continue
+		}
+		if (c == "}" && (expect == "key_or_close" || expect == "comma_or_close")) {
+			depth--
+			s = substr(s, 2)
+			if (depth == 0) { sub(/^[ \t\r]+/, "", s); return s == "" }
+			expect = "comma_or_close"; continue
+		}
+		if (expect == "comma_or_close") {
+			if (c != ",") return 0
+			s = substr(s, 2); expect = "key"; continue
+		}
+		# a key
+		if (c != "\"" || !match(s, /^"([^"\\]|\\.)*"/)) return 0
+		key = substr(s, 2, RLENGTH - 2)
+		s = substr(s, RLENGTH + 1)
+		sub(/^[ \t\r]+/, "", s)
+		if (substr(s, 1, 1) != ":") return 0
+		s = substr(s, 2); expect = "value"
+	}
+}
+
+# `STATE/DEGREE`, `new` or `gone`: the word itself when all of it is known, else "".
+function shown(v,    i) {
+	if (v == "new" || v == "gone") return v
+	i = index(v, "/")
+	if (i == 0) return ""
+	if ((substr(v, 1, i - 1) in STATE) && (substr(v, i + 1) in DEGREE)) return v
+	return ""
+}
+function state_of(v) { return (v == "new" || v == "gone" || v == "") ? v : substr(v, 1, index(v, "/") - 1) }
+function degree_of(v) { return (v == "new" || v == "gone" || v == "") ? "" : substr(v, index(v, "/") + 1) }
+function is_ask(v) { return v ~ /^blocked/ }
+
+function source_word(v,    i) {
+	if (v == "gone") return v
+	if (substr(v, 1, 5) == "hook:") return (substr(v, 6) in HOOK) ? v : ""
+	i = index(v, ":")
+	if (i == 0) return ""
+	if ((substr(v, 1, i - 1) in DEGREE) && (substr(v, i + 1) in WHY)) return v
+	return ""
+}
+
+function host_no(h) {
+	if (!(h in HOSTNO)) { HOSTNO[h] = ++nhost; HCHANGE[nhost] = 0; HFIRST[nhost] = 0; HRAW[nhost] = 0; HDROP[nhost] = 0 }
+	return HOSTNO[h]
+}
+
+function stamp(t) {
+	if (t !~ /^[0-9]+$/ || length(t) > 17) return -1
+	t = t + 0
+	if (tmin < 0 || t < tmin) tmin = t
+	if (t > tmax) tmax = t
+	return t
+}
+
+function end_ask(p, t, how,    d) {
+	if (!(p in ASK_T)) return
+	if (how == "unanswered") { d = t - ASK_T[p]; ASK_D[++nask] = d < 0 ? 0 : d; ask_unanswered++ }
+	else if (how == "answered") ask_answered++
+	else ask_cut++
+	delete ASK_T[p]
+}
+function end_busy(p, t, how,    d) {
+	if (!(p in BUSY_T)) return
+	if (how == "cut") busy_cut++
+	else { d = t - BUSY_T[p]; if (d > busy_us) { BUSY_D[++nbusy] = d; busy_long++ } }
+	delete BUSY_T[p]
+}
+
+function change(h, p, t, from, to,    fs, ts, known) {
+	known = (p in LAST)
+	# what this line says was shown is not what the last line said: lines were dropped (state.muted) or the service restarted
+	if (known && LAST[p] != from) { end_ask(p, t, "cut"); end_busy(p, t, "cut") }
+	fs = state_of(from); ts = state_of(to)
+	if (p in ASK_T) {
+		if (to == "") end_ask(p, t, "cut")
+		else if (to == "gone" || degree_of(to) == "ended") end_ask(p, t, "unanswered")
+		else if (!is_ask(ts)) end_ask(p, t, "answered")
+	} else if (to != "" && is_ask(ts) && degree_of(to) != "ended" && (from == "new" || (from != "" && !is_ask(fs)))) ASK_T[p] = t
+	if (p in BUSY_T) {
+		if (ts != "working") end_busy(p, t, "ended")
+	} else if (ts == "working" && (from == "new" || (from != "" && fs != "working"))) BUSY_T[p] = t
+	if (to == "gone" || to == "") delete LAST[p]
+	else LAST[p] = to
+}
+
+# A tmux server that is another run or none: its pane numbers are new, so what the panes of before were doing ends here, unknown.
+function server_again(hn, t,    p, parts, n, i, L) {
+	# keys first: POSIX leaves a delete inside its own for-in undefined
+	n = 0
+	for (p in LAST) { split(p, parts, SUBSEP); if (parts[1] == hn) L[++n] = p }
+	for (p in ASK_T) { split(p, parts, SUBSEP); if (parts[1] == hn) L[++n] = p }
+	for (p in BUSY_T) { split(p, parts, SUBSEP); if (parts[1] == hn) L[++n] = p }
+	for (i = 1; i <= n; i++) { end_ask(L[i], t, "cut"); end_busy(L[i], t, "cut"); delete LAST[L[i]] }
+}
+
+{
+	lines++
+	if (index($0, "state.") == 0 || !parse($0)) { skipped++; next }
+	ev = T["ev"]
+	if (!("host" in K)) { skipped++; next }
+	if (ev == "state.change") {
+		if (!("pane" in K) || !("from" in K) || !("to" in K) || !("source" in K)) { skipped++; next }
+		t = stamp(T["t"])
+		if (t < 0) { skipped++; next }
+		hn = host_no(K["host"])
+		nchange++; HCHANGE[hn]++
+		src = source_word(K["source"]); BYSRC[src == "" ? "other" : src]++
+		from = shown(K["from"]); to = shown(K["to"])
+		BYKIND[(from == "" || to == "") ? "other" : from " -> " to]++
+		change(hn, hn SUBSEP K["pane"], t, from, to)
+	} else if (ev == "state.first") {
+		t = stamp(T["t"])
+		hn = host_no(K["host"])
+		nfirst++; HFIRST[hn]++
+		after = K["after"]
+		if (after != "start" && after != "server") after = "other"
+		BYAFTER[after]++
+		if (after == "server" && t >= 0) server_again(hn, t)
+	} else if (ev == "state.raw") {
+		stamp(T["t"])
+		hn = host_no(K["host"])
+		nraw++; HRAW[hn]++
+	} else if (ev == "state.muted") {
+		if (K["dropped"] !~ /^[0-9]+$/ || length(K["dropped"]) > 15) { skipped++; next }
+		stamp(T["t"])
+		hn = host_no(K["host"])
+		nmuted++; dropped += K["dropped"]; HDROP[hn] += K["dropped"]
+	} else skipped++
+}
+
+function dur(us,    s, h, m) {
+	s = int(us / 1000000); h = int(s / 3600); m = int((s % 3600) / 60); s = s % 60
+	if (h > 0) return sprintf("%dh%02dm%02ds", h, m, s)
+	if (m > 0) return sprintf("%dm%02ds", m, s)
+	return sprintf("%ds", s)
+}
+# median and max of D[1..n], sorted in place (a day has few such runs)
+function spread(D, n,    i, j, v, med) {
+	if (n == 0) return "-"
+	for (i = 2; i <= n; i++) { v = D[i]; for (j = i - 1; j >= 1 && D[j] > v; j--) D[j + 1] = D[j]; D[j + 1] = v }
+	med = (n % 2) ? D[(n + 1) / 2] : (D[n / 2] + D[n / 2 + 1]) / 2
+	return "median " dur(med) ", max " dur(D[n])
+}
+# the counts of C, most first, then by word
+function table(C,    k, n, i, j, K2, V2, kv, vv) {
+	n = 0
+	for (k in C) { n++; K2[n] = k; V2[n] = C[k] }
+	for (i = 2; i <= n; i++) {
+		kv = K2[i]; vv = V2[i]
+		for (j = i - 1; j >= 1 && (V2[j] < vv || (V2[j] == vv && K2[j] > kv)); j--) { K2[j + 1] = K2[j]; V2[j + 1] = V2[j] }
+		K2[j + 1] = kv; V2[j + 1] = vv
+	}
+	for (i = 1; i <= n; i++) printf "  %7d  %s\n", V2[i], K2[i]
+}
+
+END {
+	ask_open = 0; for (p in ASK_T) ask_open++
+	busy_open = 0; busy_open_long = 0
+	for (p in BUSY_T) { busy_open++; if (tmax - BUSY_T[p] > busy_us) busy_open_long++ }
+	print "state-day: the service'\''s state lines, summed"
+	print "note: the log has no output counter, so \"no output\" cannot be told from it: \"busy\" below is a pane shown working that long, as the log shows it."
+	printf "lines: %d read, %d state, %d skipped (not JSON or not a state line)\n", lines, lines - skipped, skipped
+	printf "span: %s (first to last state line)\n", tmin < 0 ? "-" : dur(tmax - tmin)
+	printf "hosts: %d (numbered in order of first appearance; their keys are not printed)\n", nhost
+	for (i = 1; i <= nhost; i++) printf "  host-%d  changes %d, first %d, raw %d, dropped %d\n", i, HCHANGE[i], HFIRST[i], HRAW[i], HDROP[i]
+	printf "state.first: %d\n", nfirst
+	table(BYAFTER)
+	printf "state.raw: %d\n", nraw
+	printf "state.muted: %d lines, %d dropped\n", nmuted, dropped
+	printf "state.change: %d\n", nchange
+	print " by source:"
+	table(BYSRC)
+	print " by from -> to:"
+	table(BYKIND)
+	printf "asks ended without an answer: %d (answered %d, cut by a restart or dropped lines %d, still asking at the end %d)\n", ask_unanswered, ask_answered, ask_cut, ask_open
+	printf "  duration: %s\n", spread(ASK_D, nask)
+	printf "busy longer than %d min: %d (cut by a restart or dropped lines %d, still working at the end %d, of them longer so far %d)\n", busy_min, busy_long, busy_cut, busy_open, busy_open_long
+	printf "  duration: %s\n", spread(BUSY_D, nbusy)
+}
+'
