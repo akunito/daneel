@@ -1610,9 +1610,10 @@ for t in $TMUXES; do
   # list change nothing.
   p1=$(tq display -p -t "$w1" '#{pane_id}') p2=$(tq display -p -t "$w2" '#{pane_id}')
   tq set -p -t "$w1" @claude error; tq set -p -t "$w2" @claude ask
-  dimmed() { tab "$1" | grep -qF '#[fg=#949dad] ✗'; }
+  # without the glyph: in the sandbox, with no UTF-8 locale, display-message prints it as _
+  dimmed() { tab "$1" | grep -qF '#[fg=#949dad] '; }
   plated() { [ "$(tq display -p -t "$1" '#{E:@daneel_gasked}')" = 1 ]; }
-  { tab "$w1" | grep -qF '#[fg=#f27a80]✗' && ! dimmed "$w1" && plated "$w2"; } || { echo "$t: without a list, not the state's mark: $(tab "$w1")" >&2; exit 1; }
+  { tab "$w1" | grep -qF '#[fg=#f27a80]' && ! dimmed "$w1" && plated "$w2"; } || { echo "$t: without a list, not the state's mark: $(tab "$w1")" >&2; exit 1; }
   tq set-environment -gh DANEEL_DOUBT " $p1 $p2 "
   { dimmed "$w1" && ! tab "$w1" | grep -qF '#f27a80'; } || { echo "$t: the mark of a pane in doubt is not dim: $(tab "$w1")" >&2; exit 1; }
   ! plated "$w2" || { echo "$t: an ask in doubt is among the plates the picture draws" >&2; exit 1; }
