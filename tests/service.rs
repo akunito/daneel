@@ -1477,3 +1477,134 @@ fn this_machines_group_is_the_live_one() {
     let (_, v) = l.ls();
     assert_eq!(key(&v), Some(Some("ops".to_owned())), "{v}");
 }
+
+/// A group follows its conversation after a restore, on this machine only. The restore set each group back by
+/// session:index (here set by hand as it would, its mark too); the conversation's pane is now in another tab, as its agent's hook said later. The
+/// service moves the group there and off the recorded place, once; it touches no other machine, no tab that has a group of its own, nothing for a
+/// record of this same server or before the restore, nothing for an id the record does not have, and no correction twice; its log line has no
+/// name. Each "nothing" is read after a barrier: a state set after the change, seen by `ls`, is a poll that came after it, and the correction runs
+/// in the poll before its answer is kept.
+#[test]
+fn a_group_follows_its_conversation_after_a_restore() {
+    let Some(l) = Lab::with(
+        "gfollow",
+        r#"{"interval_ms":500,"timeout_ms":600}"#,
+        &["here"],
+        |h| {
+            format!(
+                r#","self":{{"name":"here"}},"tmux":{{"socket":"{}","push":true}}"#,
+                h.path("here/tmux").display()
+            )
+        },
+    ) else {
+        return;
+    };
+    let here = |args: &[&str]| l.h.tmux("here", args);
+    for w in 1..=5 {
+        here(&["new-window", "-d", "-t", &format!("main:{w}"), "/bin/sh"]);
+    }
+    let group = |host: &str, w: &str| {
+        l.h.tmux(host, &["show-options", "-wqv", "-t", w, "@daneel_group"])
+    };
+    let set_group = |w: &str, name: &str| {
+        here(&["set-option", "-w", "-t", w, "@daneel_group", name]);
+    };
+    let conversation = |host: &str, w: &str, id: &str| {
+        l.h.tmux(host, &["set-option", "-p", "-t", w, "@claude_session", id]);
+    };
+    let (x, y, z, q) = (
+        "0b1c2d3e-aaaa-4bbb-8ccc-000000000001",
+        "0b1c2d3e-aaaa-4bbb-8ccc-000000000002",
+        "0b1c2d3e-aaaa-4bbb-8ccc-000000000003",
+        "0b1c2d3e-aaaa-4bbb-8ccc-000000000004",
+    );
+    let socket = here(&["display-message", "-p", "#{socket_path}"]);
+    let o = Command::new("sh")
+        .args(["-c", "printf %s \"$1\" | cksum", "sh", &socket])
+        .output()
+        .expect("cksum");
+    let sum = String::from_utf8_lossy(&o.stdout);
+    let record = l.h.path(&format!(
+        "state/daneel/groups.{}",
+        sum.split(' ').next().expect("a sum")
+    ));
+    std::fs::create_dir_all(record.parent().expect("a folder")).expect("mkdir");
+    let running = here(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    // the restore as it leaves things: the groups at their recorded places, its mark
+    set_group("main:1", "infra");
+    set_group("main:2", "web");
+    here(&["set-option", "-g", "@daneel_groups_restored", &running]);
+    // x was at main:1 and is at main:3 now; y is on another machine only; z's tab has a group of the person's; q is in no record
+    conversation("here", "main:3", x);
+    conversation("host-b", "main:0", y);
+    set_group("main:4", "mine");
+    conversation("here", "main:4", z);
+    conversation("here", "main:5", q);
+    let lines = format!("main\t1\tinfra\tc:{x}\nmain\t2\tweb\tc:{y}\nmain\t6\tops\tc:{z}\n");
+    let _service = l.service();
+    let flip = std::cell::Cell::new(false);
+    let barrier = || {
+        let (set, want) = if flip.replace(!flip.get()) {
+            ("done", "done")
+        } else {
+            ("ask", "blocked")
+        };
+        l.set_state("here", set);
+        l.wait(want, |v| state(v, "here") == Some(want));
+    };
+    let unmoved = |why: &str| {
+        assert_eq!(group("here", "main:3"), "", "{why}");
+        assert_eq!(group("here", "main:1"), "infra", "{why}");
+    };
+
+    // a record of this same server: nothing
+    std::fs::write(&record, format!("#\t{running}\n{lines}")).expect("record");
+    barrier();
+    unmoved("a record of this server");
+    // a record of before, but this server has not restored groups (yet): nothing
+    here(&["set-option", "-gu", "@daneel_groups_restored"]);
+    std::fs::write(&record, format!("#\t1-1\n{lines}")).expect("record");
+    barrier();
+    unmoved("no restore yet");
+    // restored: the group goes to the conversation's tab and off the recorded place
+    here(&["set-option", "-g", "@daneel_groups_restored", &running]);
+    daneel_lab::until(
+        "infra on main:3",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let g = group("here", "main:3");
+            if g == "infra" { Ok(()) } else { Err(g) }
+        },
+    );
+    barrier();
+    assert_eq!(group("here", "main:1"), "", "the recorded place keeps it");
+    assert_eq!(
+        group("here", "main:2"),
+        "web",
+        "another machine's pane moved it"
+    );
+    assert_eq!(group("here", "main:4"), "mine", "a group of the person's");
+    assert_eq!(group("here", "main:5"), "", "an id of no record");
+    assert_eq!(group("host-b", "main:0"), "", "another machine's tab");
+    let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+    let said: Vec<&str> = log.lines().filter(|l| l.contains("group.follow")).collect();
+    assert_eq!(said.len(), 1, "{log}");
+    assert!(
+        said[0].contains(r#""moved":1"#) && said[0].contains(r#""cleared":1"#),
+        "{log}"
+    );
+    for name in ["infra", "web", "ops", "mine", x, "main"] {
+        assert!(!said[0].contains(name), "{name} in {}", said[0]);
+    }
+    // the person's change after it is theirs, kept also when the record is read again: the tab taken out of the group, the old place given it
+    here(&["set-option", "-w", "-u", "-t", "main:3", "@daneel_group"]);
+    set_group("main:1", "infra");
+    std::fs::write(&record, format!("#\t1-1\n{lines}\n")).expect("record");
+    barrier();
+    barrier();
+    assert_eq!(group("here", "main:3"), "", "undone");
+    assert_eq!(group("here", "main:1"), "infra", "undone");
+    let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+    assert_eq!(log.matches("group.follow").count(), 1, "{log}");
+}

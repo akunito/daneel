@@ -1749,6 +1749,8 @@ fn watch(
     let mut poked_try = false;
     let files = std::cell::RefCell::new(files);
     let mut seen = crate::state_log::Seen::new(&lock(log));
+    // this machine's own tabs only: a group follows its conversation after a restore
+    let mut follow = host.local.then(crate::group_follow::Follow::default);
     // Starting the service again is how to make it forget a connection, after a change that only ssh knows about. An `ls` may be using it right now.
     agents.retire(host);
     loop {
@@ -1774,6 +1776,17 @@ fn watch(
                 backoff.good(now);
                 // before the state is locked, and so before ls can see the change: the line is in the log by then
                 crate::state_log::note(&mut seen, &host.name, &r, now, log);
+                if let Some((moved, cleared)) = follow.as_mut().and_then(|f| f.see(config, &r)) {
+                    lock(log).event(
+                        Level::Info,
+                        "group.follow",
+                        &[
+                            ("host", Value::from(host.name.as_str())),
+                            ("moved", Value::from(moved)),
+                            ("cleared", Value::from(cleared)),
+                        ],
+                    );
+                }
                 let mut held = lock(state);
                 // board 23: a host that was down (◐ shown) is back; every client hears it
                 let came_back = std::mem::take(&mut held.lost);

@@ -820,6 +820,9 @@ const AFTER: [&str; 10] = [
 /// The bar laid out again (`@daneel_rows`, nix/tmux/bar.nix), where there is one.
 const LAYOUT: &str = "run-shell -b \"#{@daneel_rows}\"";
 
+/// The bar laid out again as a command of a list, without the saver (group_follow.rs: a save would end its corrections).
+pub(crate) const RELAYOUT: [&str; 4] = ["if-shell", "-F", "#{@daneel_rows}", LAYOUT];
+
 /// Once for every client: the verb does every session. No server: nothing to draw.
 fn lay_out(config: &Config) {
     let _ = local_tmux(
