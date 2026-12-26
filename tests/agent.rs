@@ -2945,6 +2945,7 @@ fn snapshot3_tells_whether_what_is_in_front_is_alone() {
         ("execwrap", "0"),
         ("prog", "1"),
         ("ownz", "1"),
+        ("leftover", "1"),
         ("nostate", "-"),
     ];
     for (name, _) in cases {
@@ -2972,6 +2973,12 @@ fn snapshot3_tells_whether_what_is_in_front_is_alone() {
     s.press_when(&w("execwrap"), "$", &["-l", &format!("exec {wrap}\r")]);
     s.press_when(&w("prog"), "$", &["-l", "sleep 1000\r"]);
     s.press_when(&w("ownz"), "$", &["-l", "sleep 1000\r"]);
+    // a process left in the shell's own group by a command substitution (job control off there): another's child, reparented (audit)
+    s.press_when(
+        &w("leftover"),
+        "$",
+        &["-l", ": $(sleep 1000 >/dev/null 2>&1 &)\r"],
+    );
     // nested: a shell under the pane's, at its own prompt (two prompts on the screen)
     for name in ["nested", "nestedz"] {
         daneel_lab::until(
@@ -3057,6 +3064,29 @@ fn snapshot3_tells_whether_what_is_in_front_is_alone() {
             "#{pane_current_command}",
         ],
         |o| o.trim() == "sleep",
+    );
+    // the leftover sleep in the pane's shell's group, its parent gone
+    let shell = s.ok(&["display-message", "-p", "-t", &w("leftover"), "#{pane_pid}"]);
+    daneel_lab::until(
+        "a sleep left in the shell's group",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let o = Command::new("ps")
+                .args(["-A", "-o", "pgid=,ppid=,args="])
+                .output()
+                .expect("ps");
+            let out = String::from_utf8_lossy(&o.stdout).into_owned();
+            let left = out.lines().any(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                f.len() >= 4
+                    && f[0] == shell.trim()
+                    && f[1] != shell.trim()
+                    && f[2] == "sleep"
+                    && f[3] == "1000"
+            });
+            if left { Ok(()) } else { Err(out) }
+        },
     );
     for (name, _) in cases {
         if name != "nostate" {
