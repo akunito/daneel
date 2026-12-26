@@ -1251,26 +1251,41 @@ save_filter_record_path() {
 }
 
 # The groups of this save (the bar's @daneel_group, daneel group), for `restored`: a first line `#`, TAB and the saving server's `PID-START`;
-# then one line a window: session, window index, its group. A group of a control character, `#` or `%` (set in tmux by hand, past daneel
-# group's rule) is left out by the format itself (measured on 3.8a: `m/r:[[:cntrl:]##%]` matches each). One record a tmux server, beside
-# the views', removed when it cannot be written true.
+# then one line a window: session, window index, its group, and the conversations its panes hold (`c:ID` for @claude_session, `o:ID` for
+# @opencode_session, comma-separated, at most 16, empty for none), so that the client's service can move a group to the tab where its
+# conversation is after a restore (each machine its own tabs). A group of a control character, `#` or `%` (set in tmux by hand, past daneel
+# group's rule) is left out by the format itself (measured on 3.8a: `m/r:[[:cntrl:]##%]` matches each); an id is kept only as the wire takes
+# one, 1 to 64 of A-Z a-z 0-9 _ -, by the format too (a `$(…)`, a blank, a tab, 65 characters: none kept; measured on 3.8a). A reader of before (three fields a line) skips these lines: after a downgrade the
+# groups do not come back once. One record a tmux server, beside the views', removed when it cannot be written true.
 save_filter_groups() {
 	tab=$(printf '\t')
 	save_filter_record_path || return 1
 	groups=$state/groups.${sum%% *}
 	(umask 077 && mkdir -p "$state") || return 1
+	# an id as the wire takes one; no {1,64} in the pattern: tmux splits m/r's arguments at its comma, `#,` too (measured on 3.8a), so the
+	# length is its own test
+	conv() { printf '#{?#{&&:#{m/r:^[A-Za-z0-9_-]+$,#{%s}},#{e|<=|:#{n:%s},64}},%s:#{%s},}' "$1" "$1" "$2" "$1"; }
 	if ! now=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) ||
-		! rows=$(tmux list-windows -a -F "#{session_name}$tab#{window_index}$tab#{?#{m/r:[[:cntrl:]##%],#{@daneel_group}},,#{@daneel_group}}" 2>/dev/null) ||
+		! rows=$(tmux list-panes -a -F "#{session_name}$tab#{window_index}$tab#{?#{m/r:[[:cntrl:]##%],#{@daneel_group}},,#{@daneel_group}}$tab$(conv @claude_session c)$tab$(conv @opencode_session o)" 2>/dev/null) ||
 		! tmp=$(mktemp "$groups.XXXXXX"); then
 		rm -f "$groups"
 		return 1
 	fi
 	{
 		printf '#\t%s\n' "$now"
-		printf '%s\n' "$rows" | while IFS=$tab read -r s w gname; do
+		# one line a window, in the order of its first pane: its group, and its panes' conversations, each once
+		# shellcheck disable=SC2016 # awk's own fields
+		printf '%s\n' "$rows" | awk -F "$tab" -v OFS="$tab" '
+			NF == 5 && $1 != "" && $3 != "" {
+				k = $1 SUBSEP $2
+				if (!(k in g)) { order[++n] = k; s[k] = $1; w[k] = $2; g[k] = $3; c[k] = 0 }
+				for (i = 4; i <= 5; i++) if ($i != "" && !((k, $i) in seen) && c[k] < 16) { seen[k, $i] = 1; ids[k] = ids[k] (c[k]++ ? "," : "") $i }
+			}
+			END { for (i = 1; i <= n; i++) { k = order[i]; print s[k], w[k], g[k], ids[k] } }
+		' | while IFS=$tab read -r s w gname ids; do
 			[ -n "$s" ] && [ -n "$gname" ] || continue
 			! view_session "$s" || continue
-			printf '%s\t%s\t%s\n' "$s" "$w" "$gname"
+			printf '%s\t%s\t%s\t%s\n' "$s" "$w" "$gname" "$ids"
 		done
 	} >"$tmp" && mv "$tmp" "$groups" && return 0
 	rm -f "$tmp" "$groups"
@@ -1311,7 +1326,7 @@ save_filter_groups_restored() {
 				if (from != "" && substr(f[5], 2) + 0 <= from + 0) mine[k] = 1
 			}
 		}
-		NR > 1 && NF == 3 && $2 ~ /^[0-9]+$/ {
+		NR > 1 && (NF == 3 || NF == 4) && $2 ~ /^[0-9]+$/ {
 			k = $1 "\t" $2
 			if ((k in id) && !(k in taken) && !(k in mine)) print id[k], $3
 		}

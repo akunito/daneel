@@ -2513,6 +2513,14 @@ fn a_tabs_group_comes_back_after_a_restart() {
     set("lab:2", "web");
     set("lab:3", "a#{pid}");
     set("lab:4", "web");
+    // the conversations a tab's panes hold go with its group: each once, a Claude and an OpenCode one, an id the wire would refuse left out
+    t.here.ok(&["split-window", "-d", "-t", "lab:2", "/bin/sh"]);
+    let conv = |p: &str, o: &str, v: &str| t.here.ok(&["set-option", "-p", "-t", p, o, v]);
+    conv("lab:2.0", "@claude_session", "c-one");
+    conv("lab:2.1", "@claude_session", "c-one");
+    conv("lab:2.1", "@opencode_session", "o_two");
+    conv("lab:1", "@claude_session", "bad $(touch planted2)");
+    conv("lab:1", "@opencode_session", "o-1");
     let Some(_) = resurrect_save(&t.here, &t.agent, true) else {
         return;
     };
@@ -2526,7 +2534,9 @@ fn a_tabs_group_comes_back_after_a_restart() {
     );
     assert_eq!(
         std::fs::read_to_string(&record).expect("the groups' record"),
-        format!("#\t{was}\nlab\t1\tapi $(touch planted)\nlab\t2\tweb\nlab\t4\tweb\n")
+        format!(
+            "#\t{was}\nlab\t1\tapi $(touch planted)\to:o-1\nlab\t2\tweb\tc:c-one,o:o_two\nlab\t4\tweb\t\n"
+        )
     );
     restart(&t.here);
     // the person's own, set before the restore: kept
@@ -2548,6 +2558,7 @@ fn a_tabs_group_comes_back_after_a_restart() {
     assert_eq!(group("lab:3"), "");
     assert_eq!(group("lab:4"), "web");
     assert!(!t.here.root().join("planted").exists() && !std::path::Path::new("planted").exists());
+    assert!(!t.here.root().join("planted2").exists() && !std::path::Path::new("planted2").exists());
     // once: a second restore in the same server sets nothing again
     set("lab:1", "");
     t.here
@@ -2599,13 +2610,13 @@ fn a_hand_written_groups_record_is_taken_only_whole() {
     };
     std::fs::write(
         &path,
-        "#\t0-0\nlab\t1\tweb;\nlab\t4\tghost\nlab\t2\ta#b\nlab\t3\ta%b\nlab\t3\textra\tfield\nlab\tx\tbad\nnone\t1\tlost\n",
+        "#\t0-0\nlab\t1\tweb;\nlab\t4\tghost\nlab\t2\ta#b\nlab\t3\ta%b\nlab\t3\textra\tfield\tmore\nlab\tx\tbad\nnone\t1\tlost\nlab\t7\tfour\tc:abc,o:def\n",
     )
     .expect("record");
     restored();
     assert_eq!(group("lab:1"), "web;");
-    // no index 4: nothing, not the window named 4x
-    assert_eq!(group("lab:7"), "");
+    // no index 4: nothing, not the window named 4x; the line of four fields (its conversations) sets lab:7 by its index
+    assert_eq!(group("lab:7"), "four");
     assert_eq!(group("lab:2"), "");
     assert_eq!(group("lab:3"), "");
     // a second restore in the same server, after the first: nothing (the mark is set only by a restore that ran)
