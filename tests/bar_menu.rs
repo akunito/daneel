@@ -177,6 +177,57 @@ fn a_right_click_opens_the_menu_of_what_its_title_says() {
     assert_eq!(groups(&d), AS_MADE);
 }
 
+/// prefix u is the right click's twin: on the current tab while it is chosen, the selection's menu, which keys drive; on a tab that is not chosen,
+/// that tab's own menu, and the selection stays.
+#[test]
+fn prefix_u_opens_the_selections_menu_where_the_current_tab_is_chosen() {
+    let Some(d) = tabs("menukeys") else {
+        return;
+    };
+    choose(&d, &["echo", "foxtrot"]);
+    // the current tab one of them, without a click: a plain click ends the selection
+    let echo = d
+        .here
+        .ok(&["display-message", "-p", "-t", ":5", "#{window_id}"]);
+    d.here.ok(&["select-window", "-t", &echo]);
+    d.out.wait(&SEE, |t| t.contains("2 selected"));
+    d.out.press_when("lab:0", "2 selected", &["C-b", "u"]);
+    let seen = opened(&d, "2 tabs");
+    assert!(seen.contains("End the selection"), "{seen}");
+    assert!(!seen.contains("Open here"), "{seen}");
+    // its first line marked, as prefix u's tab menu has it: Enter takes it, Swap the two
+    key(&d, "Swap the two", "Enter");
+    wait_groups(
+        &d,
+        "zulu= alpha=api bravo=api charlie=web delta=web foxtrot= echo=",
+    );
+    d.out.press_when("lab:0", "2 selected", &["C-b", "u"]);
+    opened(&d, "2 tabs");
+    // by keys: Put in group ▸, then New group from these…, and its name typed
+    key(&d, "Put in group ▸", "p");
+    opened(&d, "put 2 tabs in");
+    key(&d, "New group from these…", "n");
+    d.out
+        .press_when("lab:0", "new group with 2 tabs ›", &["-l", "keyed"]);
+    d.out.press_when("lab:0", "keyed", &["Enter"]);
+    wait_groups(
+        &d,
+        "zulu= alpha=api bravo=api charlie=web delta=web foxtrot=keyed echo=keyed",
+    );
+    assert_eq!(chosen(&d), "foxtrot echo");
+    // a current tab that is not chosen: its own menu
+    let zulu = d
+        .here
+        .ok(&["display-message", "-p", "-t", ":0", "#{window_id}"]);
+    d.here.ok(&["select-window", "-t", &zulu]);
+    d.out.press_when("lab:0", "2 selected", &["C-b", "u"]);
+    let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
+    assert!(!seen.contains("End the selection"), "{seen}");
+    key(&d, "Open here", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("Open here"));
+    assert_eq!(chosen(&d), "foxtrot echo");
+}
+
 /// Escape takes the menu first and the selection second: the selection's own Escape does not run under the menu.
 #[test]
 fn escape_closes_the_menu_and_keeps_the_selection() {

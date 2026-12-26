@@ -15,8 +15,11 @@
 //! Snooze takes the tabs that ask off the queue and Export as ▸ makes a file of each tab, as a tab's own items do (`snooze_each`,
 //! `export_each`: the one implementation, which `daneel group` calls too).
 //!
-//! Still to come, of what the owner asked for: Send a message…, Show side by side in one tab, the same menus by keyboard and in the panel, and a drop of a chosen tab moving the whole selection: a drop (nix/tmux/drag.nix) moves
-//! and joins the dragged tab alone.
+//! By keyboard, `prefix u` on a chosen current tab opens the selection's menu (bar.nix, `x` = `K`: at that tab). A drop of a chosen tab moves the
+//! whole selection: group.rs `drop_chosen`.
+//!
+//! Still to come, of what the owner asked for: Send a message…, Show side by side in one tab, a group's menu by keyboard, and the menus in the
+//! panel.
 
 pub mod close;
 pub mod door;

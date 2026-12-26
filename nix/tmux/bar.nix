@@ -209,7 +209,7 @@ let
 
   drag = import ./drag.nix {
     inherit lib pkgs save tmux undoKeys;
-    bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed item pre; inherit (palette) rgb; name = nameRest; inherit (formats) hosts; hoverReset = hover.reset; };
+    bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed item pre; inherit (palette) rgb; name = nameRest; inherit (formats) hosts; hoverReset = hover.reset; inherit (select) chosenOf; selectEnds = select.ends; };
   };
 
   countsCols = daneel.bar.countsWidth + 3; # and " │ "
@@ -654,7 +654,8 @@ let
   tabRelease = "if -F \"#{E:@daneel_chosen}\" { ${barMenu "tabs" "#{window_id}"} } { ${menu} }";
   rightSlipped = "if -F \"#{&&:#{==:#{mouse_status_range},window},#{==:#{client_name} #{window_id},#{DANEEL_RDOWN}}}\" { ${tabRelease} }";
   # ids only: what the menu says and does is read by the program (crates/daneel-client/src/bar_menu.rs)
-  barMenu = what: on: ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ${what} '#{session_id}' '${on}' #{mouse_x} >/dev/null 2>&1 || :"'';
+  barMenuAt = x: what: on: ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ${what} '#{session_id}' '${on}' ${x} >/dev/null 2>&1 || :"'';
+  barMenu = barMenuAt "#{mouse_x}";
   rightRelease = lib.concatStrings [
     "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
     "{ if -F \"#{m/r:^h[0-9]+$,#{mouse_status_range}}\" { ${menuOf "host '@#{s/^h//:mouse_status_range}'"} } "
@@ -728,13 +729,13 @@ let
   barLine = n: "#{m:*@daneel_*,#{status-format[${toString n}]}}";
   # what each prefix key runs (keymap::PREFIX's order): the panel, the next agent that waits for somebody on any machine (board Main; the
   # client is named, as run-shell's has none), back to where the chain of prefix a began (daneel back), the tab menu of the current tab
-  # from the keyboard (the right-click's twin), the palette
+  # from the keyboard (the right-click's twin: the selection's menu where the current tab is chosen, at that tab, `K`), the palette
   actions = [ "panel" "next" "back" "tab_menu" "palette" ];
   keyCommands = {
     panel = panelCommand;
     next = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} next >/dev/null 2>&1 || :"'';
     back = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} back >/dev/null 2>&1 || :"'';
-    tab_menu = "${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${lib.replaceStrings [ rule ] [ ''""'' ] (menuItems 1)}";
+    tab_menu = "${pressed} ; if -F \"#{E:@daneel_chosen}\" { ${barMenuAt "K" "tabs" "#{window_id}"} } { display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${lib.replaceStrings [ rule ] [ ''""'' ] (menuItems 1)} }";
     palette = paletteCommand;
   };
   # For each action, where Daneel's binding is still on its key, what was there before (or nothing), then its four options. In the defined

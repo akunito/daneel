@@ -152,14 +152,21 @@ let
   prevFolded = "#{W:#{?#{==:#{window_index},${prev}},#{@daneel_gfold},}}";
   after = "#{?#{m:?*,${prev}},#{?#{&&:#{==:${var "P"},${sum prev "1"}},#{&&:#{==:${nextInBlock},},#{?${prevFolded},0,1}}},${prev},},}";
   # a tab in no group leaves none
-  aimGroup = lib.concatStringsSep " ; " [
+  # GR (`keep`, a release's): what the place says before that, for a chosen tab's drop (dropChosen), whose other tabs may be of other groups
+  aimGroupWith = keep: lib.concatStringsSep " ; " ([
     aimBlank (set "GN" place) (set "GT" pointed)
+  ] ++ lib.optional keep (set "GR" (var "GT")) ++ [
     (set "GT" "#{?#{&&:${same (var "GT") "none"},#{==:${sourceGi},}},,${var "GT"}}")
     (set "GT" "#{?#{&&:#{m:*@*,${var "GT"}},#{==:${giOf takenFrom},${sourceGi}}},,${var "GT"}}")
-  ];
+  ]);
+  aimGroup = aimGroupWith false;
   # and for the hint: joins or leaves (GW), and a window that has the name (GH)
   hintGroup = lib.concatStringsSep " ; " [
-    aimGroup
+    (aimGroupWith true)
+    # for a chosen tab's hint (GC): whether a chosen tab is outside the group the place names (GO), worked out again only when the place (GR,
+    # kept in GG) changes: the group's ordinal is looked up for every tab, a loop in a loop. Nothing of a group's is kept in a variable, which
+    # is read again as a format: its ordinal is an option anything on the server can set.
+    ''if -F "#{&&:${var "GC"},#{!=:${var "GR"},${var "GG"}}}" { ${set "GG" (var "GR")} ; ${set "GO" "#{W:#{?#{&&:#{E:@daneel_chosen},#{!=:#{@daneel_gi},${giOf "#{s/^=//:DND_GR}"}}},x,}}"} }''
     (set "GH" "#{?${same (var "GT") "none"},${var "S"},${takenFrom}}")
     (set "GW" "#{?${same (var "GT") "none"},leaves,#{?#{m:*@*,${var "GT"}},joins,}}")
   ];
@@ -167,14 +174,18 @@ let
   # q/h: a window with no group of its own would show the session's, as the bar's header does (bar.nix); only a window of a group is asked
   groupSays = "release ${var "GW"} #{W:#{?#{==:#{window_id},${var "GH"}},#{q/h:@daneel_group},}}";
   # only what a release there does (`zone`): a tab of another machine or of several panes is swapped, and nothing goes into itself
-  says = "#{?${pOn},esc cancels · the zone is chosen at release,#{?${var "A"},esc cancels#{?${isSource},,#{?#{||:${mirror},${var "Q"}}, · release in the middle swaps, · release in a zone drops}},#{?${var "T"},release outside the bar cancels,#{?${var "GW"},${groupSays},release outside the bar cancels}}}}";
+  # A chosen tab (GC: how many are chosen, set at the lift) speaks for the selection, by GR as the release does (dropChosen): a group's name or
+  # end they all join; on the dragged tab's own place what it alone would do; else the place's group they all take, or the caret they move to.
+  joinsSays = "#{?${var "GO"},release: ${var "GC"} tabs join #{W:#{?#{==:#{window_id},#{s/^=//:DND_GR}},#{q/h:@daneel_group},}},release outside the bar cancels}";
+  chosenSays = "#{?#{m:=*,${var "GR"}},${joinsSays},#{?${stays},#{?${var "GW"},${groupSays},release outside the bar cancels},#{?#{m:@*,${var "GR"}},${joinsSays},#{?${same (var "GR") "none"},release: ${var "GC"} tabs leave their groups,release moves ${var "GC"} tabs here}}}}";
+  says = "#{?${pOn},esc cancels · the zone is chosen at release,#{?${var "A"},esc cancels#{?${isSource},,#{?#{||:${mirror},${var "Q"}}, · release in the middle swaps, · release in a zone drops}},#{?${var "T"},release outside the bar cancels,#{?${var "GC"},${chosenSays},#{?${var "GW"},${groupSays},release outside the bar cancels}}}}}";
   # By its option (@daneel_drag_says), never written out: a status line draws the hint in several places, and one with a % past 8191 bytes
   # is blank (above).
   hint = "#[fg=${ui}]#{E:@daneel_drag_says} ";
   # beside the tab under the pointer, which is on the same line
   hintFits = less (sum "#{w:#{E:@daneel_drag_says}}" (sum x ghostW)) "#{client_width}";
   # over a pane, and where a release takes or leaves a group: a tab near the right edge would else say nothing of it
-  hintLeft = { on = "#{&&:#{||:${var "A"},${var "GW"}},#{&&:#{!:${hintFits}},#{e|<=|:#{w:#{E:@daneel_drag_says}},${x}}}}"; text = "#[fg=${ui}]#{E:@daneel_drag_says} "; says = "#{E:@daneel_drag_says} "; };
+  hintLeft = { on = "#{&&:#{||:#{||:${var "A"},${var "GW"}},${var "GC"}},#{&&:#{!:${hintFits}},#{e|<=|:#{w:#{E:@daneel_drag_says}},${x}}}}"; text = "#[fg=${ui}]#{E:@daneel_drag_says} "; says = "#{E:@daneel_drag_says} "; };
 
   # the layout for the pictures, one running and at most one waiting (the wheel's)
   relaid = ''run-shell -b "#{@daneel_rows} wheel"'';
@@ -190,7 +201,7 @@ let
   # - the finish's copies (FK FS FB FM FT FC), which a press of another client in the middle of it must not take (audit D3d): the finish
   #   takes them itself.
   # Values a timer needs are in its command, expanded when it was set (laterMs), and so are a drop menu's (expanded when it opens).
-  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "AF" "SE" "SK" "SM" "ST" "SG" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
+  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "AF" "SE" "SK" "SM" "ST" "SG" "GT" "GR" "GC" "GG" "GO" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
   copies = [ "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
   over = lib.subtractLists ([ "E" "F" "V" "G" "N" "SG" ] ++ copies) all;
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
@@ -252,6 +263,8 @@ let
     bar.hoverReset
     ''if -F "${gaps}" { move-window -r }''
     (set "I" "#{W:#{?${isSource},#{window_index},}}") (set "P" (var "I")) (set "L" "1")
+    # a chosen tab's drag moves the selection (dropChosen): how many, for the hint; empty for a tab that is not chosen
+    (set "GC" "#{?${chosenSource},#{n:#{W:#{?#{E:@daneel_chosen},x,}}},}")
     # the picture draws the empty slot
     ''if -F "#{&&:#{client_picture},#{@daneel_rows}}" { ${relaid} }''
   ];
@@ -410,8 +423,19 @@ let
   ] ++ map (i: if i == null then ''""'' else ''"${i.name}" "${i.key}" ${i.run}'') menuItems);
   # its window may have gone meanwhile: then there is nothing to do, and no error to show
   exists = "#{S:#{W:#{?${isSource},1,}}}";
+  # ---- a chosen tab dropped (select.nix): the whole selection goes ----
+  # `daneel group drop-chosen` moves every tab the client has chosen in that session, in the bar's order, to where the caret is (P), and gives
+  # them all the group of that place: GR, what `pointed` says before aimGroup takes out what changes nothing for the dragged tab alone. Not -b:
+  # the client's next press waits for the move, as a click's choice does (select.nix). No settle frames: the tabs land as the layout draws them.
+  # The rules (docs/features.md): on a group's name or folded entry they join it at its end; on the dragged tab's own place nothing moves.
+  chosenSource = bar.chosenOf (var "S");
+  dropChosen = lib.concatStringsSep " ; " [
+    ''run-shell "#{@daneel_group_cmd} drop-chosen '#{client_name}' '${var "B"}' '${var "S"}' '${var "P"}' '${var "GR"}' >/dev/null 2>&1 || :"''
+    flash
+  ];
   release = lib.concatStringsSep " ; " [
-    ''if -F "#{&&:${on},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { ${aimGroup} ; if -F "${same (var "P") (var "I")}" { ${select} ; ${groupDrop "S" "B" "GT"} } { ${orSettle} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${giveUp} } } } { if -F "#{&&:${var "S"},#{&&:${not (var "L")},${exists}}}" { ${select} } }''
+    # a press on a chosen tab left the selection for a drag (select.nix plain): a release that never lifted it is a plain click, which ends it
+    ''if -F "#{&&:${on},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { ${aimGroupWith true} ; if -F "${chosenSource}" { ${dropChosen} } { if -F "${same (var "P") (var "I")}" { ${select} ; ${groupDrop "S" "B" "GT"} } { ${orSettle} } } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${giveUp} } } } { if -F "#{&&:${var "S"},#{&&:${not (var "L")},${exists}}}" { if -F "${chosenSource}" { ${bar.selectEnds} } ; ${select} } }''
     ends
   ];
   places = [ "Status" "StatusDefault" "StatusLeft" "StatusRight" "Pane" "Border" "ScrollbarUp" "ScrollbarSlider" "ScrollbarDown" ];

@@ -15,8 +15,9 @@
 # fires for a `switch-client` to a tab of the same session (measured on 3.8a), so the hook looks at the marks first.
 { lib, program, pushed, dim, bright, undoKeys }:
 let
-  # this client's record of this window (a glob: exact between the blanks)
-  chosen = "#{?#{DANEEL_SEL},#{m:* #{client_name}#{window_id} *,#{DANEEL_SEL}},0}";
+  # this client's record of a window, `w` a format of its id (a glob: exact between the blanks)
+  chosenOf = w: "#{?#{DANEEL_SEL},#{m:* #{client_name}${w} *,#{DANEEL_SEL}},0}";
+  chosen = chosenOf "#{window_id}";
   # an x for each chosen tab of the client's session: empty when none is
   marks = "#{W:#{?#{E:@daneel_chosen},x,}}";
   # once no client has anything chosen: ours is unbound (1 alone is true), and the variable goes, the mark of a declined one too
@@ -48,15 +49,18 @@ let
   # a tab, or a group's name
   # by a full match: the range's name goes into act's shell words (bar.nix foldClick)
   onTab = "#{||:#{==:#{mouse_status_range},window},#{m/r:^g[0-9]+$,#{mouse_status_range}}}";
+  dragOn = "#{!=:${pushed "DRAG_ON" "mouse.drag.enabled"},0}";
 in
 {
-  inherit chosen;
+  inherit chosen chosenOf;
   # on the left of the hosts line while something is chosen; `fits`: the line has room for it
   says = "#{?#{DANEEL_SEL},#{n:${marks}},0}";
   # ` ·` at its end: the daneel ? chip follows, and "esc daneel ?" read as one phrase
   text = count: "#[fg=${bright}]#[bold]${count}#[nobold]#[fg=${dim}] selected#{?#{DANEEL_ESC}, · esc,} ·";
-  # what a plain press on the bar does first: on a tab, what was chosen is not any more
-  plain = ''if -F "#{&&:${has},#{==:#{mouse_status_range},window}}" { ${clear} ; refresh-client -S }'';
+  # what a plain press on the bar does first: on a tab, what was chosen is not any more. Not on a chosen tab while tabs can be dragged: that
+  # press may begin the drag of the selection (drag.nix), and its release without a drag ends the selection there (`ends`).
+  plain = ''if -F "#{&&:${has},#{&&:#{==:#{mouse_status_range},window},#{?#{&&:${dragOn},${chosen}},0,1}}}" { ${clear} ; refresh-client -S }'';
+  ends = ''if -F "${has}" { ${clear} ; refresh-client -S }'';
   lines = [
     ''set -g @daneel_chosen "${chosen}"''
     ''set -g @daneel_select_cmd "${program} select"''

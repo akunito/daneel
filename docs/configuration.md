@@ -82,7 +82,7 @@ The same in JSON:
 | `keys.prefix.panel` | `g` | the key after tmux's prefix that opens the panel |
 | `keys.prefix.next` | `a` | the next pane that asks for somebody |
 | `keys.prefix.back` | `b` | back to where `next` began |
-| `keys.prefix.tab_menu` | `u` | the tab menu |
+| `keys.prefix.tab_menu` | `u` | the tab menu of the current tab; where that tab is chosen, the menu over the selection (the one a right click on a chosen tab opens) |
 | `keys.prefix.palette` | `v` | the palette |
 | `poll.interval_ms` | `2000` | how often `client run` asks each host (500 to 3600000) |
 | `poll.timeout_ms` | `5000` | how long a host has to answer (100 to 60000) |
@@ -125,7 +125,7 @@ The same in JSON:
 | `mouse.right_click_menu` | `true` | a right click on a tab opens Daneel's tab menu (on a chosen tab or a group's name, the menu over the selection or the group); `false`: tmux's own. Either way, while Daneel is on it replaces a binding of one's own on tmux's right-press menus (`MouseDown3StatusLeft`, `MouseDown3Empty`, `M-MouseDown3Pane`, `M-MouseDown3Status`, `M-MouseDown3StatusLeft`, `M-MouseDown3Empty`), so that a held press is not taken for a tab's; off gives back tmux's own bindings, not one's own. One's own binding loaded after Daneel's wins, and then that key does not clear the mark of a press |
 | `mouse.double_click` | `rename` | a double click on a tab renames it (below 24 columns the bar moves a tab that becomes current, so a double click on another tab may miss it: the tab menu's Rename is the sure way); `off`: nothing |
 | `mouse.select_one` | `ctrl` | choosing several tabs on the bar: Ctrl+click adds or takes out one tab and Alt+click takes every tab from the last chosen to this one; `alt`: the two swapped. Shift+click takes the range too, in a terminal that passes it (kitty keeps it for its own selection). On a group's name: all its tabs. Esc or a plain click on a tab ends the selection; it is this client's alone and goes with it |
-| `mouse.drag.enabled` | `true` | a tab can be dragged; `false`: a press on it does what tmux does (`switch-client -t =`) |
+| `mouse.drag.enabled` | `true` | a tab can be dragged, and a chosen one takes every chosen tab with it; `false`: a press on it does what tmux does (`switch-client -t =`), and ends a selection on a chosen tab too |
 | `away.enabled` | `true` | the line of what happened while you were away; it takes a line of the bar only while the tabs take fewer than `bar.rows_max` or 4, whichever is more |
 | `ui.motion` | `full` | every effect (board 22); `reduced`: nothing moves, holds and bold stay; `off`: no timed decoration. Each effect ends in the same static frame, so nothing is lost |
 | `mouse.drag.threshold_cells` | `2` | how many cells a press on a tab moves before it is a drag (1 to 4) |

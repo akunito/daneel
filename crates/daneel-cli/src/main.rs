@@ -1734,6 +1734,9 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["drop", window, session, target] => {
             group::drop_at(&load(a)?, window, session, target).map(|()| done())
         }
+        ["drop-chosen", client, session, window, place, target] => {
+            group::drop_chosen(&load(a)?, client, session, window, place, target).map(|()| done())
+        }
         [
             verb @ ("close" | "restart" | "seen" | "snooze" | "export"),
             ref name @ ..,

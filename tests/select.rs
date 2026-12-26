@@ -340,6 +340,28 @@ fn alt_and_shift_take_the_range_in_the_bars_order() {
     }
 }
 
+/// With mouse.drag.enabled false a press on a tab is tmux's own, and on a chosen tab it ends the selection at once (a drag never begins).
+#[test]
+fn with_the_drag_off_a_press_on_a_chosen_tab_ends_the_selection() {
+    let Some(d) = tabs("seldragoff") else {
+        return;
+    };
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_DRAG_ON", "0"]);
+    let c = client(&d);
+    click(&d, CTRL, "echo");
+    click(&d, CTRL, "foxtrot");
+    wait_chosen(&d, &c, "echo foxtrot");
+    send(
+        &d,
+        "lab:0",
+        &format!("\x1b[<0;{};{}M", d.at("echo").0, d.at("echo").1),
+    );
+    current(&d, "echo");
+    no_variable(&d);
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+}
+
 #[test]
 fn a_ctrl_click_on_a_groups_name_takes_its_tabs_in_and_out() {
     let Some(d) = tabs("selgroup") else {

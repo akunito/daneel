@@ -904,10 +904,16 @@ impl Menu {
             "-x",
             // a submenu of the tab menu (`W`): at the left of the menu it comes from, which tmux keeps on the window (L; above it by -y).
             // tmux's own W is the current tab, and the tab menu may be of another one
-            if x == "W" { "L" } else { x },
+            // `K`, from a key (bar.nix prefix u on a chosen tab): at the current tab, as tmux's own W puts the tab menu
+            match x {
+                "W" => "L",
+                "K" => "W",
+                _ => x,
+            },
             "-y",
             match x {
                 "W" => ABOVE_PARENT,
+                "K" => "W",
                 // the client's centre, with `x` = C (bar_menu/close.rs)
                 "C" => "C",
                 _ => "S",
@@ -917,6 +923,11 @@ impl Menu {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
+        // from a key: no -M, as prefix u's own tab menu has none, so that tmux marks the first line and Enter takes it (3.8a marks no line
+        // in a menu that has the mouse)
+        if x == "K" {
+            a.retain(|w| w != "-M");
+        }
         let mut t = String::new();
         let _ = write!(
             t,
@@ -1565,6 +1576,13 @@ mod tests {
         let a = m.argv("client-1", "12", "%3");
         assert_eq!(&a[..4], ["display-menu", "-O", "-M", "-b"]);
         // a tab menu's submenu opens above its parent, not over the item that opened it (tests/tab_menu.rs stands in for this argv)
+        // from a key (prefix u on a chosen tab): at the current tab, without the mouse, as prefix u's own tab menu
+        let keyed = m.argv("client-1", "K", "%3");
+        assert!(
+            keyed.windows(4).any(|w| w == ["-x", "W", "-y", "W"]),
+            "{keyed:?}"
+        );
+        assert!(!keyed.iter().any(|w| w == "-M"), "{keyed:?}");
         let above = m.argv("client-1", "W", "%3");
         assert!(
             above

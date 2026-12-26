@@ -998,6 +998,208 @@ fn a_drop_on_an_ungrouped_place_leaves_the_group() {
     grouped(&d, "delta", "", "");
 }
 
+// ---- a drop of a chosen tab (select.nix, `daneel group drop-chosen`) ----
+
+/// Chooses those tabs by Ctrl+clicks and waits for the bar to say how many.
+fn choose(d: &Desk, names: &[&str]) {
+    for (n, name) in names.iter().enumerate() {
+        let (x, y) = d.at(name);
+        let keys = format!("\x1b[<16;{x};{y}M\x1b[<16;{x};{y}m");
+        d.out.press_when("lab:0", READY, &["-l", &keys]);
+        d.out
+            .wait(&SEE, |t| t.contains(&format!("{} selected", n + 1)));
+    }
+}
+
+/// What the client has chosen, by the format the menus read it by, in the tabs' order.
+fn chosen(d: &Desk) -> String {
+    let c = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    let format = "#{W:#{?#{E:@daneel_chosen},#{window_name} ,}}";
+    let got = d.here.ok(&["display-message", "-p", "-c", &c, format]);
+    got.trim().to_owned()
+}
+
+#[test]
+fn a_drop_of_a_chosen_tab_moves_every_chosen_tab_in_the_bars_order() {
+    let Some(d) = grid("dropchosen", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    // a tab of each group, chosen against the bar's order (shell echo foxtrot | alpha bravo | charlie delta): on a place of no group both
+    // leave theirs and stand there in the bar's order, the dragged one current
+    choose(&d, &["charlie", "alpha"]);
+    lift(&d, "charlie");
+    let at = d.at("foxtrot");
+    over(&d, at, "release: 2 tabs leave their groups");
+    release(&d, at, "release: 2 tabs leave their groups");
+    order(&d, "shell bravo delta echo alpha charlie foxtrot");
+    grouped(&d, "alpha", "", "");
+    grouped(&d, "charlie", "", "");
+    current(&d, "charlie");
+    assert_eq!(chosen(&d), "alpha charlie", "the selection stays");
+    // a plain click on a chosen tab still ends the selection and goes there
+    let (x, y) = d.at_settled("alpha");
+    std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click, and has no option for it
+    d.out.press_when(
+        "lab:0",
+        "2 selected",
+        &["-l", &format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m")],
+    );
+    current(&d, "alpha");
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+    assert_eq!(chosen(&d), "");
+}
+
+/// Dropped between two tabs of a group, the chosen tabs join it there, in their order: each is placed with the others already in it.
+#[test]
+fn a_drop_of_chosen_tabs_into_a_group_joins_it_where_they_were_dropped() {
+    let Some(d) = grid("dropjoin", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    choose(&d, &["foxtrot", "echo"]);
+    lift(&d, "echo");
+    let at = d.at("bravo");
+    over(&d, at, "release: 2 tabs join api");
+    release(&d, at, "release: 2 tabs join api");
+    order(&d, "shell alpha echo foxtrot bravo charlie delta");
+    grouped(&d, "echo", "api", "alpha");
+    grouped(&d, "foxtrot", "api", "alpha");
+    current(&d, "echo");
+    assert_eq!(chosen(&d), "echo foxtrot");
+}
+
+/// Dropped on another chosen tab: they gather before the next tab that is not chosen, and take the group of where they were dropped.
+#[test]
+fn a_drop_inside_the_selection_gathers_it_there() {
+    let Some(d) = grid("dropinside", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    choose(&d, &["bravo", "delta"]);
+    lift(&d, "delta");
+    let at = d.at("bravo");
+    over(&d, at, "release: 2 tabs join api");
+    release(&d, at, "release: 2 tabs join api");
+    order(&d, "shell alpha bravo delta charlie echo foxtrot");
+    grouped(&d, "delta", "api", "alpha");
+    grouped(&d, "charlie", "web", "charlie");
+    current(&d, "delta");
+    assert_eq!(chosen(&d), "bravo delta");
+}
+
+/// Released on the near half of the tab after it (the drag draws no caret there: its own place), a chosen tab does what it alone would do, and
+/// no other chosen tab moves.
+#[test]
+fn a_release_beside_the_dragged_chosen_tab_moves_nothing() {
+    let Some(d) = grid("dropbeside", &TABS) else {
+        return;
+    };
+    // the dwell out of the way: a slow round must not arm bravo before the release
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_DRAG_DWELL", "600000"]);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    choose(&d, &["alpha", "delta"]);
+    lift(&d, "alpha");
+    let at = d.at("bravo");
+    over(&d, at, "release outside the bar cancels");
+    release(&d, at, "release outside the bar cancels");
+    current(&d, "alpha");
+    order(&d, "shell alpha bravo charlie delta echo foxtrot");
+    grouped(&d, "delta", "web", "charlie");
+    assert_eq!(chosen(&d), "alpha delta");
+}
+
+/// On a group's name the chosen tabs join it at its end, in the bar's order; when they are all in it already, nothing moves.
+#[test]
+fn a_drop_of_chosen_tabs_on_a_groups_name_joins_it_at_its_end() {
+    let Some(d) = grid("dropchosenname", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    choose(&d, &["alpha", "echo"]);
+    lift(&d, "echo");
+    let at = d.at("▾ web");
+    over(&d, at, "release: 2 tabs join web");
+    release(&d, at, "release: 2 tabs join web");
+    order(&d, "shell bravo charlie delta echo alpha foxtrot");
+    grouped(&d, "echo", "web", "charlie");
+    grouped(&d, "alpha", "web", "charlie");
+    current(&d, "echo");
+    assert_eq!(chosen(&d), "echo alpha");
+}
+
+/// On their own group's name, chosen tabs that are all in it already stay where they are.
+#[test]
+fn a_drop_of_chosen_tabs_on_their_own_groups_name_moves_nothing() {
+    let Some(d) = grid("dropchosenown", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    choose(&d, &["charlie", "delta"]);
+    lift(&d, "charlie");
+    // elsewhere first, so that what the name says is seen to come
+    let away = right_half(&d, "foxtrot");
+    over(&d, away, "release: 2 tabs leave their groups");
+    let at = d.at("▾ web");
+    over(&d, at, "release outside the bar cancels");
+    d.out.wait(&SEE, |t| !t.contains("2 tabs"));
+    release(&d, at, "release outside the bar cancels");
+    current(&d, "charlie");
+    order(&d, "shell alpha bravo charlie delta echo foxtrot");
+    grouped(&d, "charlie", "web", "delta");
+    assert_eq!(chosen(&d), "charlie delta");
+}
+
+/// A double click on a chosen tab renames that tab: its first release ends the selection, as a plain click does.
+#[test]
+fn a_double_click_on_a_chosen_tab_ends_the_selection_and_renames_it() {
+    let Some(d) = grid("dropdouble", &TABS) else {
+        return;
+    };
+    let log = d.here.root().join("stub.log");
+    d.here.ok(&[
+        "set-environment",
+        "-g",
+        "DANEEL_STUB_LOG",
+        log.to_str().expect("UTF-8"),
+    ]);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    choose(&d, &["echo", "foxtrot"]);
+    let (x, y) = d.at_settled("echo");
+    d.double_click(x + 1, y);
+    let echo = id(&d, "echo");
+    let renamed = || {
+        let renaming = format!("DANEEL_RENAMING={echo}");
+        let ran = format!("rename {echo}");
+        let env = d.here.ok(&["show-environment", "-gh"]);
+        env.lines().any(|l| l == renaming)
+            || std::fs::read_to_string(&log).is_ok_and(|l| l.lines().any(|l| l == ran))
+    };
+    d.here.wait(&["show-environment", "-gh"], |_| renamed());
+    current(&d, "echo");
+    assert_eq!(chosen(&d), "");
+}
+
+/// A tab that is not chosen drags alone, as before there was a selection: its press ends the selection.
+#[test]
+fn a_drop_of_a_tab_that_is_not_chosen_moves_it_alone() {
+    let Some(d) = grid("dropalone", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    choose(&d, &["echo", "foxtrot"]);
+    lift(&d, "delta");
+    let at = d.at("alpha");
+    over(&d, at, "release joins api");
+    release(&d, at, "release joins api");
+    order(&d, "shell delta alpha bravo charlie echo foxtrot");
+    grouped(&d, "delta", "api", "alpha");
+    grouped(&d, "echo", "", "");
+    current(&d, "delta");
+    assert_eq!(chosen(&d), "");
+}
+
 #[test]
 fn a_cancelled_drop_and_one_that_is_on_no_place_of_the_grid_change_no_group() {
     let Some(d) = grid("dropcancel", &TABS) else {

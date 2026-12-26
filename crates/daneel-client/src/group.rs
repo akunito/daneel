@@ -681,6 +681,57 @@ fn fits(total: usize, ends: &[usize]) -> Result<(), Error> {
     )))
 }
 
+/// Each step's `$S:@N`, `$S:` and its `after` as `$S:@M`.
+fn names_of(steps: &[Step]) -> Vec<[String; 3]> {
+    steps
+        .iter()
+        .map(|s| {
+            let of = |id| format!("{}:{id}", s.session);
+            [
+                of(s.id),
+                of(s.after.unwrap_or("")),
+                format!("{}:", s.session),
+            ]
+        })
+        .collect()
+}
+
+/// The steps' commands after `args`: each window's option (none: unset), its move after `after` (with -d but for a window where `current`
+/// says it is the one shown), then one renumber for each session that had a move. `ends`: the bytes up to the end of each step's part.
+fn step_args<'a>(
+    args: &mut Vec<&'a str>,
+    steps: &[Step],
+    names: &'a [[String; 3]],
+    value: Option<&'a str>,
+    current: impl Fn(&str) -> bool,
+    ends: &mut Vec<usize>,
+) {
+    for (step, [target, after, _]) in steps.iter().zip(names) {
+        if !args.is_empty() {
+            args.push(";");
+        }
+        match value {
+            Some(v) => args.extend(["set-option", "-w", "-t", target, OPTION, v]),
+            None => args.extend(["set-option", "-w", "-u", "-t", target, OPTION]),
+        }
+        if step.after.is_some() {
+            args.extend([";", "move-window", "-a", "-s", target, "-t", after]);
+            if !current(step.id) {
+                args.push("-d");
+            }
+        }
+        ends.push(bytes(args));
+    }
+    for (n, (step, [_, _, whole])) in steps.iter().zip(names).enumerate() {
+        let first = !steps[..n]
+            .iter()
+            .any(|s| s.after.is_some() && s.session == step.session);
+        if step.after.is_some() && first {
+            args.extend([";", "move-window", "-r", "-t", whole]);
+        }
+    }
+}
+
 /// `first`, the windows' group to `to_be`, the moves that keep groups together, and after them what the tab drag runs: all one command list.
 /// One window that is gone is left out, while another is there.
 fn regroup(
@@ -731,45 +782,20 @@ fn regroup(
         placed,
     );
     let value = new.map(last_arg);
-    let names: Vec<[String; 3]> = steps
-        .iter()
-        .map(|s| {
-            let of = |id| format!("{}:{id}", s.session);
-            [
-                of(s.id),
-                of(s.after.unwrap_or("")),
-                format!("{}:", s.session),
-            ]
-        })
-        .collect();
+    let names = names_of(&steps);
     let mut args: Vec<&str> = Vec::with_capacity(first.len() + steps.len() * 14 + 12);
     args.extend_from_slice(first);
     let mut ends = Vec::with_capacity(steps.len());
-    for (step, [target, after, _]) in steps.iter().zip(&names) {
-        if !args.is_empty() {
-            args.push(";");
-        }
-        match &value {
-            Some(v) => args.extend(["set-option", "-w", "-t", target, OPTION, v]),
-            None => args.extend(["set-option", "-w", "-u", "-t", target, OPTION]),
-        }
-        if step.after.is_some() {
-            args.extend([";", "move-window", "-a", "-s", target, "-t", after]);
-            // without -d the moved tab becomes the current one
-            if !here.iter().any(|r| r.window.id == step.id && r.active) {
-                args.push("-d");
-            }
-        }
-        ends.push(bytes(&args));
-    }
-    for (n, (step, [_, _, whole])) in steps.iter().zip(&names).enumerate() {
-        let first = !steps[..n]
-            .iter()
-            .any(|s| s.after.is_some() && s.session == step.session);
-        if step.after.is_some() && first {
-            args.extend([";", "move-window", "-r", "-t", whole]);
-        }
-    }
+    // without -d the moved tab becomes the current one
+    let current = |id: &str| here.iter().any(|r| r.window.id == id && r.active);
+    step_args(
+        &mut args,
+        &steps,
+        &names,
+        value.as_deref(),
+        current,
+        &mut ends,
+    );
     // with a move or without one, the grid and the save record are of the groups
     args.extend(AFTER);
     fits(bytes(&args), &ends)?;
@@ -842,6 +868,204 @@ pub fn drop_at(config: &Config, window: &str, session: &str, target: &str) -> Re
         Dropped::Leave => regroup(config, To::Nothing, vec![here], true, &[]),
         Dropped::Join(other, placed) => regroup(config, To::Of(other), vec![here], placed, &[]),
     }
+}
+
+/// Where the chosen tabs go when one of them is dropped at `place` (the index of the tab the caret stands before; past the last, the end): before
+/// the first tab from there on that is not chosen, in `picked`'s order; with none, after the last that is not chosen. `windows`: the session's
+/// in index order, `(id, index, group)`. `joining`: the group they are all to have (`Some(None)`: none), or `None` for no change of groups.
+/// Where they would stand inside the tabs of a group they are not all joining, they go after that group's last tab instead, so that no group is
+/// split, as one tab that leaves is (`move_after`). `None`: no tab is left that is not chosen, and nothing moves.
+fn gathered<'a>(
+    windows: &[(&'a str, i64, &'a str)],
+    picked: &[&'a str],
+    place: i64,
+    joining: Option<Option<&str>>,
+) -> Option<(Gather<'a>, Vec<&'a str>)> {
+    let free = |id: &&str| !picked.contains(id);
+    let before = windows
+        .iter()
+        .find(|(id, index, _)| *index >= place && free(id))
+        .map(|w| w.0);
+    let mut at = match before {
+        Some(id) => Gather::Before(id),
+        None => Gather::After(windows.iter().rev().map(|w| w.0).find(free)?),
+    };
+    let rest: Vec<&str> = windows.iter().map(|w| w.0).filter(free).collect();
+    let group = |id: &str| windows.iter().find(|w| w.0 == id).map_or("", |w| w.2);
+    let mut n = match at {
+        Gather::Before(id) => rest.iter().position(|&o| o == id),
+        Gather::After(id) => rest.iter().position(|&o| o == id).map(|n| n + 1),
+    }
+    .unwrap_or(rest.len());
+    let inside = match (n.checked_sub(1).and_then(|l| rest.get(l)), rest.get(n)) {
+        (Some(&left), Some(&right)) if group(left) == group(right) => group(left),
+        _ => "",
+    };
+    if let Some(joining) = joining
+        && !inside.is_empty()
+        && joining != Some(inside)
+    {
+        let g = inside;
+        n += rest[n..].iter().take_while(|&&id| group(id) == g).count();
+        at = Gather::After(rest[n - 1]);
+    }
+    let mut order = rest;
+    order.splice(n..n, picked.iter().copied());
+    Some((at, order))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gather<'a> {
+    Before(&'a str),
+    After(&'a str),
+}
+
+/// A drop of a tab that the client has chosen (nix/tmux/drag.nix): every tab chosen in that session goes. `place`: the caret's (DND_P);
+/// `target`: what the place says of groups, as `drop` takes it, or empty for nothing. The rules, one command list and one layout:
+/// - they go in the bar's order to the caret, gathered there (`gathered`), and the dragged one is the current tab;
+/// - all take the place's group (`none`: out of theirs), staying where they landed when that is with the group;
+/// - on a group's name or folded entry (`=@N`) they join it at its end, and nothing moves by the caret;
+/// - on the dragged tab's own place (either side of it, where the drag draws no caret) it does what it would do alone, and no other tab moves;
+/// - where they would land inside another group's tabs they go after that group, so that none is split (`gathered`).
+pub fn drop_chosen(
+    config: &Config,
+    client: &str,
+    session: &str,
+    source: &str,
+    place: &str,
+    target: &str,
+) -> Result<(), Error> {
+    let bad =
+        || usage("drop-chosen takes CLIENT $SESSION @WINDOW PLACE and none, @N, =@N or nothing");
+    let place: i64 = place.parse().map_err(|_| bad())?;
+    if !number_after('@', source) || !number_after('$', session) {
+        return Err(bad());
+    }
+    let to = match target {
+        "" => None,
+        t => Some(dropped(t).ok_or_else(bad)?),
+    };
+    let chosen = crate::select::chosen(client, session)?;
+    let (listed, groups) = read(config)?;
+    let all: Vec<Row> = rows(&listed, &groups).collect();
+    let mine: Vec<&Row> = all.iter().filter(|r| r.window.session == session).collect();
+    let src = mine
+        .iter()
+        .find(|r| r.window.id == source)
+        .ok_or_else(gone)?;
+    let mut picked: Vec<&str> = chosen
+        .iter()
+        .filter_map(|c| mine.iter().find(|r| r.window.id == c).map(|r| r.window.id))
+        .collect();
+    // chosen no more since the release (its selection ended meanwhile: `daneel select clear`, a switch of session): it goes alone
+    if !picked.contains(&source) {
+        picked = vec![src.window.id];
+    }
+    let new = match to {
+        None => None,
+        Some(Dropped::Leave) => Some(None),
+        // the group may be gone since the release
+        Some(Dropped::Join(other, _)) => groups.get(other).map(|n| Some(n.as_str())),
+    };
+    let at_end = matches!(to, Some(Dropped::Join(_, false)));
+    // the dragged tab's own place is either side of it, where the drag draws no caret (drag.nix `stays`): there it does what it would do
+    // alone, and no other tab moves
+    let own = !at_end && (place == src.index || place == src.index + 1);
+    if own {
+        picked = vec![src.window.id];
+    }
+    let whole = format!("{session}:");
+    let of = |id: &str| format!("{session}:{id}");
+    let source_name = of(source);
+    // first, before any renumber: a select-window after one in the same list aborts tmux 3.8 and 3.8a (flake.nix selectAfterRenumber)
+    let mut args: Vec<&str> = vec!["select-window", "-t", &source_name];
+    let mut windows: Vec<Window> = all.iter().map(|r| r.window).collect();
+    let indexed: Vec<(&str, i64, &str)> = mine
+        .iter()
+        .map(|r| (r.window.id, r.index, r.window.group))
+        .collect();
+    let gather = (!at_end && !own)
+        .then(|| gathered(&indexed, &picked, place, new))
+        .flatten();
+    // each before the same tab, or each after the one before it
+    let mut moves: Vec<(&str, String)> = Vec::with_capacity(picked.len());
+    if let Some((at, order)) = &gather {
+        let (flag, mut to) = match *at {
+            Gather::Before(id) => ("-b", id),
+            Gather::After(id) => ("-a", id),
+        };
+        for &id in &picked {
+            moves.push((flag, of(to)));
+            if flag == "-a" {
+                to = id;
+            }
+        }
+        // the session's windows as the moves leave them, for the groups' plan
+        let n = windows
+            .iter()
+            .position(|w| w.session == session)
+            .unwrap_or(0);
+        let ours: Vec<Window> = order
+            .iter()
+            .filter_map(|id| {
+                windows
+                    .iter()
+                    .find(|w| w.session == session && w.id == *id)
+                    .copied()
+            })
+            .collect();
+        windows.retain(|w| w.session != session);
+        windows.splice(n..n, ours);
+    }
+    let sources: Vec<String> = picked.iter().map(|id| of(id)).collect();
+    for ((how, to), (from, &id)) in moves.iter().zip(sources.iter().zip(&picked)) {
+        args.extend([";", "move-window", how, "-s", from, "-t", to]);
+        // the dragged one shown: the select-window made it the current one, and a -d would take that back
+        if id != source {
+            args.push("-d");
+        }
+    }
+    if !moves.is_empty() {
+        args.extend([";", "move-window", "-r", "-t", &whole]);
+    }
+    let mut ends = Vec::with_capacity(picked.len());
+    let steps;
+    let names;
+    let value;
+    // a member dropped on its own group's name stays where it is, as one tab does (regroup)
+    let all_in = |name: &str| {
+        picked
+            .iter()
+            .all(|id| groups.get(*id).is_some_and(|g| g == name))
+    };
+    if let Some(new) = new
+        && !(at_end && new.is_some_and(all_in))
+    {
+        if gather.is_some() {
+            // landed where the caret was: with the group's tabs, they stay there (`move_after`, `placed`)
+            for w in windows
+                .iter_mut()
+                .filter(|w| w.session == session && picked.contains(&w.id))
+            {
+                w.group = new.unwrap_or("");
+            }
+        }
+        let targets: Vec<(&str, &str)> = picked.iter().map(|id| (session, *id)).collect();
+        steps = plan(windows, &targets, new, !at_end);
+        names = names_of(&steps);
+        value = new.map(last_arg);
+        step_args(
+            &mut args,
+            &steps,
+            &names,
+            value.as_deref(),
+            |id| id == source,
+            &mut ends,
+        );
+    }
+    args.extend(AFTER);
+    fits(bytes(&args), &ends)?;
+    tmux(config, &args).map(drop)
 }
 
 fn keep(name: &str, f: impl FnOnce(&mut Look)) -> Result<(), Error> {
@@ -1615,5 +1839,64 @@ mod tests {
         let all = vec![w("@0", "a"), w("@1", "a"), w("@2", "a"), w("@3", "a")];
         let out = plan(all, &[("$0", "@1"), ("$0", "@2")], None, false);
         assert_eq!(order(&out), "@2>@3 @1>@3");
+    }
+
+    /// A drop of a chosen tab: the chosen ones before the first tab from the caret on that is not chosen, in the order given; else at the end.
+    #[test]
+    fn chosen_tabs_gather_at_the_caret_in_their_order() {
+        let w = [
+            ("@a", 0, ""),
+            ("@b", 1, ""),
+            ("@c", 2, ""),
+            ("@d", 3, ""),
+            ("@e", 4, ""),
+        ];
+        let got = |picked: &[&'static str], place| {
+            gathered(&w, picked, place, Some(None)).map(|(at, order)| (at, order.join(" ")))
+        };
+        let before = |id, order: &str| Some((Gather::Before(id), order.to_owned()));
+        assert_eq!(got(&["@b", "@d"], 2), before("@c", "@a @b @d @c @e"));
+        assert_eq!(got(&["@b", "@d"], 4), before("@e", "@a @c @b @d @e"));
+        // the caret inside the selection: before the next tab that is not chosen
+        assert_eq!(got(&["@b", "@d"], 3), before("@e", "@a @c @b @d @e"));
+        // the bar's order, not the tabs' numbers
+        assert_eq!(got(&["@d", "@b"], 0), before("@a", "@d @b @a @c @e"));
+        // past the last, or with only chosen tabs after the caret: after the last one that is not chosen
+        let after = |id, order: &str| Some((Gather::After(id), order.to_owned()));
+        assert_eq!(got(&["@b", "@d", "@e"], 4), after("@c", "@a @c @b @d @e"));
+        assert_eq!(got(&["@b", "@d"], 5), after("@e", "@a @c @e @b @d"));
+        assert_eq!(got(&["@a", "@b", "@c", "@d", "@e"], 1), None);
+    }
+
+    /// Inside a group's tabs only when they all join it; else past its last tab, so that it stays whole.
+    #[test]
+    fn chosen_tabs_split_no_group_they_do_not_join() {
+        let w = [
+            ("@a", 0, "api"),
+            ("@b", 1, "api"),
+            ("@c", 2, "api"),
+            ("@x", 3, ""),
+            ("@z", 4, ""),
+        ];
+        let got = |joining, place| {
+            gathered(&w, &["@x", "@z"], place, joining).map(|(at, order)| (at, order.join(" ")))
+        };
+        let after_c = Some((Gather::After("@c"), "@a @b @c @x @z".to_owned()));
+        assert_eq!(got(Some(None), 1), after_c);
+        assert_eq!(got(Some(Some("web")), 2), after_c);
+        assert_eq!(
+            got(Some(Some("api")), 1),
+            Some((Gather::Before("@b"), "@a @x @z @b @c".to_owned()))
+        );
+        // no change of groups (the form off): where the caret was
+        assert_eq!(
+            got(None, 1),
+            Some((Gather::Before("@b"), "@a @x @z @b @c".to_owned()))
+        );
+        // at a group's edge nothing is split
+        assert_eq!(
+            got(Some(None), 0),
+            Some((Gather::Before("@a"), "@x @z @a @b @c".to_owned()))
+        );
     }
 }
