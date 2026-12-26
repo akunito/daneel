@@ -68,6 +68,9 @@ pub(crate) struct Ask {
     /// it could be (private.rs `group_private`, `Marks::has_window`).
     pub(crate) window: Option<u32>,
     pub(crate) group: Option<String>,
+    /// Its id in a withheld caller's view (`Inbox::wire`): given from `next_view` when it is first seen public, so that the private asks leave
+    /// no gap there. In the file, with the review's field before it (empty for none).
+    pub(crate) view: Option<u64>,
 }
 
 /// What a poll changed, for the log: no name of anything in it.
@@ -106,6 +109,8 @@ pub(crate) struct Inbox {
     pub(crate) marks: crate::private::Marks,
     /// How many hosts this service polls (`load`'s).
     hosts: usize,
+    /// The view's next id (`Ask::view`); in the file's `view` line.
+    next_view: u64,
 }
 
 /// Whether an ask is private: a mark names its conversation or its window, or its group is one of `groups`.
@@ -286,6 +291,7 @@ impl Inbox {
             groups: Vec::new(),
             marks: crate::private::Marks::default(),
             hosts: hosts.len(),
+            next_view: 1,
         };
         if let Some(text) = inbox.file.as_deref().and_then(read_small) {
             inbox.parse(&text, hosts);
@@ -297,6 +303,7 @@ impl Inbox {
     pub(crate) fn with_private(mut self, groups: Vec<String>, marks: Option<PathBuf>) -> Self {
         self.groups = groups;
         self.marks = crate::private::Marks::load(marks);
+        self.assign_views();
         self
     }
 
@@ -306,6 +313,19 @@ impl Inbox {
         self.open
             .iter()
             .any(|a| a.host == host && a.pane == pane && is_private(&self.groups, &self.marks, a))
+    }
+
+    /// Each open ask that is public and has no view id gets the next one, oldest first. Whether any did (the file is then written again).
+    pub(crate) fn assign_views(&mut self) -> bool {
+        let mut changed = false;
+        for a in &mut self.open {
+            if a.view.is_none() && !is_private(&self.groups, &self.marks, a) {
+                a.view = Some(self.next_view);
+                self.next_view += 1;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Whether a pane of `host` with that group is private by asks.private_groups.
@@ -325,15 +345,31 @@ impl Inbox {
             return;
         };
         self.next = next.max(1);
+        // the view's next id: a line of two fields, which a service of before passes over as an ask it cannot read
+        let mut lines = lines.peekable();
+        let mut next_view = lines
+            .next_if(|l| l.starts_with("view\t"))
+            .and_then(|l| l["view\t".len()..].parse::<u64>().ok())
+            .filter(|n| *n <= ID_MOST)
+            .unwrap_or(1);
         // MAX_PANES a host at most: what is past it is not this service's file, and the duplicate scan below stays bounded
         for l in lines.take(daneel_proto::MAX_PANES.saturating_mul(hosts.len())) {
             let f: Vec<&str> = l.split('\t').collect();
-            // a review only on a line that has one; a line of eleven, of a build that kept a mark with it, is an ask without one
-            let (f, review) = match f.len() {
-                9 | 11 => (&f[..9], ""),
-                10 => (&f[..9], f[9]),
+            // a review only on a line that has one; eleven: the review's field (empty for none) and the view id, which a service of before reads
+            // as an ask without a review
+            let (f, review, view) = match f.len() {
+                9 => (&f[..9], "", None),
+                10 => (&f[..9], f[9], None),
+                11 => (
+                    &f[..9],
+                    f[9],
+                    f[10].parse::<u64>().ok().filter(|v| *v < ID_MOST),
+                ),
                 _ => continue,
             };
+            if let Some(v) = view {
+                next_view = next_view.max(v + 1);
+            }
             let [
                 id,
                 host,
@@ -389,13 +425,15 @@ impl Inbox {
                 },
                 window: None,
                 group: None,
+                view,
             });
         }
+        self.next_view = next_view;
         self.open.sort_by_key(|a| (a.since, a.id));
     }
 
     fn text(&self) -> String {
-        let mut s = format!("{HEADER} {}\n", self.next);
+        let mut s = format!("{HEADER} {}\nview\t{}\n", self.next, self.next_view);
         for a in &self.open {
             s.push_str(&format!(
                 "{}\t{}\t{}-{}\t{}\t{}\t{}\t{}\t{}\t{}",
@@ -412,9 +450,13 @@ impl Inbox {
             ));
             // only with a review: a line of nine fields is what a service of before reads, so a rollback keeps its asks that have no review (a reviewed one comes back at the next poll with a new id). The review holds no
             // tab or newline (review_refused): the line stays whole
-            if !a.review.is_empty() {
+            if !a.review.is_empty() || a.view.is_some() {
                 s.push('\t');
                 s.push_str(&a.review);
+            }
+            if let Some(v) = a.view {
+                s.push('\t');
+                s.push_str(&v.to_string());
             }
             s.push('\n');
         }
@@ -630,6 +672,7 @@ impl Inbox {
                     review: String::new(),
                     window: Some(window),
                     group: group.map(str::to_owned),
+                    view: None,
                 });
                 self.next += 1;
                 let private = self
@@ -644,6 +687,7 @@ impl Inbox {
                 changed = true;
             }
         }
+        changed |= self.assign_views();
         (events, changed)
     }
 
@@ -681,7 +725,9 @@ impl Inbox {
             .filter(|a| {
                 let out = withhold && is_private(&self.groups, &self.marks, a);
                 private += i64::from(out);
-                !out
+                // a public ask always has its view id (assign_views after every change); one without is left out of the view rather than shown
+                // with the inbox's own id
+                !out && !(withhold && a.view.is_none())
             })
             .map(|a| {
                 let since = self
@@ -692,12 +738,21 @@ impl Inbox {
                 let doubted = a
                     .out
                     .is_some_and(|(_, moved, read)| read.saturating_sub(moved) >= DOUBT_AFTER);
-                ask_value(a, since, since.is_none_or(|e| e > stale_after), doubted)
+                // a withheld caller's ids count only what it may see
+                let id = if withhold {
+                    a.view.unwrap_or(a.id)
+                } else {
+                    a.id
+                };
+                ask_value(a, id, since, since.is_none_or(|e| e > stale_after), doubted)
             })
             .collect();
         let mut s = Value::object([
             ("asks", Value::from(asks)),
-            ("next", Value::Int(self.next as i64)),
+            (
+                "next",
+                Value::Int(if withhold { self.next_view } else { self.next } as i64),
+            ),
             ("private", Value::Int(private)),
         ])
         .to_string();
@@ -706,9 +761,9 @@ impl Inbox {
     }
 }
 
-fn ask_value(a: &Ask, answered: Option<Duration>, stale: bool, doubted: bool) -> Value {
+fn ask_value(a: &Ask, id: u64, answered: Option<Duration>, stale: bool, doubted: bool) -> Value {
     Value::object([
-        ("id", Value::Int(a.id as i64)),
+        ("id", Value::Int(id as i64)),
         ("host", Value::from(a.host.as_str())),
         (
             "server",
@@ -1722,15 +1777,16 @@ mod tests {
         );
         i.review("host-a", 2, "only reads: fine \u{2764}\u{fe0f}");
         i.save().expect("save");
-        // a line with no review has the nine fields an older service reads: a rollback keeps the asks that have no review
+        // eleven fields, the review's (empty for none) and the view id: an older service reads them as asks without a review, so a rollback
+        // keeps the asks and loses only their reviews; the view line it passes over
         let written = std::fs::read_to_string(&file).expect("read");
         let fields: Vec<usize> = written
             .lines()
-            .skip(1)
+            .skip(2)
             .map(|l| l.split('\t').count())
             .collect();
-        assert_eq!(fields[0], 9, "{written:?}");
-        assert!(fields[1] > 9, "{written:?}");
+        assert_eq!(fields, [11, 11], "{written:?}");
+        assert_eq!(written.lines().nth(1), Some("view\t3"), "{written:?}");
         let back = Inbox::load(Some(file.clone()), &["host-a"]);
         assert_eq!(back.open(), kept(i.open()));
         assert_eq!(back.open()[1].review, "only reads: fine \u{2764}\u{fe0f}");
@@ -1760,8 +1816,9 @@ mod tests {
             .iter()
             .map(|a| (a.pane, a.review.as_str()))
             .collect();
-        // a refused text, a line of eleven (a build that kept a mark): the ask without its review; twelve fields: no line
-        assert_eq!(got, [(3, ""), (4, ""), (5, ""), (7, "kept")]);
+        // a refused text: the ask without its review; a line of eleven: its review and its view id; twelve fields: no line
+        assert_eq!(got, [(3, ""), (4, ""), (5, "ok"), (7, "kept")]);
+        assert_eq!(i.open()[2].view, Some(7));
         // a hostile review from the socket is not believed either
         let v = daneel_json::parse(
             r#"{"next":2,"asks":[{"id":1,"host":"h","server":"1-2","pane":1,"kind":"other","since":1,"seen":false,"review":"a\u001b]52;c;eA==\u0007"}]}"#,
@@ -2012,5 +2069,89 @@ mod tests {
         assert!(!i.private_on("host-a", 3));
         // the first conversation's mark stays, wherever it asks again (`daneel private off c:ID` takes it off)
         assert!(i.marks.has_conversation("claude", "c3"));
+    }
+
+    /// In a withheld caller's view the ids and the next one count only the asks it may see: a private ask opening between two public ones
+    /// leaves them consecutive, and `next` follows them; anybody else gets the inbox's own ids. They are kept in the file across a restart.
+    #[test]
+    fn a_withheld_view_counts_only_what_it_may_see() {
+        let dir = std::env::temp_dir().join(format!("daneel-asks-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("daneel").join(FILE);
+        let view = |i: &Inbox, withhold: bool| {
+            let v = daneel_json::parse(
+                i.wire(Duration::from_secs(86400), Duration::from_secs(9), withhold)
+                    .trim_end(),
+            )
+            .expect("JSON");
+            let (l, next) = from_wire(&v).expect("asks");
+            (l.iter().map(|a| (a.pane, a.id)).collect::<Vec<_>>(), next)
+        };
+        let mut i =
+            Inbox::load(Some(file.clone()), &["host-a"]).with_private(vec!["secret".into()], None);
+        i.see("host-a", &reply(7, vec![grouped(1, "")]), 1);
+        i.see(
+            "host-a",
+            &reply(7, vec![grouped(1, ""), grouped(2, "secret")]),
+            2,
+        );
+        i.see(
+            "host-a",
+            &reply(
+                7,
+                vec![grouped(1, ""), grouped(2, "secret"), grouped(3, "")],
+            ),
+            3,
+        );
+        assert_eq!(view(&i, true), (vec![(1, 1), (3, 2)], 3));
+        assert_eq!(view(&i, false), (vec![(1, 1), (2, 2), (3, 3)], 4));
+        // one more public: the next of the view
+        i.see(
+            "host-a",
+            &reply(
+                7,
+                vec![
+                    grouped(1, ""),
+                    grouped(2, "secret"),
+                    grouped(3, ""),
+                    grouped(4, ""),
+                ],
+            ),
+            4,
+        );
+        assert_eq!(view(&i, true), (vec![(1, 1), (3, 2), (4, 3)], 4));
+        i.save().expect("save");
+        let mut back =
+            Inbox::load(Some(file.clone()), &["host-a"]).with_private(vec!["secret".into()], None);
+        back.see(
+            "host-a",
+            &reply(
+                7,
+                vec![
+                    grouped(1, ""),
+                    grouped(2, "secret"),
+                    grouped(3, ""),
+                    grouped(4, ""),
+                ],
+            ),
+            5,
+        );
+        assert_eq!(view(&back, true), (vec![(1, 1), (3, 2), (4, 3)], 4));
+        // a private ask made public later gets the view's next id
+        back.see(
+            "host-a",
+            &reply(
+                7,
+                vec![
+                    grouped(1, ""),
+                    grouped(2, "api"),
+                    grouped(3, ""),
+                    grouped(4, ""),
+                ],
+            ),
+            6,
+        );
+        assert_eq!(view(&back, true), (vec![(1, 1), (2, 4), (3, 2), (4, 3)], 5));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

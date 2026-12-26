@@ -1574,7 +1574,7 @@ fn reads_only(body: &str) -> Result<(), String> {
 /// `review_in` and `review_now`, the CLI's `review` (a review is kept in the inbox's memory and file, and reaches no pane). Negative: each
 /// word is found, the short names and a call by another name too; a word that only looks alike is not; a function's body ends at its own
 /// brace; a review body that acts on a pane is found. The private asks' path too: private.rs whole, the service's `asks_in`, `withheld`,
-/// `place`, `private_in`, `save_marks`, `private_now`, `private_ask`, `private_list_now` and `private_forget_now`, the CLI's `private`, `private_pane`, `private_list`, `private_forget` and `private_tab` (its tab read and its toast let through
+/// `place`, `private_in`, `save_marks`, `private_now`, `private_ask`, `private_list_now`, `private_forget_now`, `views` and `save_asks`, the CLI's `private`, `private_pane`, `private_list`, `private_forget` and `private_tab` (its tab read and its toast let through
 /// by name); a mark is kept in the inbox's memory and its own file. A mark body that acts on a pane is found, in `private_tab` too.
 #[test]
 fn the_ask_inbox_only_watches() {
@@ -1614,6 +1614,8 @@ fn the_ask_inbox_only_watches() {
         ("service.rs", &service, "private_ask"),
         ("service.rs", &service, "private_list_now"),
         ("service.rs", &service, "private_forget_now"),
+        ("service.rs", &service, "views"),
+        ("service.rs", &service, "save_asks"),
     ] {
         let body = fn_body(text, name);
         assert!(body.lines().count() > 5, "{file}: no fn {name}: {body:?}");

@@ -2414,15 +2414,16 @@ fn private_in(
     };
     let Some(how) = how else {
         if let Some(mark) = rest {
-            let (gone, marks) = {
+            let (gone, marks, asks) = {
                 let mut inbox = lock(&toasting.asks);
                 let gone = inbox.marks.forget(mark);
-                (gone, inbox.marks.take_write())
+                (gone, inbox.marks.take_write(), views(&mut inbox))
             };
             if gone {
                 marked(false);
             }
             save_marks(toasting, log, marks);
+            save_asks(toasting, log, asks);
             return if gone { "ok off\n" } else { "ERR no_mark\n" }.to_owned();
         }
         let listed = lock(&toasting.asks).marks.listed();
@@ -2464,7 +2465,7 @@ fn private_in(
     let Some(p) = found else {
         return "ERR no_pane\n".to_owned();
     };
-    let (said, changed, marks) = {
+    let (said, changed, marks, asks) = {
         let mut inbox = lock(&toasting.asks);
         let group = inbox.group_private(p.group.as_deref());
         let before = inbox.marks.generation();
@@ -2475,13 +2476,34 @@ fn private_in(
             Err(crate::private::Full) => "ERR full\n",
         };
         let changed = inbox.marks.generation() != before;
-        (said, changed, inbox.marks.take_write())
+        (said, changed, inbox.marks.take_write(), views(&mut inbox))
     };
     if changed {
         marked(said == "ok on\n");
     }
     save_marks(toasting, log, marks);
+    save_asks(toasting, log, asks);
     said.to_owned()
+}
+
+/// After the marks changed: an ask now public gets its view id (asks.rs `assign_views`), and the inbox's file what to write then.
+fn views(inbox: &mut crate::asks::Inbox) -> Option<(u64, String, PathBuf)> {
+    if inbox.assign_views() {
+        inbox.take_write()
+    } else {
+        None
+    }
+}
+
+/// The inbox's file written (outside its lock), as keep_asks writes it.
+fn save_asks(toasting: &Toasting, log: &Log, write: Option<(u64, String, PathBuf)>) {
+    if let Some(Err(e)) = write.map(|w| lock(&toasting.asks_written).write(w)) {
+        lock(log).event(
+            Level::Warn,
+            "ask.save_failed",
+            &[("error", Value::Str(format!("{:?}", e.kind())))],
+        );
+    }
 }
 
 /// `daneel review`'s request after its header: `HOST PANE CALLER_PID CALLER_PANE TEXT` (`-` for a caller not known; the text to the end of
