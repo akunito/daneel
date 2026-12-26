@@ -191,6 +191,20 @@ One file can serve every machine, with `self.name` in the `local.toml` of each. 
 
 Host names are 1 to 32 lower-case letters, digits and dashes, not starting with a dash.
 
+### The service's log
+
+The service (`daneel client run`) writes one JSON object a line to its stderr (under systemd, the journal: `journalctl --user -u daneel`): `t` (unix microseconds), `mono`, `lvl`, `proc`, `pid`, `ev` (a stable dotted name) and its fields in `k`. Lines below `log.level` are not written. It has no size bound or rotation of its own: the journal's apply. Besides a host going and coming back (`host.up`, `host.down`) and the notifications (`notify.*`), it says when what a pane shows changes, so that a person can see when and why the bar changed. These lines are at `info`, written by the host's poll from the answer it already has (no other call to tmux or ssh), only when something changed, and before `daneel ls` can see that change:
+
+| `ev` | When | `k` |
+|---|---|---|
+| `state.first` | the first answer of a host's tmux server: after the service starts (`after: "start"`), or when that tmux server is another run or none (`after: "server"`, as its pane numbers are new). One line for the host, never one for each pane | `host`, `after`, `panes` (how many), `agents` (how many are listed in the panel) |
+| `state.change` | what a pane shows changed: its state, or the degree it is believed to, or why (daneel-core's `believe`), or it is a new pane with an agent, or one that had an agent and is gone | `host`, `pane` (`%N`), `from`, `to`, `source` |
+| `state.raw` | the hook's word (`@claude`) changed and what is shown did not: `busy` to `working`, a word that moves while its pane is ended | `host`, `pane`, `from` and `to` (the words), `shown` |
+
+`from` and `to` are `STATE/DEGREE`: the state with its kind of ask (`working`, `blocked`, `blocked:permission`, or `-` when none is shown) and the degree (`confirmed`, `unconfirmed`, `ended`, `no_state`, `none`), as in `working/confirmed` or `-/ended`; `new` and `gone` for a pane that came or went. `source` is `hook:WORD` when the degree and its reason stayed and the hook's word moved the state, else the rule that decided, `DEGREE:WHY`: `confirmed:in_front`, `unconfirmed:wrapper`, `unconfirmed:not_said`, `unconfirmed:not_in_front` (another program than a shell in front), `ended:dead`, `ended:shell` (a shell in front, no agent in its start command), `no_state:no_state`, `none:no_agent`; `gone` for a pane that went. A pane in a session group counts once. A pane with no agent that comes or goes is not a line; its word changing is a `state.raw`.
+
+These lines hold no names: the host is its key in this configuration, the pane its tmux number, and every other value one of the fixed words above. No window, session or pane title, path, command line, agent session or text of the pane: those are text a program in the pane can set. The hook's word is one too (whatever runs in a pane can set `@claude`), so only the words a hook writes (`wait`, `idle`, `busy`, `working`, `done`, `error`, `ask`, `blocked`, `blocked:question`, `blocked:permission`, `blocked:auth`) are written as themselves; any other is `unknown`, and none is `-`. For 50 panes a poll where nothing changed costs about 0.6 µs and allocates nothing (measured; `crates/daneel-client/src/state_log.rs`).
+
 ## From the command line
 
 ```sh

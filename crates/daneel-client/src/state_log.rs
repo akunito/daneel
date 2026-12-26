@@ -3,7 +3,7 @@
 //! one. Never a name, a title, a path or a command: those are text a program in the pane can set.
 
 use daneel_core::log::{Level, Logger};
-use daneel_core::state::{Degree, Shown, Why, believe, wire_word};
+use daneel_core::state::{Shown, Why, believe, wire_word};
 use daneel_json::Value;
 use daneel_proto::Reply;
 use std::io::Write;
@@ -195,11 +195,7 @@ fn rule(s: &Shown) -> Value {
         Why::Ended => "shell",
         w => w.word(),
     };
-    let degree = match s.degree {
-        Degree::None => "none",
-        d => d.word(),
-    };
-    Value::Str(format!("{degree}:{why}"))
+    Value::Str(format!("{}:{why}", s.degree.word()))
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
