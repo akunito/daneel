@@ -387,7 +387,11 @@ pub fn popup_frame(screen: &str) -> bool {
 
 /// Whether a capture has none of those corners at all: stricter than `!popup_frame`, which a wide character beside the popup could fool. A
 /// popup stays up, its frame drawn, until tmux reaps its job, a moment after its program ended; a key sent meanwhile goes to the popup and is
-/// lost (tmux 3.8a, measured 2026-12-21: red once in a loaded gate, green on retry, with only the program's text waited for).
+/// lost (tmux 3.8a, measured 2026-12-21: red once in a loaded gate, green on retry, with only the program's text waited for). Measured
+/// 2026-12-26 on the palette's popup with `; sleep 0.5` after it: after Escape its text stayed 0.53 s, then the frame alone 0.5 s more. A
+/// popup's title (-T) is on its frame and goes with it: a wait for the title is one for the frame (the settings popup: both gone in the same
+/// poll). Text beside the popup is no sign: the settings popup left the shell's `$` on the screen the whole time; open.rs's palette covers its
+/// `$` with the frame's top line (`sh-┌───`), which only made a wait for `$` a wait for the frame by chance.
 pub fn no_popup(screen: &str) -> bool {
     !screen.contains(|c| POPUP_CORNERS.iter().any(|p| p.0 == c))
 }
