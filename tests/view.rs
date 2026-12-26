@@ -2521,6 +2521,27 @@ fn a_tabs_group_comes_back_after_a_restart() {
     conv("lab:2.1", "@opencode_session", "o_two");
     conv("lab:1", "@claude_session", "bad $(touch planted2)");
     conv("lab:1", "@opencode_session", "o-1");
+    // refused as the wire refuses them: a leading dash or underscore (read as an option), 65 characters; 64 kept; a tab with none of its
+    // conversations kept has three fields, as a reader of before takes it
+    t.here.ok(&["new-window", "-d", "-t", "lab:6", "/bin/sh"]);
+    set("lab:6", "lead");
+    conv("lab:6", "@claude_session", "-rf");
+    conv("lab:6", "@opencode_session", "_lead");
+    conv("lab:4", "@claude_session", &"x".repeat(65));
+    conv("lab:4", "@opencode_session", &"x".repeat(64));
+    // at most 16 a tab: 20 panes, each its own conversation, keep the first 16
+    t.here.ok(&["new-window", "-d", "-t", "lab:5", "/bin/sh"]);
+    set("lab:5", "many");
+    for _ in 1..20 {
+        t.here.ok(&["split-window", "-d", "-t", "lab:5", "/bin/sh"]);
+        t.here.ok(&["select-layout", "-t", "lab:5", "tiled"]);
+    }
+    let panes = t
+        .here
+        .ok(&["list-panes", "-t", "lab:5", "-F", "#{pane_id}"]);
+    for (i, p) in panes.lines().enumerate() {
+        conv(p, "@claude_session", &format!("id{i}"));
+    }
     let Some(_) = resurrect_save(&t.here, &t.agent, true) else {
         return;
     };
@@ -2535,7 +2556,12 @@ fn a_tabs_group_comes_back_after_a_restart() {
     assert_eq!(
         std::fs::read_to_string(&record).expect("the groups' record"),
         format!(
-            "#\t{was}\nlab\t1\tapi $(touch planted)\to:o-1\nlab\t2\tweb\tc:c-one,o:o_two\nlab\t4\tweb\t\n"
+            "#\t{was}\nlab\t1\tapi $(touch planted)\to:o-1\nlab\t2\tweb\tc:c-one,o:o_two\nlab\t4\tweb\to:{}\nlab\t5\tmany\t{}\nlab\t6\tlead\n",
+            "x".repeat(64),
+            (0..16)
+                .map(|i| format!("c:id{i}"))
+                .collect::<Vec<_>>()
+                .join(",")
         )
     );
     restart(&t.here);

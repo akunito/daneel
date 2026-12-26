@@ -1252,11 +1252,11 @@ save_filter_record_path() {
 
 # The groups of this save (the bar's @daneel_group, daneel group), for `restored`: a first line `#`, TAB and the saving server's `PID-START`;
 # then one line a window: session, window index, its group, and the conversations its panes hold (`c:ID` for @claude_session, `o:ID` for
-# @opencode_session, comma-separated, at most 16, empty for none), so that the client's service can move a group to the tab where its
+# @opencode_session, comma-separated, at most 16; no fourth field for none), so that the client's service can move a group to the tab where its
 # conversation is after a restore (each machine its own tabs). A group of a control character, `#` or `%` (set in tmux by hand, past daneel
 # group's rule) is left out by the format itself (measured on 3.8a: `m/r:[[:cntrl:]##%]` matches each); an id is kept only as the wire takes
-# one, 1 to 64 of A-Z a-z 0-9 _ -, by the format too (a `$(…)`, a blank, a tab, 65 characters: none kept; measured on 3.8a). A reader of before (three fields a line) skips these lines: after a downgrade the
-# groups do not come back once. One record a tmux server, beside the views', removed when it cannot be written true.
+# one, 1 to 64 of A-Z a-z 0-9 _ - beginning with a letter or a digit, by the format too (a `$(…)`, a blank, a tab, 65 characters: none kept; measured on 3.8a). A reader of before (three fields a line) skips the lines with conversations: after a
+# downgrade those tabs' groups do not come back once. One record a tmux server, beside the views', removed when it cannot be written true.
 save_filter_groups() {
 	tab=$(printf '\t')
 	save_filter_record_path || return 1
@@ -1264,7 +1264,8 @@ save_filter_groups() {
 	(umask 077 && mkdir -p "$state") || return 1
 	# an id as the wire takes one; no {1,64} in the pattern: tmux splits m/r's arguments at its comma, `#,` too (measured on 3.8a), so the
 	# length is its own test
-	conv() { printf '#{?#{&&:#{m/r:^[A-Za-z0-9_-]+$,#{%s}},#{e|<=|:#{n:%s},64}},%s:#{%s},}' "$1" "$1" "$2" "$1"; }
+	# and, as the wire's word, it begins with a letter or a digit, so that it is never read as an option (`-rf` was kept: audit)
+	conv() { printf '#{?#{&&:#{m/r:^[A-Za-z0-9][A-Za-z0-9_-]*$,#{%s}},#{e|<=|:#{n:%s},64}},%s:#{%s},}' "$1" "$1" "$2" "$1"; }
 	if ! now=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) ||
 		! rows=$(tmux list-panes -a -F "#{session_name}$tab#{window_index}$tab#{?#{m/r:[[:cntrl:]##%],#{@daneel_group}},,#{@daneel_group}}$tab$(conv @claude_session c)$tab$(conv @opencode_session o)" 2>/dev/null) ||
 		! tmp=$(mktemp "$groups.XXXXXX"); then
@@ -1285,7 +1286,8 @@ save_filter_groups() {
 		' | while IFS=$tab read -r s w gname ids; do
 			[ -n "$s" ] && [ -n "$gname" ] || continue
 			! view_session "$s" || continue
-			printf '%s\t%s\t%s\t%s\n' "$s" "$w" "$gname" "$ids"
+			# the fourth field only where there are conversations: a reader of before takes the other lines (three fields)
+			printf '%s\t%s\t%s%s\n' "$s" "$w" "$gname" "${ids:+$tab$ids}"
 		done
 	} >"$tmp" && mv "$tmp" "$groups" && return 0
 	rm -f "$tmp" "$groups"
