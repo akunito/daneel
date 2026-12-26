@@ -2131,50 +2131,50 @@ fn watch(
     }
 }
 
-/// A poll's news for the ask inbox: the file written again when the set changed (under the lock, so two hosts' writes keep their order), and
-/// what opened or closed logged after it, by host and pane number only.
+/// A poll's news for the ask inbox: what opened or closed logged, by host and pane number only, and the file written again when the set
+/// changed (by generation, so two hosts' writes keep their order).
 fn keep_asks(
     toasting: &Toasting,
     log: &Log,
     host: &str,
     f: impl FnOnce(&mut crate::asks::Inbox) -> (Vec<crate::asks::Event>, bool),
 ) {
-    let (events, write) = {
+    let write = {
         let mut inbox = lock(&toasting.asks);
         let (events, changed) = f(&mut inbox);
-        (events, if changed { inbox.take_write() } else { None })
+        // under the inbox's lock (log after it, never the other way): the line is in the log before `daneel asks` can show the change, as
+        // state.change is before `ls` (tests/asks.rs read the log at once and found the close missing)
+        if !events.is_empty() {
+            let mut log = lock(log);
+            for e in events {
+                match e {
+                    crate::asks::Event::Opened { pane, kind } => log.event(
+                        Level::Info,
+                        "ask.open",
+                        &[
+                            ("host", Value::from(host)),
+                            ("pane", Value::Str(format!("%{pane}"))),
+                            ("kind", Value::from(kind)),
+                        ],
+                    ),
+                    crate::asks::Event::Closed { pane, why, open_s } => log.event(
+                        Level::Info,
+                        "ask.close",
+                        &[
+                            ("host", Value::from(host)),
+                            ("pane", Value::Str(format!("%{pane}"))),
+                            ("why", Value::from(why)),
+                            ("open_s", Value::Int(open_s)),
+                        ],
+                    ),
+                }
+            }
+        }
+        if changed { inbox.take_write() } else { None }
     };
     // outside the inbox's lock: the fsync would hold up the socket's `asks`
-    let saved = write.map_or(Ok(()), |w| lock(&toasting.asks_written).write(w));
-    if events.is_empty() && saved.is_ok() {
-        return;
-    }
-    let mut log = lock(log);
-    for e in events {
-        match e {
-            crate::asks::Event::Opened { pane, kind } => log.event(
-                Level::Info,
-                "ask.open",
-                &[
-                    ("host", Value::from(host)),
-                    ("pane", Value::Str(format!("%{pane}"))),
-                    ("kind", Value::from(kind)),
-                ],
-            ),
-            crate::asks::Event::Closed { pane, why, open_s } => log.event(
-                Level::Info,
-                "ask.close",
-                &[
-                    ("host", Value::from(host)),
-                    ("pane", Value::Str(format!("%{pane}"))),
-                    ("why", Value::from(why)),
-                    ("open_s", Value::Int(open_s)),
-                ],
-            ),
-        }
-    }
-    if let Err(e) = saved {
-        log.event(
+    if let Some(Err(e)) = write.map(|w| lock(&toasting.asks_written).write(w)) {
+        lock(log).event(
             Level::Warn,
             "ask.save_failed",
             &[("error", Value::Str(format!("{:?}", e.kind())))],
