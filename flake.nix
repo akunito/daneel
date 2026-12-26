@@ -190,8 +190,11 @@
           # the same bar in theme.rs's light palette (a configuration builds both and picks one by theme.name)
           onLightText = textOf (hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; theme = "light"; });
           onLight = pkgs.writeText "on-light.conf" onLightText;
+          # save as a built script, as a configuration passes it (a writeShellScript, not a string): its bar names the script's path
+          saveScript = pkgs.writeShellScript "daneel-save-probe" "exit 0";
+          onScriptText = textOf (hm.programs.daneel.tmux.bar { save = saveScript; });
         in
-        { inherit hm bar onText on onLightText onLight linesOf generation live liveFiles; };
+        { inherit hm bar onText on onLightText onLight linesOf generation live liveFiles saveScript onScriptText; };
 
       # what a driven test of the bar ran, where it names a file for it: a popup of the stub ends at once, so what it was for is seen there;
       # a `rename` where DANEEL_STUB_HOLD is set, once a line is typed into it, saying `stub` and its words meanwhile (a rename line that stays
@@ -395,6 +398,11 @@
             # no colour of another theme anywhere in a bar's text, drawn by the check below or not (a view tab's header, a menu)
             assert lib.assertMsg (foreign "light" barConf.onLightText == [ ]) "the light bar has colours that are not the light theme's: ${toString (foreign "light" barConf.onLightText)}";
             assert foreign "dark" onText == [ ] && foreign "dark" barConf.onLightText != [ ];
+            # a save given as a derivation (a configuration's script) is its store path in @daneel_save, never "expected a string but found a set"
+            # (both without their context: a regex may not name a store path)
+            assert let t = builtins.unsafeDiscardStringContext barConf.onScriptText; in
+              lib.hasInfix (builtins.unsafeDiscardStringContext "set -g @daneel_save \"/bin/sh -c '{ ${barConf.saveScript} ; }") t
+              && !(lib.hasInfix "set -g @daneel_save \"/bin/sh -c '{ /bin/daneel-save-probe ; }" t);
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
             benchmarked (mkCheck name tmuxes ''
