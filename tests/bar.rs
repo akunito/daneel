@@ -3836,7 +3836,9 @@ fn a_new_tmux_server_gets_the_line() {
 
 #[test]
 fn a_frozen_tmux_server_holds_up_nothing() {
-    let Some(l) = Lab::bar("bar5", r#"{"interval_ms":500,"timeout_ms":600}"#, true) else {
+    // The polls' timeout: at 600 ms no ssh poll answered in a gate at a load of ~90 (the bar "host-a ◐ host-b ◐" for 20 s, 2026-12-26); at
+    // 2000 ms the changes measured as at 600 (unfrozen ~480 ms each, frozen the first ~680 ms and the rest ~440 ms, 4 runs).
+    let Some(l) = Lab::bar("bar5", r#"{"interval_ms":500,"timeout_ms":2000}"#, true) else {
         return;
     };
     let _s = l.service();
