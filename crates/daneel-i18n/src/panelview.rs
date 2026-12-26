@@ -221,6 +221,7 @@ crate::texts! {
     TOO_SMALL = "too small: {0}×{1} · daneel needs {2}×{3} · esc closes", "demasiado pequeño: {0}×{1} · daneel necesita {2}×{3} · esc cierra", "za mały: {0}×{1} · daneel potrzebuje {2}×{3} · esc zamyka";
 
     @plural CARD_BYTES "the card's text length; {0}: bytes" = ["{0} byte", "{0} bytes"];
+    @plural USE_OF "the title, when the use columns' shares are not over every machine; {0}: machines with numbers, {1}: all" = [" · use: {0} of {1} machine", " · use: {0} of {1} machines"];
     @plural NOT_READ_HOSTS "the title when some hosts have not answered; {0}: how many" = ["{0} host not read", "{0} hosts not read"], ["{0} equipo sin leer", "{0} equipos sin leer"], ["{0} komputer milczy", "{0} komputery milczą", "{0} komputerów milczy"];
     @plural NEED_YOU_COUNT "the title; {0}: how many panes wait" = ["{0} needs you", "{0} need you"], ["{0} te necesita", "{0} te necesitan"], ["{0} czeka", "{0} czekają", "{0} czeka"];
     @plural HOSTS_ONLY "the title, when every host is online; {0}: how many hosts" = [" · {0} host", " · {0} hosts"], [" · {0} equipo", " · {0} equipos"], [" · {0} komputer", " · {0} komputery", " · {0} komputerów"];

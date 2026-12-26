@@ -19,9 +19,11 @@
 //! Estimated from those: a walk a minute and a pass every 15 s is under 0.05 % of a core.
 
 use crate::terminal::state_path;
+use daneel_core::config::Host;
 use daneel_core::log::{Level, Logger};
+use daneel_core::{Code, Error};
 use daneel_json::Value;
-use daneel_proto::SessionId;
+use daneel_proto::{Reply, SessionId};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Read, Seek, SeekFrom, Write as _};
@@ -588,23 +590,39 @@ impl Default for Tally {
     }
 }
 
-/// Each session's share: of the 3 h and of the 24 h window, in hundredths of a percent.
+/// A session's weighted sums of the 3 h and the 24 h window; a table of them is sorted by id and has only sessions with something in 24 h.
+pub(crate) type Sums = (SessionId, u64, u64);
+
+/// What the panel's shares are made of: this machine's sums from its reader (`keep`), and the other machines' as their agents' `usage`
+/// said them (`ask_others`). One leaf lock holds both.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Shares {
-    /// The first pass is done: until then the panel says `…`.
+pub(crate) struct Uses {
+    /// This machine's first pass is done: until then the panel says `…`.
     pub ready: bool,
-    /// By id.
-    pub rows: Vec<(SessionId, u16, u16)>,
+    pub rows: Vec<Sums>,
     pub unknown: u64,
+    pub others: Vec<Other>,
 }
 
-impl Shares {
-    pub(crate) fn of(&self, id: &str) -> Option<(u16, u16)> {
-        self.rows
-            .binary_search_by(|r| r.0.as_str().cmp(id))
-            .ok()
-            .map(|i| (self.rows[i].1, self.rows[i].2))
-    }
+/// Another machine's last `usage` answer, and when it came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Other {
+    pub host: String,
+    pub rows: Vec<Sums>,
+    pub at: Instant,
+}
+
+fn sums_of<'a>(rows: &'a [Sums], id: &str) -> Option<&'a Sums> {
+    rows.binary_search_by(|r| r.0.as_str().cmp(id))
+        .ok()
+        .map(|i| &rows[i])
+}
+
+/// A sum's share of a total, in hundredths of a percent.
+fn share(sum: u64, total: u128) -> u16 {
+    (u128::from(sum) * 10_000)
+        .checked_div(total)
+        .map_or(0, |p| p.min(10_000) as u16)
 }
 
 impl Tally {
@@ -812,44 +830,30 @@ impl Tally {
         }
     }
 
-    /// The shares at `now`. A line exactly 3 h old is in the 3 h window: a window holds the minutes from the one `now` minus its length falls
-    /// in, so its edge is a minute wide.
-    pub(crate) fn shares(&self, now: i64, ready: bool) -> Shares {
+    /// Each session's sums at `now`, sorted by id. A line exactly 3 h old is in the 3 h window: a window holds the minutes from the one `now`
+    /// minus its length falls in, so its edge is a minute wide.
+    pub(crate) fn sums(&self, now: i64) -> Vec<Sums> {
         let m3 = (now - H3 * 60).div_euclid(60);
         let m24 = (now - H24 * 60).div_euclid(60);
         let m_now = now.div_euclid(60);
-        let sums: Vec<(u128, u128)> = self
-            .buckets
-            .iter()
-            .map(|b| {
-                let (mut s3, mut s24) = (0u128, 0u128);
-                for &(m, w) in b {
-                    let m = i64::from(m);
-                    if m >= m24 && m <= m_now {
-                        s24 += u128::from(w);
-                        if m >= m3 {
-                            s3 += u128::from(w);
-                        }
+        let mut rows: Vec<Sums> = Vec::with_capacity(self.ids.len());
+        for (b, id) in self.buckets.iter().zip(&self.ids) {
+            let (mut s3, mut s24) = (0u64, 0u64);
+            for &(m, w) in b {
+                let m = i64::from(m);
+                if m >= m24 && m <= m_now {
+                    s24 = s24.saturating_add(w);
+                    if m >= m3 {
+                        s3 = s3.saturating_add(w);
                     }
                 }
-                (s3, s24)
-            })
-            .collect();
-        let t3: u128 = sums.iter().map(|s| s.0).sum();
-        let t24: u128 = sums.iter().map(|s| s.1).sum();
-        let part = |s: u128, t: u128| (s * 10_000).checked_div(t).map_or(0, |p| p as u16);
-        let mut rows: Vec<(SessionId, u16, u16)> = sums
-            .iter()
-            .zip(&self.ids)
-            .filter(|(s, _)| s.1 > 0)
-            .map(|(s, id)| (*id, part(s.0, t3), part(s.1, t24)))
-            .collect();
-        rows.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
-        Shares {
-            ready,
-            rows,
-            unknown: self.unknown,
+            }
+            if s24 > 0 {
+                rows.push((*id, s3, s24));
+            }
         }
+        rows.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        rows
     }
 
     /// The state file's text: `daneel-usage 1 SAVED`, then `f DEV INODE OFFSET`, `s SESSION MINUTE:SUM,…` (its place in the order is its
@@ -1027,7 +1031,7 @@ fn save(file: &Path, text: &str) -> std::io::Result<()> {
 
 /// The service's reader: runs for ever on a thread of its own, so a first read of gigabytes holds up no poll. `shared` is what the panel's
 /// answer reads.
-pub(crate) fn keep(shared: &Mutex<Shares>, log: &Mutex<Logger<std::io::Stderr>>) {
+pub(crate) fn keep(shared: &Mutex<Uses>, log: &Log) {
     let Some(root) = projects() else {
         // no home: no numbers, and no `…` for ever
         lock(shared).ready = true;
@@ -1056,9 +1060,12 @@ pub(crate) fn keep(shared: &Mutex<Shares>, log: &Mutex<Logger<std::io::Stderr>>)
         }
         let live: Option<Vec<(u64, u64)>> = walk_now.then(|| recent.iter().map(|r| r.1).collect());
         t.compact(unix(now), live.as_deref());
-        let shares = t.shares(unix(SystemTime::now()), true);
-        let unknown = shares.unknown;
-        *lock(shared) = shares;
+        let rows = t.sums(unix(SystemTime::now()));
+        let unknown = t.unknown;
+        {
+            let mut u = lock(shared);
+            (u.ready, u.rows, u.unknown) = (true, rows, unknown);
+        }
         // numbers only: the first pass, and whenever answers of a model not in the table were counted (a model id is not logged)
         if unknown_said != Some(unknown) {
             lock(log).event(
@@ -1089,6 +1096,184 @@ pub(crate) fn keep(shared: &Mutex<Shares>, log: &Mutex<Logger<std::io::Stderr>>)
         std::thread::sleep(READ_EVERY);
     }
 }
+
+/// Each Claude pane of a machine with numbers gets its session's shares as `use` (panel::Usage): `[H3, H24]` in hundredths of a percent of
+/// what all the machines with numbers used, or `"wait"` while this machine's first read runs (the totals lack it then). With numbers: this
+/// machine once its first read is done, another one with sessions in a `usage` answer of the last OTHER_KEEP (one that answered none cannot
+/// be told from one where no service of ours runs). Each such host says `"use": true`, for the panel's header. No `use` where there is no
+/// number: an OpenCode pane, a machine without numbers, a session with nothing in the window. The same session on two machines (a moved
+/// conversation): each row its own machine's sums.
+pub(crate) fn on_rows(wire: &mut Value, local: Option<&str>, u: &Uses, now: Instant) {
+    let waiting = local.is_some() && !u.ready;
+    let table = |name: &str| -> Option<&[Sums]> {
+        if Some(name) == local {
+            return u.ready.then_some(u.rows.as_slice());
+        }
+        u.others
+            .iter()
+            .find(|o| {
+                o.host == name
+                    && !o.rows.is_empty()
+                    && now.saturating_duration_since(o.at) <= OTHER_KEEP
+            })
+            .map(|o| o.rows.as_slice())
+    };
+    let Value::Object(o) = wire else {
+        return;
+    };
+    let Some((_, Value::Array(all))) = o.iter_mut().find(|(k, _)| k == "hosts") else {
+        return;
+    };
+    let (mut t3, mut t24) = (0u128, 0u128);
+    for h in all.iter() {
+        for r in h
+            .get("host")
+            .and_then(Value::as_str)
+            .and_then(table)
+            .unwrap_or_default()
+        {
+            t3 += u128::from(r.1);
+            t24 += u128::from(r.2);
+        }
+    }
+    for h in all {
+        let name = h.get("host").and_then(Value::as_str);
+        let here = name.is_some() && name == local;
+        let rows = name.and_then(table);
+        let Value::Object(fields) = h else {
+            continue;
+        };
+        if rows.is_some() {
+            fields.push(("use".to_owned(), Value::Bool(true)));
+        }
+        if rows.is_none() && !(here && waiting) {
+            continue;
+        }
+        let Some((_, Value::Array(panes))) = fields.iter_mut().find(|(k, _)| k == "panes") else {
+            continue;
+        };
+        for p in panes {
+            let id = p
+                .get("claude_session")
+                .filter(|_| {
+                    p.get("opencode_session")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                })
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let said = match id {
+                None => None,
+                Some(_) if waiting => Some(Value::from("wait")),
+                Some(id) => rows.and_then(|r| sums_of(r, id)).map(|s| {
+                    Value::Array(vec![
+                        Value::Int(i64::from(share(s.1, t3))),
+                        Value::Int(i64::from(share(s.2, t24))),
+                    ])
+                }),
+            };
+            if let (Some(said), Value::Object(f)) = (said, p) {
+                f.push(("use".to_owned(), said));
+            }
+        }
+    }
+}
+
+/// Another machine's agent is asked `usage` at most this often, start to start.
+const ASK_EVERY: Duration = Duration::from_secs(60);
+/// Its numbers count this long after its last answer to `usage`; after a refusal (an agent that lists the verb but refuses it) it is asked
+/// again only this long after.
+const OTHER_KEEP: Duration = Duration::from_secs(600);
+/// How often the asker looks which machines are due: a machine that has just answered its first poll is asked within this.
+const ASK_LOOK: Duration = Duration::from_secs(1);
+
+/// The last ask of a host: when it started, and whether the verb was refused.
+type Asked = Option<(Instant, bool)>;
+
+fn due(last: Asked, now: Instant) -> bool {
+    last.is_none_or(|(at, refused)| {
+        now.saturating_duration_since(at) >= if refused { OTHER_KEEP } else { ASK_EVERY }
+    })
+}
+
+/// An agent's error (`ERR …`): it refused the verb. Not a timeout or a lost connection, which leave the numbers to age.
+fn refused(answer: &Result<Reply, Error>) -> bool {
+    matches!(answer, Err(e) if e.code == Code::AgentError)
+}
+
+/// What an answer does to the other machines' numbers: an answer replaces the host's (sessions sorted, a repeated one once), a refusal drops
+/// them, any other failure leaves them to expire.
+fn took(others: &mut Vec<Other>, host: &str, answer: &Result<Reply, Error>, now: Instant) {
+    match answer {
+        Ok(r) => {
+            let mut rows: Vec<Sums> = r
+                .usage
+                .iter()
+                .filter_map(|u| Some((SessionId::parse(&u.session)?, u.h3, u.h24)))
+                .collect();
+            // stable: of a repeated session the first line counts
+            rows.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+            rows.dedup_by(|a, b| a.0 == b.0);
+            match others.iter_mut().find(|o| o.host == host) {
+                Some(o) => (o.rows, o.at) = (rows, now),
+                None => others.push(Other {
+                    host: host.to_owned(),
+                    rows,
+                    at: now,
+                }),
+            }
+        }
+        Err(_) if refused(answer) => others.retain(|o| o.host != host),
+        Err(_) => {}
+    }
+}
+
+/// The service's asker of the other machines' use: runs for ever on a thread of its own, never in a poll's path. Asks each host that is not
+/// this machine and `offers` (its last poll answered, is current, and its agent lists `usage`) at most once a minute, one host at a time,
+/// with the poll's timeout (`ask`); this machine's numbers are its reader's, never its agent's.
+pub(crate) fn ask_others(
+    hosts: &[&Host],
+    offers: impl Fn(usize) -> bool,
+    ask: impl Fn(&Host) -> Result<Reply, Error>,
+    shared: &Mutex<Uses>,
+    log: &Log,
+) {
+    let mut asked: Vec<Asked> = vec![None; hosts.len()];
+    loop {
+        for (i, h) in hosts.iter().enumerate() {
+            if h.local || !due(asked[i], Instant::now()) || !offers(i) {
+                continue;
+            }
+            let started = Instant::now();
+            let answer = ask(h);
+            asked[i] = Some((started, refused(&answer)));
+            took(&mut lock(shared).others, &h.name, &answer, Instant::now());
+            let mut log = lock(log);
+            if log.enabled(Level::Debug) {
+                let said = match &answer {
+                    Ok(r) => ("sessions", Value::Int(r.usage.len() as i64)),
+                    Err(e) => ("error", Value::Str(e.code.name().to_owned())),
+                };
+                log.event(
+                    Level::Debug,
+                    "client.usage_asked",
+                    &[
+                        ("host", Value::Str(h.name.clone())),
+                        ("ms", Value::Int(started.elapsed().as_millis() as i64)),
+                        said,
+                    ],
+                );
+            }
+        }
+        let now = Instant::now();
+        lock(shared)
+            .others
+            .retain(|o| now.saturating_duration_since(o.at) <= OTHER_KEEP);
+        std::thread::sleep(ASK_LOOK);
+    }
+}
+
+type Log = Mutex<Logger<std::io::Stderr>>;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     // a poisoned lock: another thread panicked between two plain assignments, the data is whole
@@ -1148,6 +1333,21 @@ mod tests {
             + h1 * 80_000_000
             + read * 2_000_000
             + output * 200_000_000
+    }
+
+    /// This machine's shares alone, as the panel shows them when no other machine has numbers.
+    struct Local(Vec<Sums>);
+
+    impl Local {
+        fn of(&self, id: &str) -> Option<(u16, u16)> {
+            let t3: u128 = self.0.iter().map(|r| u128::from(r.1)).sum();
+            let t24: u128 = self.0.iter().map(|r| u128::from(r.2)).sum();
+            sums_of(&self.0, id).map(|r| (share(r.1, t3), share(r.2, t24)))
+        }
+    }
+
+    fn shares(t: &Tally, now: i64) -> Local {
+        Local(t.sums(now))
     }
 
     fn sum(t: &Tally, id: &str) -> u64 {
@@ -1402,12 +1602,12 @@ mod tests {
         ]
         .join("\n");
         t.feed(format!("{lines}\n").as_bytes(), NOW);
-        let s = t.shares(NOW, true);
+        let s = shares(&t, NOW);
         assert_eq!(s.of(A), Some((10_000, 2_500)));
         assert_eq!(s.of(B), Some((0, 2_500)));
         assert_eq!(s.of(C), Some((0, 5_000)));
         // a minute later A has left the 3 h window, C the 24 h one
-        let s = t.shares(NOW + 60, true);
+        let s = shares(&t, NOW + 60);
         assert_eq!(s.of(A), Some((0, 5_000)));
         assert_eq!(s.of(C), None);
         // no session that used nothing
@@ -1432,11 +1632,11 @@ mod tests {
         ]
         .join("\n");
         t.feed(format!("{lines}\n").as_bytes(), NOW);
-        let s = t.shares(NOW, true);
+        let s = shares(&t, NOW);
         assert_eq!(s.of(A), Some((10_000, 10_000)));
         assert_eq!(s.of(B), None);
         assert_eq!(s.of(C), None);
-        let s = t.shares(NOW + 60, true);
+        let s = shares(&t, NOW + 60);
         assert_eq!(s.of(B), None);
         assert_eq!(s.of(C), Some((5_000, 5_000)));
     }
@@ -1530,13 +1730,13 @@ mod tests {
             "{text}"
         );
         let back = Tally::from_text(&text).unwrap();
-        assert_eq!(back.shares(NOW, true), t.shares(NOW, true));
+        assert_eq!(back.sums(NOW), t.sums(NOW));
         assert_eq!(back.files, t.files);
         assert_eq!(back.seen.len(), 2);
         // read again after a restart: the same lines count nothing
         let mut back = back;
         back.feed(format!("{lines}\n").as_bytes(), NOW);
-        assert_eq!(back.shares(NOW, true), t.shares(NOW, true));
+        assert_eq!(back.sums(NOW), t.sums(NOW));
         // the negatives: a broken state is none
         for bad in [
             text.replace("daneel-usage 1", "daneel-usage 2"),
@@ -1570,7 +1770,7 @@ mod tests {
         assert_eq!(t.ids, vec![SessionId::parse(B).unwrap()]);
         assert_eq!(t.seen.len(), 1);
         assert_eq!(t.files.keys().copied().collect::<Vec<_>>(), vec![(1, 2)]);
-        assert_eq!(t.shares(later, true).of(B), Some((10_000, 10_000)));
+        assert_eq!(shares(&t, later).of(B), Some((10_000, 10_000)));
         // m2 still dedupes after the renumbering
         let again = answer(B, NOW - 60, "m2", "claude-opus-5-5", &usage(1, 10, 0, 0, 0));
         t.feed(format!("{again}\n").as_bytes(), later);
@@ -1699,7 +1899,7 @@ mod tests {
             let read = r.elapsed();
             let s = std::time::Instant::now();
             let text = t.text(now);
-            let shares = t.shares(now, true);
+            let shares = shares(&t, now);
             let w2 = std::time::Instant::now();
             let _ = walk(&dir, SystemTime::now());
             let rewalk = w2.elapsed();
@@ -1712,12 +1912,211 @@ mod tests {
                 "real: walk {walked:?} ({} recent files; again {rewalk:?}), first read {bytes} bytes in {read:?} ({:.0} MB/s), a pass with nothing new {pass:?}, {} sessions, {} ids, state {} bytes made in {:?}, unknown models {}",
                 found.len(),
                 bytes as f64 / read.as_secs_f64() / 1e6,
-                shares.rows.len(),
+                shares.0.len(),
                 t.seen.len(),
                 text.len(),
                 s.elapsed(),
                 t.unknown
             );
         }
+    }
+
+    const D: &str = "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+
+    fn id(s: &str) -> SessionId {
+        SessionId::parse(s).unwrap()
+    }
+
+    /// host-a is this machine; host-b and host-c others. Each host's panes: Claude sessions by id, and one OpenCode pane on host-a.
+    fn wire(b: &[&str], c: &[&str]) -> Value {
+        let pane = |n: usize, claude: &str, opencode: &str| {
+            format!(
+                r#"{{"pane_id":{n},"claude_session":"{claude}","opencode_session":"{opencode}"}}"#
+            )
+        };
+        let panes = |ids: &[&str]| {
+            ids.iter()
+                .enumerate()
+                .map(|(n, s)| pane(n, s, ""))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        daneel_json::parse(&format!(
+            r#"{{"hosts":[{{"host":"host-a","panes":[{},{},{}]}},{{"host":"host-b","panes":[{}]}},{{"host":"host-c","panes":[{}]}}]}}"#,
+            pane(0, A, ""),
+            pane(1, B, ""),
+            pane(2, A, "ses_1"),
+            panes(b),
+            panes(c),
+        ))
+        .unwrap()
+    }
+
+    /// Per host: whether it says `use`, and each pane's `use` (`-` for none).
+    fn said(v: &Value) -> Vec<(bool, Vec<String>)> {
+        v.get("hosts")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .map(|h| {
+                (
+                    h.get("use").and_then(Value::as_bool) == Some(true),
+                    h.get("panes")
+                        .and_then(Value::as_array)
+                        .unwrap()
+                        .iter()
+                        .map(|p| p.get("use").map_or("-".to_owned(), ToString::to_string))
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn other(host: &str, rows: &[(&str, u64, u64)], at: Instant) -> Other {
+        let mut rows: Vec<Sums> = rows.iter().map(|r| (id(r.0), r.1, r.2)).collect();
+        rows.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        Other {
+            host: host.to_owned(),
+            rows,
+            at,
+        }
+    }
+
+    fn rows_said(u: &Uses, b: &[&str], c: &[&str], now: Instant) -> Vec<(bool, Vec<String>)> {
+        let mut v = wire(b, c);
+        on_rows(&mut v, Some("host-a"), u, now);
+        said(&v)
+    }
+
+    /// The shares are of what every machine with numbers used: this one's sums and host-b's answer, over both; host-c, which did not answer,
+    /// is left out and its rows say nothing. The same session on two machines: each row its own machine's sums. Negatives beside: before this
+    /// machine's first read every Claude row of a machine with numbers waits; host-b's numbers past OTHER_KEEP count no more; an answer with no
+    /// session does not make host-b one with numbers; a total of zero is no division.
+    #[test]
+    fn the_shares_are_of_every_machine_that_answered() {
+        let now = Instant::now();
+        let mut u = Uses {
+            ready: true,
+            rows: vec![(id(A), 300, 1_000), (id(B), 100, 1_000)],
+            ..Uses::default()
+        };
+        u.others
+            .push(other("host-b", &[(C, 600, 2_000), (A, 0, 1_000)], now));
+        let got = rows_said(&u, &[C, A], &[D], now);
+        assert_eq!(
+            got,
+            [
+                (
+                    true,
+                    vec!["[3000,2000]".into(), "[1000,2000]".into(), "-".into()]
+                ),
+                (true, vec!["[6000,4000]".into(), "[0,2000]".into()]),
+                (false, vec!["-".into()]),
+            ]
+        );
+        // host-c answers too: the totals grow by its sums
+        u.others.push(other("host-c", &[(D, 1_000, 5_000)], now));
+        let got = rows_said(&u, &[C, A], &[D], now);
+        assert_eq!(
+            got[0],
+            (
+                true,
+                vec!["[1500,1000]".into(), "[500,1000]".into(), "-".into()]
+            )
+        );
+        assert_eq!(got[2], (true, vec!["[5000,5000]".into()]));
+        // the negative: host-c's answer is older than OTHER_KEEP, so the shares are over host-a and host-b again
+        u.others[1].at = now - OTHER_KEEP - Duration::from_secs(1);
+        assert_eq!(
+            rows_said(&u, &[C, A], &[D], now)[2],
+            (false, vec!["-".into()])
+        );
+        assert_eq!(rows_said(&u, &[C, A], &[D], now)[0].1[0], "[3000,2000]");
+        // an answer with no session: no numbers, not counted
+        u.others[1] = other("host-c", &[], now);
+        assert!(!rows_said(&u, &[C, A], &[D], now)[2].0);
+        // before this machine's first read: every Claude row of a machine with numbers waits, the OpenCode one and host-c's do not
+        u.ready = false;
+        assert_eq!(
+            rows_said(&u, &[C, A], &[D], now),
+            [
+                (
+                    false,
+                    vec![r#""wait""#.into(), r#""wait""#.into(), "-".into()]
+                ),
+                (true, vec![r#""wait""#.into(), r#""wait""#.into()]),
+                (false, vec!["-".into()]),
+            ]
+        );
+        // a machine with numbers and a total of zero in 3 h: 0, never a division by zero
+        let u = Uses {
+            ready: true,
+            rows: vec![(id(A), 0, 10)],
+            ..Uses::default()
+        };
+        assert_eq!(rows_said(&u, &[C], &[], now)[0].1, ["[0,10000]", "-", "-"]);
+        // no local host at all (a service that watches other machines only): no wait, host-b's shares over itself
+        let mut u = Uses::default();
+        u.others.push(other("host-b", &[(C, 1, 4)], now));
+        let mut v = wire(&[C], &[]);
+        on_rows(&mut v, None, &u, now);
+        assert_eq!(
+            said(&v)[0],
+            (false, vec!["-".into(), "-".into(), "-".into()])
+        );
+        assert_eq!(said(&v)[1], (true, vec!["[10000,10000]".into()]));
+    }
+
+    /// An answer replaces the host's numbers (sorted, a repeated session once, an id of another shape left out); a refusal of the verb drops
+    /// them at once; a timeout leaves them to expire. Negative beside: another host's numbers are untouched by all of it.
+    #[test]
+    fn an_answer_a_refusal_and_a_timeout() {
+        let reply = |uses: &[(&str, u64, u64)]| -> Result<Reply, Error> {
+            let header = "DANEEL 1 0.0.0 hello,usage DOWN\n";
+            let lines: String = uses
+                .iter()
+                .map(|u| format!("Un1\u{1f}{}\u{1f}{}\u{1f}{}\n", u.0, u.1, u.2))
+                .collect();
+            Ok(daneel_proto::parse(format!("{header}{lines}END n1\n").as_bytes(), "n1").unwrap())
+        };
+        let (t0, t1) = (Instant::now(), Instant::now() + Duration::from_secs(60));
+        let mut o = vec![other("host-c", &[(D, 1, 1)], t0)];
+        took(
+            &mut o,
+            "host-b",
+            &reply(&[(C, 1, 2), (A, 3, 4), (C, 5, 6)]),
+            t0,
+        );
+        assert_eq!(o[1].rows, [(id(A), 3, 4), (id(C), 1, 2)]);
+        let timeout = Err(Error::new(
+            Code::HostTimeout,
+            "the host did not answer in time",
+        ));
+        took(&mut o, "host-b", &timeout, t1);
+        assert_eq!((o.len(), o[1].at), (2, t0));
+        took(&mut o, "host-b", &reply(&[(B, 7, 8)]), t1);
+        assert_eq!((o[1].rows.as_slice(), o[1].at), (&[(id(B), 7, 8)][..], t1));
+        let refused = Err(Error::new(
+            Code::AgentError,
+            "the agent reported: unknown_verb",
+        ));
+        took(&mut o, "host-b", &refused, t1);
+        assert_eq!(o, [other("host-c", &[(D, 1, 1)], t0)]);
+    }
+
+    /// A host is asked once a minute, start to start; after a refusal only every OTHER_KEEP. Negative beside: a second before its minute it is
+    /// not due.
+    #[test]
+    fn a_host_is_asked_at_most_once_a_minute() {
+        let t = Instant::now();
+        assert!(due(None, t));
+        let at = Some((t, false));
+        assert!(!due(at, t));
+        assert!(!due(at, t + ASK_EVERY - Duration::from_secs(1)));
+        assert!(due(at, t + ASK_EVERY));
+        let refused = Some((t, true));
+        assert!(!due(refused, t + ASK_EVERY));
+        assert!(!due(refused, t + OTHER_KEEP - Duration::from_secs(1)));
+        assert!(due(refused, t + OTHER_KEEP));
     }
 }

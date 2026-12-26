@@ -697,9 +697,18 @@ impl Panel {
                 .fill(hosts as u64, &[&hosts, &online])
                 .to_string()
         };
+        // the use columns' shares leave out a machine that gave no numbers: said while some machine gives them, dropped first
+        let counted = self.hosts.iter().filter(|h| h.usage).count();
+        if self.trouble.is_none() && counted > 0 && counted < hosts && self.shows_usage(f.width()) {
+            rest.push_str(
+                &pv::USE_OF
+                    .fill(hosts as u64, &[&counted, &hosts])
+                    .to_string(),
+            );
+        }
         // esc is the last thing dropped: the counts leave it its three cells and a blank on each side
         let room = f.width().saturating_sub(6);
-        if x + columns(&rest) > room
+        while x + columns(&rest) > room
             && let Some(cut) = rest.rfind(" · ")
         {
             rest.truncate(cut);
@@ -1344,15 +1353,19 @@ impl Panel {
         }
         c.place = c.place.max(8);
         c.path = if w >= WIDER { c.path.min(w / 5) } else { 0 };
-        c.usage = w >= USAGE_WIDE
-            && self
-                .hosts
-                .iter()
-                .any(|h| h.panes.iter().any(|p| p.usage != Usage::None));
+        c.usage = self.shows_usage(w);
         // Board 48: the words come in at 56 columns, not 64: at 56 the name column still has room for at least 10 cells (its cap is
         // w / 4 = 14), so the words keep their place on the one-line row.
         c.text = w >= 56;
         c
+    }
+
+    fn shows_usage(&self, w: usize) -> bool {
+        w >= USAGE_WIDE
+            && self
+                .hosts
+                .iter()
+                .any(|h| h.panes.iter().any(|p| p.usage != Usage::None))
     }
 
     /// How many screen rows a list line takes: a queue row in a panel under 56 columns is two.
@@ -3255,6 +3268,57 @@ mod tests {
             t.lines().next().unwrap_or("").contains("1 needs you"),
             "{t}"
         );
+    }
+
+    /// The header says how many machines' use the shares are over when that is not all of them, and only where the use columns show.
+    /// Negatives: every machine counted, none counted, a panel under 80 columns (no use columns).
+    #[test]
+    fn the_header_says_when_the_shares_leave_a_machine_out() {
+        let claude = r#"{"session":"s","window":0,"pane_id":0,"window_name":"w","command":"claude","state":"working","path":"/","title":"","claude_session":"0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3","use":[5000,5000]}"#;
+        let answer = |a: bool, b: bool, c: bool| {
+            let h = |name: &str, counted: bool| {
+                host(name, true, &[claude.to_owned()]).replacen(
+                    r#""current""#,
+                    if counted {
+                        r#""use":true,"current""#
+                    } else {
+                        r#""current""#
+                    },
+                    1,
+                )
+            };
+            format!(
+                r#"{{"hosts":[{},{},{}]}}"#,
+                h("host-a", a),
+                h("host-b", b),
+                h("host-c", c)
+            )
+        };
+        let head = |answer: &str, w: usize| {
+            text(&mut with(answer), w, 24)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned()
+        };
+        let some = answer(true, true, false);
+        assert!(
+            head(&some, 120).contains("· 3 hosts · use: 2 of 3 machines"),
+            "{}",
+            head(&some, 120)
+        );
+        assert!(head(&some, 120).ends_with("esc "), "{}", head(&some, 120));
+        for (what, answer, w) in [
+            ("all", answer(true, true, true), 120),
+            ("none", answer(false, false, false), 120),
+            ("under 80", some.clone(), 79),
+        ] {
+            let h = head(&answer, w);
+            assert!(
+                !h.contains("use:") && h.trim_end().ends_with("esc"),
+                "{what}: {h:?}"
+            );
+        }
     }
 
     /// F6: at 64×24 the help and the menu's footers have no word cut by …, in either order of hints.

@@ -74,6 +74,7 @@ fn host(name: &str, health: Health, age: Option<u64>, panes: Vec<PaneRow>) -> Ho
         missed: Vec::new(),
         ended: Vec::new(),
         ended_since: 0,
+        usage: false,
     }
 }
 

@@ -96,6 +96,8 @@ pub struct HostPanes {
     pub ended: Vec<Ended>,
     /// Unix seconds: the service has seen sessions end since then; 0 from a service that does not send it.
     pub ended_since: i64,
+    /// Its sessions' use counts in the shares (usage.rs `on_rows`): the panel's header says how many machines' do when not all.
+    pub usage: bool,
 }
 
 /// A session the service saw end on this host. `path` is the other machine's word, only carried: the continue checks it before anything is
@@ -518,6 +520,7 @@ fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
         missed: Vec::new(),
         ended: Vec::new(),
         ended_since: 0,
+        usage: v.get("use").and_then(Value::as_bool) == Some(true),
     })
 }
 

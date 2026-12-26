@@ -64,8 +64,8 @@ struct Toasting {
     /// `@daneel_key_next_at`, which the bar's thread reads with the theme, for the toasts that name it: empty when tmux has none (none, or a
     /// bar older than `daneel keys apply`), and then keys.prefix.next's. A leaf lock.
     next_at: Mutex<String>,
-    /// This machine's sessions' shares of its use, for the panel's rows (usage.rs). A leaf lock.
-    usage: Mutex<crate::usage::Shares>,
+    /// What the panel's rows' shares of the use are made of: this machine's sums and the other machines' (usage.rs). A leaf lock.
+    usage: Mutex<crate::usage::Uses>,
 }
 
 impl Toasting {
@@ -980,6 +980,18 @@ pub fn serve(
             // the transcripts of this machine's sessions: a first read can be gigabytes, apart from everything else
             start(s, &log, "usage", || {
                 crate::usage::keep(&toasting.usage, &log)
+            });
+        }
+        if hosts.iter().any(|h| !h.local) {
+            // the other machines' use: their agents asked a minute apart, apart from the polls (usage.rs)
+            start(s, &log, "usage of others", || {
+                crate::usage::ask_others(
+                    &hosts,
+                    |i| offers_usage(&lock(&states[i]), since_boot(), age_limit(config)),
+                    |h| agents.ask(h, "usage"),
+                    &toasting.usage,
+                    &log,
+                )
             });
         }
         for (at, (host, state)) in hosts.iter().zip(&states).enumerate() {
@@ -3020,55 +3032,17 @@ fn panel_text(
         o.push(("missed".to_owned(), missed));
         o.push(("ended".to_owned(), ended));
     }
-    usage_on_rows(&mut wire, hosts, &lock(&toasting.usage));
+    let local = hosts.iter().find(|h| h.local).map(|h| h.name.as_str());
+    crate::usage::on_rows(&mut wire, local, &lock(&toasting.usage), Instant::now());
     wire.to_string()
 }
 
-/// Each of this machine's Claude panes gets its session's shares as `use` (panel::Usage): `[H3, H24]`, or `"wait"` before the first read is
-/// done; none where there is no number (an OpenCode pane, a session with nothing in the window). Another machine's rows get nothing.
-fn usage_on_rows(wire: &mut Value, hosts: &[&Host], shares: &crate::usage::Shares) {
-    let Value::Object(o) = wire else {
-        return;
-    };
-    let Some((_, Value::Array(all))) = o.iter_mut().find(|(k, _)| k == "hosts") else {
-        return;
-    };
-    for h in all {
-        let local = h
-            .get("host")
-            .and_then(Value::as_str)
-            .is_some_and(|n| hosts.iter().any(|k| k.local && k.name == n));
-        let Value::Object(fields) = h else {
-            continue;
-        };
-        let Some((_, Value::Array(panes))) = fields.iter_mut().find(|(k, _)| k == "panes") else {
-            continue;
-        };
-        if !local {
-            continue;
-        }
-        for p in panes {
-            let id = p
-                .get("claude_session")
-                .filter(|_| {
-                    p.get("opencode_session")
-                        .and_then(Value::as_str)
-                        .is_none_or(str::is_empty)
-                })
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty());
-            let said = match id {
-                None => None,
-                Some(_) if !shares.ready => Some(Value::from("wait")),
-                Some(id) => shares.of(id).map(|(h3, h24)| {
-                    Value::Array(vec![Value::Int(i64::from(h3)), Value::Int(i64::from(h24))])
-                }),
-            };
-            if let (Some(said), Value::Object(f)) = (said, p) {
-                f.push(("use".to_owned(), said));
-            }
-        }
-    }
+/// The host is asked `usage`: its last poll answered, that answer is current, and its agent lists the verb.
+fn offers_usage(s: &State, now: Duration, limit: Limit) -> bool {
+    s.error.is_none()
+        && s.down.is_none()
+        && s.is_current(now, limit)
+        && s.last.as_ref().is_some_and(|(r, _)| r.agent.can("usage"))
 }
 
 fn ask(verb: &str, config: &Config, runtime: &Path, limit: Duration) -> std::io::Result<Vec<u8>> {
@@ -3306,65 +3280,42 @@ pub fn status_line(config: &Config, runtime: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    /// The use of this machine's sessions goes on this machine's Claude rows alone: `wait` before the first read, the two shares after, nothing
-    /// where there is no number. Negatives beside: another machine's row of the same session, an OpenCode row, a session with no use.
+    /// A host is asked `usage` only while its last poll answered, is current and its agent lists the verb. Negatives: an agent of before
+    /// (no `usage` in its hello), a host whose last poll failed, one that is down, one whose answer is too old, one that never answered.
     #[test]
-    fn only_this_machines_claude_rows_carry_their_use() {
-        const A: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
-        const B: &str = "1f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
-        let host = |name: &str, local| Host {
-            name: name.into(),
-            ssh: name.into(),
-            agent: "daneel-agent".into(),
-            streamed: false,
-            enabled: true,
-            local,
-            alias: None,
-            new_roots: Vec::new(),
-            sync: true,
+    fn only_a_host_whose_agent_offers_it_is_asked_usage() {
+        let limit = Limit {
+            answer: Duration::from_secs(8),
+            retry: Duration::from_secs(10),
+            parked: Duration::from_secs(600),
         };
-        let (here, there) = (host("host-a", true), host("host-b", false));
-        let pane = |id: i64, claude: &str, opencode: &str| {
-            format!(
-                r#"{{"pane_id":{id},"claude_session":"{claude}","opencode_session":"{opencode}"}}"#
-            )
+        let with = |caps: &str| {
+            let text = format!("DANEEL 1 0 hello,{caps} UP 1 2 3.8a\nEND n\n");
+            daneel_proto::parse(text.as_bytes(), "n").expect("parses")
         };
-        let wire = || {
-            daneel_json::parse(&format!(
-                r#"{{"hosts":[{{"host":"host-a","panes":[{},{},{},{}]}},{{"host":"host-b","panes":[{}]}}]}}"#,
-                pane(0, A, ""),
-                pane(1, B, ""),
-                pane(2, A, "ses_1"),
-                pane(3, "", ""),
-                pane(0, A, ""),
-            ))
-            .expect("JSON")
+        let at = Duration::from_secs(100);
+        let good = || State {
+            last: Some((with("snapshot4,usage"), at)),
+            ..State::default()
         };
-        let uses = |v: &daneel_json::Value| -> Vec<String> {
-            let hosts = v
-                .get("hosts")
-                .and_then(daneel_json::Value::as_array)
-                .expect("hosts");
-            hosts
-                .iter()
-                .flat_map(|h| {
-                    h.get("panes")
-                        .and_then(daneel_json::Value::as_array)
-                        .expect("panes")
-                })
-                .map(|p| p.get("use").map_or("-".to_owned(), ToString::to_string))
-                .collect()
+        assert!(offers_usage(&good(), at, limit));
+        let old = State {
+            last: Some((with("snapshot4"), at)),
+            ..State::default()
         };
-        let hosts = [&here, &there];
-        let mut v = wire();
-        let mut shares = crate::usage::Shares::default();
-        usage_on_rows(&mut v, &hosts, &shares);
-        assert_eq!(uses(&v), [r#""wait""#, r#""wait""#, "-", "-", "-"]);
-        shares.ready = true;
-        shares.rows = vec![(daneel_proto::SessionId::parse(A).expect("id"), 1234, 800)];
-        let mut v = wire();
-        usage_on_rows(&mut v, &hosts, &shares);
-        assert_eq!(uses(&v), ["[1234,800]", "-", "-", "-", "-"]);
+        assert!(!offers_usage(&old, at, limit));
+        let failed = State {
+            error: Some((Error::new(Code::HostTimeout, "x"), at)),
+            ..good()
+        };
+        assert!(!offers_usage(&failed, at, limit));
+        let down = State {
+            down: Some(1),
+            ..good()
+        };
+        assert!(!offers_usage(&down, at, limit));
+        assert!(!offers_usage(&good(), at + Duration::from_secs(9), limit));
+        assert!(!offers_usage(&State::default(), at, limit));
     }
 
     /// Board 24: a count that rose is bold for 600 ms of the service's own clock, then not; one that did not rise never.
@@ -3549,6 +3500,7 @@ mod tests {
             missed: Vec::new(),
             ended: Vec::new(),
             ended_since: 0,
+            usage: false,
         };
         let asks = Some(AgentState::Blocked(daneel_core::state::Block::Unspecified));
         let here = [host(asks, 0)];
