@@ -4253,17 +4253,17 @@ mod tests {
     const ENDED_A: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
     const ENDED_B: &str = "1f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
 
-    /// Two hosts, each with a session that ended (host-b's later), the service seeing since 14:00.
+    /// Two hosts, each with a session that ended (host-b's later, its tab there in the group infra), the service seeing since 14:00.
     fn ended_answer(since: i64, entries: bool) -> String {
-        let item = |host: &str, id: &str, name: &str, at: i64| {
+        let item = |host: &str, id: &str, name: &str, at: i64, group: &str| {
             format!(
-                r#"{{"host":"{host}","id":"{id}","window_name":"{name}","path":"/srv/example/{name}","at":{at}}}"#
+                r#"{{"host":"{host}","id":"{id}","window_name":"{name}","path":"/srv/example/{name}","at":{at},"group":{group}}}"#
             )
         };
         let items = if entries {
             [
-                item("host-a", ENDED_A, "api", 55_000),
-                item("host-b", ENDED_B, "web", 58_000),
+                item("host-a", ENDED_A, "api", 55_000, "null"),
+                item("host-b", ENDED_B, "web", 58_000, r#""infra""#),
             ]
             .join(",")
         } else {
@@ -4315,6 +4315,8 @@ mod tests {
             host: "host-b".to_owned(),
             id: daneel_client::SessionId::parse(ENDED_B).expect("an id"),
             path: "/srv/example/web".to_owned(),
+            // the group its tab had there (ended.rs, snapshot4): the tab here opens in it
+            group: Some("infra".to_owned()),
         };
         assert_eq!(p.key(Key::Enter), b);
         assert_eq!(p.key(Key::Char('c')), b, "`c` too");

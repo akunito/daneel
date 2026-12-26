@@ -1252,6 +1252,7 @@ mod tests {
             why: daneel_core::state::Why::NoAgent,
             last: None,
             group: None,
+            group_said: false,
             usage: crate::panel::Usage::None,
             review: None,
             session: "s".into(),

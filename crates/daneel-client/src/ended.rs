@@ -18,6 +18,9 @@ pub struct Entry {
     pub path: String,
     /// Unix seconds, this machine's clock: the answer that no longer had it.
     pub at: i64,
+    /// The group its tab had there, as that host last said it (snapshot4), by the bar's name rule (group.rs name_ok); Continue here opens
+    /// the tab in it. None: no group, a refused name, or an agent of before.
+    pub group: Option<String>,
 }
 
 pub struct List {
@@ -43,7 +46,7 @@ impl List {
         &self.items
     }
 
-    /// For the panel: `{"since": S, "items": [{"host", "id", "window_name", "path", "at"}, …]}`, newest first; an id `live` on any host's last
+    /// For the panel: `{"since": S, "items": [{"host", "id", "window_name", "path", "at", "group"}, …]}` (group: a name or null), newest first; an id `live` on any host's last
     /// answer is left out (a host's own `seen` takes only its own answer's).
     pub fn to_json(&self, live: impl Fn(&str) -> bool) -> daneel_json::Value {
         use daneel_json::Value;
@@ -62,6 +65,7 @@ impl List {
                                 ("window_name", Value::from(e.window_name.as_str())),
                                 ("path", Value::from(e.path.as_str())),
                                 ("at", Value::from(e.at)),
+                                ("group", e.group.as_deref().map_or(Value::Null, Value::from)),
                             ])
                         })
                         .collect(),
@@ -128,6 +132,11 @@ impl List {
                 window_name: p.window_name.clone(),
                 path: p.path.clone(),
                 at,
+                group: p
+                    .group
+                    .as_deref()
+                    .filter(|g| crate::group::name_ok(g))
+                    .map(str::to_owned),
             });
         }
         if new.is_empty() {
@@ -365,5 +374,45 @@ mod tests {
             .collect();
         assert_eq!(sent, [A]);
         assert_eq!(v.get("since").and_then(daneel_json::Value::as_i64), Some(7));
+    }
+
+    /// The group follows the conversation (groups.md §2): an entry keeps the group its tab had there, as the host's last answer with the pane
+    /// said it (snapshot4), and sends it to the panel; no group, a name the bar's rule refuses, and an agent of before (no field) send null.
+    #[test]
+    fn an_entry_keeps_the_group_its_tab_had_there() {
+        const C: &str = "2f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        const D: &str = "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let grouped = |id: u32, session: &str, group: Option<&str>| {
+            let mut p = with(id, session);
+            p.group = group.map(str::to_owned);
+            p
+        };
+        let before = reply(
+            1,
+            vec![
+                grouped(1, A, Some("infra")),
+                grouped(2, B, Some("")),
+                grouped(3, C, Some("in#fra")),
+                grouped(4, D, None),
+            ],
+        );
+        let mut l = List::new(0);
+        l.seen("host-b", Some(&before), &reply(1, vec![]), 1);
+        let v = l.to_json(|_| false);
+        let items = v
+            .get("items")
+            .and_then(daneel_json::Value::as_array)
+            .expect("items");
+        let group = |id: &str| {
+            let e = items
+                .iter()
+                .find(|e| e.get("id").and_then(daneel_json::Value::as_str) == Some(id))
+                .expect("an entry");
+            e.get("group").expect("the key, null or a name").clone()
+        };
+        assert_eq!(group(A), daneel_json::Value::from("infra"));
+        for id in [B, C, D] {
+            assert_eq!(group(id), daneel_json::Value::Null, "{id}");
+        }
     }
 }

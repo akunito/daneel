@@ -1578,6 +1578,14 @@ pub fn tags_now(config: &Config, hosts: &[crate::panel::HostPanes]) -> Option<Ta
     Tags::try_read(config, down, true)
 }
 
+/// The group a panel row takes from here, `None` to keep what it has: `pane_group`'s rule, as `ls --json` has it. This machine's row: its tab's
+/// group now, where tmux has one (a test's answer may bring its own, kept where tmux has none). Another's: what its own machine said
+/// (`said`: snapshot4, none included) stands, and a view tab here (`here`) tells it only for an agent of before, which says nothing (audit:
+/// the view tab's group had stood over the other machine's, and Continue here opened the tab in it).
+fn row_group(mine: bool, said: bool, here: Option<&str>) -> Option<&str> {
+    if !mine && said { None } else { here }
+}
+
 /// The panel's rows get their groups from `tags`, as `ls --json` gives them, and the groups' looks (a read of the state file) are returned in
 /// the order of their first rows.
 pub fn tag_rows(
@@ -1594,8 +1602,8 @@ pub fn tag_rows(
         let mine = Some(h.name.as_str()) == local;
         let server = h.server.map(|s| format!("{}-{}", s.pid, s.start_time));
         for p in &mut h.panes {
-            // the service sends no group: a row has one only from here (a test's answer may bring its own, kept where tmux has none)
-            if let Some(g) = tags.of(mine, &h.name, server.as_deref(), p.pane_id, p.tab) {
+            let here = tags.of(mine, &h.name, server.as_deref(), p.pane_id, p.tab);
+            if let Some(g) = row_group(mine, p.group_said, here) {
                 p.group = Some(g.to_owned());
             }
             if let Some(g) = &p.group
@@ -1645,6 +1653,45 @@ mod tests {
     }
 
     use super::*;
+
+    /// The panel's rows as `ls --json` has it (audit MEDIUM 1): another machine's row keeps the group its own machine said (snapshot4), a name
+    /// or none, though a view tab here that shows it is in another; only a row of an agent of before, which says nothing, takes the view
+    /// tab's. This machine's row takes its tab's group here. Negative: `row_group` letting the view tab win is red on the first two.
+    #[test]
+    fn another_machines_word_stands_over_a_view_tab_here() {
+        let json = r#"{"self":{"name":"host-a"},"hosts":{"host-a":{},"host-b":{}},"tmux":{"socket":"/nonexistent/daneel-test"}}"#;
+        let config = daneel_core::config::from_value(daneel_json::parse(json).expect("JSON"))
+            .expect("valid");
+        let pane = |n: i64, group: &str| {
+            format!(
+                r#"{{"session":"s","window":{n},"window_id":{n},"pane_id":{n},"window_name":"w{n}","command":"bash","state":"done","path":"/srv/example","title":""{group}}}"#
+            )
+        };
+        let wire = format!(
+            r#"{{"hosts":[{{"host":"host-a","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{}]}},{{"host":"host-b","current":true,"age_ms":1,"server":{{"pid":3,"start_time":4}},"panes":[{},{},{}]}}]}}"#,
+            pane(7, r#","group":"old""#),
+            pane(1, r#","group":"infra""#),
+            pane(2, r#","group":null"#),
+            pane(3, "")
+        );
+        let Some(crate::panel::Answer::Hosts(mut hosts)) =
+            crate::panel::from_wire(&daneel_json::parse(&wire).expect("JSON"))
+        else {
+            panic!("{wire}");
+        };
+        // a view tab here of each of host-b's panes, in x; this machine's tab @7 in ops
+        let mut tags = Tags::default();
+        for n in 1..=3 {
+            tags.shown.insert(format!("host-b/3-4/{n}"), "x".to_owned());
+        }
+        tags.own.insert(7, "ops".to_owned());
+        tag_rows(&config, &mut hosts, &tags);
+        let group = |h: usize, n: usize| hosts[h].panes[n].group.as_deref();
+        assert_eq!(group(1, 0), Some("infra"), "snapshot4 said infra");
+        assert_eq!(group(1, 1), None, "snapshot4 said none");
+        assert_eq!(group(1, 2), Some("x"), "an agent of before said nothing");
+        assert_eq!(group(0, 0), Some("ops"), "this machine's tab here");
+    }
 
     #[test]
     fn the_name_rule() {

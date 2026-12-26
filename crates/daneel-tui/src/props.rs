@@ -420,6 +420,7 @@ fn hostile_text_is_drawn_as_text() {
                 window_name: s.clone(),
                 path: s.clone(),
                 at: NOW,
+                group: None,
             });
         }
         let mut p = Panel::new(

@@ -470,9 +470,16 @@ pub fn run(
                             // not told: the list goes on at the next start of the service, which forgets it anyway
                             let _ = daneel_client::missed_clear(&mine, &service, &ids);
                         }
-                        Then::Continue { host, id, path } => {
+                        Then::Continue {
+                            host,
+                            id,
+                            path,
+                            group,
+                        } => {
                             let config = mine.clone();
-                            let ask = move || own::continue_ask(&config, &host, &id, &path);
+                            let ask = move || {
+                                own::continue_ask(&config, &host, &id, &path, group.as_deref())
+                            };
                             asked.start_or_say(&mut panel, asked_wake.try_clone(), ask);
                         }
                         Then::PeekAt {

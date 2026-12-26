@@ -516,6 +516,14 @@ pub struct Continued {
     /// The sync command the lease was asked of: the tab runs that one.
     sync: String,
     real: std::path::PathBuf,
+    /// The group its tab has on its own machine (snapshot4, as the panel's row has it), by the name rule: the tab here opens in it.
+    group: Option<String>,
+}
+
+/// The group a continued tab takes: the one the row says its tab has on the other machine, only a name the bar's rule takes (group.rs
+/// name_ok); none, or a name refused, opens it in no group, as before groups followed a continue.
+fn continue_group(said: Option<&str>) -> Option<String> {
+    said.filter(|g| crate::group::name_ok(g)).map(str::to_owned)
 }
 
 /// The other machine's folder as it is here now: there, in the home or a new root, and itself (not what a link leads to).
@@ -551,12 +559,14 @@ fn continue_folder(
 
 /// Continue here, first half: the folder checked as the agent's new checks one (folder.rs), then the lease asked (its refusal is the panel's to
 /// say, and no tab opens). Takes up to continue_here's deadline and changes nothing: the panel runs it on a thread. `host`: where the session
-/// ended or runs; one of `sync = false` is refused before anything is run.
+/// ended or runs; one of `sync = false` is refused before anything is run. `group`: the row's, the group of its tab there (groups.md §2: the
+/// group follows the conversation); nothing is asked of that machine for it.
 pub fn continue_ask(
     config: &Config,
     host: &str,
     id: &SessionId,
     path: &str,
+    group: Option<&str>,
 ) -> Result<Continued, std::borrow::Cow<'static, str>> {
     let sync = config
         .sync_command
@@ -574,6 +584,7 @@ pub fn continue_ask(
         id: *id,
         sync: sync.to_owned(),
         real,
+        group: continue_group(group),
     })
 }
 
@@ -599,9 +610,55 @@ pub fn continue_open(
     )
     .ok_or("that folder's name is not UTF-8 here")?;
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-    local_tmux(config, &args, DEADLINE)
-        .map(drop)
-        .ok_or_else(|| "tmux did not open the tab".into())
+    let pane = local_tmux(config, &args, DEADLINE).ok_or("tmux did not open the tab")?;
+    if let Some(name) = &asked.group {
+        continue_in_group(config, &c.name, pane.trim(), name);
+    }
+    Ok(())
+}
+
+/// The continued tab put in its conversation's group, as `daneel group set` puts one (the option, and the tab moved next to its group's
+/// tabs), through this machine's tmux only. The tab is open whatever this does: a failure is told to the client (a refused part of the list
+/// may have left the option set, the move not done); a tab already gone (the wrap ended at once, well) has nothing to put anywhere.
+fn continue_in_group(config: &Config, client: &str, pane: &str, name: &str) {
+    let window = [
+        "display-message",
+        "-p",
+        "-t",
+        pane,
+        "#{session_id}:#{window_id}",
+    ];
+    let Some(window) = local_tmux(config, &window, DEADLINE) else {
+        return;
+    };
+    let Err(e) = crate::group::set(config, name, &[window.trim()]) else {
+        return;
+    };
+    // PaneGone is both "that window is gone" and "tmux refused part of it" (group.rs tmux): the pane asked again tells them apart
+    let there = || {
+        local_tmux(
+            config,
+            &["display-message", "-p", "-t", pane, "#{pane_id}"],
+            DEADLINE,
+        )
+        .is_some()
+    };
+    if group_failure_told(e.code, there) {
+        tell(
+            config,
+            client,
+            crate::toast::Kind::Failure,
+            "continue",
+            // the English, as every answer here: `tell` draws it in ui.lang (daneel-i18n own.rs, looked up by its head)
+            &format!("the tab is open, but not in the group {name}"),
+        );
+    }
+}
+
+/// Whether a failed group step is told: always, but where the window is gone (`PaneGone` and the pane no longer there), which is a tab that
+/// closed itself, not a failure.
+fn group_failure_told(code: Code, there: impl FnOnce() -> bool) -> bool {
+    code != Code::PaneGone || there()
 }
 
 /// Peek (board 45): `daneel peek` in a popup of the panel's client, once the panel is gone (one popup a client); `title` plain text, the
@@ -2173,6 +2230,46 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A failed group step is told, but for a tab that is gone (audit LOW 1: PaneGone is also tmux refusing part of the list, the tab there).
+    #[test]
+    fn a_failed_group_step_is_told_unless_the_tab_is_gone() {
+        use daneel_core::Code;
+        assert!(!super::group_failure_told(Code::PaneGone, || false));
+        assert!(super::group_failure_told(Code::PaneGone, || true));
+        // any other failure without asking tmux again
+        for code in [Code::TmuxDown, Code::Usage] {
+            assert!(
+                super::group_failure_told(code, || panic!("asked")),
+                "{code:?}"
+            );
+        }
+    }
+
+    /// The group a continued tab takes is the row's, only a name by the bar's rule (groups.md §2); none, empty, or a refused name: none.
+    #[test]
+    fn a_continue_takes_the_rows_group_by_the_rule() {
+        assert_eq!(
+            super::continue_group(Some("infra")).as_deref(),
+            Some("infra")
+        );
+        assert_eq!(
+            super::continue_group(Some("api ✓")).as_deref(),
+            Some("api ✓")
+        );
+        for refused in [
+            None,
+            Some(""),
+            Some("in#fra"),
+            Some("100%"),
+            Some(" infra"),
+            Some("infra\n"),
+            Some("in\u{200b}fra"),
+            Some("abcdefghijklmnopqrstuvwxy"),
+        ] {
+            assert_eq!(super::continue_group(refused), None, "{refused:?}");
+        }
+    }
+
     /// The lease takes up to 10 s: a folder that is a link by then opens nothing.
     #[test]
     fn a_folder_swapped_for_a_link_during_the_lease_opens_nothing() {
@@ -2193,8 +2290,8 @@ mod tests {
         let config = daneel_core::config::from_value(daneel_json::parse(&json).expect("JSON"))
             .expect("valid");
         let id = super::SessionId::parse("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3").expect("an id");
-        let asked =
-            super::continue_ask(&config, "host-b", &id, a.to_str().expect("UTF-8")).expect("free");
+        let asked = super::continue_ask(&config, "host-b", &id, a.to_str().expect("UTF-8"), None)
+            .expect("free");
         std::fs::remove_dir(&a).expect("rmdir");
         std::os::unix::fs::symlink(&b, &a).expect("link");
         assert_eq!(
@@ -2229,13 +2326,13 @@ mod tests {
         let id = super::SessionId::parse("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3").expect("an id");
         let path = a.to_str().expect("UTF-8");
         assert_eq!(
-            super::continue_ask(&config, "host-b", &id, path)
+            super::continue_ask(&config, "host-b", &id, path, None)
                 .err()
                 .as_deref(),
             Some("hosts.host-b.sync is false: its sessions are not moved")
         );
         assert!(!ran.exists(), "the sync program was run");
-        super::continue_ask(&config, "host-c", &id, path).expect("another host's is asked");
+        super::continue_ask(&config, "host-c", &id, path, None).expect("another host's is asked");
         assert!(ran.exists());
     }
     /// `prefix a` goes first to the ask that has waited longest, not the one quiet longest.
@@ -2509,6 +2606,7 @@ mod tests {
             why: daneel_core::state::Why::NoAgent,
             last: None,
             group: None,
+            group_said: false,
             usage: crate::panel::Usage::None,
             review: None,
             session: "s".into(),

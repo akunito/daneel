@@ -143,11 +143,13 @@ pub enum Then {
     Hide(String, bool),
     /// Board 47: the list of missed ones was shown and is left; the service drops those entries (by id).
     MissedDone(Vec<u64>),
-    /// Continue here: that session, resumed on this machine; `path` is the other machine's word (ended.rs).
+    /// Continue here: that session, resumed on this machine; `path` is the other machine's word (ended.rs), `group` the group its tab has
+    /// there (snapshot4: the row's, or the ended entry's), which the tab here takes.
     Continue {
         host: String,
         id: SessionId,
         path: String,
+        group: Option<String>,
     },
     /// Item 14: `u`, within 30 s of what it undoes.
     Undo(Undo),
@@ -1805,6 +1807,7 @@ impl Panel {
             host: host.name.clone(),
             id: e.id,
             path: e.path.clone(),
+            group: e.group.clone(),
         }
     }
 }

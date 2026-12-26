@@ -108,6 +108,8 @@ pub struct Ended {
     pub window_name: String,
     pub path: String,
     pub at: i64,
+    /// The group its tab had there (ended.rs), a name by the rule or none: Continue here opens the tab in it.
+    pub group: Option<String>,
 }
 
 /// One entry of the service's missed list.
@@ -178,9 +180,13 @@ pub struct PaneRow {
     pub degree: Degree,
     pub why: Why,
     pub last: Option<AgentState>,
-    /// Its tab's group (`@daneel_group`): this machine's pane by its tab, another's by a view tab here that shows it (`group::tag_rows`, as
-    /// `ls --json` says it); the service never sends one.
+    /// Its tab's group (`@daneel_group`), as `ls --json` says it (`group::tag_rows`): this machine's pane by its tab here; another's as its own
+    /// machine said it in the last poll (snapshot4, a name by the rule or none), and by a view tab here that shows it only where it said
+    /// nothing (an agent of before).
     pub group: Option<String>,
+    /// Whether the service sent a group for it, a name or null (snapshot4): "said none" is not "not said", and a view tab here never stands
+    /// over what another machine said.
+    pub group_said: bool,
     /// Its session's share of this machine's use (the service's usage.rs); `None` on another machine's row.
     pub usage: Usage,
     /// The reviewer's note on its open ask (`daneel review`, asks.rs), passed by `review_refused` again here; drawn labelled as a review,
@@ -445,6 +451,9 @@ pub fn from_wire(v: &Value) -> Option<Answer> {
                 window_name: window_name.to_owned(),
                 path: path.to_owned(),
                 at,
+                group: text("group")
+                    .filter(|g| crate::group::name_ok(g))
+                    .map(str::to_owned),
             });
         }
     }
@@ -587,6 +596,7 @@ fn pane(v: &Value) -> Option<PaneRow> {
         last: shown.last,
         // only what the name rule takes, as tmux's own value is read
         group: text(v, "group").filter(|g| crate::group::name_ok(g)),
+        group_said: v.get("group").is_some(),
         usage: Usage::from_wire(v.get("use")),
         review: text(v, "review").filter(|r| crate::asks::review_refused(r).is_none()),
     })
@@ -877,6 +887,7 @@ mod tests {
             why: daneel_core::state::Why::NoAgent,
             last: None,
             group: None,
+            group_said: false,
             usage: Usage::None,
             review: None,
             session: "s".into(),
@@ -942,6 +953,7 @@ mod tests {
             why: daneel_core::state::Why::NoAgent,
             last: None,
             group: None,
+            group_said: false,
             usage: Usage::None,
             review: None,
             session: "s".into(),
@@ -1061,6 +1073,29 @@ mod tests {
         assert_eq!(of("\"ses_1\""), None);
     }
 
+    /// A row tells "its machine said no group" (snapshot4's null) from "it said nothing" (an agent of before, no key), for `group::tag_rows`.
+    #[test]
+    fn a_row_tells_a_group_said_none_from_one_not_said() {
+        let said = |group: &str| {
+            let wire = format!(
+                r#"{{"hosts":[{{"host":"host-b","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{{"session":"s","window":1,"pane_id":1,"window_name":"w","command":"bash","state":"done","path":"/","title":""{group}}}]}}]}}"#
+            );
+            let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON"))
+            else {
+                panic!("{wire}");
+            };
+            (h[0].panes[0].group.clone(), h[0].panes[0].group_said)
+        };
+        assert_eq!(
+            said(r#","group":"infra""#),
+            (Some("infra".to_owned()), true)
+        );
+        assert_eq!(said(r#","group":null"#), (None, true));
+        assert_eq!(said(""), (None, false));
+        // a name the rule refuses is said, and none: the view tab does not stand over it either
+        assert_eq!(said(r#","group":"in#fra""#), (None, true));
+    }
+
     /// The service's ended list comes to the panel under its host, the id checked again; a service that sends none leaves it empty.
     #[test]
     fn the_ended_sessions_come_to_their_host() {
@@ -1114,5 +1149,47 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(id, "/srv/example", 5)]
         );
+        assert_eq!(h[0].ended[0].group, None, "a service that sends no group");
+        // the group its tab had there: a name by the bar's rule, else none (null, a format character, a blank at an end)
+        let grouped = |group: Value| {
+            let mut wire = to_wire(
+                [(
+                    Row {
+                        host: "host-a",
+                        error: None,
+                        reply: None,
+                        age: None,
+                        snoozed: Vec::new(),
+                        since: &[],
+                        asleep_since: None,
+                        unanswered_since: None,
+                    },
+                    true,
+                    vec![],
+                    None,
+                )]
+                .into_iter(),
+                Stale::DEFAULT,
+            );
+            let Value::Object(mut e) = item("host-a", id) else {
+                panic!("an object");
+            };
+            e.push(("group".to_owned(), group));
+            let ended = Value::object([
+                ("since", Value::from(3_i64)),
+                ("items", Value::Array(vec![Value::Object(e)])),
+            ]);
+            if let Value::Object(o) = &mut wire {
+                o.push(("ended".to_owned(), ended));
+            }
+            let Some(Answer::Hosts(h)) = from_wire(&wire) else {
+                panic!("{wire}");
+            };
+            h[0].ended[0].group.clone()
+        };
+        assert_eq!(grouped(Value::from("infra")).as_deref(), Some("infra"));
+        for refused in [Value::Null, Value::from("in#fra"), Value::from(" infra")] {
+            assert_eq!(grouped(refused.clone()), None, "{refused}");
+        }
     }
 }

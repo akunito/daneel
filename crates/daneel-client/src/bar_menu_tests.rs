@@ -854,6 +854,7 @@ fn far_sessions_are_read_by_checked_keys() {
         why: daneel_core::state::Why::NoAgent,
         last: None,
         group: None,
+        group_said: false,
         usage: crate::panel::Usage::None,
         review: None,
         session: "main".into(),

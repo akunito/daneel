@@ -25,6 +25,8 @@ crate::texts! {
     CANNOT_TELL_WHERE_DANEEL_IS = "cannot tell where daneel is", "no se puede saber dónde está daneel", "nie można ustalić, gdzie jest daneel";
     /// panel line
     TAB_CANNOT_BE_OPENED = "the tab cannot be opened", "no se puede abrir la pestaña", "nie można otworzyć karty";
+    /// toast: Continue here opened the tab, but could not put it in the group its conversation's tab has on the other machine; {0}: the group
+    CONTINUED_NOT_IN_GROUP = "the tab is open, but not in the group {0}", "la pestaña está abierta, pero no en el grupo {0}", "karta jest otwarta, ale nie w grupie {0}";
     /// panel line
     NO_FILE_TO_PASS_THROUGH = "no file to pass it through", "no hay archivo por el que pasarlo", "brak pliku, przez który można to przekazać";
     /// toast

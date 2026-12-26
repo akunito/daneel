@@ -41,6 +41,7 @@ fn pane(n: i64, state: Option<AgentState>, snoozed: i64) -> PaneRow {
         why: daneel_core::state::Why::NoAgent,
         last: None,
         group: None,
+        group_said: false,
         usage: daneel_client::panel::Usage::None,
         review: None,
         session: "s".into(),

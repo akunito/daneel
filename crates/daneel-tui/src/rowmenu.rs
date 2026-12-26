@@ -429,6 +429,7 @@ impl Panel {
                 host: h.name.clone(),
                 id: p.claude_session?,
                 path: p.path.clone(),
+                group: p.group.clone(),
             }),
             Do::CloseView => then(Then::CloseView {
                 host: h.name.clone(),
@@ -1119,6 +1120,36 @@ mod tests {
         assert_eq!(why(&p, Do::Continue), Some(t::OPEN_THERE.en.to_owned()));
     }
 
+    /// The group follows the conversation (groups.md §2): Continue here carries the group the row says its tab has on its own machine
+    /// (snapshot4), only a name by the bar's rule; none, null, or a name the rule refuses carry none.
+    #[test]
+    fn continue_here_carries_the_rows_group() {
+        const ID: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let continued = |group: &str| {
+            let answer = format!(
+                r#"{{"hosts":[{{"host":"host-b","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{{"session":"s","window":1,"pane_id":3,"window_name":"w","command":"bash","state":"done","path":"/srv/example","title":"","claude_session":"{ID}"{group}}}]}}]}}"#
+            );
+            let mut p = panel();
+            p.continues = true;
+            p.news(
+                from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+            p.cur.meant();
+            match p.key(Key::Char('c')) {
+                Then::Continue { group, .. } => group,
+                other => panic!("{group}: {other:?}"),
+            }
+        };
+        assert_eq!(continued(r#","group":"infra""#).as_deref(), Some("infra"));
+        assert_eq!(continued(r#","group":null"#), None);
+        assert_eq!(continued(""), None);
+        // the rule's refusals: a format character, a blank at an end, past 24 characters
+        assert_eq!(continued(r#","group":"in#fra""#), None);
+        assert_eq!(continued(r#","group":"infra ""#), None);
+        assert_eq!(continued(r#","group":"abcdefghijklmnopqrstuvwxy""#), None);
+    }
+
     #[test]
     fn continue_here_says_why_in_order() {
         const ID: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
@@ -1241,6 +1272,7 @@ mod tests {
                 host: "host-b".to_owned(),
                 id: daneel_client::SessionId::parse(ID).expect("an id"),
                 path: "/srv/example".to_owned(),
+                group: None,
             }
         );
         // from the menu too, which closes
