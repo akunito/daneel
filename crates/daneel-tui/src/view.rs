@@ -1,7 +1,7 @@
 //! docs/img/panel.png is what it should look like.
 
 use crate::model::{Line, Panel, Peek, STATES, queued, rank, says};
-use daneel_client::panel::{Health, HostPanes, PaneRow, waits};
+use daneel_client::panel::{Health, HostPanes, PaneRow, Usage, waits};
 use daneel_core::theme;
 use daneel_i18n::panelview as pv;
 use daneel_i18n::rowmenu::{NOT_BUILT, SAVED_TO};
@@ -116,6 +116,29 @@ fn mark(p: &PaneRow) -> (&'static str, Style) {
 /// Room for what a pane says, and then for where it is too.
 const WIDE: usize = 64;
 const WIDER: usize = 100;
+/// A row's use (`3h  12%  24h   8%`, usage.rs in the client) comes in at 80 columns, before the row's age, and only in a panel where some row
+/// has numbers (this machine's service reads its transcripts). Under 80 it drops whole: the words keep the room.
+const USAGE_WIDE: usize = 80;
+const USAGE_W: usize = 17;
+
+/// A share in hundredths of a percent, as a row says it: `<1%` for what rounds to nothing but is not.
+fn percent(bp: u16) -> String {
+    match bp {
+        0 => "0%".to_owned(),
+        1..50 => "<1%".to_owned(),
+        _ => format!("{}%", (u32::from(bp) + 50) / 100),
+    }
+}
+
+/// The row's two cells, `USAGE_W` wide: `…` while the service reads, `—` where there is no number.
+fn usage_cells(u: Usage) -> String {
+    let (a, b) = match u {
+        Usage::Share { h3, h24 } => (percent(h3), percent(h24)),
+        Usage::Wait => ("…".to_owned(), "…".to_owned()),
+        Usage::None => ("—".to_owned(), "—".to_owned()),
+    };
+    format!("3h {a:>4}  24h {b:>4}")
+}
 
 impl Panel {
     /// Moves what is shown so that the selected pane is in it, and draws it.
@@ -1347,6 +1370,11 @@ impl Panel {
         }
         c.place = c.place.max(8);
         c.path = if w >= WIDER { c.path.min(w / 5) } else { 0 };
+        c.usage = w >= USAGE_WIDE
+            && self
+                .hosts
+                .iter()
+                .any(|h| h.panes.iter().any(|p| p.usage != Usage::None));
         // Board 48: the words come in at 56 columns, not 64: at 56 the name column still has room for at least 10 cells (its cap is
         // w / 4 = 14), so the words keep their place on the one-line row.
         c.text = w >= 56;
@@ -1543,7 +1571,17 @@ impl Panel {
         }
         let age = self.age(p);
         // Its number last, where the line ends.
-        let end = if w > 30 { w - 6 } else { w };
+        let mut end = if w > 30 { w - 6 } else { w };
+        if c.usage {
+            if p.agent() {
+                let style = match p.usage {
+                    Usage::Share { .. } => faint(text_style()),
+                    _ => faint_style(),
+                };
+                f.put(end - USAGE_W, y, &usage_cells(p.usage), style, USAGE_W);
+            }
+            end -= USAGE_W + 2;
+        }
         let narrow = waiting && w < 80;
         let place = place(h, p, Say::row(waiting, w));
         if !c.text {
@@ -2571,6 +2609,7 @@ struct Columns {
     place: usize,
     path: usize,
     text: bool,
+    usage: bool,
 }
 
 /// How a row names its pane.

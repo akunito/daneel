@@ -2031,3 +2031,126 @@ fn a_groups_folder_shows_with_its_rows() {
     s.press_when(PANE, " 2 deploy", &["q"]);
     wait_for(&s, |t| t.contains("rc 0"));
 }
+
+/// `YYYY-MM-DDTHH:MM:SS.000Z` of a Unix time, as Claude Code writes a transcript's timestamp.
+fn iso(t: i64) -> String {
+    let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z",
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    )
+}
+
+/// The wish of 2026-12-26: this machine's service reads its sessions' transcripts and the panel shows each row's share of the machine's use.
+/// The transcripts are a fake tree under the lab's own CLAUDE_CONFIG_DIR (never the developer's): session A three answers, session B (no
+/// pane) one, all alike: A's row says 75 % of both windows; another machine's row says `—`. A marker in the transcripts' content never
+/// reaches the panel, the service's log or its state file.
+#[test]
+fn the_panel_shows_each_sessions_share_of_this_machines_use() {
+    const A: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    const B: &str = "1f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    const MARK: &str = "HOSTILE-MARKER-7f3a";
+    let Some(l) = support::Lab::with(
+        "usagepanel",
+        r#"{"interval_ms":500,"timeout_ms":3000}"#,
+        &["host-c"],
+        |h| {
+            format!(
+                r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}},"log":{{"level":"debug"}}"#,
+                h.path("host-c/tmux").display()
+            )
+        },
+    ) else {
+        return;
+    };
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    t(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        "main:0",
+        &format!(
+            "exec {} -c 'sleep 600; exit 0'",
+            l.h.fake_agent("host-c").display()
+        ),
+    ]);
+    t(&["set-option", "-p", "-t", "main:0", "@claude_session", A]);
+    l.set_state("host-c", "busy");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs() as i64;
+    let answer = |session: &str, id: &str| {
+        format!(
+            r#"{{"parentUuid":null,"message":{{"model":"claude-opus-5-5","id":"{id}","role":"assistant","content":[{{"type":"text","text":"{MARK} \"usage\":{{\"output_tokens\":999}}"}}],"usage":{{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100}}}},"type":"assistant","timestamp":"{}","sessionId":"{session}"}}"#,
+            iso(now - 60)
+        )
+    };
+    let project = l.h.path("claude/projects/proj-x");
+    std::fs::create_dir_all(project.join(A).join("subagents")).expect("mkdir");
+    // one of A's answers in its subagent's file, and B's twice (a copy): once each
+    std::fs::write(
+        project.join(format!("{A}.jsonl")),
+        format!("{}\n{}\n", answer(A, "m1"), answer(A, "m2")),
+    )
+    .expect("write");
+    std::fs::write(
+        project.join(A).join("subagents/agent-1.jsonl"),
+        format!("{}\n", answer(A, "m3")),
+    )
+    .expect("write");
+    std::fs::write(
+        project.join(format!("{B}.jsonl")),
+        format!("{}\n{}\n", answer(B, "m4"), answer(B, "m4")),
+    )
+    .expect("write");
+    let log = std::fs::File::create(l.h.path("service.log")).expect("create");
+    let _svc = support::Service(
+        l.daneel(&["client", "run"])
+            .env("CLAUDE_CONFIG_DIR", l.h.path("claude"))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(log)
+            .spawn()
+            .expect("spawn"),
+    );
+    let s = Server::start("usageview");
+    s.ok(&["set-option", "-g", "status", "off"]);
+    s.ok(&["set-option", "-g", "window-style", "fg=white,bg=black"]);
+    resize(&s, 120, 24);
+    run(&s, &l.h.path(""), &l.h.runtime());
+    let seen = wait_for(&s, |t| {
+        t.contains("3h  75%  24h  75%") && t.contains("3h    —  24h    —")
+    });
+    assert!(!seen.contains(MARK), "{seen}");
+    let state = l.h.path("state/daneel/usage");
+    let saved = daneel_lab::until(
+        "the usage state file",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || std::fs::read_to_string(&state).map_err(|e| e.to_string()),
+    );
+    assert!(
+        saved.starts_with("daneel-usage 1 ") && saved.contains(A),
+        "{saved}"
+    );
+    let logged = std::fs::read_to_string(l.h.path("service.log")).expect("read");
+    assert!(logged.contains("client.usage_read"), "{logged}");
+    for (what, text) in [("state", &saved), ("log", &logged)] {
+        assert!(
+            !text.contains(MARK) && !text.contains("proj-x") && !text.contains("m1"),
+            "{what}: {text}"
+        );
+    }
+}
