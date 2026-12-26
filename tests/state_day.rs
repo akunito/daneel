@@ -384,12 +384,12 @@ fn a_day_is_summed() {
     );
     has(
         &out,
-        "asks ended without an answer: 3 (answered 1, cut by a restart or dropped lines 1, still asking at the end 1)",
+        "asks ended without an answer: 3 (answered 1, cut 1, still asking at the end 1)",
     );
     has(&out, "  duration: median 5m00s, max 20m00s");
     has(
         &out,
-        "busy longer than 30 min: 1 (cut by a restart or dropped lines 1, still working at the end 0, of them longer so far 0)",
+        "busy longer than 30 min: 1 (cut 1, still working at the end 0, of them longer so far 0)",
     );
     has(&out, "  duration: median 45m00s, max 45m00s");
     assert!(out.contains("no output counter"), "{out}");
@@ -397,7 +397,7 @@ fn a_day_is_summed() {
     let ten = run(&day(), &["--busy-minutes", "10"]);
     has(
         &ten,
-        "busy longer than 10 min: 2 (cut by a restart or dropped lines 1, still working at the end 0, of them longer so far 0)",
+        "busy longer than 10 min: 2 (cut 1, still working at the end 0, of them longer so far 0)",
     );
     has(&ten, "  duration: median 30m50s, max 45m00s");
 }
@@ -440,7 +440,7 @@ fn working_at_the_end_is_said_apart() {
     let out = run(&l, &[]);
     has(
         &out,
-        "busy longer than 30 min: 0 (cut by a restart or dropped lines 0, still working at the end 3, of them longer so far 2)",
+        "busy longer than 30 min: 0 (cut 0, still working at the end 3, of them longer so far 2)",
     );
     has(&out, "  duration: -");
 }
@@ -460,7 +460,7 @@ fn a_gap_in_a_panes_lines_cuts_its_runs() {
     let out = run(&l, &[]);
     has(
         &out,
-        "asks ended without an answer: 0 (answered 0, cut by a restart or dropped lines 1, still asking at the end 0)",
+        "asks ended without an answer: 0 (answered 0, cut 1, still asking at the end 0)",
     );
 }
 
@@ -514,8 +514,8 @@ fn an_empty_input_prints_zeros() {
         "state.raw: 0",
         "state.muted: 0 lines, 0 dropped",
         "state.change: 0",
-        "asks ended without an answer: 0 (answered 0, cut by a restart or dropped lines 0, still asking at the end 0)",
-        "busy longer than 30 min: 0 (cut by a restart or dropped lines 0, still working at the end 0, of them longer so far 0)",
+        "asks ended without an answer: 0 (answered 0, cut 0, still asking at the end 0)",
+        "busy longer than 30 min: 0 (cut 0, still working at the end 0, of them longer so far 0)",
     ] {
         has(&out, want);
     }
@@ -682,4 +682,301 @@ fn no_value_of_a_line_reaches_the_output() {
         "not caught: {found:?}"
     );
     std::fs::remove_file(&leaky).expect("rm leaky");
+}
+
+const ASKS: &str = "asks ended without an answer:";
+const BUSY: &str = "busy longer than 30 min:";
+
+/// With the hooks the docs recommend, `@claude` is unset when a session ends, and what is shown goes to `-/no_state` or `-/none`, never
+/// `-/ended` (daneel-core's judge): an ask the agent quits on is not answered. Only a state word (idle, working, done, error) answers.
+#[test]
+fn an_ask_the_agent_quits_on_is_unanswered() {
+    let mut l = change(
+        0,
+        A,
+        "%1",
+        "idle/confirmed",
+        "blocked/confirmed",
+        "hook:ask",
+    );
+    l += &change(
+        60,
+        A,
+        "%1",
+        "blocked/confirmed",
+        "-/no_state",
+        "no_state:no_state",
+    );
+    l += &change(
+        0,
+        A,
+        "%2",
+        "idle/confirmed",
+        "blocked:permission/confirmed",
+        "hook:blocked:permission",
+    );
+    l += &change(
+        120,
+        A,
+        "%2",
+        "blocked:permission/confirmed",
+        "-/none",
+        "none:no_agent",
+    );
+    l += &change(
+        0,
+        A,
+        "%3",
+        "idle/confirmed",
+        "blocked/confirmed",
+        "hook:ask",
+    );
+    l += &change(30, A, "%3", "blocked/confirmed", "-/confirmed", "hook:-");
+    l += &change(
+        0,
+        A,
+        "%4",
+        "idle/confirmed",
+        "blocked/confirmed",
+        "hook:ask",
+    );
+    l += &change(
+        90,
+        A,
+        "%4",
+        "blocked/confirmed",
+        "done/confirmed",
+        "hook:done",
+    );
+    let out = run(&l, &[]);
+    has(
+        &out,
+        &format!("{ASKS} 3 (answered 1, cut 0, still asking at the end 0)"),
+    );
+    has(&out, "  duration: median 1m00s, max 2m00s");
+}
+
+/// After a restart of the service (a reboot too) the panes of before get no `gone`, and a pane number may come again: what was open on
+/// that host is cut there, not left open nor measured across the restart.
+#[test]
+fn a_service_start_cuts_the_hosts_runs() {
+    let mut l = change(
+        0,
+        A,
+        "%1",
+        "idle/confirmed",
+        "working/confirmed",
+        "hook:busy",
+    );
+    l += &change(
+        0,
+        A,
+        "%2",
+        "idle/confirmed",
+        "blocked/confirmed",
+        "hook:ask",
+    );
+    l += &change(
+        0,
+        B,
+        "%1",
+        "idle/confirmed",
+        "working/confirmed",
+        "hook:busy",
+    );
+    l += &line(600, "state.first", &[("host", A), ("after", "start")]);
+    // the same numbers on host A, by chance as they were: nothing is measured from before the start
+    l += &change(
+        2400,
+        A,
+        "%1",
+        "working/confirmed",
+        "idle/confirmed",
+        "hook:idle",
+    );
+    l += &change(2400, A, "%2", "blocked/confirmed", "-/ended", "ended:shell");
+    l += &change(
+        2400,
+        B,
+        "%1",
+        "working/confirmed",
+        "idle/confirmed",
+        "hook:idle",
+    );
+    let out = run(&l, &[]);
+    has(
+        &out,
+        &format!("{ASKS} 0 (answered 0, cut 1, still asking at the end 0)"),
+    );
+    has(
+        &out,
+        &format!("{BUSY} 1 (cut 1, still working at the end 0, of them longer so far 0)"),
+    );
+}
+
+/// Lines were dropped on a host (`state.muted`): its open runs may be wrong, so they are cut, on that host only.
+#[test]
+fn dropped_lines_cut_the_hosts_runs() {
+    let mut l = change(
+        0,
+        A,
+        "%1",
+        "idle/confirmed",
+        "blocked/confirmed",
+        "hook:ask",
+    );
+    l += &change(
+        0,
+        B,
+        "%1",
+        "idle/confirmed",
+        "blocked/confirmed",
+        "hook:ask",
+    );
+    l += &line(60, "state.muted", &[("host", A), ("dropped", "9")]);
+    l += &change(120, A, "%1", "blocked/confirmed", "-/ended", "ended:shell");
+    l += &change(120, B, "%1", "blocked/confirmed", "-/ended", "ended:shell");
+    let out = run(&l, &[]);
+    has(
+        &out,
+        &format!("{ASKS} 1 (answered 0, cut 1, still asking at the end 0)"),
+    );
+}
+
+/// A busy run that ends on a word nobody writes is cut, as an ask is; a run whose time goes backwards is cut, not clamped nor dropped.
+#[test]
+fn an_unknown_end_or_a_backward_time_cuts_a_run() {
+    let mut l = change(
+        0,
+        A,
+        "%1",
+        "idle/confirmed",
+        "working/confirmed",
+        "hook:busy",
+    );
+    l += &change(
+        3600,
+        A,
+        "%1",
+        "working/confirmed",
+        "napping/confirmed",
+        "hook:busy",
+    );
+    l += &change(
+        5000,
+        A,
+        "%2",
+        "idle/confirmed",
+        "working/confirmed",
+        "hook:busy",
+    );
+    l += &change(
+        100,
+        A,
+        "%2",
+        "working/confirmed",
+        "idle/confirmed",
+        "hook:idle",
+    );
+    l += &change(
+        1000,
+        A,
+        "%3",
+        "idle/confirmed",
+        "blocked/confirmed",
+        "hook:ask",
+    );
+    l += &change(500, A, "%3", "blocked/confirmed", "-/ended", "ended:shell");
+    let out = run(&l, &[]);
+    has(
+        &out,
+        &format!("{BUSY} 0 (cut 2, still working at the end 0, of them longer so far 0)"),
+    );
+    has(
+        &out,
+        &format!("{ASKS} 0 (answered 0, cut 1, still asking at the end 0)"),
+    );
+}
+
+const ALL_SKIPPED: &str = "note: every line was skipped: no state line of the service. Its lines are read as JSON, one a line: journalctl --user -u daneel -o cat";
+
+#[test]
+fn a_log_with_no_state_line_says_so() {
+    let out = run(
+        "Dec 26 10:00:00 host-x daneel[42]: {\"t\":1,\"ev\":\"state.first\",\"k\":{\"host\":\"a\"}}\n-- Boot 01 --\n",
+        &[],
+    );
+    has(&out, ALL_SKIPPED);
+    assert!(!out.contains("host-x"), "{out}");
+    let out = run(&day(), &[]);
+    assert!(!out.contains("every line was skipped"), "{out}");
+    let out = run("", &[]);
+    assert!(!out.contains("every line was skipped"), "{out}");
+}
+
+/// The one true awk (macOS, the BSDs) refuses a relational or `?:` expression bare in a print list (`printf "%s", a < 0 ? x : y` is a
+/// syntax error there; gawk, mawk and busybox take it): each such expression of a print or printf of the script is in parentheses.
+fn bare_in_print(script: &str) -> Vec<String> {
+    let mut bad = Vec::new();
+    for line in script.lines() {
+        let Some(at) = ["printf ", "print "]
+            .iter()
+            .filter_map(|w| line.find(w))
+            .min()
+        else {
+            continue;
+        };
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let (mut depth, mut in_str, mut esc) = (0i32, false, false);
+        for c in line[at..].chars() {
+            if in_str {
+                match c {
+                    _ if esc => esc = false,
+                    '\\' => esc = true,
+                    '"' => in_str = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match c {
+                '"' => in_str = true,
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ';' | '}' if depth <= 0 => break,
+                '?' | '<' | '>' if depth <= 0 => {
+                    bad.push(line.trim().to_owned());
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    bad
+}
+
+#[test]
+fn no_print_list_has_a_bare_comparison() {
+    let text = std::fs::read_to_string(SCRIPT).expect("read script");
+    // only the awk program: the sh part's echo lines are not awk
+    let awk = &text[text.find("exec awk").expect("exec awk")..];
+    let bad = bare_in_print(awk);
+    assert!(bad.is_empty(), "bare in a print list: {bad:#?}");
+    // negative: each shape is seen; parenthesised, in a string or after the statement it is not
+    for b in [
+        "printf \"span: %s\\n\", tmin < 0 ? \"-\" : dur(tmax - tmin)",
+        "\tprint a > b",
+        "{ printf \"%d\\n\", n ? 1 : 0 }",
+    ] {
+        assert_eq!(bare_in_print(b).len(), 1, "not seen: {b}");
+    }
+    for g in [
+        "printf \"span: %s\\n\", (tmin < 0 ? \"-\" : dur(tmax - tmin))",
+        "printf \"a < b? %d\\n\", n",
+        "printf \"%d\\n\", n; if (a < b) x = 1",
+        "for (i = 1; i <= n; i++) printf \"%d\\n\", V[i]",
+    ] {
+        assert!(bare_in_print(g).is_empty(), "taken for one: {g}");
+    }
 }

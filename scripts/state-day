@@ -134,13 +134,16 @@ function stamp(t) {
 
 function end_ask(p, t, how,    d) {
 	if (!(p in ASK_T)) return
-	if (how == "unanswered") { d = t - ASK_T[p]; ASK_D[++nask] = d < 0 ? 0 : d; ask_unanswered++ }
+	# t going backwards (a clock set back): no time to say, so the run is cut, never clamped
+	if (t < ASK_T[p]) how = "cut"
+	if (how == "unanswered") { d = t - ASK_T[p]; ASK_D[++nask] = d; ask_unanswered++ }
 	else if (how == "answered") ask_answered++
 	else ask_cut++
 	delete ASK_T[p]
 }
 function end_busy(p, t, how,    d) {
 	if (!(p in BUSY_T)) return
+	if (t < BUSY_T[p]) how = "cut"
 	if (how == "cut") busy_cut++
 	else { d = t - BUSY_T[p]; if (d > busy_us) { BUSY_D[++nbusy] = d; busy_long++ } }
 	delete BUSY_T[p]
@@ -153,24 +156,29 @@ function change(h, p, t, from, to,    fs, ts, known) {
 	fs = state_of(from); ts = state_of(to)
 	if (p in ASK_T) {
 		if (to == "") end_ask(p, t, "cut")
-		else if (to == "gone" || degree_of(to) == "ended") end_ask(p, t, "unanswered")
+		# with the hooks the docs recommend, @claude is unset when a session ends: `-/no_state`, then `-/none`, never `-/ended` (judge).
+		# Only a state word answers.
+		else if (to == "gone" || ts == "-" || degree_of(to) == "ended") end_ask(p, t, "unanswered")
 		else if (!is_ask(ts)) end_ask(p, t, "answered")
 	} else if (to != "" && is_ask(ts) && degree_of(to) != "ended" && (from == "new" || (from != "" && !is_ask(fs)))) ASK_T[p] = t
 	if (p in BUSY_T) {
-		if (ts != "working") end_busy(p, t, "ended")
+		if (to == "") end_busy(p, t, "cut")
+		else if (ts != "working") end_busy(p, t, "ended")
 	} else if (ts == "working" && (from == "new" || (from != "" && fs != "working"))) BUSY_T[p] = t
 	if (to == "gone" || to == "") delete LAST[p]
 	else LAST[p] = to
 }
 
-# A tmux server that is another run or none: its pane numbers are new, so what the panes of before were doing ends here, unknown.
-function server_again(hn, t,    p, parts, n, i, L) {
+# What the panes of a host were doing ends here, unknown: at a state.first (another tmux server, or the service started again, a reboot
+# too: the panes of before get no `gone`, and a number may come again), and at a state.muted (lines were dropped, a run may be wrong).
+# A state.first forgets the panes too.
+function cut_host(hn, t, forget,    p, parts, n, i, L) {
 	# keys first: POSIX leaves a delete inside its own for-in undefined
 	n = 0
 	for (p in LAST) { split(p, parts, SUBSEP); if (parts[1] == hn) L[++n] = p }
 	for (p in ASK_T) { split(p, parts, SUBSEP); if (parts[1] == hn) L[++n] = p }
 	for (p in BUSY_T) { split(p, parts, SUBSEP); if (parts[1] == hn) L[++n] = p }
-	for (i = 1; i <= n; i++) { end_ask(L[i], t, "cut"); end_busy(L[i], t, "cut"); delete LAST[L[i]] }
+	for (i = 1; i <= n; i++) { end_ask(L[i], t, "cut"); end_busy(L[i], t, "cut"); if (forget) delete LAST[L[i]] }
 }
 
 {
@@ -195,7 +203,7 @@ function server_again(hn, t,    p, parts, n, i, L) {
 		after = K["after"]
 		if (after != "start" && after != "server") after = "other"
 		BYAFTER[after]++
-		if (after == "server" && t >= 0) server_again(hn, t)
+		cut_host(hn, t, 1)
 	} else if (ev == "state.raw") {
 		stamp(T["t"])
 		hn = host_no(K["host"])
@@ -205,6 +213,7 @@ function server_again(hn, t,    p, parts, n, i, L) {
 		stamp(T["t"])
 		hn = host_no(K["host"])
 		nmuted++; dropped += K["dropped"]; HDROP[hn] += K["dropped"]
+		cut_host(hn, -1, 0)
 	} else skipped++
 }
 
@@ -239,8 +248,10 @@ END {
 	for (p in BUSY_T) { busy_open++; if (tmax - BUSY_T[p] > busy_us) busy_open_long++ }
 	print "state-day: the service'\''s state lines, summed"
 	print "note: the log has no output counter, so \"no output\" cannot be told from it: \"busy\" below is a pane shown working that long, as the log shows it."
+	print "note: a run is cut, not measured, when the service or tmux of its host started again or its lines were dropped (state.first, state.muted), when it ends on a word nobody writes, or when its time goes backwards."
 	printf "lines: %d read, %d state, %d skipped (not JSON or not a state line)\n", lines, lines - skipped, skipped
-	printf "span: %s (first to last state line)\n", tmin < 0 ? "-" : dur(tmax - tmin)
+	if (lines > 0 && lines == skipped) print "note: every line was skipped: no state line of the service. Its lines are read as JSON, one a line: journalctl --user -u daneel -o cat"
+	printf "span: %s (first to last state line)\n", (tmin < 0 ? "-" : dur(tmax - tmin))
 	printf "hosts: %d (numbered in order of first appearance; their keys are not printed)\n", nhost
 	for (i = 1; i <= nhost; i++) printf "  host-%d  changes %d, first %d, raw %d, dropped %d\n", i, HCHANGE[i], HFIRST[i], HRAW[i], HDROP[i]
 	printf "state.first: %d\n", nfirst
@@ -252,9 +263,9 @@ END {
 	table(BYSRC)
 	print " by from -> to:"
 	table(BYKIND)
-	printf "asks ended without an answer: %d (answered %d, cut by a restart or dropped lines %d, still asking at the end %d)\n", ask_unanswered, ask_answered, ask_cut, ask_open
+	printf "asks ended without an answer: %d (answered %d, cut %d, still asking at the end %d)\n", ask_unanswered, ask_answered, ask_cut, ask_open
 	printf "  duration: %s\n", spread(ASK_D, nask)
-	printf "busy longer than %d min: %d (cut by a restart or dropped lines %d, still working at the end %d, of them longer so far %d)\n", busy_min, busy_long, busy_cut, busy_open, busy_open_long
+	printf "busy longer than %d min: %d (cut %d, still working at the end %d, of them longer so far %d)\n", busy_min, busy_long, busy_cut, busy_open, busy_open_long
 	printf "  duration: %s\n", spread(BUSY_D, nbusy)
 }
 '
