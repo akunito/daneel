@@ -950,10 +950,15 @@ put_verb() {
 	rnd=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
 	# shellcheck disable=SC2254 # $hex is the pattern of 16 hex digits
 	case $rnd in $hex) ;; *) fail bad_folder 1 ;; esac
+	# the cleanup before the folder: a HUP between mkdir and a later trap left the folder (a test, 1 run in 10 under sh); a failed mkdir
+	# takes it off first (anything there has a name of 64 random bits, and rm -rf takes a link, not where it points)
+	trap 'rm -rf "./$rnd"' EXIT
 	trap 'exit 1' HUP INT TERM PIPE
 	# mkdir fails when anything is there, a link too; 0700 whatever a default ACL of the folder would give it
-	mkdir "$rnd" 2>/dev/null || fail bad_folder 1
-	trap 'rm -rf "./$rnd"' EXIT
+	mkdir "$rnd" 2>/dev/null || {
+		trap - EXIT
+		fail bad_folder 1
+	}
 	chmod 700 "$rnd" || fail bad_folder 1
 	head -c $((size + 1)) <&4 >"$rnd/.part" || fail cut 1
 	n=$(LC_ALL=C wc -c <"$rnd/.part")

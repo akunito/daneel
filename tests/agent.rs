@@ -2540,6 +2540,63 @@ fn put_writes_the_file_alone_and_closed() {
     }
 }
 
+/// A HUP that lands the moment the folder is made (ssh's end, at the worst time) leaves nothing: a `mkdir` first on PATH makes the folder,
+/// then hangs the agent up while it waits. The cleanup was set after the mkdir once, and a test cut there kept the folder (1 run in 10).
+#[test]
+fn put_cut_right_after_its_folder_is_made_leaves_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|d| d.join("mkdir"))
+        .find(|p| p.is_file())
+        .expect("a mkdir");
+    for shell in shells() {
+        let state = put_state(&format!("hup-{shell}"));
+        let bin = state.join("bin");
+        std::fs::create_dir_all(&bin).expect("mkdir");
+        let shim = bin.join("mkdir");
+        std::fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\n'{}' \"$@\" || exit $?\ncase $1 in ????????????????) kill -HUP $PPID; sleep 1 ;; esac\nexit 0\n",
+                real.display()
+            ),
+        )
+        .expect("shim");
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+            &std::env::var_os("PATH").expect("PATH"),
+        )))
+        .expect("PATH");
+        let o = Command::new(shell)
+            .args([AGENT, "put", "10", "half"])
+            .env_clear()
+            .env("PATH", &path)
+            .env("LC_ALL", "C.UTF-8")
+            .env("HOME", &state)
+            .env("XDG_STATE_HOME", &state)
+            .current_dir(&state)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("agent");
+        assert_ne!(o.status.code(), Some(0), "{shell}");
+        // the shim ran: its folder was made (the files folder is there) and the agent did not answer OK
+        assert!(
+            state.join("daneel/files").is_dir(),
+            "{shell}: no files folder"
+        );
+        assert!(
+            !String::from_utf8_lossy(&o.stdout).starts_with("OK "),
+            "{shell}"
+        );
+        assert_eq!(
+            put_folders(&state),
+            Vec::<String>::new(),
+            "{shell}: the cut one stayed"
+        );
+        std::fs::remove_dir_all(&state).expect("rm");
+    }
+}
+
 /// The folder is checked before anything is written into it: a link to another folder, one open to others, or one under a folder others
 /// may write, is refused and nothing is written there. The sweep removes only folders of its own name older than 7 days and the folder of a cut's `.part` older than a day: a
 /// folder of 6 days, one of another name (with an old .part too, and one whose name holds newlines) and a link of its name (to a folder
