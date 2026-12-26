@@ -23,19 +23,10 @@ pub enum Block {
 }
 
 impl AgentState {
-    /// `None`: no agent in the pane, or a word this version does not know.
+    /// `None`: no agent in the pane, or a word this version does not know. By `WIRE`, the one table of the words, which the log's `wire_word`
+    /// reads too.
     pub fn from_wire(s: &str) -> Option<Self> {
-        Some(match s {
-            "wait" | "idle" => AgentState::Idle,
-            "busy" | "working" => AgentState::Working,
-            "done" => AgentState::Done,
-            "error" => AgentState::Error,
-            "ask" | "blocked" => AgentState::Blocked(Block::Unspecified),
-            "blocked:question" => AgentState::Blocked(Block::Question),
-            "blocked:permission" => AgentState::Blocked(Block::Permission),
-            "blocked:auth" => AgentState::Blocked(Block::Auth),
-            _ => return None,
-        })
+        WIRE.iter().find(|(w, _)| *w == s).map(|&(_, a)| a)
     }
 
     /// The state's name with its block (`blocked:permission`): the words of the service log's `state.change`.
@@ -68,32 +59,31 @@ impl AgentState {
     }
 }
 
-/// Every word `from_wire` knows, as the hook writes it.
-pub const WIRE_WORDS: [&str; 11] = [
-    "wait",
-    "idle",
-    "busy",
-    "working",
-    "done",
-    "error",
-    "ask",
-    "blocked",
-    "blocked:question",
-    "blocked:permission",
-    "blocked:auth",
+/// Every word a hook writes, and the state it says: `from_wire` and `wire_word` both read this table, so a word added here is known and
+/// logged as itself at once.
+pub const WIRE: [(&str, AgentState); 11] = [
+    ("wait", AgentState::Idle),
+    ("idle", AgentState::Idle),
+    ("busy", AgentState::Working),
+    ("working", AgentState::Working),
+    ("done", AgentState::Done),
+    ("error", AgentState::Error),
+    ("ask", AgentState::Blocked(Block::Unspecified)),
+    ("blocked", AgentState::Blocked(Block::Unspecified)),
+    ("blocked:question", AgentState::Blocked(Block::Question)),
+    ("blocked:permission", AgentState::Blocked(Block::Permission)),
+    ("blocked:auth", AgentState::Blocked(Block::Auth)),
 ];
 
-/// The hook's word as one of `WIRE_WORDS`, `-` when there is none, `unknown` for any other: what may be logged of it. `@claude` is set by
+/// The hook's word as one of `WIRE`'s, `-` when there is none, `unknown` for any other: what may be logged of it. `@claude` is set by
 /// whatever runs in the pane (it has the tmux socket), so its text is never logged as it is.
 pub fn wire_word(s: &str) -> &'static str {
     if s.is_empty() {
         return "-";
     }
-    WIRE_WORDS
-        .iter()
-        .find(|w| **w == s)
-        .copied()
-        .unwrap_or("unknown")
+    WIRE.iter()
+        .find(|(w, _)| *w == s)
+        .map_or("unknown", |&(w, _)| w)
 }
 
 /// The programs that are an agent by their name in front (`pane_current_command`); bwrap is a sandbox one runs in, and shows in front of it.

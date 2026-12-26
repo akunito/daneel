@@ -11,7 +11,7 @@ use daneel_core::action::{ACTIONS, find};
 use daneel_core::config::{Config, from_value, load_dir, load_file};
 use daneel_core::error::{Code, Exit, envelope_err, envelope_ok};
 use daneel_core::log::{Level, Logger, Secret};
-use daneel_core::state::{AgentState, Block, Counts, Degree, WIRE_WORDS, Why, believe, wire_word};
+use daneel_core::state::{AgentState, Block, Counts, Degree, WIRE, Why, believe, wire_word};
 use daneel_core::{Error, quote};
 use daneel_json::{Value, parse};
 use daneel_proto::Pane;
@@ -1880,8 +1880,8 @@ fn theme_refuse_hash_and_rounding() {
 /// `unknown`, never itself.
 #[test]
 fn only_known_hook_words_are_logged_as_themselves() {
-    for w in WIRE_WORDS {
-        assert!(AgentState::from_wire(w).is_some(), "{w}");
+    for (w, a) in WIRE {
+        assert_eq!(AgentState::from_wire(w), Some(a), "{w}");
         assert_eq!(wire_word(w), w);
     }
     for w in ["", "-"] {
