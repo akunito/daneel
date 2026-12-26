@@ -10,6 +10,7 @@
 )]
 
 mod capture;
+mod fakes;
 mod golden;
 mod hostile;
 mod hosts;
@@ -17,6 +18,7 @@ pub mod prop;
 mod wait;
 
 pub use capture::parse_capture;
+pub use fakes::{OUTPUT_COUNT, as_agent_in, redraws_then_quiet, spins_then_stops};
 pub use golden::{check_golden, check_goldens, frame_text, golden};
 pub use hosts::{Frozen, Hosts, sshd};
 use std::os::unix::fs::DirBuilderExt;
@@ -419,6 +421,11 @@ impl Server {
 
     pub fn root(&self) -> &Path {
         self.root.path()
+    }
+
+    /// A pane's command that runs `script` under this server's fake agent (`fake_agent`), which stays in front while it runs (`Hosts::as_agent`).
+    pub fn as_agent(&self, script: &str) -> String {
+        as_agent_in(&self.root().join("agent-bin"), script)
     }
 
     pub fn command(&self) -> Command {

@@ -264,11 +264,7 @@ impl Hosts {
     /// A pane's command that runs `script` under the host's fake agent (`fake_agent`), which stays in front while it runs: for a pane whose
     /// `@claude` a test sets. `script` must not `exec` its last program, or that one is in front.
     pub fn as_agent(&self, host: &str, script: &str) -> String {
-        format!(
-            "exec '{}' -c '{}'",
-            self.fake_agent(host).display(),
-            script.replace('\'', "'\\''")
-        )
+        crate::as_agent_in(&self.path(host).join("agent-bin"), script)
     }
 
     /// What a host's panes run: bash under the name claude (crate::fake_agent), so that an agent is in front of each and the `@claude` a test sets is

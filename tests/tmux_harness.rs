@@ -9,10 +9,13 @@
     reason = "test code: a panic is the test failing, and the test runner has the deadline"
 )]
 
-use daneel_lab::{LIB, LabRoot, Server, assert_fails_with, assert_ok, tmux_present};
+use daneel_lab::{
+    LIB, LabRoot, Server, assert_fails_with, assert_ok, tmux_present, try_until, until,
+};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 #[test]
 fn private_server_starts_clean_and_stops_without_leak() {
@@ -302,4 +305,91 @@ dtl_stop "$s"
 mode=$(ls -ld "$root/run" | cut -c1-10)
 [ "$mode" = drwx------ ] || { echo "run is $mode" >&2; exit 1; }
 dtl_leak_check"#));
+}
+
+/// The quiet rule's fakes (daneel-lab `redraws_then_quiet`, `spins_then_stops`): the agent's name in front while they print and after, the
+/// pane's output count (`OUTPUT_COUNT`) moving while they print and still once their time is over, the pane alive. The negative: one told to
+/// print for 0 s never moves, and a count that keeps moving never reads as quiet (the dialog's, waited for while it prints).
+#[test]
+fn the_printing_fakes_print_then_go_quiet() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("fakes");
+    let start = |script: &str| {
+        s.ok(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            &s.as_agent(script),
+        ])
+    };
+    let dialog = start(&daneel_lab::redraws_then_quiet(5));
+    let spinner = start(&daneel_lab::spins_then_stops(2));
+    let silent = start(&daneel_lab::redraws_then_quiet(0));
+    let ask = |p: &str, f: &str| s.ok(&["display-message", "-p", "-t", p, f]);
+    let count = |p: &str| -> u64 {
+        let c = ask(p, daneel_lab::OUTPUT_COUNT);
+        c.parse()
+            .unwrap_or_else(|_| panic!("no output count: {c:?}"))
+    };
+    let front = |p: &str| ask(p, "#{pane_current_command} #{pane_dead}");
+    for p in [&dialog, &spinner, &silent] {
+        s.wait(
+            &["display-message", "-p", "-t", p, "#{pane_current_command}"],
+            |c| c == "claude",
+        );
+    }
+    let ms = Duration::from_millis;
+    // quiet: the count the same for `still`, within `within`; what it read then
+    let quiet = |p: &str, still: Duration, within: Duration| {
+        let mut last = (count(p), Instant::now());
+        try_until(&format!("{p} quiet"), within, ms(100), || {
+            let c = count(p);
+            if c != last.0 {
+                last = (c, Instant::now());
+            }
+            if last.1.elapsed() >= still {
+                Ok(c)
+            } else {
+                Err(format!("{c}, the same for {:?}", last.1.elapsed()))
+            }
+        })
+    };
+    // while it prints (a byte a second for 5 s) it moves, and is never still for 1.8 s: a byte comes in each second of the 2.5 s watched
+    until(
+        "the dialog printed",
+        Duration::from_secs(10),
+        ms(50),
+        || {
+            let c = count(&dialog);
+            if c >= 1 { Ok(()) } else { Err(c.to_string()) }
+        },
+    );
+    let early = quiet(&dialog, ms(1800), ms(2500));
+    assert!(
+        early.is_err(),
+        "the dialog read as quiet while it printed: {early:?}"
+    );
+    until("the spinner spun", Duration::from_secs(10), ms(50), || {
+        let c = count(&spinner);
+        if c >= 5 { Ok(()) } else { Err(c.to_string()) }
+    });
+    // then quiet, alive, the agent in front
+    let d = quiet(&dialog, ms(2500), Duration::from_secs(15)).expect("the dialog quiet");
+    assert!(
+        (3..=5).contains(&d),
+        "the dialog read {d} times for 5 bytes a second apart"
+    );
+    let n = quiet(&spinner, ms(2500), Duration::from_secs(15)).expect("the spinner quiet");
+    assert!(n >= 5, "the spinner read {n} times");
+    assert!(!ask(&spinner, "#{pane_last_output_time}").is_empty());
+    for p in [&dialog, &spinner, &silent] {
+        assert_eq!(front(p), "claude 0", "{p} after its time");
+    }
+    // 0 s: nothing ever, no time of a last output
+    assert_eq!(count(&silent), 0);
+    assert_eq!(ask(&silent, "#{pane_last_output_time}"), "");
 }
