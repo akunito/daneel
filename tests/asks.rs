@@ -989,3 +989,89 @@ fn a_review_never_touches_the_pane() {
         },
     );
 }
+
+/// A Claude at a permission prompt redraws every second: a review of such a pane (the lab's printing fake, on this machine, where the output
+/// counts are read too) stays poll after poll, until the ask closes.
+#[test]
+fn a_review_outlives_a_pane_that_redraws() {
+    let Some(l) = with_reviewer("askrevdraw") else {
+        return;
+    };
+    let reviewer = conversation_pane(&l, REVIEWER);
+    let agent =
+        l.h.as_agent("host-c", "while :; do printf .; sleep 1; done");
+    let p = l.h.tmux(
+        "host-c",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            &agent,
+        ],
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            &p,
+            "@claude",
+            "blocked:permission",
+        ],
+    );
+    let _service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    let n = p.trim_start_matches('%').to_owned();
+    let mine = |v: &[Value]| {
+        v.iter()
+            .find(|a| {
+                field(a, "host").as_str() == Some("host-c")
+                    && field(a, "pane").as_i64().map(|x| x.to_string()) == Some(n.clone())
+            })
+            .cloned()
+    };
+    wait_asks(&l, "the printing pane's ask", |v| mine(v).is_some());
+    let (rc, v) = review_from(&l, Some(&reviewer), &["host-c", &n, "fine to allow"]);
+    assert_eq!(rc, Some(0), "{v}");
+    // five polls and more, the pane printing all along: the review is there at each look
+    let count_before = l.h.tmux(
+        "host-c",
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &p,
+            "#{pane_output_generation}",
+        ],
+    );
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(4) {
+        let a = mine(&asks(&l)).expect("the ask");
+        assert_eq!(
+            field(&a, "review").as_str(),
+            Some("fine to allow"),
+            "after {:?}: {a}",
+            t.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(250)); // sleep: that it stays over time is what is tested
+    }
+    let now = l.h.tmux(
+        "host-c",
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &p,
+            "#{pane_output_generation}",
+        ],
+    );
+    assert_ne!(count_before, now, "the pane did not print");
+    // closed: gone with its ask
+    l.h.tmux("host-c", &["set-option", "-p", "-t", &p, "@claude", "busy"]);
+    wait_asks(&l, "closed", |v| mine(v).is_none());
+}

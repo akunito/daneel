@@ -61,13 +61,6 @@ pub(crate) struct Ask {
     /// The reviewer's note on it (`review_refused` passed it), empty for none; the last one kept wins. In the file with the ask, so a restart
     /// keeps it; never in the log.
     pub(crate) review: String,
-    /// What the pane showed when the review was kept, so that it is dropped once that may be another prompt (`see_panes`, `see_output`): its
-    /// window's activity, and this machine's output count (`None` until one is read; the first read is then the mark). An approved prompt and
-    /// a new one within one poll are one ask: without the mark the new prompt would show the old one's review (audit). Only the activity is in
-    /// the file: a restart reads the count again.
-    pub(crate) mark: (u64, Option<u64>),
-    /// The window's activity at the last poll (unix seconds, that host's clock); 0 before the first poll of this run. Not in the file.
-    pub(crate) activity: u64,
 }
 
 /// What a poll changed, for the log: no name of anything in it.
@@ -292,11 +285,10 @@ impl Inbox {
         // MAX_PANES a host at most: what is past it is not this service's file, and the duplicate scan below stays bounded
         for l in lines.take(daneel_proto::MAX_PANES.saturating_mul(hosts.len())) {
             let f: Vec<&str> = l.split('\t').collect();
-            // a review and its mark (the window's activity when it was kept) only on a line that has one; a line of ten fields, of a
-            // build that kept no mark, is an ask without a review
-            let (f, review, mark) = match f.len() {
-                9 | 10 => (&f[..9], "", None),
-                11 => (&f[..9], f[9], f[10].parse::<u64>().ok()),
+            // a review only on a line that has one; a line of eleven, of a build that kept a mark with it, is an ask without one
+            let (f, review) = match f.len() {
+                9 | 11 => (&f[..9], ""),
+                10 => (&f[..9], f[9]),
                 _ => continue,
             };
             let [
@@ -346,13 +338,12 @@ impl Inbox {
                 since,
                 seen: seen == "1",
                 out: None,
-                // one that does not pass the rule, or has no mark, is not kept: the ask is
-                review: match mark {
-                    Some(_) if review_refused(review).is_none() => review.to_owned(),
-                    _ => String::new(),
+                // one that does not pass the rule is not kept: the ask is
+                review: if review_refused(review).is_none() {
+                    review.to_owned()
+                } else {
+                    String::new()
                 },
-                mark: (mark.unwrap_or(0), None),
-                activity: 0,
             });
         }
         self.open.sort_by_key(|a| (a.since, a.id));
@@ -377,7 +368,8 @@ impl Inbox {
             // only with a review: a line of nine fields is what a service of before reads, so a rollback keeps its asks. The review holds no
             // tab or newline (review_refused): the line stays whole
             if !a.review.is_empty() {
-                s.push_str(&format!("\t{}\t{}", a.review, a.mark.0));
+                s.push('\t');
+                s.push_str(&a.review);
             }
             s.push('\n');
         }
@@ -410,9 +402,7 @@ impl Inbox {
 
     /// The output counts of `host`'s panes (this machine's), read at `boot`: an ask whose count moved, or was not read before, starts its
     /// quiet time again; one whose count stayed is quiet up to this read. A pane not in the list keeps what it had (no time is added).
-    /// Whether a review was dropped (its pane printed since it was kept: the file is then written again).
-    pub(crate) fn see_output(&mut self, host: &str, counts: &[(u32, u64)], boot: Duration) -> bool {
-        let mut dropped = false;
+    pub(crate) fn see_output(&mut self, host: &str, counts: &[(u32, u64)], boot: Duration) {
         for a in self.open.iter_mut().filter(|a| a.host == host) {
             let Some(&(_, n)) = counts.iter().find(|c| c.0 == a.pane) else {
                 continue;
@@ -421,18 +411,7 @@ impl Inbox {
                 Some((was, moved, _)) if was == n => Some((n, moved, boot)),
                 _ => Some((n, boot, boot)),
             };
-            if !a.review.is_empty() {
-                match a.mark.1 {
-                    Some(at) if at != n => {
-                        a.review.clear();
-                        dropped = true;
-                    }
-                    Some(_) => {}
-                    None => a.mark.1 = Some(n),
-                }
-            }
         }
-        dropped
     }
 
     /// A host's answer: what asks opens or stays, what no longer does closes. Whether anything kept changed (the file is then written again).
@@ -480,8 +459,8 @@ impl Inbox {
         }
         let mut events = Vec::new();
         let mut changed = false;
-        // (pane, kind, agent, conversation, shown, activity): a window linked into two sessions lists its panes twice
-        let mut asking: Vec<(u32, &'static str, &'static str, &str, bool, u64)> = Vec::new();
+        // (pane, kind, agent, conversation, shown): a window linked into two sessions lists its panes twice
+        let mut asking: Vec<(u32, &'static str, &'static str, &str, bool)> = Vec::new();
         if server.is_some() {
             for p in panes {
                 let Some(AgentState::Blocked(b)) = believe(p).state else {
@@ -490,7 +469,6 @@ impl Inbox {
                 let shown = p.attached > 0 && p.window_active && p.pane_active;
                 if let Some(a) = asking.iter_mut().find(|a| a.0 == p.pane_id) {
                     a.4 |= shown;
-                    a.5 = a.5.max(p.activity);
                     continue;
                 }
                 let (agent, conversation) = if !p.opencode_session.is_empty() {
@@ -506,7 +484,6 @@ impl Inbox {
                     agent,
                     clean_conversation(conversation),
                     shown,
-                    p.activity,
                 ));
             }
         }
@@ -516,20 +493,22 @@ impl Inbox {
             }
             let why = if Some(a.server) != server {
                 "server"
-            } else if let Some(&(_, kind, agent, conversation, shown, activity)) =
+            } else if let Some(&(_, kind, agent, conversation, shown)) =
                 asking.iter().find(|x| x.0 == a.pane)
             {
-                // a review is for the prompt it was written on: another agent, conversation or kind (but `other` named better), or a window
-                // that printed since, may be another prompt of the same ask
+                // a review is for the prompt it was written on: another agent, conversation or kind (but `other` named better) is another
+                // prompt. RACE, known and said in the docs: when the person answers prompt A and prompt B of the same kind appears within one
+                // poll, they are one ask, and B shows A's review until the ask closes. Neither the window's activity nor the output count can
+                // tell them apart: a Claude at a prompt redraws every second (DOUBT_AFTER), and a mark on them dropped every review at the next
+                // poll (audit, 2026-12-26). The fix is a per-prompt counter that the agent's hook bumps on every ask (say `@claude_seq`), sent
+                // in the poll and compared here when present: planned, not built (it needs the hook and a field of the snapshot).
                 let another = a.agent != agent
                     || a.conversation != conversation
-                    || (a.kind != kind && a.kind != "other")
-                    || activity != a.mark.0;
+                    || (a.kind != kind && a.kind != "other");
                 if !a.review.is_empty() && another {
                     a.review.clear();
                     changed = true;
                 }
-                a.activity = activity;
                 // a later hook may name the same wait better (`ask`, then `blocked:permission`): the same entry
                 if a.kind != kind || a.agent != agent || a.conversation != conversation {
                     a.kind = kind;
@@ -558,7 +537,7 @@ impl Inbox {
             false
         });
         if let Some(server) = server {
-            for (pane, kind, agent, conversation, shown, activity) in asking {
+            for (pane, kind, agent, conversation, shown) in asking {
                 if self
                     .open
                     .iter()
@@ -578,8 +557,6 @@ impl Inbox {
                     seen: shown,
                     out: None,
                     review: String::new(),
-                    mark: (0, None),
-                    activity,
                 });
                 self.next += 1;
                 events.push(Event::Opened { pane, kind });
@@ -598,8 +575,6 @@ impl Inbox {
             .filter(|a| a.host == host && a.pane == pane)
             .max_by_key(|a| a.id)?;
         a.review = text.to_owned();
-        // what the pane showed at the last poll and read: a prompt that came since moves one of them, and the review goes at the next
-        a.mark = (a.activity, a.out.map(|o| o.0));
         Some(Event::Reviewed { pane })
     }
 
@@ -1478,39 +1453,33 @@ mod tests {
         assert!(!reviews_itself(Some(3), None));
     }
 
-    /// A review is for the prompt it was written on: a pane whose window printed since (a new prompt within one poll: its activity moved), this
-    /// machine's pane whose output count moved, another agent or conversation, or another kind (but from `other`, a wait named better) drops
-    /// it; a quiet pane keeps it, across a restart too.
+    /// A review is for the prompt it was written on, as far as the poll can tell: another agent or conversation, or another kind (but from
+    /// `other`, a wait named better) drops it. Two prompts of the same kind within one poll are not told apart (the race said at `see_panes`).
     #[test]
     fn a_review_drops_when_its_prompt_may_have_changed() {
-        let at = |state: &str, activity: u64| {
-            let mut p = pane(1, state);
-            p.activity = activity;
-            p
-        };
         let reviewed = |i: &Inbox| i.open()[0].review.clone();
         let mut i = Inbox::load(None, &[]);
-        i.see("host-a", &reply(7, vec![at("blocked:permission", 10)]), 100);
+        i.see(
+            "host-a",
+            &reply(7, vec![pane(1, "blocked:permission")]),
+            100,
+        );
         i.review("host-a", 1, "fine");
-        // quiet: kept, poll after poll, and nothing to write
+        // the same: kept, poll after poll, and nothing to write
         for t in 101..104 {
-            let (_, ch) = i.see("host-a", &reply(7, vec![at("blocked:permission", 10)]), t);
+            let (_, ch) = i.see("host-a", &reply(7, vec![pane(1, "blocked:permission")]), t);
             assert!(!ch);
             assert_eq!(reviewed(&i), "fine");
         }
-        // prompt A approved, prompt B within one poll: the same ask, its window printed: the review goes
-        let (ev, ch) = i.see("host-a", &reply(7, vec![at("blocked:permission", 11)]), 104);
-        assert!(ev.is_empty() && ch);
-        assert_eq!(reviewed(&i), "");
         // another conversation
-        i.review("host-a", 1, "fine");
-        let mut other = at("blocked:permission", 11);
+        let mut other = pane(1, "blocked:permission");
         other.claude_session = "c9".into();
-        i.see("host-a", &reply(7, vec![other]), 105);
+        let (ev, ch) = i.see("host-a", &reply(7, vec![other]), 105);
+        assert!(ev.is_empty() && ch);
         assert_eq!(reviewed(&i), "");
         // another agent
         i.review("host-a", 1, "fine");
-        let mut oc = at("blocked:permission", 11);
+        let mut oc = pane(1, "blocked:permission");
         oc.opencode_session = "c9".into();
         i.see("host-a", &reply(7, vec![oc.clone()]), 106);
         assert_eq!(reviewed(&i), "");
@@ -1522,40 +1491,48 @@ mod tests {
         assert_eq!(reviewed(&i), "");
         // but `other` named better is the same wait
         let mut j = Inbox::load(None, &[]);
-        j.see("host-a", &reply(7, vec![at("ask", 10)]), 100);
+        j.see("host-a", &reply(7, vec![pane(1, "ask")]), 100);
         j.review("host-a", 1, "fine");
-        j.see("host-a", &reply(7, vec![at("blocked:permission", 10)]), 101);
-        assert_eq!(reviewed(&j), "fine");
-        // this machine's pane: its output count moved, though its window's activity did not (a second's resolution)
-        let counts = |j: &mut Inbox, n: u64, t: u64| {
-            j.see_output("host-a", &[(1, n)], Duration::from_secs(t))
-        };
-        assert!(
-            !counts(&mut j, 5, 102),
-            "a first count is the mark: nothing dropped"
+        j.see(
+            "host-a",
+            &reply(7, vec![pane(1, "blocked:permission")]),
+            101,
         );
-        assert!(!counts(&mut j, 5, 103));
         assert_eq!(reviewed(&j), "fine");
-        assert!(counts(&mut j, 6, 104), "dropped: written again");
-        assert_eq!(reviewed(&j), "");
-        // a count read before the review is its mark at once
-        j.review("host-a", 1, "fine");
-        assert!(counts(&mut j, 7, 105));
-        assert_eq!(reviewed(&j), "");
-        // across a restart: the mark comes back with the review
-        let dir = std::env::temp_dir().join(format!("daneel-asks-m-{}", std::process::id()));
+    }
+
+    /// A Claude at a permission prompt redraws every second (Claude Code 2.1.337, DOUBT_AFTER): its window's activity and this machine's
+    /// output count move at every poll, and the review stays, across a restart too. (A mark on either dropped every review of a real Claude
+    /// at the next poll: audit, 2026-12-26.)
+    #[test]
+    fn a_review_outlives_a_pane_that_redraws_every_second() {
+        let at = |activity: u64| {
+            let mut p = pane(1, "blocked:permission");
+            p.activity = activity;
+            p
+        };
+        let dir = std::env::temp_dir().join(format!("daneel-asks-d-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join(FILE);
-        let mut k = Inbox::load(Some(file.clone()), &["host-a"]);
-        k.see("host-a", &reply(7, vec![at("blocked:permission", 40)]), 100);
-        k.review("host-a", 1, "fine");
-        k.save().expect("save");
+        let mut i = Inbox::load(Some(file.clone()), &["host-a"]);
+        i.see("host-a", &reply(7, vec![at(100)]), 100);
+        i.see_output("host-a", &[(1, 5)], Duration::from_secs(100));
+        i.review("host-a", 1, "fine");
+        for t in 101..110u64 {
+            i.see_at(
+                "host-a",
+                &reply(7, vec![at(t)]),
+                t as i64,
+                Duration::from_secs(t),
+            );
+            i.see_output("host-a", &[(1, t)], Duration::from_secs(t));
+            assert_eq!(i.open()[0].review, "fine", "at {t}");
+        }
+        i.save().expect("save");
         let mut back = Inbox::load(Some(file.clone()), &["host-a"]);
-        back.see("host-a", &reply(7, vec![at("blocked:permission", 40)]), 101);
-        assert_eq!(reviewed(&back), "fine");
-        let mut back = Inbox::load(Some(file.clone()), &["host-a"]);
-        back.see("host-a", &reply(7, vec![at("blocked:permission", 41)]), 101);
-        assert_eq!(reviewed(&back), "");
+        back.see("host-a", &reply(7, vec![at(200)]), 200);
+        back.see_output("host-a", &[(1, 200)], Duration::from_secs(200));
+        assert_eq!(back.open()[0].review, "fine");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1645,26 +1622,17 @@ mod tests {
         );
         std::fs::write(
             &file,
-            "daneel-asks 1 9\n2\thost-a\t7-9\t3\tpermission\t50\t0\tclaude\tc\n3\thost-a\t7-9\t4\tother\t50\t0\tclaude\tc\ta\u{202e}b\t7\n4\thost-a\t7-9\t5\tother\t50\t0\t\t\tok\textra\n5\thost-a\t7-9\t6\tother\t50\t0\t\t\tok\t7\t8\n6\thost-a\t7-9\t7\tother\t50\t0\t\t\tok\n7\thost-a\t7-9\t8\tother\t50\t0\t\t\tkept\t7\n",
+            "daneel-asks 1 9\n2\thost-a\t7-9\t3\tpermission\t50\t0\tclaude\tc\n3\thost-a\t7-9\t4\tother\t50\t0\tclaude\tc\ta\u{202e}b\n4\thost-a\t7-9\t5\tother\t50\t0\t\t\tok\t7\n5\thost-a\t7-9\t6\tother\t50\t0\t\t\tok\t7\t8\n6\thost-a\t7-9\t7\tother\t50\t0\t\t\tkept\n",
         )
         .expect("write");
         let i = Inbox::load(Some(file.clone()), &["host-a"]);
-        let got: Vec<(u32, &str, u64)> = i
+        let got: Vec<(u32, &str)> = i
             .open()
             .iter()
-            .map(|a| (a.pane, a.review.as_str(), a.mark.0))
+            .map(|a| (a.pane, a.review.as_str()))
             .collect();
-        // a refused text, a mark that is no number, a line of ten (no mark): the ask without its review; twelve fields: no line
-        assert_eq!(
-            got,
-            [
-                (3, "", 0),
-                (4, "", 7),
-                (5, "", 0),
-                (7, "", 0),
-                (8, "kept", 7)
-            ]
-        );
+        // a refused text, a line of eleven (a build that kept a mark): the ask without its review; twelve fields: no line
+        assert_eq!(got, [(3, ""), (4, ""), (5, ""), (7, "kept")]);
         // a hostile review from the socket is not believed either
         let v = daneel_json::parse(
             r#"{"next":2,"asks":[{"id":1,"host":"h","server":"1-2","pane":1,"kind":"other","since":1,"seen":false,"review":"a\u001b]52;c;eA==\u0007"}]}"#,
