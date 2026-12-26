@@ -133,6 +133,11 @@ path = "../../tests/service.rs"
 required-features = ["client"]
 
 [[test]]
+name = "asks"
+path = "../../tests/asks.rs"
+required-features = ["client"]
+
+[[test]]
 name = "budget"
 path = "../../tests/budget.rs"
 required-features = ["client"]

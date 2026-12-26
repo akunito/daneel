@@ -45,6 +45,7 @@ crate::texts! {
     OUTSIDE_HOME = "the folder is not in the home of that host's login, where daneel starts sessions", "la carpeta no está en el home del usuario de ese equipo, donde daneel inicia las sesiones", "folder nie leży w katalogu domowym loginu na tym komputerze, gdzie daneel uruchamia sesje";
     PROGRAM_MISSING = "the program is not on that host's PATH", "el programa no está en el PATH de ese equipo", "programu nie ma w PATH tego komputera";
     NOT_PASTED = "nothing was pasted: the pane is not an agent at its prompt";
+    TIMEOUT = "what was waited for did not come in time";
 }
 
 crate::texts! {

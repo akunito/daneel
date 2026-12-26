@@ -66,6 +66,11 @@ usage: daneel [--json] [--config FILE] COMMAND
                           snooze @WINDOW: what that tab of this tmux shows; snooze --all, unsnooze --all: every ask
   seen --all              mark every done pane as seen: this tmux's, and every other machine's over your own ssh
   connect HOST            the service tries that host now (its waits between tries start again)
+  asks                    the open asks of every host, oldest first, from the running service: host, server, pane, kind
+                          (permission, question, other), age, seen; an ask stays until its pane no longer asks (--json too)
+  wait [asks]             wait until there is an open ask and print it as asks does (--json: one object); --new: one that opened
+                          after the wait began; --timeout SECONDS (1 to 86400; none: no end), then exit 124. It only watches:
+                          nothing is ever answered, typed or pasted into a pane
   new --on HOST FOLDER PROGRAM [--name NAME] [--dry-run]
                           a session on that host's tmux: PROGRAM (claude, opencode, codex, shell) in FOLDER (/… or a quoted ~/…; never made)
   fix HOST                what to do about a host a person must fix: its key, its login, its agent (changes nothing)
@@ -104,7 +109,7 @@ usage: daneel [--json] [--config FILE] COMMAND
 --dry-run goes with config set, config unset, config import, snooze, unsnooze, new, group send and select send: what would
 change is said and nothing is done; any other command refuses it. After --, nothing is an option.
 
-Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed.
+Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed, 124 the wait's time is up.
 ";
 
 struct Output {
@@ -166,8 +171,10 @@ struct Args {
     read_only: bool,
     /// `keys apply --load`: the bar's lines ran (every key), in the server `$TMUX` names.
     load: bool,
-    /// `terminal check --timeout SECONDS`.
+    /// `terminal check --timeout SECONDS`, `wait --timeout SECONDS`.
     timeout: Option<u64>,
+    /// `wait --new`: only an ask that opened after the wait began.
+    new: bool,
     /// `terminal check --inner FILE`: the popup's own program, which answers into FILE (not in the help).
     inner: Option<PathBuf>,
     /// `config set|unset --scope`: which file; local.toml when not given.
@@ -293,6 +300,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         load: false,
         scope: None,
         timeout: None,
+        new: false,
         inner: None,
         words: Vec::new(),
     };
@@ -378,8 +386,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             let s = v
                 .parse::<u64>()
                 .ok()
-                .filter(|s| (1..=600).contains(s))
-                .ok_or_else(|| usage("--timeout is 1 to 600 seconds"))?;
+                .filter(|s| (1..=86400).contains(s))
+                .ok_or_else(|| usage("--timeout is 1 to 86400 seconds"))?;
             if a.timeout.replace(s).is_some() {
                 return Err(usage("--timeout is given twice"));
             }
@@ -402,6 +410,10 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
                 .ok_or_else(|| usage("--scope is shared, machine or local"))?;
             if a.scope.replace(s).is_some() {
                 return Err(usage("--scope is given twice"));
+            }
+        } else if arg == "--new" {
+            if std::mem::replace(&mut a.new, true) {
+                return Err(usage("--new is given twice"));
             }
         } else if arg == "--changed" {
             a.changed = true;
@@ -531,8 +543,18 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.keys && words.first() != Some(&"panel") {
         return Err(usage("--keys goes with panel"));
     }
-    if (a.timeout.is_some() || a.inner.is_some()) && words.as_slice() != ["terminal", "check"] {
-        return Err(usage("--timeout and --inner go with terminal check"));
+    let waiting = matches!(words.as_slice(), ["wait"] | ["wait", "asks"]);
+    if a.inner.is_some() && words.as_slice() != ["terminal", "check"] {
+        return Err(usage("--inner goes with terminal check"));
+    }
+    if a.timeout.is_some() && !waiting && words.as_slice() != ["terminal", "check"] {
+        return Err(usage("--timeout goes with terminal check and wait"));
+    }
+    if a.timeout.is_some_and(|t| t > 600) && !waiting {
+        return Err(usage("terminal check's --timeout is 1 to 600 seconds"));
+    }
+    if a.new && !waiting {
+        return Err(usage("--new goes with wait"));
     }
     if a.load && words.as_slice() != ["keys", "apply"] {
         return Err(usage("--load goes with keys apply"));
@@ -638,6 +660,10 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["ls"] => list(a),
         #[cfg(feature = "client")]
         ["status"] => status(a),
+        #[cfg(feature = "client")]
+        ["asks"] => asks(a),
+        #[cfg(feature = "client")]
+        ["wait"] | ["wait", "asks"] => wait(a),
         #[cfg(feature = "client")]
         ["client", "reload"] => client_reload(a),
         #[cfg(feature = "client")]
@@ -3352,6 +3378,48 @@ fn list(a: &Args) -> Result<Output, Error> {
         out.text = p;
     }
     Ok(out)
+}
+
+#[cfg(feature = "client")]
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// `daneel asks`: what the service's ask inbox holds. Only from a running service: the hosts are never asked for it.
+#[cfg(feature = "client")]
+fn asks(a: &Args) -> Result<Output, Error> {
+    let config = load(a)?;
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let (list, _) = daneel_client::asks_now(&config, &runtime)?;
+    let now = unix_now();
+    let text: String = list.iter().map(|l| l.line(now)).collect();
+    let json: Vec<Value> = list.iter().map(|l| l.json(now)).collect();
+    Ok(Output::ok(
+        text,
+        Value::object([("asks", Value::from(json))]),
+    ))
+}
+
+/// `daneel wait [asks]`: the door other waits come in by later (`wait done PANE`…): 0 with what came, 124 when the time is up, 1 when no
+/// service answers. It never runs tmux, and sends nothing to any pane.
+#[cfg(feature = "client")]
+fn wait(a: &Args) -> Result<Output, Error> {
+    let config = load(a)?;
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let got = daneel_client::asks::wait(
+        || daneel_client::asks_now(&config, &runtime),
+        a.new,
+        a.timeout.map(std::time::Duration::from_secs),
+    )?;
+    let now = unix_now();
+    Ok(Output::ok(
+        got.line(now),
+        Value::object([("ask", got.json(now))]),
+    ))
 }
 
 /// Whatever is wrong shows in the bar: there, an error message is as good as nothing.

@@ -66,6 +66,8 @@ struct Toasting {
     next_at: Mutex<String>,
     /// What the panel's rows' shares of the use are made of: this machine's sums and the other machines' (usage.rs). A leaf lock.
     usage: Mutex<crate::usage::Uses>,
+    /// The ask inbox (asks.rs): written by the hosts' threads, read by the socket. A leaf lock.
+    asks: Mutex<crate::asks::Inbox>,
 }
 
 impl Toasting {
@@ -899,7 +901,19 @@ pub fn serve(
         cut: Mutex::default(),
         next_at: Mutex::new(String::new()),
         usage: Mutex::default(),
+        asks: Mutex::new(crate::asks::Inbox::load(
+            crate::terminal::state_path(crate::asks::FILE),
+            &hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+        )),
     };
+    let restored = lock(&toasting.asks).open().len();
+    if restored > 0 {
+        lock(&log).event(
+            Level::Info,
+            "ask.restored",
+            &[("open", Value::Int(restored as i64))],
+        );
+    }
     // the notification's, and the bar's
     let (leaving, bar_leaving) = (
         crate::desktop::Leaving::default(),
@@ -1864,6 +1878,9 @@ fn watch(
                 backoff.good(now);
                 // before the state is locked, and so before ls can see the change: the line is in the log by then
                 crate::state_log::note(&mut seen, &host.name, &r, now, log);
+                keep_asks(toasting, log, &host.name, |i| {
+                    i.see(&host.name, &r, unix_now())
+                });
                 if let Some((moved, cleared)) = follow.as_mut().and_then(|f| f.see(config, &r)) {
                     lock(log).event(
                         Level::Info,
@@ -1930,6 +1947,11 @@ fn watch(
                 interval.saturating_sub(now - start)
             }
             Err(e) => {
+                if e.code == Code::TmuxDown {
+                    keep_asks(toasting, log, &host.name, |i| {
+                        i.server_down(&host.name, unix_now())
+                    });
+                }
                 let human = e.needs_person();
                 // when it failed, before the two programs below take their up to 4 s: the next try counts from the poll, so must its age
                 let failed_at = since_boot();
@@ -2103,6 +2125,55 @@ fn watch(
                 resumed = true;
             }
         }
+    }
+}
+
+/// A poll's news for the ask inbox: the file written again when the set changed (under the lock, so two hosts' writes keep their order), and
+/// what opened or closed logged after it, by host and pane number only.
+fn keep_asks(
+    toasting: &Toasting,
+    log: &Log,
+    host: &str,
+    f: impl FnOnce(&mut crate::asks::Inbox) -> (Vec<crate::asks::Event>, bool),
+) {
+    let (events, saved) = {
+        let mut inbox = lock(&toasting.asks);
+        let (events, changed) = f(&mut inbox);
+        (events, if changed { inbox.save() } else { Ok(()) })
+    };
+    if events.is_empty() && saved.is_ok() {
+        return;
+    }
+    let mut log = lock(log);
+    for e in events {
+        match e {
+            crate::asks::Event::Opened { pane, kind } => log.event(
+                Level::Info,
+                "ask.open",
+                &[
+                    ("host", Value::from(host)),
+                    ("pane", Value::Str(format!("%{pane}"))),
+                    ("kind", Value::from(kind)),
+                ],
+            ),
+            crate::asks::Event::Closed { pane, why, open_s } => log.event(
+                Level::Info,
+                "ask.close",
+                &[
+                    ("host", Value::from(host)),
+                    ("pane", Value::Str(format!("%{pane}"))),
+                    ("why", Value::from(why)),
+                    ("open_s", Value::Int(open_s)),
+                ],
+            ),
+        }
+    }
+    if let Err(e) = saved {
+        log.event(
+            Level::Warn,
+            "ask.save_failed",
+            &[("error", Value::Str(format!("{:?}", e.kind())))],
+        );
     }
 }
 
@@ -2426,6 +2497,10 @@ fn answer(
         }
         g if g == request("panel", config) => {
             let text = panel_text(config, hosts, states, toasting);
+            return peer.write_all(text.as_bytes());
+        }
+        g if g == request("asks", config) => {
+            let text = lock(&toasting.asks).wire();
             return peer.write_all(text.as_bytes());
         }
         g if g == request("budget", config) => {
@@ -3153,6 +3228,25 @@ pub(crate) fn budget(config: &Config, runtime: &Path) -> Option<status::Cut> {
 /// `ls` from a running service; `None` when there is none, or it does not answer as expected, and the hosts have to be asked directly.
 pub fn cached(config: &Config, runtime: &Path) -> Option<Report> {
     Report::from_wire(parse_bytes(&ask("ls", config, runtime, PEER_TIMEOUT).ok()?).ok()?)
+}
+
+/// `daneel asks`: the open asks of the running service, oldest first, and the id its next one gets.
+pub fn asks_now(config: &Config, runtime: &Path) -> Result<(Vec<crate::asks::Listed>, u64), Error> {
+    match ask("asks", config, runtime, 4 * PEER_TIMEOUT) {
+        Ok(b) => parse_bytes(&b)
+            .ok()
+            .and_then(|v| crate::asks::from_wire(&v))
+            .ok_or_else(|| {
+                Error::new(
+                    Code::NoService,
+                    "the service does not answer it: restart it (it is older, or its configuration changed)",
+                )
+            }),
+        Err(e) => Err(Error::new(
+            Code::NoService,
+            format!("no service answers: {e}"),
+        )),
+    }
 }
 
 /// What the panel shows, from a running service. It never asks the hosts: somebody is looking.
@@ -4469,6 +4563,7 @@ mod tests {
             cut: Mutex::default(),
             next_at: Mutex::new(String::new()),
             usage: Mutex::default(),
+            asks: Mutex::default(),
         };
         let item = |pane: u32| daneel_infra::notify::Item {
             key: crate::missed::item_key("host-a", (42, 99), pane),
@@ -4547,6 +4642,7 @@ mod tests {
             cut: Mutex::default(),
             next_at: Mutex::new(String::new()),
             usage: Mutex::default(),
+            asks: Mutex::default(),
         };
         let states = [Mutex::new(State {
             last: Some((reply(42, 99, "blocked:permission"), since_boot())),
