@@ -122,8 +122,9 @@ fn agent_word(w: &str) -> Option<&'static str> {
 
 /// Why a review's text is refused, for the person; `None`: it is kept as it is. 1 to REVIEW_MOST characters, not blank, and the text rule of
 /// docs/inbox.md's order titles (`order::text_rule`): no control character (newline and tab too), no C1 control, no line or paragraph
-/// separator, no format character (bidirectional, zero-width, tags) and no variation selector but U+FE0F. Refused, never cleaned: a text
-/// changed here is not the one meant.
+/// separator, no format character (bidirectional, zero-width, tags) and no variation selector but U+FE0F; then no space at either end, no
+/// space but U+0020 and never two in a row, and no filler that draws as nothing (`blank_filler`): what is drawn is what was meant. Refused,
+/// never cleaned: a text changed here is not the one meant.
 pub fn review_refused(text: &str) -> Option<&'static str> {
     if text.trim().is_empty() {
         return Some("the review is empty");
@@ -136,7 +137,25 @@ pub fn review_refused(text: &str) -> Option<&'static str> {
             "the review holds a control, format or invisible character (newline and tab too): it is refused, never cleaned",
         );
     }
+    if text.starts_with(char::is_whitespace) || text.ends_with(char::is_whitespace) {
+        return Some("the review begins or ends with a space");
+    }
+    if text.contains("  ") || text.chars().any(|c| c.is_whitespace() && c != ' ') {
+        return Some("the review has two spaces in a row, or a space other than U+0020");
+    }
+    if text.chars().any(blank_filler) {
+        return Some("the review holds a character that draws as nothing (a filler)");
+    }
     None
+}
+
+/// The default-ignorable fillers that draw as nothing and are no format character (so `text_rule` passes them): the combining grapheme
+/// joiner, the Hangul fillers and the Khmer inherent vowels (audit).
+fn blank_filler(c: char) -> bool {
+    matches!(
+        c,
+        '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' | '\u{17b4}' | '\u{17b5}'
+    )
 }
 
 /// The caller of `daneel review` from its environment: the terminal server's pid in `$TMUX` (`SOCKET,PID,SESSION`; the socket may hold
@@ -1326,6 +1345,7 @@ mod tests {
         for ok in [
             "looks safe: it only reads",
             "zażółć 日本 thanks \u{2764}\u{fe0f}",
+            "one space between words, and a hangul word 한국어",
             &"ż".repeat(REVIEW_MOST),
         ] {
             assert_eq!(review_refused(ok), None, "{ok:?}");
@@ -1352,6 +1372,23 @@ mod tests {
             ("a\u{fe0e}b", "variation selector"),
             ("a\u{e0100}b", "supplementary variation selector"),
             ("a\u{180b}b", "Mongolian variation selector"),
+            (" fine", "leading space"),
+            ("fine ", "trailing space"),
+            ("\u{3000}fine", "leading ideographic space"),
+            ("a  b", "two spaces"),
+            ("a   b", "three spaces"),
+            ("a\u{a0}b", "no-break space"),
+            ("a\u{2003}b", "em space"),
+            ("a\u{3000}b", "ideographic space"),
+            ("a\u{1680}b", "ogham space"),
+            ("a\u{202f}b", "narrow no-break space"),
+            ("a\u{34f}b", "combining grapheme joiner"),
+            ("a\u{115f}b", "Hangul choseong filler"),
+            ("a\u{1160}b", "Hangul jungseong filler"),
+            ("a\u{3164}b", "Hangul filler"),
+            ("a\u{ffa0}b", "halfwidth Hangul filler"),
+            ("a\u{17b4}b", "Khmer vowel inherent aq"),
+            ("a\u{17b5}b", "Khmer vowel inherent aa"),
         ] {
             assert!(review_refused(bad).is_some(), "{class}: {bad:?}");
         }
