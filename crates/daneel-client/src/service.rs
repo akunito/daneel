@@ -3456,9 +3456,13 @@ pub fn panel_now(config: &Config, runtime: &Path) -> panel::Answer {
     }
 }
 
-/// `ID,ID,…` as the clear line has it: what is not a number is left out.
+/// `ID,ID,…` as the clear line has it: what is not a number is left out, and past CLEAR_IDS nothing is taken (the panel never sends more
+/// in a line; the request limit would admit about 500).
 fn clear_ids(list: &str) -> Vec<u64> {
-    list.split(',').filter_map(|i| i.parse().ok()).collect()
+    list.split(',')
+        .filter_map(|i| i.parse().ok())
+        .take(CLEAR_IDS)
+        .collect()
 }
 
 /// The panel's list of missed ones was shown and closed: those entries go. `CLEAR_IDS` ids a request (the line is short), none that the panel did
@@ -4861,6 +4865,15 @@ mod tests {
                 "looks fine to me".to_owned()
             )]
         );
+    }
+
+    /// A clear takes at most CLEAR_IDS ids, as the panel sends them: the request limit (1024 bytes since reviews) would admit about 500.
+    #[test]
+    fn a_clear_takes_at_most_clear_ids() {
+        let line: Vec<String> = (1..=40u64).map(|i| i.to_string()).collect();
+        let ids = clear_ids(&line.join(","));
+        assert_eq!(ids, (1..=CLEAR_IDS as u64).collect::<Vec<_>>());
+        assert_eq!(clear_ids("1,x,2"), [1, 2]);
     }
 
     /// What the socket makes of a clear: junk ids are left out, an empty list clears nothing, a line that is cut (no newline within the
