@@ -40,6 +40,8 @@ crate::texts! {
     PANEL_PREVIEW_LINES = "lines of the selected pane under the panel's list; 0: none", "líneas del panel seleccionado bajo la lista del tablero; 0: ninguna", "linie wybranego panelu pod listą tablicy; 0: żadna";
     /// settings, panel: the panel lists panes with no agent in them too; off, it lists agents only
     PANEL_SHOW_SHELLS = "the panel lists panes with no agent in them too; off, it lists agents only", "el tablero lista también paneles sin agente; off, lista solo agentes", "tablica pokazuje też panele bez agenta; off, pokazuje tylko agentów";
+    /// settings, panel: the rows of a group stand under its folder
+    PANEL_GROUPS = "the rows of a group stand under its folder, which folds; off, every row is under its host", "las filas de un grupo van bajo su carpeta, que se pliega; off, cada fila va bajo su equipo", "wiersze grupy stoją pod jej folderem, który się zwija; off, każdy wiersz jest pod swoim komputerem";
     /// settings, panel: a key of the panel, or a list of them
     PANEL_KEY = "a key of the panel, or a list of them", "una tecla del tablero, o una lista de ellas", "klawisz tablicy lub ich lista";
     /// settings, keys: keys.prefix.panel
@@ -108,6 +110,14 @@ crate::texts! {
     PANEL_KEYS_NEW_UNSET = "the preset's", "las del preajuste", "z presetu";
     /// settings: what an unset panel.keys.undo amounts to
     PANEL_KEYS_UNDO_UNSET = "the preset's", "las del preajuste", "z presetu";
+    /// settings: what an unset panel.keys.fold amounts to
+    PANEL_KEYS_FOLD_UNSET = "the preset's", "las del preajuste", "z presetu";
+    /// settings: what an unset panel.keys.choose amounts to
+    PANEL_KEYS_CHOOSE_UNSET = "the preset's", "las del preajuste", "z presetu";
+    /// settings: what an unset panel.keys.choose_range amounts to
+    PANEL_KEYS_CHOOSE_RANGE_UNSET = "the preset's", "las del preajuste", "z presetu";
+    /// settings: what an unset panel.keys.choose_all amounts to
+    PANEL_KEYS_CHOOSE_ALL_UNSET = "the preset's", "las del preajuste", "z presetu";
     /// settings: what an unset panel.keys.view amounts to
     PANEL_KEYS_VIEW_UNSET = "the preset's", "las del preajuste", "z presetu";
     /// settings: what an unset panel.keys.peek amounts to

@@ -1,5 +1,6 @@
 use crate::cursor::Cursor;
 use crate::erase::erase;
+use daneel_client::group::GroupLook;
 use daneel_client::panel::{Answer, Health, HostPanes, PaneRow, ServerId};
 use daneel_client::{SessionId, Waiting};
 use daneel_core::keymap::{Do, Keymap};
@@ -28,6 +29,10 @@ pub(crate) enum Named {
         host: String,
         server: ServerId,
         pane: i64,
+    },
+    /// Not a tab's name: the group that the selection's tabs of this machine go into (Put in group…).
+    Group {
+        windows: Tabs,
     },
 }
 
@@ -146,6 +151,34 @@ pub enum Then {
     },
     /// Item 14: `u`, within 30 s of what it undoes.
     Undo(Undo),
+    /// `o`: that group folded or unfolded, as the bar's click on its name does (`daneel group fold`, this desktop's look).
+    Fold {
+        name: String,
+        folded: bool,
+    },
+    /// The selection's Mark seen, Snooze or Export as ▸: the door over these tabs of this machine (`daneel group windows`), now.
+    Door {
+        act: daneel_client::bar_menu::door::Act,
+        windows: Tabs,
+    },
+    /// The selection's Close… or Restart…: the door's question, on this client once the panel has gone.
+    DoorAsk {
+        act: daneel_client::bar_menu::door::Act,
+        windows: Tabs,
+    },
+    /// The selection's Put in group…: these tabs into that group (`daneel group set`).
+    PutInGroup {
+        name: String,
+        windows: Tabs,
+    },
+}
+
+/// This machine's tabs by number (`@N`), with the pid of the tmux server they were read from: numbers start again with a new server, and
+/// whatever acts on them refuses another (audit).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tabs {
+    pub server: i64,
+    pub ids: Vec<u32>,
 }
 
 /// Item 14 (decided 2026-12-22): what `u` undoes, the last snooze, seen or rename the panel did, for `UNDO_FOR` after it; another
@@ -217,11 +250,13 @@ pub(crate) use daneel_client::panel::{STATES, order, queued, rank, says, waits};
 /// One pane among all there are, also after the next answer has put it somewhere else.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Id {
-    host: String,
-    server: Option<ServerId>,
-    pane: i64,
+    pub(crate) host: String,
+    pub(crate) server: Option<ServerId>,
+    pub(crate) pane: i64,
     /// An inbox order's row is its order's id and nothing else (host empty, no server, pane 0).
     order: Option<String>,
+    /// A group's folder row is its name and nothing else (host empty, no server, pane 0).
+    folder: Option<String>,
 }
 
 /// Order rows at most; past them one row says how many more.
@@ -235,6 +270,8 @@ pub(crate) enum Line {
     Order(usize),
     /// How many orders are not listed.
     More(usize),
+    /// A group's folder, its rows under it unless it is folded: its index in `folders`.
+    Folder(usize),
     /// Over the panes that wait for somebody, whatever their host; how many.
     Waiting(usize),
     Host(usize),
@@ -245,6 +282,28 @@ pub(crate) enum Line {
         waiting: bool,
     },
 }
+
+/// A group's folder as `arrange` made it.
+pub(crate) struct Folder {
+    pub(crate) name: String,
+    pub(crate) slot: u8,
+    pub(crate) folded: bool,
+    /// Its rows' states, as a host's heading counts its panes': each state's, the snoozed ones, the ones with no state.
+    pub(crate) counts: [usize; STATES],
+    pub(crate) snoozed: usize,
+    pub(crate) idle: usize,
+    /// Its machines, as indexes into `hosts`, in their order.
+    pub(crate) machines: Vec<usize>,
+    /// Its rows listed in NEED YOU, not under it.
+    pub(crate) waiting: usize,
+    /// Every row of it that is listed: under it (folded or not) and in NEED YOU.
+    pub(crate) rows: Vec<(usize, usize)>,
+    /// Where its first row is: another machine's after this one's, then by host and the host's own order.
+    first: (bool, usize, usize),
+}
+
+/// How long the fold that `o` asked for is shown before the poll's looks say it (`group fold` writes them; a poll in flight has the old ones).
+const FOLD_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub struct Panel {
     pub(crate) keys: Keymap,
@@ -360,6 +419,20 @@ pub struct Panel {
     pub continues: bool,
     /// What `u` undoes and when it was done: only the last action, and none after one that cannot be undone.
     pub(crate) undo: Option<(std::time::Instant, Undo)>,
+    /// `panel.groups`: the rows of a group stand under its folder.
+    pub(crate) groups_on: bool,
+    /// Each group's colour and fold as the last poll read them (`group::tag_rows`).
+    pub(crate) looks: Vec<GroupLook>,
+    /// The folders `arrange` made, in their order.
+    pub(crate) folders: Vec<Folder>,
+    /// What `o` asked for and when: shown until the looks say the same, `FOLD_WAIT` at most.
+    fold_wish: Vec<(String, bool, Instant)>,
+    /// The rows chosen (`a`, `A`, C-a), by pane: the row menu acts on them while there are any.
+    pub(crate) chosen: Vec<Id>,
+    /// Where `A` takes its range from: the last row chosen by itself.
+    pub(crate) anchor: Option<Id>,
+    /// The selection's menu, while it is open.
+    pub(crate) sel_menu: Option<crate::choose::Menu>,
 }
 
 const MAX_FILTER: usize = 100;
@@ -426,6 +499,13 @@ impl Panel {
             ended_cur: Cursor::default(),
             ended_top: 0,
             continues: false,
+            groups_on: true,
+            looks: Vec::new(),
+            folders: Vec::new(),
+            fold_wish: Vec::new(),
+            chosen: Vec::new(),
+            anchor: None,
+            sel_menu: None,
         }
     }
 
@@ -464,6 +544,10 @@ impl Panel {
                     if let Some(l) = labels.iter().find(|l| l.0 == h.name) {
                         text.push('\n');
                         text.push_str(&l.1.to_lowercase());
+                    }
+                    if let Some(g) = &p.group {
+                        text.push('\n');
+                        text.push_str(&g.to_lowercase());
                     }
                     text
                 };
@@ -591,6 +675,9 @@ impl Panel {
         if self.help {
             return self.help_key(k);
         }
+        if self.sel_menu.is_some() {
+            return self.sel_key(k);
+        }
         if self.menu.is_some() {
             return self.menu_key(k);
         }
@@ -628,6 +715,8 @@ impl Panel {
     pub(crate) fn list_do(&mut self, d: Do, esc: bool) -> Then {
         self.acted = None;
         match d {
+            // a selection ends first, before the filter and the panel
+            Do::Close if esc && !self.chosen.is_empty() => self.end_selection(),
             Do::Close if esc && self.narrowed() => {
                 self.filter.clear();
                 self.only = None;
@@ -653,6 +742,11 @@ impl Panel {
             | Do::Host
             | Do::Wake
             | Do::CloseView) => {
+                // with a selection, the menu is the selection's, whatever the cursor is on
+                if d == Do::Menu && !self.chosen.is_empty() {
+                    self.sel_open();
+                    return Then::Stay;
+                }
                 if (self.selected().is_some() || self.order_selected().is_some())
                     && self.cur.takes_slid()
                 {
@@ -663,6 +757,10 @@ impl Panel {
                 if self.order_selected().is_some() {
                     self.order_only();
                     return Then::Stay;
+                }
+                // a folder's row: Enter folds or unfolds it, as `o`
+                if d == Do::Open && matches!(self.lines.get(self.cur.at()), Some(Line::Folder(_))) {
+                    return self.fold();
                 }
                 if d == Do::Menu {
                     self.open_menu();
@@ -710,8 +808,39 @@ impl Panel {
             Do::Last => self.step(isize::MAX),
             Do::NextGroup => self.group(true),
             Do::PrevGroup => self.group(false),
+            Do::Fold => return self.fold(),
+            d @ (Do::Choose | Do::ChooseRange | Do::ChooseAll) => self.pick(d),
         }
         Then::Stay
+    }
+
+    /// `o`: the folder under the cursor, or the selected row's group's, folds or unfolds, here at once and on the bar by `Then::Fold`. A row
+    /// folded away leaves the cursor on its folder.
+    fn fold(&mut self) -> Then {
+        let name = match self.lines.get(self.cur.at()) {
+            Some(Line::Folder(i)) => self.folders[*i].name.clone(),
+            Some(Line::Pane { host, pane, .. }) => match &self.hosts[*host].panes[*pane].group {
+                Some(g) if self.groups_on => g.clone(),
+                Some(_) => {
+                    self.brief(daneel_i18n::panelview::FOLDERS_OFF.get().to_owned());
+                    return Then::Stay;
+                }
+                None => {
+                    self.brief(daneel_i18n::panelview::NOT_IN_A_GROUP.get().to_owned());
+                    return Then::Stay;
+                }
+            },
+            _ => {
+                self.brief(daneel_i18n::panelview::NOT_IN_A_GROUP.get().to_owned());
+                return Then::Stay;
+            }
+        };
+        let folded = !self.folders.iter().any(|f| f.name == name && f.folded);
+        self.fold_wish.retain(|w| w.0 != name);
+        self.fold_wish.push((name.clone(), folded, Instant::now()));
+        self.arrange();
+        self.cur.meant();
+        Then::Fold { name, folded }
     }
 
     /// A mouse button, where the panel was last drawn (`Terminal::mouse`). Board 29: a right click on a row opens its menu; a left one
@@ -727,6 +856,11 @@ impl Panel {
             return Then::Stay;
         }
         if self.missed_open || self.ended_open {
+            return Then::Stay;
+        }
+        // the selection's menu takes keys only: a click closes it
+        if self.sel_menu.is_some() {
+            self.sel_menu = None;
             return Then::Stay;
         }
         let (x, y) = (usize::from(m.x), usize::from(m.y));
@@ -788,6 +922,11 @@ impl Panel {
                 self.order_only();
                 return Then::Stay;
             }
+            // on a chosen row: the selection's menu (groups.md, "On a chosen tab: the selection")
+            if self.on_chosen() {
+                self.sel_open();
+                return Then::Stay;
+            }
             self.open_menu();
         }
         Then::Stay
@@ -804,6 +943,21 @@ impl Panel {
             self.unsynced = names;
             self.ended_arrange();
         }
+    }
+
+    /// panel.groups.
+    pub fn groups_on(&mut self, on: bool) {
+        if self.groups_on != on {
+            let was = self.was();
+            self.groups_on = on;
+            self.arrange();
+            self.settle(was);
+        }
+    }
+
+    /// The groups' colours and folds the poll read, before its answer (`news` arranges).
+    pub fn group_looks(&mut self, looks: Vec<GroupLook>) {
+        self.looks = looks;
     }
 
     /// panel.show_shells.
@@ -946,7 +1100,7 @@ impl Panel {
     }
 
     fn id_at(&self, at: usize) -> Option<Id> {
-        id_of(&self.hosts, &self.inbox, self.lines.get(at)?)
+        id_of(&self.hosts, &self.inbox, &self.folders, self.lines.get(at)?)
     }
 
     /// R6, for the random sequences: each cursor's item is the one at its index.
@@ -1045,10 +1199,7 @@ impl Panel {
 
     /// To the first pane under the next heading that has any, or the one before.
     fn group(&mut self, next: bool) {
-        let firsts = || {
-            (1..self.lines.len())
-                .filter(|&i| is_item(&self.lines[i]) && !is_item(&self.lines[i - 1]))
-        };
+        let firsts = || (1..self.lines.len()).filter(|&i| self.section_starts(i));
         let to = if next {
             firsts().find(|i| *i > self.cur.at())
         } else {
@@ -1060,9 +1211,28 @@ impl Panel {
         }
     }
 
+    /// Whether a section begins at that line: a folder's row (the rows under it are in it), or the first row under a heading.
+    pub(crate) fn section_starts(&self, i: usize) -> bool {
+        matches!(self.lines.get(i), Some(Line::Folder(_)))
+            || (self.lines.get(i).is_some_and(is_item) && (i == 0 || !is_item(&self.lines[i - 1])))
+    }
+
     /// Makes the lines anew, and finds the selected pane among them.
     pub(crate) fn arrange(&mut self) {
-        let needle = self.filter.to_lowercase();
+        let (needle, only_group) = filter_parts(&self.filter);
+        // a chosen pane that has gone leaves the selection
+        let hosts = &self.hosts;
+        self.chosen.retain(|c| {
+            hosts.iter().any(|h| {
+                h.name == c.host
+                    && h.server == c.server
+                    && h.panes.iter().any(|p| p.pane_id == c.pane)
+            })
+        });
+        self.fold_wish.retain(|(n, f, at)| {
+            at.elapsed() < FOLD_WAIT && !self.looks.iter().any(|l| l.name == *n && l.folded == *f)
+        });
+        let folders = self.make_folders();
         let hosts = &self.hosts;
         let key = |h: usize, p: usize| order(h, &hosts[h].panes[p]);
         let mut waiting = Vec::new();
@@ -1076,6 +1246,9 @@ impl Panel {
                 }
                 listable += 1;
                 if !self.hay[h][p].contains(&needle)
+                    || only_group
+                        .as_deref()
+                        .is_some_and(|g| !r.group.as_deref().is_some_and(|n| same_lower(n, g)))
                     || (self.only.is_some() && rank(r.state) != self.only)
                     || self.only_host.as_ref().is_some_and(|n| *n != host.name)
                 {
@@ -1116,8 +1289,55 @@ impl Panel {
             lines.extend(waiting.iter().map(|w| line(w, true)));
             lines.push(Line::Blank);
         }
-        let mut others = others.iter().peekable();
         let all = self.filter.is_empty() && self.only.is_none();
+        let own = self.own.name.as_deref();
+        // the rows of a group under its folder, this machine's first; the rest under their hosts
+        let mut hidden = 0;
+        let mut folders = folders;
+        if !folders.is_empty() {
+            let of = |&(h, p): &(usize, usize)| {
+                let g = hosts[h].panes[p].group.as_deref()?;
+                folders.iter().position(|f| f.name == g)
+            };
+            let mut under: Vec<Vec<(usize, usize)>> = vec![Vec::new(); folders.len()];
+            others.retain(|r| match of(r) {
+                Some(i) => {
+                    under[i].push(*r);
+                    false
+                }
+                None => true,
+            });
+            let waits_in: Vec<(usize, (usize, usize))> =
+                waiting.iter().filter_map(|r| Some((of(r)?, *r))).collect();
+            for (i, r) in waits_in {
+                folders[i].waiting += 1;
+                folders[i].rows.push(r);
+            }
+            for (i, rows) in under.iter().enumerate() {
+                folders[i].rows.extend_from_slice(rows);
+            }
+            for (i, rows) in under.iter_mut().enumerate() {
+                let f = &folders[i];
+                let shown = !rows.is_empty()
+                    || (all
+                        && self
+                            .only_host
+                            .as_ref()
+                            .is_none_or(|n| f.machines.iter().any(|&m| hosts[m].name == *n)));
+                if !shown {
+                    continue;
+                }
+                lines.push(Line::Folder(i));
+                if f.folded {
+                    hidden += rows.len();
+                    continue;
+                }
+                // `others` is by host already: this machine's rows first, the order kept
+                rows.sort_by_key(|&(h, _)| Some(hosts[h].name.as_str()) != own);
+                lines.extend(rows.iter().map(|r| line(r, false)));
+            }
+        }
+        let mut others = others.iter().peekable();
         // "no agent is running" only where every host has said so (audit of 5d5013c: a host not known yet, or failed, may have some)
         self.calm = all
             && self.only_host.is_none()
@@ -1138,7 +1358,6 @@ impl Panel {
                 self.tabs.push(tabs.len());
             }
         }
-        let own = self.own.name.as_deref();
         let remote = || hosts.iter().filter(|h| Some(h.name.as_str()) != own);
         self.silent = remote().next().is_some()
             && remote().all(|h| matches!(h.health, Health::Failed(_) | Health::Stuck(_)));
@@ -1164,27 +1383,42 @@ impl Panel {
                 lines.push(line(o, false));
             }
         }
+        // a folded folder's rows are listed, only not drawn
         let listed = lines
             .iter()
             .filter(|l| matches!(l, Line::Pane { .. }))
-            .count();
+            .count()
+            + hidden;
         self.counted = (listed, listable);
         let at = self.cur.at();
         // a cursor nobody has put anywhere starts on a pane, not on the orders over it: ⏎ on opening still goes to what waits
         let fresh = self.cur.on().is_none();
         let inbox = &self.inbox;
+        let folders_now = &folders;
         self.cur.follow(
             |s| {
-                lines.iter().position(|l| match l {
+                let at = lines.iter().position(|l| match l {
                     Line::Pane { host, pane, .. } => {
                         let h = &hosts[*host];
                         s.order.is_none()
+                            && s.folder.is_none()
                             && h.panes[*pane].pane_id == s.pane
                             && h.server == s.server
                             && h.name == s.host
                     }
                     Line::Order(i) => s.order.as_ref() == Some(&inbox[*i].id),
+                    Line::Folder(i) => s.folder.as_ref() == Some(&folders_now[*i].name),
                     _ => false,
+                });
+                // a row folded away: its folder
+                at.or_else(|| {
+                    let h = hosts
+                        .iter()
+                        .find(|h| h.name == s.host && h.server == s.server)?;
+                    let g = h.panes.iter().find(|p| p.pane_id == s.pane)?.group.as_ref()?;
+                    lines.iter().position(|l| {
+                        matches!(l, Line::Folder(i) if folders_now[*i].folded && folders_now[*i].name == *g)
+                    })
                 })
             },
             // Gone: whatever is there now, or the next, or the one before.
@@ -1196,17 +1430,89 @@ impl Panel {
                 let after = (at..lines.len()).find(|&i| is_item(&lines[i]));
                 after.or_else(|| (0..at).rev().find(|&i| is_item(&lines[i])))
             },
-            |i| id_of(hosts, inbox, &lines[i]),
+            |i| id_of(hosts, inbox, folders_now, &lines[i]),
         );
         if self.cur.at() != at && lines.get(self.cur.at()).is_some_and(is_item) {
             self.beyond = false;
         }
         self.lines = lines;
+        self.folders = folders;
         self.menu_still_holds();
     }
 }
 
 impl Panel {
+    /// Each group of the rows there are (listed or not: a folder whose rows all wait still says so), with its colour, its fold and its counts;
+    /// none with panel.groups off.
+    fn make_folders(&self) -> Vec<Folder> {
+        let mut folders: Vec<Folder> = Vec::new();
+        if !self.groups_on {
+            return folders;
+        }
+        let own = self.own.name.as_deref();
+        for (h, host) in self.hosts.iter().enumerate() {
+            let mine = Some(host.name.as_str()) == own;
+            for (p, r) in host.panes.iter().enumerate() {
+                let Some(g) = r.group.as_deref() else {
+                    continue;
+                };
+                if !r.agent() && !self.show_shells {
+                    continue;
+                }
+                let at = match folders.iter().position(|f| f.name == g) {
+                    Some(i) => i,
+                    None => {
+                        folders.push(Folder {
+                            name: g.to_owned(),
+                            slot: 0,
+                            folded: false,
+                            counts: [0; STATES],
+                            snoozed: 0,
+                            idle: 0,
+                            machines: Vec::new(),
+                            waiting: 0,
+                            rows: Vec::new(),
+                            first: (!mine, h, p),
+                        });
+                        folders.len() - 1
+                    }
+                };
+                let f = &mut folders[at];
+                f.first = f.first.min((!mine, h, p));
+                if !f.machines.contains(&h) {
+                    f.machines.push(h);
+                }
+                match rank(r.state) {
+                    Some(0) if r.snoozed > 0 => f.snoozed += 1,
+                    Some(i) => f.counts[i] += 1,
+                    None if r.ended() => {}
+                    None => f.idle += 1,
+                }
+            }
+        }
+        folders.sort_by_key(|f| f.first);
+        // this machine first among its machines
+        for f in &mut folders {
+            f.machines
+                .sort_by_key(|&h| (Some(self.hosts[h].name.as_str()) != own, h));
+        }
+        let mut auto: Option<Vec<u8>> = None;
+        for i in 0..folders.len() {
+            let look = self.looks.iter().find(|l| l.name == folders[i].name);
+            folders[i].slot = match look {
+                Some(l) => l.slot,
+                // a group the poll has not given a look yet: the automatic colours, in this order
+                None => auto.get_or_insert_with(|| {
+                    let names: Vec<&str> = folders.iter().map(|f| f.name.as_str()).collect();
+                    daneel_client::group::auto_looks(&names)
+                })[i],
+            };
+            let wish = self.fold_wish.iter().find(|w| w.0 == folders[i].name);
+            folders[i].folded = wish.map_or(look.is_some_and(|l| l.folded), |w| w.1);
+        }
+        folders
+    }
+
     /// How many entries the service lists, whatever is shown.
     pub(crate) fn missed_count(&self) -> usize {
         self.hosts.iter().map(|h| h.missed.len()).sum()
@@ -1444,16 +1750,25 @@ fn missed_id(hosts: &[HostPanes], (h, m): (usize, usize)) -> Id {
         server: Some(e.server),
         pane: e.pane,
         order: None,
+        folder: None,
     }
 }
 
-fn id_of(hosts: &[HostPanes], inbox: &[Waiting], l: &Line) -> Option<Id> {
+fn id_of(hosts: &[HostPanes], inbox: &[Waiting], folders: &[Folder], l: &Line) -> Option<Id> {
     match l {
+        Line::Folder(i) => Some(Id {
+            host: String::new(),
+            server: None,
+            pane: 0,
+            order: None,
+            folder: Some(folders.get(*i)?.name.clone()),
+        }),
         Line::Order(i) => Some(Id {
             host: String::new(),
             server: None,
             pane: 0,
             order: Some(inbox.get(*i)?.id.clone()),
+            folder: None,
         }),
         Line::Pane { host, pane, .. } => {
             let h = &hosts[*host];
@@ -1469,7 +1784,25 @@ fn is_pane(l: &Line) -> bool {
 
 /// A row the cursor rests on.
 fn is_item(l: &Line) -> bool {
-    matches!(l, Line::Pane { .. } | Line::Order(_))
+    matches!(l, Line::Pane { .. } | Line::Order(_) | Line::Folder(_))
+}
+
+/// The filter's text to find and the group that `group:NAME` keeps (lower case, its name the rest of the line); `group:` alone keeps any.
+pub(crate) fn filter_parts(filter: &str) -> (String, Option<String>) {
+    let lower = filter.to_lowercase();
+    match lower.find("group:") {
+        Some(at) if at == 0 || lower[..at].ends_with(' ') => {
+            let name = lower[at + 6..].trim();
+            let group = (!name.is_empty()).then(|| name.to_owned());
+            (lower[..at].trim_end().to_owned(), group)
+        }
+        _ => (lower, None),
+    }
+}
+
+/// `name`, in lower case, is `lower` (already lower case), with nothing allocated.
+fn same_lower(name: &str, lower: &str) -> bool {
+    name.chars().flat_map(char::to_lowercase).eq(lower.chars())
 }
 
 pub(crate) fn id(h: &HostPanes, p: &PaneRow) -> Id {
@@ -1478,6 +1811,7 @@ pub(crate) fn id(h: &HostPanes, p: &PaneRow) -> Id {
         server: h.server,
         pane: p.pane_id,
         order: None,
+        folder: None,
     }
 }
 

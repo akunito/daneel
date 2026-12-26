@@ -18,6 +18,8 @@ pub enum Kind {
     Action,
     Session,
     Host,
+    /// A group of tabs (`@daneel_group`): found by its name, or after `group:`; Enter goes to its first tab.
+    Group,
 }
 
 impl Kind {
@@ -26,6 +28,7 @@ impl Kind {
             Kind::Action => '>',
             Kind::Session => '#',
             Kind::Host => '@',
+            Kind::Group => '▸',
         }
     }
 
@@ -34,6 +37,7 @@ impl Kind {
             Kind::Action => t::KIND_ACTION.get(),
             Kind::Session => t::KIND_SESSION.get(),
             Kind::Host => t::KIND_HOST.get(),
+            Kind::Group => t::KIND_GROUP.get(),
         }
     }
 }
@@ -519,6 +523,69 @@ impl Palette {
                 why_not: None,
             });
         }
+        // each group by its first tab: this machine's first, then by session and number, its active pane (as the panel's folder orders them)
+        let own = self.own.as_deref();
+        let first = |h: usize, p: usize| {
+            let (x, q) = (&hosts[h], &hosts[h].panes[p]);
+            (
+                own != Some(x.name.as_str()),
+                h,
+                q.session.as_str(),
+                q.window,
+                !q.active,
+            )
+        };
+        let mut groups: Vec<(&str, usize, usize, Vec<usize>)> = Vec::new();
+        for (h, host) in hosts.iter().enumerate() {
+            if host.server.is_none() {
+                continue;
+            }
+            for (p, pane) in host.panes.iter().enumerate() {
+                let Some(g) = pane.group.as_deref() else {
+                    continue;
+                };
+                match groups.iter_mut().find(|e| e.0 == g) {
+                    Some(e) => {
+                        if first(h, p) < first(e.1, e.2) {
+                            (e.1, e.2) = (h, p);
+                        }
+                        if !e.3.contains(&h) {
+                            e.3.push(h);
+                        }
+                    }
+                    None => groups.push((g, h, p, vec![h])),
+                }
+            }
+        }
+        for (name, h, p, mut machines) in groups {
+            let (host, pane) = (&hosts[h], &hosts[h].panes[p]);
+            let Some(server) = host.server else { continue };
+            machines.sort_by_key(|&m| (own != Some(hosts[m].name.as_str()), m));
+            let on: Vec<&str> = machines.iter().map(|&m| hosts[m].name.as_str()).collect();
+            let completes = format!("group:{name}");
+            self.items.push(Item {
+                kind: Kind::Group,
+                id: completes.clone(),
+                label: name.to_owned(),
+                state_at: None,
+                about: (completes.clone(), on.join(", ")),
+                completes,
+                run: Run::Show {
+                    host: host.name.clone(),
+                    server,
+                    pane: pane.pane_id,
+                },
+                key: None,
+                weight: 0,
+                lately: false,
+                also: Default::default(),
+                tab: false,
+                typed: false,
+                of: String::new(),
+                name_end: usize::MAX,
+                why_not: None,
+            });
+        }
         for i in &mut self.items {
             i.weight = self.uses.weight(&i.id, self.now);
             i.lately = self.uses.lately(&i.id, self.now);
@@ -564,6 +631,8 @@ impl Palette {
             Some('>') => (Some(Kind::Action), &self.needle[1..]),
             Some('#') => (Some(Kind::Session), &self.needle[1..]),
             Some('@') => (Some(Kind::Host), &self.needle[1..]),
+            // `group:NAME`, as the panel's filter has it
+            _ if self.needle.starts_with("group:") => (Some(Kind::Group), &self.needle[6..]),
             _ => (None, self.needle.as_str()),
         };
         let needle = needle.trim_start();
@@ -1452,6 +1521,69 @@ mod tests {
             matches!(p.key(Key::Enter), Then::Run(Run::Panel { state: Some("done"), host: None }, ref id) if id == "panel.state:done")
         );
         assert!(matches!(p.key(Key::Esc), Then::Close));
+    }
+
+    /// A group is found by its name, or only groups after `group:`; Enter goes to its first tab: this machine's first, then by session and
+    /// number, never another machine's first in the list. Negative: a name no group has finds none of them.
+    #[test]
+    fn a_group_is_found_and_enter_goes_to_its_first_tab() {
+        let pane = |id: u32, window: i64, name: &str, group: &str| {
+            format!(
+                r#"{{"session":"s","window":{window},"pane_id":{id},"window_name":"{name}","command":"claude","state":"working","path":"/h/x","title":"t","activity":5,"group":"{group}"}}"#
+            )
+        };
+        let host = |name: &str, panes: &[String]| {
+            format!(
+                r#"{{"host":"{name}","ok":true,"current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[{}]}}"#,
+                panes.join(",")
+            )
+        };
+        let all = format!(
+            r#"{{"hosts":[{},{}]}}"#,
+            host("host-b", &[pane(9, 1, "db", "infra")]),
+            host(
+                "host-a",
+                &[
+                    pane(3, 4, "deploy", "infra"),
+                    pane(2, 2, "api", "infra"),
+                    pane(5, 1, "front", "web")
+                ]
+            ),
+        );
+        let Some(Answer::Hosts(hosts)) = from_wire(&daneel_json::parse(&all).expect("JSON")) else {
+            panic!("an answer");
+        };
+        let mut p = Palette::new(
+            Uses::parse(""),
+            Vec::new(),
+            Some("host-a".to_owned()),
+            None,
+            NOW,
+        );
+        p.news(&hosts);
+        typed(&mut p, "group:inf");
+        assert_eq!(labels(&p), ["infra"]);
+        match p.key(Key::Enter) {
+            Then::Run(Run::Show { host, pane, .. }, id) => {
+                assert_eq!(
+                    (host.as_str(), pane, id.as_str()),
+                    ("host-a", 2, "group:infra")
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        p.key(Key::Ctrl('u'));
+        typed(&mut p, "web");
+        assert!(
+            p.shown
+                .iter()
+                .any(|s| p.items[s.1].kind == Kind::Group && p.items[s.1].label == "web"),
+            "{:?}",
+            labels(&p)
+        );
+        p.key(Key::Ctrl('u'));
+        typed(&mut p, "group:nope");
+        assert!(labels(&p).is_empty(), "{:?}", labels(&p));
     }
 
     #[test]

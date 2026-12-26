@@ -10,9 +10,14 @@
     )
 )]
 
+mod choose;
+#[cfg(test)]
+mod choose_tests;
 mod cursor;
 mod erase;
 mod fix;
+#[cfg(test)]
+mod folders_tests;
 mod fuzzy;
 mod help;
 mod model;

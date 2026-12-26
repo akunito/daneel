@@ -25,6 +25,9 @@ crate::texts! {
     ERROR_LIST = "list the error codes", "listar los códigos de error", "wypisz kody błędów";
     INIT_DETECT = "propose a configuration", "proponer una configuración", "zaproponuj konfigurację";
     PALETTE_SHOW = "find any action, agent pane or host by a few letters, and run it", "encontrar cualquier acción, panel de agente o equipo con unas pocas letras y ejecutarlo", "znajdź dowolną akcję, panel agenta lub komputer po kilku literach i uruchom go";
+    PANEL_CHOOSE = "the selected row into the selection or out of it", "la fila seleccionada entra en la selección o sale de ella", "wybrany wiersz do zaznaczenia lub z niego";
+    PANEL_CHOOSE_ALL = "every row of the section into the selection or out of it", "todas las filas de la sección entran en la selección o salen de ella", "wszystkie wiersze sekcji do zaznaczenia lub z niego";
+    PANEL_CHOOSE_RANGE = "every row from the last one chosen to the selected one into the selection", "todas las filas desde la última elegida hasta la seleccionada entran en la selección", "wszystkie wiersze od ostatnio wybranego do wybranego do zaznaczenia";
     PANEL_CLOSE = "close the panel", "cerrar el tablero", "zamknij tablicę";
     /// the tab is a view: the pane's home is another machine
     PANEL_CLOSE_VIEW = "close the tab that shows the pane here (a view of another machine's)", "cerrar la pestaña que muestra aquí el panel (una vista del panel de otro equipo)", "zamknij kartę pokazującą tutaj panel (widok panelu z innego komputera)";
@@ -35,6 +38,7 @@ crate::texts! {
     PANEL_EXPORT = "export the pane", "exportar el panel", "eksportuj panel";
     PANEL_FILTER = "only show what contains a text", "mostrar solo lo que contiene un texto", "pokaż tylko to, co zawiera tekst";
     PANEL_FIRST = "the first pane", "el primer panel", "pierwszy panel";
+    PANEL_FOLD = "fold or unfold the group of the selected row", "plegar o desplegar el grupo de la fila seleccionada", "zwiń lub rozwiń grupę wybranego wiersza";
     PANEL_FORK = "fork the pane's session here (not built yet)", "bifurcar aquí la sesión del panel (aún no disponible)", "rozwidl tutaj sesję panelu (jeszcze niedostępne)";
     PANEL_HELP = "show the keys", "mostrar las teclas", "pokaż klawisze";
     PANEL_HOST = "the menu of the pane's host", "el menú del equipo del panel", "menu komputera panelu";
@@ -98,6 +102,9 @@ pub static BY_ACTION: &[(&str, &crate::T)] = &[
     ("file.send", &FILE_SEND),
     ("init.detect", &INIT_DETECT),
     ("palette.show", &PALETTE_SHOW),
+    ("panel.choose", &PANEL_CHOOSE),
+    ("panel.choose_all", &PANEL_CHOOSE_ALL),
+    ("panel.choose_range", &PANEL_CHOOSE_RANGE),
     ("panel.close", &PANEL_CLOSE),
     ("panel.close_view", &PANEL_CLOSE_VIEW),
     ("panel.continue", &PANEL_CONTINUE),
@@ -107,6 +114,7 @@ pub static BY_ACTION: &[(&str, &crate::T)] = &[
     ("panel.export", &PANEL_EXPORT),
     ("panel.filter", &PANEL_FILTER),
     ("panel.first", &PANEL_FIRST),
+    ("panel.fold", &PANEL_FOLD),
     ("panel.fork", &PANEL_FORK),
     ("panel.help", &PANEL_HELP),
     ("panel.host", &PANEL_HOST),

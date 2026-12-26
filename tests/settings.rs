@@ -300,15 +300,15 @@ fn it_captures_a_key_and_applies_it() {
     goto(&p, "panel.keys.open");
     p.send(&["Enter"]);
     p.sees("capturing · press the new key");
-    p.text("o");
-    p.sees("no other panel action has o");
+    p.text("b");
+    p.sees("no other panel action has b");
     p.send(&["Enter"]);
     p.sees("●1 pending");
     p.send(&["A"]);
     p.sees("applied 1");
     let c = p.file("config.toml");
     assert!(
-        c.starts_with(SHARED) && c.contains("[machine.host-b.panel.keys]\nopen = \"o\"\n"),
+        c.starts_with(SHARED) && c.contains("[machine.host-b.panel.keys]\nopen = \"b\"\n"),
         "{c}"
     );
     assert_eq!(p.file("local.toml"), LOCAL);

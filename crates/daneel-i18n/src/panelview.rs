@@ -26,6 +26,18 @@ crate::texts! {
     FILTER_COUNT = "{0} of {1}", "{0} de {1}", "{0} z {1}";
     /// the filter field's placeholder
     FILTER_PLACEHOLDER = "filter by host, project or state", "por equipo, proyecto o estado", "komputer, projekt lub stan";
+    /// the filter field's placeholder where some rows are in a group (`group:` and the name are typed as they are)
+    FILTER_PLACEHOLDER_GROUPS = "filter by host, project, state or group:NAME", "por equipo, proyecto, estado o group:NOMBRE", "komputer, projekt, stan lub group:NAZWA";
+    /// the title while rows are chosen; {0}: how many
+    SELECTED_COUNT = "{0} selected · esc ends it", "{0} seleccionadas · esc termina", "zaznaczone: {0} · esc kończy";
+    /// a group's folder row, after its machines: its rows are not shown under it
+    FOLDED = "folded", "plegado", "zwinięty";
+    /// a group's folder row: how many of its rows are listed in NEED YOU instead; {0}: how many
+    IN_NEED_YOU = "{0} in NEED YOU", "{0} en TE NECESITAN", "{0} w CZEKAJĄ";
+    /// the fold key on a row of no group
+    NOT_IN_A_GROUP = "this row is in no group", "esta fila no está en ningún grupo", "ten wiersz nie należy do żadnej grupy";
+    /// the fold key with panel.groups off
+    FOLDERS_OFF = "the panel shows no folders: panel.groups is off", "el tablero no muestra carpetas: panel.groups está desactivado", "tablica nie pokazuje folderów: panel.groups jest wyłączone";
     /// the "all states" chip after the filter field
     ALL_CHIP = " all ", " todo ", " wszystkie ";
     /// the list when no host is configured
@@ -144,6 +156,8 @@ crate::texts! {
     RECONNECTING_SINCE = "reconnecting since {0}", "reconectando desde {0}", "łączenie od {0}";
     /// a healthy host's heading, when it is this machine
     HERE_HEADING = "here", "aquí", "tutaj";
+    /// a healthy host's heading, when rows of it stand under the groups' folders: it counts the others
+    IN_NO_GROUP_HEADING = "· in no group", "· en ningún grupo", "· bez grupy";
     /// a healthy host's heading; {0}: how long ago (age units)
     AGO_AFTER = "{0} ago", "hace {0}", "{0} temu";
     /// a healthy host's heading without a tmux server

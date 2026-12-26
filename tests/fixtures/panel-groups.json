@@ -1,0 +1,145 @@
+{
+ "hosts": [
+  {
+   "host": "host-a",
+   "ok": true,
+   "age_ms": 700,
+   "server": {
+    "pid": 10,
+    "start_time": 100,
+    "version": "3.8a"
+   },
+   "rejected": 0,
+   "current": true,
+   "panes": [
+    {
+     "session": "main",
+     "window": 1,
+     "window_id": 1,
+     "pane_id": 1,
+     "window_name": "api",
+     "command": "claude",
+     "state": "done",
+     "block": null,
+     "claude_session": null,
+     "opencode_session": null,
+     "window_active": true,
+     "pane_active": true,
+     "attached": 0,
+     "activity": 9999999999,
+     "path": "/srv/example/api",
+     "title": "",
+     "group": "infra"
+    },
+    {
+     "session": "main",
+     "window": 2,
+     "window_id": 2,
+     "pane_id": 2,
+     "window_name": "deploy",
+     "command": "claude",
+     "state": "working",
+     "block": null,
+     "claude_session": null,
+     "opencode_session": null,
+     "window_active": true,
+     "pane_active": true,
+     "attached": 0,
+     "activity": 9999999999,
+     "path": "/srv/example/ops",
+     "title": "",
+     "group": "infra"
+    },
+    {
+     "session": "main",
+     "window": 4,
+     "window_id": 4,
+     "pane_id": 4,
+     "window_name": "front",
+     "command": "claude",
+     "state": "blocked",
+     "block": "permission",
+     "claude_session": null,
+     "opencode_session": null,
+     "window_active": true,
+     "pane_active": true,
+     "attached": 0,
+     "activity": 9999999999,
+     "path": "/srv/example/front",
+     "title": "",
+     "group": "web"
+    },
+    {
+     "session": "main",
+     "window": 5,
+     "window_id": 5,
+     "pane_id": 5,
+     "window_name": "docs",
+     "command": "claude",
+     "state": "done",
+     "block": null,
+     "claude_session": null,
+     "opencode_session": null,
+     "window_active": true,
+     "pane_active": true,
+     "attached": 0,
+     "activity": 9999999999,
+     "path": "/srv/example/docs",
+     "title": "",
+     "group": "web"
+    },
+    {
+     "session": "main",
+     "window": 6,
+     "window_id": 6,
+     "pane_id": 6,
+     "window_name": "notes",
+     "command": "claude",
+     "state": "working",
+     "block": null,
+     "claude_session": null,
+     "opencode_session": null,
+     "window_active": true,
+     "pane_active": true,
+     "attached": 0,
+     "activity": 9999999999,
+     "path": "/srv/example/notes",
+     "title": ""
+    }
+   ]
+  },
+  {
+   "host": "host-b",
+   "ok": true,
+   "age_ms": 700,
+   "server": {
+    "pid": 11,
+    "start_time": 100,
+    "version": "3.8a"
+   },
+   "rejected": 0,
+   "current": true,
+   "panes": [
+    {
+     "session": "main",
+     "window": 3,
+     "window_id": 3,
+     "pane_id": 3,
+     "window_name": "db",
+     "command": "claude",
+     "state": "working",
+     "block": null,
+     "claude_session": null,
+     "opencode_session": null,
+     "window_active": true,
+     "pane_active": true,
+     "attached": 0,
+     "activity": 9999999999,
+     "path": "/srv/example/db",
+     "title": "",
+     "group": "infra"
+    }
+   ]
+  }
+ ]
+}

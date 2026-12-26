@@ -547,7 +547,8 @@
             expect_fail "does not inherit" 'sed -i "/^\[lints\]/,+1d" crates/daneel-term/Cargo.toml'
           '';
 
-          # check-lab-hermetic can fail: a test that writes into its XDG_STATE_HOME without lab_env, and one under HOME. And each decoy: the
+          # check-lab-hermetic can fail: a test that writes into its XDG_STATE_HOME without lab_env, one under HOME, one into the downloads
+          # folder (an export). And each decoy: the
           # developer's tmux server, read or ended, at both places where a default socket is; a program of theirs. Here only: with a slip in the
           # script these would reach the real server of whoever ran them by hand (2026-12-21: TMUX, set inside a tmux, comes before TMUX_TMPDIR).
           lab-hermetic-negative = mkCheck "lab-hermetic-negative" (rust ++ [ tools.tmux ]) ''
@@ -577,7 +578,8 @@
             EOF
             [ ! -e "/tmp/tmux-$(id -u)/default" ] || { echo "the decoy's link is left" >&2; exit 1; }
             for leak in 'std::env::var_os("XDG_STATE_HOME").map(|d| std::fs::write(std::path::Path::new(&d).join("x"), "x"));' \
-              'std::env::var_os("HOME").map(|d| std::fs::write(std::path::Path::new(&d).join(".bash_history"), "x"));'; do
+              'std::env::var_os("HOME").map(|d| std::fs::write(std::path::Path::new(&d).join(".bash_history"), "x"));' \
+              'std::env::var_os("XDG_DOWNLOAD_DIR").map(|d| std::fs::write(std::path::Path::new(&d).join("x.txt"), "x"));'; do
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
               printf '\n#[test]\nfn canary_leak() {\n    let _ = %s\n}\n' "$leak" >> "$TMPDIR/m/crates/daneel-transport/tests/run.rs"
               if (cd "$TMPDIR/m" && scripts/check-lab-hermetic cargo test --offline --locked -p daneel-transport --test run canary_leak) 2>"$TMPDIR/err"; then

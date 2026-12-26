@@ -474,6 +474,8 @@ pub enum Of<'a> {
     Tab(&'a str),
     /// The group of this name, on the session's bar (a command's question: `daneel group close NAME`).
     Named(&'a str),
+    /// These tabs, `@N,@N…` (the panel's chosen rows: `daneel group windows close @N…`).
+    Ids(&'a str),
 }
 
 /// What a question is read from, as it was when it opened.
@@ -512,7 +514,7 @@ fn read_ask(
     let server = server(config)?;
     let tabs = read(config, session)?;
     let window = match of {
-        Of::Chosen | Of::Named(_) => None,
+        Of::Chosen | Of::Named(_) | Of::Ids(_) => None,
         Of::Group(w) | Of::Tab(w) => super::number(w),
     };
     let group = match of {
@@ -524,7 +526,7 @@ fn read_ask(
             .iter()
             .find(|t| t.group.as_deref() == Some(name))
             .and_then(|t| t.group.clone()),
-        Of::Chosen | Of::Tab(_) => None,
+        Of::Chosen | Of::Tab(_) | Of::Ids(_) => None,
     };
     let ids: Vec<u32> = match of {
         // the group went since its menu: nothing
@@ -544,6 +546,13 @@ fn read_ask(
                 return Err(skipped(&text::HAD_CLOSED));
             }
             own
+        }
+        Of::Ids(list) => {
+            let want: Vec<u32> = list.split(',').filter_map(super::number).collect();
+            tabs.iter()
+                .filter(|t| want.contains(&t.id))
+                .map(|t| t.id)
+                .collect()
         }
         Of::Chosen => {
             let chosen: Vec<u32> = crate::select::chosen(client_name, session)?
@@ -652,6 +661,7 @@ fn long_words<'a>(what: &'a str, session: &'a str, mode: &'a str, of: Of<'a>) ->
         Of::Group(m) => w.extend(["group", m]),
         Of::Tab(m) => w.extend(["tab", m]),
         Of::Named(n) => w.extend(["name", n]),
+        Of::Ids(l) => w.extend(["ids", l]),
     }
     w
 }

@@ -20,6 +20,7 @@ crate::texts! {
     KIND_ACTION = "action", "acción", "akcja";
     KIND_SESSION = "session", "sesión", "sesja";
     KIND_HOST = "host", "equipo", "komputer";
+    KIND_GROUP = "group", "grupo", "grupa";
     KIND_ACTIONS = "actions", "acciones", "akcje";
     KIND_HOSTS = "hosts", "equipos", "komputery";
     KIND_SESSIONS = "sessions", "sesiones", "sesje";

@@ -27,6 +27,8 @@ struct News {
     look: Option<(Peek, Result<String, String>)>,
     /// A configuration read again, for the main loop to take between frames: its theme, its keys, and `mine` for everything the loop asks of it.
     config: Option<Config>,
+    /// The groups' looks read with the answer (`group::tag_rows`), which has its rows' groups already.
+    looks: Option<Vec<daneel_client::group::GroupLook>>,
 }
 
 /// The pane to look at.
@@ -56,6 +58,7 @@ fn configure(panel: &mut Panel, config: &Config) {
     panel.continues = config.sync_command.is_some();
     panel.preview_lines = usize::from(config.open.preview_lines);
     panel.show_shells(config.open.show_shells);
+    panel.groups_on(config.open.groups);
     panel.streamed(
         config
             .hosts
@@ -87,6 +90,9 @@ fn take(news: News, mine: &mut Config, panel: &mut Panel, now: i64) -> bool {
         redraw = daneel_client::needs_full_redraw(&mine.theme, &c.theme);
         configure(panel, &c);
         *mine = c;
+    }
+    if let Some(l) = news.looks {
+        panel.group_looks(l);
     }
     if let Some(a) = news.answer {
         panel.news(a, now);
@@ -179,6 +185,27 @@ impl<T: Send + 'static> Asked<T> {
         if self.0.is_some() && panel.message.is_none() {
             panel.say(daneel_i18n::panel::ASKING_THE_LEASE.get());
         }
+    }
+}
+
+/// One of the selection's items on its own thread (`Asked`); a second while one is done is told so, and dropped.
+fn act_aside<W: Write + Send + 'static>(
+    acting: &mut Asked<String>,
+    panel: &mut Panel,
+    wake: std::io::Result<W>,
+    ask: impl FnOnce() -> String + Send + 'static,
+) {
+    let wake = match wake {
+        Ok(w) => w,
+        Err(e) => {
+            panel.say(daneel_i18n::panel::NO_ANSWER_PIPE.fill(&[&e]).to_string());
+            return;
+        }
+    };
+    match acting.start(ask, wake) {
+        Ok(true) => {}
+        Ok(false) => panel.say(daneel_i18n::panel::ONE_DOOR.get()),
+        Err(e) => panel.say(e.said_bare().to_string()),
     }
 }
 
@@ -321,11 +348,16 @@ pub fn run(
     })?;
     let asked_wake = waker.try_clone().map_err(failed)?;
     let mut asked: Asked<Result<own::Continued, Cow<'static, str>>> = Asked(None);
+    // the selection's Mark seen, Snooze, Export and Put in group…: tmux calls with 3 s deadlines each, captures and files, on a thread of
+    // their own, the panel drawing and taking keys meanwhile (audit); what each says comes back for the footer
+    let mut acting: Asked<String> = Asked(None);
     let here = runtime.to_owned();
     let (mut config, runtime, slot) = (config.clone(), runtime.to_owned(), news.clone());
     let mut mine = config.clone();
     aside(move || {
         let mut inbox = InboxReader::default();
+        // the last tags read: a read that fails or is slow keeps them (no folder comes and goes); none before the first
+        let mut tags: Option<daneel_client::group::Tags> = None;
         loop {
             let mut answer = panel_now(&config, &runtime);
             // Which of the two has the old one?
@@ -342,12 +374,34 @@ pub fn run(
             }
             // empty, with nothing read, under a configuration with no inbox
             let waiting = inbox.waiting(&config);
-            let had = {
-                let mut news = lock(&slot);
-                news.inbox = Some(waiting);
-                news.answer.replace(answer)
-            };
-            if had.is_none() && waker.write_all(&[0]).is_err() {
+            let mut publish =
+                |answer: Answer, looks: Option<Vec<daneel_client::group::GroupLook>>| {
+                    let had = {
+                        let mut news = lock(&slot);
+                        news.inbox = Some(waiting.clone());
+                        if looks.is_some() {
+                            news.looks = looks;
+                        }
+                        news.answer.replace(answer)
+                    };
+                    had.is_some() || waker.write_all(&[0]).is_ok()
+                };
+            // each row's group, as ls --json has it: two calls of tmux with each answer, none a frame. The first answer goes out before them,
+            // untagged: what Enter on opening goes to never waits for the tags (audit: the palette's `>next` went nowhere)
+            if let Answer::Hosts(hosts) = &mut answer {
+                if tags.is_none() && !publish(Answer::Hosts(hosts.clone()), None) {
+                    return;
+                }
+                if let Some(t) = daneel_client::group::tags_now(&config, hosts) {
+                    tags = Some(t);
+                }
+                let looks = tags
+                    .as_ref()
+                    .map(|t| daneel_client::group::tag_rows(&config, hosts, t));
+                if !publish(answer, looks) {
+                    return;
+                }
+            } else if !publish(answer, None) {
                 return;
             }
             std::thread::sleep(EVERY);
@@ -844,6 +898,66 @@ pub fn run(
                                 Some(&here),
                             );
                         }
+                        // the selection's items: the door, as for a group or `--select` (bar_menu/door.rs)
+                        Then::Door { act, windows } => {
+                            let (config, service) = (mine.clone(), service.clone());
+                            let ask = move || {
+                                let program = std::env::current_exe()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                                let over = daneel_client::bar_menu::door::Over::Windows(
+                                    &windows.ids,
+                                    windows.server,
+                                );
+                                match daneel_client::bar_menu::door::run(
+                                    &config,
+                                    Some(&service),
+                                    act,
+                                    over,
+                                    &program,
+                                ) {
+                                    Ok(d) => door_said(act, &d.data, config.snooze_minutes),
+                                    Err(e) => e.said_bare().to_string(),
+                                }
+                            };
+                            act_aside(&mut acting, &mut panel, asked_wake.try_clone(), ask);
+                        }
+                        // Close… and Restart… ask on this client, where the panel was: it goes first
+                        Then::DoorAsk { act, windows } => {
+                            match own::ask_later(&mine, act.word(), windows.server, &windows.ids) {
+                                Ok(()) => {
+                                    end.why = "the selection's question";
+                                    return Ok(());
+                                }
+                                Err(why) => panel.say(why),
+                            }
+                        }
+                        Then::PutInGroup { name, windows } => {
+                            let config = mine.clone();
+                            let ask = move || {
+                                let ids: Vec<String> =
+                                    windows.ids.iter().map(|w| format!("@{w}")).collect();
+                                let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                                match daneel_client::group::set_on(
+                                    &config,
+                                    windows.server,
+                                    &name,
+                                    &ids,
+                                ) {
+                                    Ok(()) => daneel_i18n::panel::PUT_IN_GROUP_DONE
+                                        .fill(&[&name, &ids.len()])
+                                        .to_string(),
+                                    Err(e) => e.said_bare().to_string(),
+                                }
+                            };
+                            act_aside(&mut acting, &mut panel, asked_wake.try_clone(), ask);
+                        }
+                        // this desktop's look of the group, as the bar's click on its name: the bar is laid out again
+                        Then::Fold { name, folded } => {
+                            if let Err(e) = daneel_client::group::fold(&mine, &name, folded) {
+                                panel.say(e.said_bare().to_string());
+                            }
+                        }
                         Then::Doctor => match own::doctor_later(&mine) {
                             Ok(()) => return Ok(()),
                             Err(why) => panel.say(why),
@@ -926,6 +1040,9 @@ pub fn run(
                                 Err(why) => panel.say(why),
                             }
                         }
+                        if let Some(said) = acting.take() {
+                            panel.say(said);
+                        }
                     }
                 }
             }
@@ -958,6 +1075,45 @@ fn aside(f: impl FnOnce() + Send + 'static) -> Result<(), Error> {
     }
 }
 
+/// What the door did over the selection, for the footer: the item, how many of how many, and why the first left out was.
+fn door_said(
+    act: daneel_client::bar_menu::door::Act,
+    data: &daneel_json::Value,
+    minutes: i64,
+) -> String {
+    use daneel_client::bar_menu::door::Act;
+    use daneel_json::Value;
+    let item = match act {
+        Act::Seen => crate::choose::Item::Seen,
+        Act::Snooze => crate::choose::Item::Snooze,
+        _ => crate::choose::Item::Export,
+    };
+    let what = crate::choose::label(item, minutes);
+    let what = what.trim_end_matches(" ▸");
+    let int = |k: &str| data.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let (done, not, left) = (int("done"), int("not"), int("left"));
+    let all = done + not + left;
+    let why = data
+        .get("tabs")
+        .and_then(Value::as_array)
+        .and_then(|t| {
+            t.iter()
+                .find(|t| t.get("done").and_then(Value::as_bool) == Some(false))
+        })
+        .and_then(|t| t.get("why"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if done == all {
+        daneel_i18n::panel::DOOR_RESULT
+            .fill(&[&what, &done, &all])
+            .to_string()
+    } else {
+        daneel_i18n::panel::DOOR_RESULT_LEFT
+            .fill(&[&what, &done, &all, &(not + left), &why])
+            .to_string()
+    }
+}
+
 /// Where the palette keeps what was used; `None` with privacy.palette_history false: nothing read, nothing written.
 fn history_file(config: &Config) -> Option<std::path::PathBuf> {
     crate::recent::path().filter(|_| config.open.palette_history)
@@ -979,10 +1135,27 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
     let (slot, here, runtime) = (news.clone(), config.clone(), runtime.to_owned());
     // Never joined: it may be waiting for an answer when this ends.
     aside(move || {
-        loop {
-            let answer = panel_now(&here, &runtime);
+        let mut tags: Option<daneel_client::group::Tags> = None;
+        let mut publish = |answer: Answer| {
             let had = lock(&slot).replace(answer);
-            if had.is_none() && waker.write_all(&[0]).is_err() {
+            had.is_some() || waker.write_all(&[0]).is_ok()
+        };
+        loop {
+            let mut answer = panel_now(&here, &runtime);
+            // the groups, for `group:NAME`, as the panel's poll has them: the first answer before them, untagged (audit: `>next` from a
+            // palette that had no answer yet went nowhere)
+            if let Answer::Hosts(hosts) = &mut answer {
+                if tags.is_none() && !publish(Answer::Hosts(hosts.clone())) {
+                    return;
+                }
+                if let Some(t) = daneel_client::group::tags_now(&here, hosts) {
+                    tags = Some(t);
+                }
+                if let Some(t) = &tags {
+                    daneel_client::group::tag_rows(&here, hosts, t);
+                }
+            }
+            if !publish(answer) {
                 return;
             }
             std::thread::sleep(EVERY);

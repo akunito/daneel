@@ -1895,3 +1895,139 @@ fn the_row_menu_speaks_the_language_chosen() {
     s.press_when(PANE, "host-a 0", &["."]);
     wait_for(&s, |t| t.contains("Open here") && t.contains("Mark seen"));
 }
+
+/// Groups in the panel: a tab's `@daneel_group` on this machine's tmux puts its row under the group's folder, and another machine's row only
+/// where a view tab here that shows it is in the group; nothing else is read. `o` folds the folder, this desktop's look (a panel opened again
+/// has it folded), Enter on it unfolds it; `group:NAME` keeps that group's rows; a group taken off a tab leaves its folder at the next poll.
+/// Negatives: a session's own `@daneel_group` is nobody's group, and host-b's pane that no view tab shows stays under host-b.
+#[test]
+fn a_groups_folder_shows_with_its_rows() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("groups", 120, 30, "");
+    let runtime = s.root().join("r");
+    std::fs::write(
+        s.root().join("c/daneel/config.json"),
+        format!(
+            r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-b":{{}}}},"tmux":{{"socket":"{}"}}}}"#,
+            s.sock()
+        ),
+    )
+    .expect("write");
+    for name in ["api", "deploy", "notes", "view-b"] {
+        s.ok(&[
+            "new-window",
+            "-d",
+            "-t",
+            "lab:",
+            "-n",
+            name,
+            "exec sleep 1000",
+        ]);
+    }
+    daneel_lab::view_tab(|a| s.ok(a), "lab:view-b", "host-b/42-99/5");
+    for tab in ["api", "deploy", "view-b"] {
+        s.ok(&[
+            "set-option",
+            "-w",
+            "-t",
+            &format!("lab:{tab}"),
+            "@daneel_group",
+            "infra",
+        ]);
+    }
+    s.ok(&["set-option", "-t", "lab", "@daneel_group", "web"]);
+    let ask =
+        |tab: &str, what: &str| s.ok(&["display-message", "-p", "-t", &format!("lab:{tab}"), what]);
+    let row = |tab: &str, state: &str| {
+        format!(
+            r#"{{"session":"lab","window":{},"window_id":{},"pane_id":{},"window_name":"{tab}","command":"claude","state":"{state}","path":"/srv/example/{tab}","title":"","activity":9999999999}}"#,
+            ask(tab, "#{window_index}"),
+            ask(tab, "#{window_id}").trim_start_matches('@'),
+            ask(tab, "#{pane_id}").trim_start_matches('%'),
+        )
+    };
+    let other = |pane: u32, name: &str| {
+        format!(
+            r#"{{"session":"main","window":{pane},"window_id":{pane},"pane_id":{pane},"window_name":"{name}","command":"claude","state":"working","path":"/srv/example/{name}","title":"","activity":9999999999}}"#
+        )
+    };
+    let answer = format!(
+        r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":{},"start_time":1}},"panes":[{},{},{}]}},{{"host":"host-b","ok":true,"current":true,"age_ms":1,"server":{{"pid":42,"start_time":99}},"panes":[{},{}]}}]}}"#,
+        s.ok(&["display-message", "-p", "#{pid}"]),
+        row("api", "done"),
+        row("deploy", "working"),
+        row("notes", "working"),
+        other(5, "db"),
+        other(6, "cache"),
+    );
+    let _fake = Fake::start(&runtime, &answer);
+    run(&s, s.root(), &runtime);
+    let t = wait_for(&s, |t| t.contains("▾ infra"));
+    let at = |t: &str, what: &str| t.lines().position(|l| l.contains(what));
+    assert!(
+        t.contains("▾ infra · host-a, host-b · 1 in NEED YOU"),
+        "{t}"
+    );
+    // under it, each row with its machine: deploy, and host-b's db through the view tab
+    let (folder, deploy, db) = (
+        at(&t, "▾ infra"),
+        at(&t, "host-a 2 deploy"),
+        at(&t, "host-b 5 db"),
+    );
+    assert!(folder < deploy && deploy < db, "{t}");
+    // NEED YOU's api says its group; notes and host-b's cache under their hosts, in no folder; the session's option made no group
+    assert!(
+        t.lines()
+            .any(|l| l.contains(" api") && l.contains("▸infra")),
+        "{t}"
+    );
+    assert!(at(&t, "host-a ● here") < at(&t, " notes"), "{t}");
+    assert!(
+        at(&t, "host-b ●") < at(&t, " cache") && !t.contains("host-b 6 cache"),
+        "{t}"
+    );
+    assert!(!t.contains("web"), "{t}");
+
+    // o on the folder (the cursor starts on api): folded here, and in this desktop's looks: a panel opened again has it folded
+    s.press_when(PANE, "▾ infra", &["Down", "o"]);
+    let t = wait_for(&s, |t| t.contains("▸ infra · host-a, host-b · folded"));
+    assert!(!t.contains("2 deploy") && !t.contains("5 db"), "{t}");
+    s.press_when(PANE, "folded", &["q"]);
+    wait_for(&s, |t| t.contains("rc 0"));
+    run(&s, s.root(), &runtime);
+    wait_for(&s, |t| t.contains("▸ infra · host-a, host-b · folded"));
+    // Enter on the folder unfolds it
+    s.press_when(PANE, "folded", &["Down", "Enter"]);
+    wait_for(&s, |t| {
+        t.contains("▾ infra") && t.contains("host-a 2 deploy")
+    });
+
+    // group:NAME keeps that group's rows, NEED YOU's too
+    s.press_when(
+        PANE,
+        "host-a 2 deploy",
+        &[
+            "/", "g", "r", "o", "u", "p", ":", "i", "n", "f", "r", "a", "Enter",
+        ],
+    );
+    let t = wait_for(&s, |t| {
+        !t.contains(" notes") && t.contains("host-a 2 deploy")
+    });
+    assert!(
+        t.contains(" api") && t.contains("host-b 5 db") && !t.contains("cache"),
+        "{t}"
+    );
+    s.press_when(PANE, "group:infra", &["Escape"]);
+    wait_for(&s, |t| t.contains(" notes"));
+
+    // a group taken off a tab: its row leaves the folder at the next poll, under its host
+    s.ok(&["set-option", "-wu", "-t", "lab:deploy", "@daneel_group"]);
+    let t = wait_for(&s, |t| {
+        !t.contains("host-a 2 deploy") && t.contains(" 2 deploy")
+    });
+    assert!(at(&t, "host-a ● here") < at(&t, " 2 deploy"), "{t}");
+    s.press_when(PANE, " 2 deploy", &["q"]);
+    wait_for(&s, |t| t.contains("rc 0"));
+}

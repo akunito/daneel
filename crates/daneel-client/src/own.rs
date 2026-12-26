@@ -452,6 +452,48 @@ pub fn doctor_later(config: &Config) -> Result<(), &'static str> {
     popup_later(config, &crate::menu::doctor_popup(program))
 }
 
+/// The panel's Close… or Restart… over its chosen tabs (`act`) of the server of pid `server`: `daneel group windows ACT PID @N…` on the
+/// panel's client once its popup has gone, 0.3 s later, so that the door's question opens there (it refuses where a popup is open). The door
+/// asks, as for a group or `--select`. Nobody reads what that run-shell prints, and tmux shows a failing one's command line in view mode over
+/// the pane, which takes the person's keys (audit): the door's refusal is told as a toast (DANEEL_TOLD), the command line prints nothing and,
+/// should it fail even so, the client's status line says so.
+pub fn ask_later(
+    config: &Config,
+    act: &str,
+    server: i64,
+    windows: &[u32],
+) -> Result<(), &'static str> {
+    let c = client(config)?;
+    let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
+    let program = program.to_str().ok_or("cannot tell where daneel is")?;
+    let line = ask_later_line(&c.name, program, act, server, windows);
+    let args = ["run-shell", "-b", "-C", "-d", "0.3", &line];
+    local_tmux(config, &args, DEADLINE)
+        .map(drop)
+        .ok_or("tmux did not take it")
+}
+
+/// `ask_later`'s command list for `run-shell -C`, on `client` (tests/bar_menu.rs runs it with a server that is not the one).
+pub fn ask_later_line(
+    client: &str,
+    program: &str,
+    act: &str,
+    server: i64,
+    windows: &[u32],
+) -> String {
+    let env = format!("DANEEL_CLIENT={client}");
+    let pid = server.to_string();
+    let ids: Vec<String> = windows.iter().map(|w| format!("@{w}")).collect();
+    let mut words = vec![program, "group", "windows", act, &pid];
+    words.extend(ids.iter().map(String::as_str));
+    let words = ShellLine::env_words(&[&env, "DANEEL_TOLD=1"], &words);
+    let said = format!("daneel: {act} from the panel could not ask");
+    let fallback = ["tmux", "display-message", "-c", client, said.as_str()];
+    TmuxLine::shell_replacing(client, &ShellLine::quiet(words, fallback))
+        .as_str()
+        .to_owned()
+}
+
 /// The host menu's "Settings for HOST…" from the panel: the settings popup at its hosts section, once the panel's has closed (as `doctor_later`).
 pub fn settings_later(config: &Config) -> Result<(), &'static str> {
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
@@ -2466,6 +2508,7 @@ mod tests {
             degree: daneel_core::state::Degree::None,
             why: daneel_core::state::Why::NoAgent,
             last: None,
+            group: None,
             session: "s".into(),
             window: 1,
             pane_id: 1,

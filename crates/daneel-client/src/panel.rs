@@ -176,6 +176,9 @@ pub struct PaneRow {
     pub degree: Degree,
     pub why: Why,
     pub last: Option<AgentState>,
+    /// Its tab's group (`@daneel_group`): this machine's pane by its tab, another's by a view tab here that shows it (`group::tag_rows`, as
+    /// `ls --json` says it); the service never sends one.
+    pub group: Option<String>,
 }
 
 /// The programs that are an agent by their name (`pane_current_command`): a pane of one is an agent's with no state too (Panel release check
@@ -541,6 +544,8 @@ fn pane(v: &Value) -> Option<PaneRow> {
         degree: shown.degree,
         why: shown.why,
         last: shown.last,
+        // only what the name rule takes, as tmux's own value is read
+        group: text(v, "group").filter(|g| crate::group::name_ok(g)),
     })
 }
 
@@ -803,6 +808,7 @@ mod tests {
             degree: daneel_core::state::Degree::None,
             why: daneel_core::state::Why::NoAgent,
             last: None,
+            group: None,
             session: "s".into(),
             window: 0,
             pane_id: 1,
@@ -865,6 +871,7 @@ mod tests {
             degree: daneel_core::state::Degree::None,
             why: daneel_core::state::Why::NoAgent,
             last: None,
+            group: None,
             session: "s".into(),
             window: 0,
             pane_id: 1,

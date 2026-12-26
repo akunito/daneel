@@ -527,7 +527,7 @@ pub fn export_menu(targets: &[&Tab], dir: &str, r: &Reach) -> Menu {
 }
 
 /// The theme's colour of each slot, as the bar draws it.
-fn slot_colour(slot: u8) -> u32 {
+pub fn slot_colour(slot: u8) -> u32 {
     match slot {
         1 => theme::group_1(),
         2 => theme::group_2(),

@@ -923,6 +923,7 @@ impl Panel {
                     pane,
                     name,
                 },
+                Some(Named::Group { windows }) => Then::PutInGroup { name, windows },
                 None => Then::Stay,
             },
         }

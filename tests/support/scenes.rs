@@ -14,6 +14,18 @@ pub struct Scene {
 }
 
 pub const HOSTS: &str = include_str!("../fixtures/panel.json");
+/// Two groups over two machines: infra (api done, deploy working, db working on host-b), web (front asks, docs done), notes in none.
+pub const GROUPS: &str = include_str!("../fixtures/panel-groups.json");
+
+const fn grouped(name: &'static str, w: usize, h: usize, keys: &'static [&'static str]) -> Scene {
+    Scene {
+        name,
+        w,
+        h,
+        answer: GROUPS,
+        keys,
+    }
+}
 pub const MISSED: &str = include_str!("../fixtures/panel-missed.json");
 pub const OTHER: &str = r#"{"other_config":true}"#;
 /// Continue here's list: two sessions seen ending (16:32 and 16:41), the service seeing since 16:00.
@@ -111,6 +123,30 @@ pub const SCENES: &[Scene] = &[
         answer: OTHER,
         keys: &[],
     },
+    // groups: each one's folder after NEED YOU, this machine's first, its rows under it; NEED YOU's rows say theirs
+    grouped("groups-120x30", 120, 30, &[]),
+    grouped("groups-45x20", 45, 20, &[]),
+    grouped(
+        "groups-filter-64x24",
+        64,
+        24,
+        &["/", "g", "r", "o", "u", "p", ":", "w", "e", "b", "Enter"],
+    ),
+    // a selection by keys: two rows of this machine and one of host-b (dim, left out), the count, and its menu
+    grouped(
+        "groups-selection-100x30",
+        100,
+        30,
+        &["a", "Down", "a", "Down", "Down", "Down", "Down", "a", "."],
+    ),
+    grouped("groups-selection-45x20", 45, 20, &["a", "Down", "a"]),
+    // last of the groups' scenes: in tmux the fold is kept in this desktop's looks, for the scenes after it too
+    grouped(
+        "groups-folded-100x24",
+        100,
+        24,
+        &["Down", "Down", "Down", "o"],
+    ),
 ];
 
 /// Of the status bar (tests/bar.rs).

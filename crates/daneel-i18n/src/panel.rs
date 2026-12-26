@@ -4,6 +4,14 @@
 crate::texts! {
     MESSAGES = "panel messages (the footer line after an action, the banner, the screen when the configuration does not load)";
 
+    /// the footer line after the selection's Mark seen, Snooze or Export: {0} the item, {1} how many tabs it was done to, {2} of how many
+    DOOR_RESULT = "{0} · {1} of {2} tabs", "{0} · {1} de {2} pestañas", "{0} · {1} z {2} kart";
+    /// the same, some left out: {3} how many, {4} why (the door's words)
+    DOOR_RESULT_LEFT = "{0} · {1} of {2} tabs · {3} left: {4}", "{0} · {1} de {2} pestañas · {3} fuera: {4}", "{0} · {1} z {2} kart · pominięte {3}: {4}";
+    /// said to a second item of the selection while the first is still being done, on its own thread
+    ONE_DOOR = "one action at a time: the last is still being done", "una acción a la vez: la anterior aún sigue", "jedna akcja naraz: poprzednia jeszcze trwa";
+    /// the footer line after the selection's Put in group…; {0}: the group, {1}: how many tabs
+    PUT_IN_GROUP_DONE = "{1} in group {0}", "{1} en el grupo {0}", "{1} w grupie {0}";
     /// the footer line after Snooze; {0}: minutes; English says "minutes" for one as well
     SNOOZED_FOR = "snoozed for {0} minutes: off the queue, still shown", "pospuesto {0} min: fuera de la cola, a la vista", "odłożone na {0} min: poza kolejką, nadal widoczne";
     /// the footer line after Unsnooze: the pane waits again

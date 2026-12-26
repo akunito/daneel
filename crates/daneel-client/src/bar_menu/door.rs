@@ -39,7 +39,7 @@ impl Act {
         })
     }
 
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Act::Close => "close",
             Act::Restart => "restart",
@@ -56,6 +56,9 @@ pub enum Over<'a> {
     Group(&'a str),
     /// The selection of the caller's client.
     Chosen,
+    /// These tabs of this tmux, by number, whatever their sessions: the panel's chosen rows (`daneel group windows ACT PID @N…`). The pid
+    /// is the server's that the numbers were read from: tab numbers start again with a new server, which is refused.
+    Windows(&'a [u32], i64),
 }
 
 pub struct Done {
@@ -69,7 +72,11 @@ fn tmux(config: &Config, args: &[&str]) -> Result<String, Error> {
 }
 
 /// The tabs of the group on the bars of this tmux, each session's as its bar has them (a view's own session is no bar).
-fn group_tabs(config: &Config, name: &str) -> Result<Vec<(String, Vec<Tab>)>, Error> {
+fn group_tabs(
+    config: &Config,
+    name: &str,
+    first: Option<&str>,
+) -> Result<Vec<(String, Vec<Tab>)>, Error> {
     let listed = tmux(
         config,
         &[
@@ -80,20 +87,81 @@ fn group_tabs(config: &Config, name: &str) -> Result<Vec<(String, Vec<Tab>)>, Er
             "#{session_id}",
         ],
     )?;
-    let mut out = Vec::new();
-    for session in listed.lines().filter(|l| l.starts_with('$')) {
-        let tabs: Vec<Tab> = super::read(config, session)?
-            .into_iter()
-            .filter(|t| t.group.as_deref() == Some(name))
-            .collect();
-        if !tabs.is_empty() {
-            out.push((session.to_owned(), tabs));
-        }
-    }
+    let out = each_once(config, listed.lines(), first, |t| {
+        t.group.as_deref() == Some(name)
+    })?;
     if out.is_empty() {
         return Err(Error::new(
             Code::Usage,
             format!("no tab is in a group {name:?} here"),
+        ));
+    }
+    Ok(out)
+}
+
+/// The tabs that `keep` keeps on the bars of these sessions, by session, each once: a window is in every session of a session group, and in
+/// every session it is linked to, and is one tab (audit: Close… was refused as over two sessions, Export wrote two files, Seen counted two).
+/// `first`, the caller's session, takes what it holds; then the others, in tmux's order.
+fn each_once<'a>(
+    config: &Config,
+    listed: impl Iterator<Item = &'a str>,
+    first: Option<&str>,
+    keep: impl Fn(&Tab) -> bool,
+) -> Result<Vec<(String, Vec<Tab>)>, Error> {
+    let mut sessions: Vec<&str> = listed.filter(|l| l.starts_with('$')).collect();
+    if let Some(at) = first.and_then(|f| sessions.iter().position(|s| *s == f)) {
+        let own = sessions.remove(at);
+        sessions.insert(0, own);
+    }
+    let mut out = Vec::new();
+    let mut taken: Vec<u32> = Vec::new();
+    for session in sessions {
+        let tabs: Vec<Tab> = super::read(config, session)?
+            .into_iter()
+            .filter(|t| keep(t) && !taken.contains(&t.id))
+            .collect();
+        taken.extend(tabs.iter().map(|t| t.id));
+        if !tabs.is_empty() {
+            out.push((session.to_owned(), tabs));
+        }
+    }
+    Ok(out)
+}
+
+/// The tabs of these numbers on the bars of this tmux, each once (`each_once`). A server that is not `server` (it started again: other tabs
+/// under the same numbers), or none of them left, is refused.
+fn windows_tabs(
+    config: &Config,
+    ids: &[u32],
+    server: i64,
+    first: Option<&str>,
+) -> Result<Vec<(String, Vec<Tab>)>, Error> {
+    let listed = tmux(
+        config,
+        &[
+            "display-message",
+            "-p",
+            "#{pid}",
+            ";",
+            "list-sessions",
+            "-f",
+            "#{!:#{@dnl_agent}}",
+            "-F",
+            "#{session_id}",
+        ],
+    )?;
+    let mut lines = listed.lines();
+    if lines.next().and_then(|p| p.trim().parse::<i64>().ok()) != Some(server) {
+        return Err(Error::new(
+            Code::PaneGone,
+            "the tmux server started again since those tabs were read: nothing was done",
+        ));
+    }
+    let out = each_once(config, lines, first, |t| ids.contains(&t.id))?;
+    if out.is_empty() {
+        return Err(Error::new(
+            Code::PaneGone,
+            "none of those tabs is here any more",
         ));
     }
     Ok(out)
@@ -172,8 +240,10 @@ pub fn run(
     program: &str,
 ) -> Result<Done, Error> {
     let caller = caller(config);
+    let own = || caller.as_deref().and_then(|c| session_of(config, c).ok());
     let sessions: Vec<(String, Vec<Tab>)> = match over {
-        Over::Group(name) => group_tabs(config, name)?,
+        Over::Group(name) => group_tabs(config, name, own().as_deref())?,
+        Over::Windows(ids, server) => windows_tabs(config, ids, server, own().as_deref())?,
         Over::Chosen => {
             let client = caller.as_deref().ok_or_else(|| {
                 Error::new(
@@ -209,7 +279,7 @@ pub fn run(
             "group".to_owned(),
             match over {
                 Over::Group(n) => Value::from(n),
-                Over::Chosen => Value::Null,
+                Over::Chosen | Over::Windows(..) => Value::Null,
             },
         ),
     ];
@@ -240,12 +310,22 @@ fn ask(
     mut head: Vec<(String, Value)>,
 ) -> Result<Done, Error> {
     let what = act.word();
+    // the panel's tabs are asked about on its own client, which holds one question at a time
+    if matches!(over, Over::Windows(..)) && sessions.len() > 1 {
+        return Err(Error::new(
+            Code::Usage,
+            format!(
+                "{what} asks on one client about one session's tabs: these are in {} sessions, and nothing was asked",
+                sessions.len()
+            ),
+        ));
+    }
     // every session has somebody to ask before any question opens: a refusal leaves no question behind
     let mut on = Vec::with_capacity(sessions.len());
     for (session, _) in sessions {
         let client = match over {
-            // the selection is that client's, on its own bar
-            Over::Chosen => caller.map(str::to_owned),
+            // the selection is that client's, on its own bar; the panel's tabs are asked about where the panel was
+            Over::Chosen | Over::Windows(..) => caller.map(str::to_owned),
             Over::Group(_) => latest(config, session)?,
         };
         let Some(client) = client else {
@@ -260,10 +340,19 @@ fn ask(
     }
     let mut text = String::new();
     let mut asked = Vec::with_capacity(on.len());
+    let ids = match over {
+        Over::Windows(ids, _) => ids
+            .iter()
+            .map(|w| format!("@{w}"))
+            .collect::<Vec<_>>()
+            .join(","),
+        _ => String::new(),
+    };
     for (session, client) in on {
         let of = match over {
             Over::Group(name) => super::close::Of::Named(name),
             Over::Chosen => super::close::Of::Chosen,
+            Over::Windows(..) => super::close::Of::Ids(&ids),
         };
         let opened = super::close::open_door(config, &client, what, session, of, program);
         let n = match opened {

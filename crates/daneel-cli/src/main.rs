@@ -1646,9 +1646,10 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
                 ["group", member] => menus::close::Of::Group(member),
                 ["tab", window] => menus::close::Of::Tab(window),
                 ["name", name] => menus::close::Of::Named(name),
+                ["ids", list] => menus::close::Of::Ids(list),
                 _ => {
                     return Err(usage(
-                        "bar-menu ask-long WHAT SESSION mouse|keys|door [group|tab @WINDOW|name NAME]",
+                        "bar-menu ask-long WHAT SESSION mouse|keys|door [group|tab @WINDOW|name NAME|ids @N,@N]",
                     ));
                 }
             };
@@ -1736,6 +1737,52 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
         }
         ["drop-chosen", client, session, window, place, target] => {
             group::drop_chosen(&load(a)?, client, session, window, place, target).map(|()| done())
+        }
+        // the panel's chosen tabs: the same door, over tabs by number (`@N`) of the tmux server of that pid, in any session for seen, snooze
+        // and export, in one for close and restart, which ask on the caller's client. With DANEEL_TOLD (own.rs ask_later: run-shell, whose
+        // output nobody reads) a refusal is told on DANEEL_CLIENT's client as a toast, and the exit is 0
+        [
+            "windows",
+            verb @ ("close" | "restart" | "seen" | "snooze" | "export"),
+            server,
+            ref windows @ ..,
+        ] => {
+            use daneel_client::bar_menu::door;
+            let c = load(a)?;
+            let told = std::env::var_os("DANEEL_TOLD").is_some();
+            let tell = |e: Error| match std::env::var("DANEEL_CLIENT") {
+                Ok(client) if told => {
+                    let kind = daneel_client::toast::Kind::Failure;
+                    daneel_client::own::tell(&c, &client, kind, "group", &e.message);
+                    Ok(Output::ok(String::new(), Value::Null))
+                }
+                _ => Err(e),
+            };
+            let format = a
+                .format
+                .as_deref()
+                .or(Some(c.open.export_format.as_str()))
+                .and_then(daneel_client::export::Format::parse)
+                .unwrap_or(daneel_client::export::Format::Txt);
+            let act = door::Act::of(verb, format).ok_or_else(|| usage("not a verb"))?;
+            let ids: Option<Vec<u32>> = windows
+                .iter()
+                .map(|w| w.strip_prefix('@').and_then(|n| n.parse().ok()))
+                .collect::<Option<_>>()
+                .filter(|ids: &Vec<u32>| !ids.is_empty());
+            let (Some(ids), Ok(server)) = (ids, server.parse::<i64>()) else {
+                return Err(usage(format!(
+                    "group windows {verb} PID @N…: the tmux server's pid, then its tabs"
+                )));
+            };
+            let program = std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .map_err(|e| Error::new(Code::Unknown, e.to_string()))?;
+            let over = door::Over::Windows(&ids, server);
+            match door::run(&c, runtime().as_deref(), act, over, &program) {
+                Ok(d) => Ok(Output::ok(d.text, d.data)),
+                Err(e) => tell(e),
+            }
         }
         [
             verb @ ("close" | "restart" | "seen" | "snooze" | "export"),

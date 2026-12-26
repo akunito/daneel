@@ -40,6 +40,7 @@ fn pane(n: i64, state: Option<AgentState>, snoozed: i64) -> PaneRow {
         degree: daneel_core::state::Degree::None,
         why: daneel_core::state::Why::NoAgent,
         last: None,
+        group: None,
         session: "s".into(),
         window: n,
         pane_id: n,

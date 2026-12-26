@@ -835,6 +835,19 @@ pub fn set(config: &Config, name: &str, windows: &[&str]) -> Result<(), Error> {
     regroup(config, To::Named(name), given(config, windows)?, false, &[])
 }
 
+/// `set` on tabs read from the tmux server of pid `server` (the panel's selection): another server, started since, has other tabs under the same
+/// numbers, and is refused.
+pub fn set_on(config: &Config, server: i64, name: &str, windows: &[&str]) -> Result<(), Error> {
+    let pid = tmux(config, &["display-message", "-p", "#{pid}"])?;
+    if pid.trim().parse::<i64>().ok() != Some(server) {
+        return Err(Error::new(
+            Code::PaneGone,
+            "the tmux server started again since those tabs were read: nothing was done",
+        ));
+    }
+    set(config, name, windows)
+}
+
 pub fn clear(config: &Config, windows: &[&str]) -> Result<(), Error> {
     regroup(config, To::Nothing, given(config, windows)?, false, &[])
 }
@@ -1368,9 +1381,6 @@ pub fn list(config: &Config) -> Result<Listing, Error> {
     })
 }
 
-/// `ls --json`: each pane of this machine's tmux gets the group of its tab (`group`, null in none); another machine's pane keeps the group its
-/// own machine said (snapshot4), and only where it said nothing (an agent of before) gets the group of a view tab here that shows it (`pane_group`).
-/// Two calls of tmux; null everywhere when tmux does not answer.
 /// The group a pane's JSON ends with, `None` to keep what it has. This machine's panes: what its tmux holds now (a cached report is up to a
 /// poll old: audit). Another machine's: what it said itself (snapshot4, null included) stands; a view tab here (`here`) tells it only for an
 /// agent of before, which says nothing (no key).
@@ -1381,13 +1391,111 @@ fn pane_group(mine: bool, said: Option<&Value>, here: Value) -> Option<Value> {
     }
 }
 
+/// What this machine knows of panes' groups: its tabs' own (by window number), and the other machines' panes that a view tab here shows (by
+/// `HOST/PID-START/PANE`, the view's `@daneel_target`), the one place it knows a group of another's pane; with `KEPT` where asked for.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Tags {
+    own: BTreeMap<u32, String>,
+    shown: BTreeMap<String, String>,
+    kept: String,
+}
+
+impl Tags {
+    /// Two calls of tmux, `KEPT` in the first where `kept`; nothing where `down` (the report found this machine's server down) or tmux does not
+    /// answer. ls is never held up by a frozen server (tests/bar.rs a_frozen_tmux_server_holds_up_nothing): one that froze since the report
+    /// gets a short deadline.
+    pub fn read(config: &Config, down: bool, kept: bool) -> Tags {
+        Self::try_read(config, down, kept).unwrap_or_default()
+    }
+
+    /// `read`, with `None` where nothing could be read (the server down, tmux not answering in time, a window gone between the two calls): the
+    /// panel then keeps the tags it had, and no folder comes and goes with one slow read.
+    pub fn try_read(config: &Config, down: bool, kept: bool) -> Option<Tags> {
+        if down {
+            return None;
+        }
+        let nonce = daneel_proto::nonce();
+        let mut args = vec![
+            "list-windows",
+            "-a",
+            "-F",
+            "#{window_id}\t#{@daneel_target}",
+        ];
+        if kept {
+            args.extend([
+                ";",
+                "display-message",
+                "-p",
+                &nonce,
+                ";",
+                "show-options",
+                "-gqv",
+                KEPT,
+            ]);
+        }
+        let out = local_tmux_bytes(config, &args, TAG_DEADLINE, 4 << 20)
+            .map(|o| String::from_utf8_lossy(&o).into_owned())
+            .ok()?;
+        let (listed, kept) = if kept {
+            out.split_once(&format!("{nonce}\n"))
+                .unwrap_or((out.as_str(), ""))
+        } else {
+            (out.as_str(), "")
+        };
+        let ids: Vec<&str> = listed
+            .lines()
+            .filter_map(|l| l.split('\t').next())
+            .collect();
+        let groups = own_groups(config, &ids).ok()?;
+        let mut t = Tags {
+            kept: kept.trim_end_matches('\n').to_owned(),
+            ..Tags::default()
+        };
+        for l in listed.lines() {
+            let (id, target) = l.split_once('\t').unwrap_or((l, ""));
+            let Some(g) = groups.get(id) else { continue };
+            if target.is_empty() {
+                if let Some(n) = id.strip_prefix('@').and_then(|n| n.parse().ok()) {
+                    t.own.insert(n, g.clone());
+                }
+            } else {
+                t.shown.insert(target.to_owned(), g.clone());
+            }
+        }
+        Some(t)
+    }
+
+    /// The group of a pane: this machine's (`mine`) by its tab's number, another's by host, server (`PID-START`) and pane.
+    pub fn of(
+        &self,
+        mine: bool,
+        host: &str,
+        server: Option<&str>,
+        pane: i64,
+        window: i64,
+    ) -> Option<&str> {
+        if mine {
+            return u32::try_from(window)
+                .ok()
+                .and_then(|w| self.own.get(&w))
+                .map(String::as_str);
+        }
+        let server = server?;
+        self.shown
+            .get(format!("{host}/{server}/{pane}").as_str())
+            .map(String::as_str)
+    }
+}
+
+/// `ls --json`: each pane of this machine's tmux gets the group of its tab (`group`, null in none); another machine's pane keeps the group its
+/// own machine said (snapshot4), and only where it said nothing (an agent of before) gets the group of a view tab here that shows it (`pane_group`).
+/// Two calls of tmux; null everywhere when tmux does not answer.
 pub fn tag_panes(config: &Config, json: &mut Value) {
     let local = config
         .enabled_hosts()
         .find(|h| h.local)
         .map(|h| h.name.clone());
-    // ls is never held up by a frozen server (tests/bar.rs a_frozen_tmux_server_holds_up_nothing): this machine's server the report found
-    // down is not asked, and one that froze since gets a short deadline. tmux that does not answer: every pane says null, as one of no group
+    // this machine's server the report found down is not asked; tmux that does not answer: every pane says null, as one of no group
     let down = local.as_deref().is_some_and(|n| {
         json.get("data")
             .and_then(|d| d.get("hosts"))
@@ -1400,41 +1508,7 @@ pub fn tag_panes(config: &Config, json: &mut Value) {
             .and_then(Value::as_bool)
             == Some(false)
     });
-    let listed = if down {
-        String::new()
-    } else {
-        local_tmux_bytes(
-            config,
-            &[
-                "list-windows",
-                "-a",
-                "-F",
-                "#{window_id}\t#{@daneel_target}",
-            ],
-            TAG_DEADLINE,
-            4 << 20,
-        )
-        .map(|o| String::from_utf8_lossy(&o).into_owned())
-        .unwrap_or_default()
-    };
-    let ids: Vec<&str> = listed
-        .lines()
-        .filter_map(|l| l.split('\t').next())
-        .collect();
-    let groups = own_groups(config, &ids).unwrap_or_default();
-    let mut own: BTreeMap<u32, &str> = BTreeMap::new();
-    let mut shown: BTreeMap<&str, &str> = BTreeMap::new();
-    for l in listed.lines() {
-        let (id, target) = l.split_once('\t').unwrap_or((l, ""));
-        let Some(g) = groups.get(id) else { continue };
-        if target.is_empty() {
-            if let Some(n) = id.strip_prefix('@').and_then(|n| n.parse().ok()) {
-                own.insert(n, g.as_str());
-            }
-        } else {
-            shown.insert(target, g.as_str());
-        }
-    }
+    let tags = Tags::read(config, down, false);
     let Value::Object(top) = json else { return };
     let Some((_, Value::Object(data))) = top.iter_mut().find(|(k, _)| k == "data") else {
         return;
@@ -1464,19 +1538,10 @@ pub fn tag_panes(config: &Config, json: &mut Value) {
         for p in panes {
             let Value::Object(p) = p else { continue };
             let int = |k: &str| p.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.as_i64());
-            let group = if mine {
-                int("window_id")
-                    .and_then(|w| u32::try_from(w).ok())
-                    .and_then(|w| own.get(&w).copied())
-            } else {
-                match (&server, int("pane_id")) {
-                    (Some(s), Some(pane)) => {
-                        shown.get(format!("{name}/{s}/{pane}").as_str()).copied()
-                    }
-                    _ => None,
-                }
-            };
-            let here = group.map_or(Value::Null, Value::from);
+            let (window, pane) = (int("window_id").unwrap_or(-1), int("pane_id").unwrap_or(-1));
+            let here = tags
+                .of(mine, &name, server.as_deref(), pane, window)
+                .map_or(Value::Null, Value::from);
             match p.iter_mut().find(|(k, _)| k == "group") {
                 Some((_, v)) => {
                     if let Some(new) = pane_group(mine, Some(v), here) {
@@ -1491,6 +1556,74 @@ pub fn tag_panes(config: &Config, json: &mut Value) {
             }
         }
     }
+}
+
+/// A group the panel shows: its name, its colour slot as the bar has it, and whether this desktop has it folded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupLook {
+    pub name: String,
+    pub slot: u8,
+    pub folded: bool,
+}
+
+/// The tags for the panel's rows as they are now (`Tags::try_read`, with `KEPT`): two calls of tmux, at each answer of the service, never one a
+/// frame; `None`: not read now (keep the last ones).
+pub fn tags_now(config: &Config, hosts: &[crate::panel::HostPanes]) -> Option<Tags> {
+    use crate::panel::Health;
+    let local = config.enabled_hosts().find(|h| h.local);
+    let down = hosts.iter().any(|h| {
+        local.is_some_and(|l| l.name == h.name)
+            && matches!(h.health, Health::Failed(_) | Health::Stuck(_))
+    });
+    Tags::try_read(config, down, true)
+}
+
+/// The panel's rows get their groups from `tags`, as `ls --json` gives them, and the groups' looks (a read of the state file) are returned in
+/// the order of their first rows.
+pub fn tag_rows(
+    config: &Config,
+    hosts: &mut [crate::panel::HostPanes],
+    tags: &Tags,
+) -> Vec<GroupLook> {
+    let local = config
+        .enabled_hosts()
+        .find(|h| h.local)
+        .map(|h| h.name.as_str());
+    let mut names: Vec<String> = Vec::new();
+    for h in hosts.iter_mut() {
+        let mine = Some(h.name.as_str()) == local;
+        let server = h.server.map(|s| format!("{}-{}", s.pid, s.start_time));
+        for p in &mut h.panes {
+            // the service sends no group: a row has one only from here (a test's answer may bring its own, kept where tmux has none)
+            if let Some(g) = tags.of(mine, &h.name, server.as_deref(), p.pane_id, p.tab) {
+                p.group = Some(g.to_owned());
+            }
+            if let Some(g) = &p.group
+                && !names.contains(g)
+            {
+                names.push(g.clone());
+            }
+        }
+    }
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let looks = looks();
+    let shown: Vec<&str> = names.iter().map(String::as_str).collect();
+    let slots = slots(&shown, &looks, &tags.kept);
+    names
+        .into_iter()
+        .zip(slots)
+        .map(|(name, slot)| {
+            let folded = looks.of(&name).folded;
+            GroupLook { name, slot, folded }
+        })
+        .collect()
+}
+
+/// The looks of groups no answer has given yet (a test's fixture, a panel before its first poll): the automatic colours in their order.
+pub fn auto_looks(names: &[&str]) -> Vec<u8> {
+    slots(names, &Looks::default(), "")
 }
 
 #[cfg(test)]

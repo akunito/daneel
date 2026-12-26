@@ -90,9 +90,48 @@ impl ShellLine {
         ShellLine(quote::join(words))
     }
 
+    /// The words that run `words` with `vars` (`NAME=value`) set, through `env`: env takes every word with a `=` before the program for one
+    /// more variable, a program's path too (measured: a path with `=` in it ran nothing), so the program goes after `sh -c 'exec "$0" "$@"'`.
+    pub(crate) fn env_words<'a>(vars: &[&'a str], words: &[&'a str]) -> Vec<&'a str> {
+        let mut out = Vec::with_capacity(vars.len() + words.len() + 4);
+        out.push("env");
+        out.extend_from_slice(vars);
+        out.extend(["sh", "-c", "exec \"$0\" \"$@\""]);
+        out.extend_from_slice(words);
+        out
+    }
+
+    /// `words` with nothing printed, whatever it prints or says on stderr, `fallback` where it fails, and a success whatever happens, for
+    /// run-shell: tmux shows what a run-shell prints, and a failing one's command line, in view mode over the pane (audit: it took the person's
+    /// keys). The whole in braces, the one form the run-shell guard (`quiet_enough`) takes; run-shell runs default-shell, and that form
+    /// (braces, then the redirection and `|| :`) is silent and runs its fallback in sh, bash, zsh and fish 4.8.1 (measured, audit; tests:
+    /// everything_arrives_whole, each shell).
+    pub(crate) fn quiet<'a>(
+        words: impl IntoIterator<Item = &'a str>,
+        fallback: impl IntoIterator<Item = &'a str>,
+    ) -> QuietLine {
+        QuietLine(format!(
+            "{{ {} || {} ; }} >/dev/null 2>&1 || :",
+            quote::join(words),
+            quote::join(fallback)
+        ))
+    }
+
     /// As an argument of display-popup, which expands nothing in it.
     pub(crate) fn into_arg(self) -> String {
         self.0
+    }
+}
+
+/// A shell line that prints nothing and never fails, made only by `ShellLine::quiet`: what a run-shell whose command is built at run time may run
+/// (`TmuxLine::shell_replacing`), which the run-shell guard (`every_run_shell_of_the_code_is_quiet`) cannot read in the source.
+pub(crate) struct QuietLine(String);
+
+#[cfg(test)]
+impl QuietLine {
+    /// A line as it is, for the test that shows a loud one takes the pane.
+    pub(crate) fn loud(l: ShellLine) -> Self {
+        QuietLine(l.0)
     }
 }
 
@@ -161,6 +200,16 @@ impl TmuxLine {
         TmuxLine(format!(
             "run-shell -C {}",
             word(&p.command("#{client_name}", None, 2))
+        ))
+    }
+
+    /// `shell` run by the shell once the client's popup is gone (`display-popup -C`), for `run-shell -C` in an argv: that expands it once, and
+    /// its inner run-shell the shell line once more (tests: everything_arrives_whole, "a shell later").
+    pub(crate) fn shell_replacing(client: &str, shell: &QuietLine) -> Self {
+        TmuxLine(format!(
+            "display-popup -C -c {} ; run-shell -b {}",
+            word(&expanded(client, 1)),
+            word(&expanded(&shell.0, 2))
         ))
     }
 
@@ -639,6 +688,7 @@ mod tests {
                     .map(|(c, _)| c.to_owned())
             });
         let made_quiet = t.contains("quiet(")
+            || (t.contains("run-shell -b {}") && before.contains("&QuietLine"))
             || (t.contains("run-shell -b {}") && before.contains("quiet("))
             || (t.contains("&arg") && before.contains("background_arg("));
         let matched = t.contains("strip_prefix(");
@@ -965,6 +1015,38 @@ mod tests {
         let argv = popup().argv(client, None, 80);
         s.t.ok(&argv.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(given(&out, "a popup"), want, "{shell}: a popup");
+
+        // a shell line later, as the panel's Close… asks (own::ask_later): quiet, its fallback where it fails, and nothing over the pane
+        // either way; the same line not quiet takes the pane (the check can fail)
+        let env = format!("DANEEL_CLIENT={client}");
+        let later = |l: &QuietLine| {
+            s.clear();
+            let on = TmuxLine::shell_replacing(client, l);
+            s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
+        };
+        let quiet = ShellLine::env_words(&[&env], &[program, "arg", HOSTILE, LINES]);
+        later(&ShellLine::quiet(quiet, ["false"]));
+        assert_eq!(given(&out, "a shell later"), want, "{shell}: a shell later");
+        let in_mode = ["display-message", "-p", "-t", "lab:0", "#{pane_in_mode}"];
+        let fails = ["sh", "-c", "echo out; echo err >&2; exit 2"];
+        later(&ShellLine::quiet(fails, [program, "fell", HOSTILE]));
+        assert_eq!(
+            given(&out, "its fallback"),
+            ["", "fell", HOSTILE],
+            "{shell}"
+        );
+        later(&ShellLine::quiet(fails, ["false"]));
+        later(&QuietLine::loud(ShellLine::new([program, "last"])));
+        assert_eq!(given(&out, "after"), ["", "last"], "{shell}");
+        std::thread::sleep(Duration::from_millis(300)); // sleep: what must not come, view mode from the line before
+        assert_eq!(
+            s.t.ok(&in_mode).trim(),
+            "0",
+            "{shell}: a quiet line took the pane"
+        );
+        later(&QuietLine::loud(ShellLine::new(fails)));
+        s.t.wait(&in_mode, |m| m.trim() == "1");
+        s.t.ok(&["copy-mode", "-q", "-t", "lab:0"]);
 
         // a popup in the place of one that is there (the panel's, not gone yet): on 3.8a display-popup alone only retitled that one, and
         // what was asked for never ran (audit of Peek's panel)

@@ -3384,6 +3384,7 @@ mod tests {
             degree: daneel_core::state::Degree::None,
             why: daneel_core::state::Why::NoAgent,
             last: None,
+            group: None,
             session: "s".into(),
             window: 1,
             pane_id: 4,

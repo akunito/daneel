@@ -4194,11 +4194,11 @@ pub(crate) mod tests {
     fn a_free_key_is_taken() {
         let mut s = keyed();
         capture_on(&mut s, "panel.keys.open");
-        s.key(Key::Char('o'));
+        s.key(Key::Char('b'));
         assert_eq!(s.claim(), Some((Claim::Free, None)));
         assert_eq!(s.key(Key::Enter), Some(Ask::Check));
         assert!(s.capture.is_none());
-        assert_eq!(pend(&s, "panel.keys.open"), Some("o"));
+        assert_eq!(pend(&s, "panel.keys.open"), Some("b"));
         assert_eq!(s.pending.len(), 1);
     }
 
@@ -4277,16 +4277,16 @@ pub(crate) mod tests {
     fn tab_keeps_a_key_and_waits_for_another() {
         let mut s = keyed();
         capture_on(&mut s, "panel.keys.open");
-        s.key(Key::Char('o'));
+        s.key(Key::Char('b'));
         s.key(Key::Tab);
-        assert_eq!(s.capture.as_ref().unwrap().got, ["o"]);
+        assert_eq!(s.capture.as_ref().unwrap().got, ["b"]);
         assert_eq!(s.capture.as_ref().unwrap().last, None);
-        s.key(Key::Char('O'));
+        s.key(Key::Char('B'));
         assert_eq!(s.claim(), Some((Claim::Free, None)));
         s.key(Key::Enter);
-        assert_eq!(pend(&s, "panel.keys.open"), Some("[\"o\", \"O\"]"));
+        assert_eq!(pend(&s, "panel.keys.open"), Some("[\"b\", \"B\"]"));
         assert_eq!(
-            s.keymap().find("o").map(daneel_core::keymap::name),
+            s.keymap().find("b").map(daneel_core::keymap::name),
             Some("open")
         );
     }
@@ -4359,14 +4359,14 @@ pub(crate) mod tests {
         capture_on(&mut s, "panel.keys.open");
         s.key(Key::Char('n'));
         s.key(Key::Tab);
-        s.key(Key::Char('o'));
+        s.key(Key::Char('b'));
         assert_eq!(
             s.claim(),
             Some((Claim::Free, Some("down"))),
             "n, kept with tab, leaves down none: the screen says so"
         );
         s.key(Key::Enter);
-        assert_eq!(pend(&s, "panel.keys.open"), Some("[\"n\", \"o\"]"));
+        assert_eq!(pend(&s, "panel.keys.open"), Some("[\"n\", \"b\"]"));
         assert_eq!(pend(&s, "panel.keys.down"), Some("[]"), "n was down's own");
         let mut s = keyed();
         s.locked = vec![(Scope::Local, "read-only".to_owned())];

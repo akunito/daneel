@@ -63,6 +63,14 @@ fn chip_style() -> Style {
 }
 
 // Board 29: the row menu in the colours of the bar's tmux menus (menu.rs argv: -S, -s, -H from the same tokens)
+/// A row of the selection's menu: its key, its label, why it is dim, whether it is the chosen one.
+type SelRow = (
+    Cow<'static, str>,
+    Cow<'static, str>,
+    Option<Cow<'static, str>>,
+    bool,
+);
+
 fn m_border_style() -> Style {
     on(ink(theme::ui()), theme::status())
 }
@@ -182,6 +190,7 @@ impl Panel {
             self.rows.fill(None);
         } else if !self.missed_open && !self.ended_open {
             self.row_menu(&mut f, head);
+            self.sel_menu_box(&mut f);
         }
         // the row menu may take the footer's row (row_menu): then it is not drawn over the box
         if foot > 0 && self.menu_box.is_none_or(|b| b.1 < h - 1) {
@@ -490,6 +499,127 @@ impl Panel {
         across(f, y0 + height - 1, "╰", "╯");
     }
 
+    /// The selection's menu: a box over the list, its bottom on the footer's row above, at the left; its items the door's, a dim one with
+    /// why; the chosen rows of other machines said over them.
+    fn sel_menu_box(&mut self, f: &mut Frame) {
+        use crate::choose::{FORMATS, ITEMS, format_label, key, label};
+        let Some(m) = &self.sel_menu else { return };
+        let (_, others) = self.chosen_tabs();
+        let mut rows: Vec<Option<SelRow>> = Vec::new();
+        if let Some(fi) = m.export {
+            for (n, (k, format)) in FORMATS.iter().enumerate() {
+                rows.push(Some((
+                    Cow::Borrowed(*k),
+                    Cow::Borrowed(format_label(*format)),
+                    None,
+                    n == fi,
+                )));
+            }
+        } else {
+            if others > 0 {
+                let said = daneel_i18n::rowmenu::OTHERS_LEFT_OUT
+                    .fill(&[&others])
+                    .to_string();
+                rows.push(Some((
+                    Cow::Borrowed(""),
+                    Cow::Owned(said),
+                    Some(Cow::Borrowed("")),
+                    false,
+                )));
+                rows.push(None);
+            }
+            for (n, it) in ITEMS.iter().enumerate() {
+                rows.push(it.map(|i| {
+                    (
+                        Cow::Borrowed(key(i)),
+                        label(i, self.snooze_minutes),
+                        self.sel_why(i),
+                        n == m.at,
+                    )
+                }));
+            }
+        }
+        let title = daneel_i18n::rowmenu::SEL_TITLE
+            .fill(&[&self.chosen.len()])
+            .to_string();
+        let w = f.width();
+        let kw = rows
+            .iter()
+            .flatten()
+            .map(|r| columns(&r.0))
+            .max()
+            .unwrap_or(0)
+            .max(3);
+        let lw = rows
+            .iter()
+            .flatten()
+            .map(|r| columns(&r.1))
+            .max()
+            .unwrap_or(0);
+        let rw = rows
+            .iter()
+            .flatten()
+            .map(|r| r.2.as_deref().map_or(0, columns))
+            .max()
+            .unwrap_or(0);
+        let inner =
+            (1 + kw + 1 + lw + if rw > 0 { 2 + rw } else { 0 } + 1).max(columns(&title) + 2);
+        let width = (inner + 2).min(w);
+        let height = rows.len() + 2;
+        let bottom = f.height().saturating_sub(2);
+        if width < 3 || height > bottom + 1 {
+            return;
+        }
+        let x0 = if w >= width + 4 { 2 } else { w - width };
+        let y0 = bottom + 1 - height;
+        let end = x0 + width - 1;
+        self.menu_box = Some((y0, y0 + height - 1, x0, end));
+        let across = |f: &mut Frame, y: usize, l: &str, r: &str| {
+            f.put(x0, y, l, m_border_style(), 1);
+            for x in x0 + 1..end {
+                f.put(x, y, "─", m_border_style(), 1);
+            }
+            f.put(end, y, r, m_border_style(), 1);
+        };
+        across(f, y0, "╭", "╮");
+        f.put(x0 + 2, y0, &title, m_title_style(), width.saturating_sub(4));
+        for (n, row) in rows.iter().enumerate() {
+            let y = y0 + 1 + n;
+            let Some((k, l, why, chosen)) = row else {
+                across(f, y, "├", "┤");
+                continue;
+            };
+            let paper = if *chosen {
+                m_chosen_style()
+            } else {
+                m_text_style()
+            };
+            f.put(x0, y, "│", m_border_style(), 1);
+            for x in x0 + 1..end {
+                f.put(x, y, " ", paper, 1);
+            }
+            f.put(end, y, "│", m_border_style(), 1);
+            let (ks, ls) = match (*chosen, why.is_some()) {
+                (true, _) => (m_chosen_style(), m_chosen_style()),
+                (false, true) => (m_dim_style(), m_dim_style()),
+                (false, false) => (m_key_style(), m_text_style()),
+            };
+            f.put(x0 + 2, y, k, ks, end.saturating_sub(x0 + 2));
+            let lx = x0 + 2 + kw + 1;
+            f.put(lx, y, l, ls, end.saturating_sub(lx));
+            if let Some(why) = why.as_deref().filter(|w| !w.is_empty()) {
+                let rx = lx + lw + 2;
+                let style = if *chosen {
+                    m_chosen_style()
+                } else {
+                    m_why_style()
+                };
+                f.put(rx, y, why, style, end.saturating_sub(rx));
+            }
+        }
+        across(f, y0 + height - 1, "╰", "╯");
+    }
+
     fn title(&self, f: &mut Frame) {
         f.paint(0, on(text_style(), theme::title()));
         let mut x = f.put(1, 0, "daneel", bold(own_style()), f.width()) + 2;
@@ -529,6 +659,10 @@ impl Panel {
         let online = self.hosts.iter().filter(|h| h.health == Health::Ok).count();
         let unread = daneel_client::panel::not_read(&self.hosts);
         let need = match need {
+            // the selection, while there is one: what Esc ends first
+            _ if !self.chosen.is_empty() => {
+                pv::SELECTED_COUNT.fill(&[&self.chosen.len()]).to_string()
+            }
             // not read is not empty (hand check b5b1d7c N6)
             _ if self.trouble == Some(crate::model::ASKING) => pv::ASKING_TITLE.get().to_owned(),
             _ if self.trouble.is_some() && f.width() < 40 => pv::NOT_KNOWN.get().to_owned(),
@@ -699,7 +833,12 @@ impl Panel {
                 f.put(x, y, " ", on(text_style(), theme::text()), 1);
             }
         } else if self.only_host.is_none() {
-            f.put(x, y, pv::FILTER_PLACEHOLDER.get(), faint_style(), room);
+            let hint = if self.folders.is_empty() {
+                pv::FILTER_PLACEHOLDER.get()
+            } else {
+                pv::FILTER_PLACEHOLDER_GROUPS.get()
+            };
+            f.put(x, y, hint, faint_style(), room);
         }
         if !count.is_empty() && at > x + 2 {
             f.put(
@@ -835,6 +974,10 @@ impl Panel {
                         f.put(x, y, order, faint_style(), f.width());
                     }
                     Line::Host(h) => self.heading(f, y, &self.hosts[h]),
+                    Line::Folder(at) => {
+                        self.folder_row(f, y, at, sel);
+                        self.rows[y] = Some(i);
+                    }
                     Line::Blank => {}
                     Line::Inbox(n) => {
                         let t = pv::INBOX_HEADING.fill(&[&n]).to_string();
@@ -1175,18 +1318,18 @@ impl Panel {
             {
                 let (h, p) = (&self.hosts[host], &self.hosts[host].panes[pane]);
                 let at = columns(&place(h, p, Say::row(waiting, w)));
-                if waiting {
+                if waiting || self.foldered(p) {
                     c.host = c.host.max(columns(self.label(&h.name)));
-                    if w < 80 {
-                        asked = asked.max(at);
-                        let more = if h.health == Health::Ok {
-                            0
-                        } else {
-                            columns(pv::STALE_APPEND.get())
-                        };
-                        words = words
-                            .max(columns(&work(p, true, true, self.now, self.utc_offset).0) + more);
-                    }
+                }
+                if waiting && w < 80 {
+                    asked = asked.max(at);
+                    let more = if h.health == Health::Ok {
+                        0
+                    } else {
+                        columns(pv::STALE_APPEND.get())
+                    };
+                    words = words
+                        .max(columns(&work(p, true, true, self.now, self.utc_offset).0) + more);
                 }
                 c.place = c.place.max(at);
                 c.path = c.path.max(columns(&self.path(h, p)));
@@ -1379,12 +1522,23 @@ impl Panel {
             f.paint(y, on(text_style(), theme::selected()));
             f.put(0, y, theme::glyph("◆"), own_style(), 1);
         }
+        // chosen: a bar before its mark; dim where the selection's items do not reach it (another machine's)
+        if self.is_chosen(h, p) {
+            let style = if self.door_reaches(h, p) {
+                own_style()
+            } else {
+                faint_style()
+            };
+            f.put(1, y, theme::glyph("▌"), style, 1);
+        }
         let (m, style) = mark(p);
         f.put(2, y, m, style, 1);
         let name = faint(if waiting { head_style() } else { text_style() });
         let mut x = 4;
-        if waiting {
-            f.put(x, y, self.label(&h.name), name, c.host);
+        // under a folder its machine is said, as in NEED YOU: a folder holds the rows of every machine
+        if waiting || self.foldered(p) {
+            let host = if waiting { name } else { faint_style() };
+            f.put(x, y, self.label(&h.name), host, c.host);
             x += c.host + 1;
         }
         let age = self.age(p);
@@ -1421,6 +1575,19 @@ impl Panel {
                     stale_said = true;
                 }
             }
+            // NEED YOU's row says its group, at its end in the group's colour, where the words keep 20 columns
+            if waiting
+                && let Some(g) = p.group.as_deref()
+                && let Some(f0) = self.folders.iter().find(|f0| f0.name == g)
+            {
+                let wide = 1 + columns(g);
+                if x + 20 + wide < end {
+                    let style = ink(daneel_client::bar_menu::slot_colour(f0.slot));
+                    let at = f.put(end - wide, y, "▸", style, 1);
+                    f.put(at, y, g, style, wide - 1);
+                    end -= wide + 2;
+                }
+            }
             let (mut what, style) = work(p, waiting, narrow, self.now, self.utc_offset);
             // board 48: the state of a stale host's row says so after the words, where the right edge has not said it
             if narrow && !fresh && !stale_said {
@@ -1448,6 +1615,14 @@ impl Panel {
         if selected {
             f.paint(y, on(text_style(), theme::selected()));
             f.put(0, y, theme::glyph("◆"), own_style(), 1);
+        }
+        if self.is_chosen(h, p) {
+            let style = if self.door_reaches(h, p) {
+                own_style()
+            } else {
+                faint_style()
+            };
+            f.put(1, y, theme::glyph("▌"), style, 1);
         }
         let (m, style) = mark(p);
         f.put(2, y, m, style, 1);
@@ -1542,6 +1717,64 @@ impl Panel {
         }
     }
 
+    /// A row that stands under its group's folder.
+    pub(crate) fn foldered(&self, p: &PaneRow) -> bool {
+        p.group.is_some() && !self.folders.is_empty()
+    }
+
+    /// A group's folder: `▾ name · its machines` in its colour (`▸`, `folded` and what of it is in NEED YOU when folded), its counts at the
+    /// right as a host's heading has them.
+    fn folder_row(&self, f: &mut Frame, y: usize, at: usize, selected: bool) {
+        let w = f.width();
+        let g = &self.folders[at];
+        if selected {
+            f.paint(y, on(text_style(), theme::selected()));
+            f.put(0, y, theme::glyph("◆"), own_style(), 1);
+        }
+        let colour = ink(daneel_client::bar_menu::slot_colour(g.slot));
+        let mark = if g.folded {
+            theme::glyph("▸")
+        } else {
+            theme::glyph("▾")
+        };
+        let mut x = f.put(1, y, mark, colour, w) + 1;
+        x = f.put(x, y, &g.name, bold(colour), w);
+        let mut first = true;
+        for &m in &g.machines {
+            x = f.put(x, y, if first { " · " } else { ", " }, faint_style(), w);
+            x = f.put(x, y, self.label(&self.hosts[m].name), faint_style(), w);
+            first = false;
+        }
+        if g.folded {
+            x = f.put(x, y, " · ", faint_style(), w);
+            x = f.put(x, y, pv::FOLDED.get(), faint_style(), w);
+        }
+        if g.waiting > 0 {
+            x = f.put(x, y, " · ", faint_style(), w);
+            let said = pv::IN_NEED_YOU.fill(&[&g.waiting]).to_string();
+            x = f.put(x, y, &said, faint_style(), w);
+        }
+        let idle = if w >= 80 { g.idle } else { 0 };
+        let some = g.counts.iter().copied().zip(marks()).chain([
+            (g.snoozed, (theme::glyph("◷"), faint_style())),
+            (idle, ("·", faint_style())),
+        ]);
+        let some: Vec<_> = some
+            .filter(|s| s.0 > 0)
+            .map(|(n, (m, style))| (m, style, n.to_string()))
+            .collect();
+        let wide: usize = some.iter().map(|s| 2 + s.2.len()).sum();
+        if x + 1 + wide > w {
+            return;
+        }
+        let mut x = w - wide;
+        for (i, (m, style, n)) in some.iter().enumerate() {
+            x = f.put(x, y, m, *style, 1);
+            let style = if style.bg == 0 { *style } else { text_style() };
+            x = f.put(x, y, n, style, w) + usize::from(i + 1 < some.len());
+        }
+    }
+
     fn heading(&self, f: &mut Frame, y: usize, h: &HostPanes) {
         let w = f.width();
         let hidden = self.hides(&h.name);
@@ -1557,6 +1790,9 @@ impl Panel {
             x = f.put(x, y, pv::HIDDEN.get(), faint_style(), w) + 1;
         }
         let own = self.own.name.as_deref() == Some(&h.name);
+        // its rows of a group stand under the folders, counted there: the heading says and counts the others (groups.md: `desk ● here · in
+        // no group ⧗1`)
+        let some_foldered = h.panes.iter().any(|p| self.foldered(p));
         match &h.health {
             Health::Unknown => {
                 x = f.put(x, y, pv::NOT_KNOWN_YET_HEADING.get(), faint_style(), w);
@@ -1632,6 +1868,9 @@ impl Panel {
                 if own {
                     x = f.put(x, y, pv::HERE_HEADING.get(), faint_style(), w) + 1;
                 }
+                if some_foldered {
+                    x = f.put(x, y, pv::IN_NO_GROUP_HEADING.get(), faint_style(), w) + 1;
+                }
                 // Where the hosts are asked less often, it may be so no longer.
                 if let Some(a) = h.age.filter(|a| a.as_secs() >= 10) {
                     let said = pv::AGO_AFTER.fill(&[&ago(a)]).to_string();
@@ -1662,7 +1901,7 @@ impl Panel {
         // How many there are of each, on the right.
         let mut n = [0; STATES];
         let (mut idle, mut snoozed) = (0, 0);
-        for p in &h.panes {
+        for p in h.panes.iter().filter(|p| !self.foldered(p)) {
             match rank(p.state) {
                 Some(0) if p.snoozed > 0 => snoozed += 1,
                 Some(i) => n[i] += 1,
@@ -1843,6 +2082,24 @@ impl Panel {
             let tail = t::FOOT_ONE_MEANING.get();
             if x + columns(tail) < w {
                 f.put(x, y, tail, faint_style(), w);
+            }
+            return;
+        }
+        if let Some(m) = &self.sel_menu {
+            use daneel_i18n::rowmenu as t;
+            let back = if m.export.is_some() {
+                t::BACK_TO_MENU.get()
+            } else {
+                t::BACK_TO_LIST.get()
+            };
+            for (k, label) in [
+                (theme::glyph("⏎"), t::DO_IT.get()),
+                (theme::glyph("↑↓"), t::CHOOSE.get()),
+                ("esc", back),
+            ] {
+                if x + columns(k) + 1 + columns(label) < w {
+                    x = hint(f, x, y, k, label);
+                }
             }
             return;
         }

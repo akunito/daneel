@@ -137,6 +137,28 @@ crate::texts! {
     /// the row menu's title, after the pane: it is snoozed
     SNOOZED = "snoozed", "pospuesto", "odłożony";
 
+    /// the selection's menu: the door's question for these tabs
+    SEL_CLOSE = "Close…", "Cerrar…", "Zamknij…";
+    SEL_RESTART = "Restart…", "Reiniciar…", "Uruchom ponownie…";
+    /// the selection's menu: a line to type the group's name in
+    SEL_PUT_IN_GROUP = "Put in group…", "Poner en grupo…", "Dodaj do grupy…";
+    SEL_END = "End the selection", "Terminar la selección", "Zakończ zaznaczenie";
+    /// the selection's Export as ▸
+    AS_PLAIN_TEXT = "Plain text", "Texto plano", "Zwykły tekst";
+    AS_ITS_COLOURS = "With its colours", "Con sus colores", "Z kolorami";
+    /// why the selection's items are dim: no chosen row is this machine's
+    NONE_OF_THIS_MACHINE = "no row of this machine: these act on its tabs", "ninguna fila de este equipo: actúan sobre sus pestañas", "żaden wiersz tego komputera: działają na jego kartach";
+    NONE_OF_THEM_DONE = "none of them is done", "ninguna está hecha", "żaden nie jest zrobiony";
+    NONE_OF_THEM_ASKS = "none of them asks", "ninguna pregunta", "żaden nie pyta";
+    /// why Close… and Restart… are dim: {0} how many sessions the chosen tabs are in
+    IN_SESSIONS = "in {0} sessions: it asks about one", "en {0} sesiones: pregunta por una", "w {0} sesjach: pyta o jedną";
+    /// the line where the group's name is typed; {0}: how many tabs
+    PUT_IN_GROUP_LINE = "put {0} in group", "poner {0} en el grupo", "dodaj {0} do grupy";
+    /// the selection's menu's title; {0}: how many are chosen
+    SEL_TITLE = " {0} selected ", " {0} seleccionadas ", " zaznaczone: {0} ";
+    /// the selection's menu, over its items: {0} chosen rows of other machines that it leaves out
+    OTHERS_LEFT_OUT = "{0} of another machine left out: these act on this machine's tabs", "{0} de otro equipo fuera: actúan sobre las pestañas de este", "{0} z innego komputera pominięte: działają na kartach tego";
+
     /// "label: why", when an item cannot be done (both are texts of this table); one text, so that a language can order them its way
     ITEM_WHY [same] = "{0}: {1}", "{0}: {1}", "{0}: {1}";
     /// the footer while the menu is open: ⏎ …

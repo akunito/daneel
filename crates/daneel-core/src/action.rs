@@ -161,6 +161,27 @@ pub static ACTIONS: &[Action] = &[
         panel: false,
     },
     Action {
+        id: "panel.choose",
+        args: &[],
+        risk: Risk::None,
+        summary: "the selected row into the selection or out of it",
+        panel: true,
+    },
+    Action {
+        id: "panel.choose_all",
+        args: &[],
+        risk: Risk::None,
+        summary: "every row of the section into the selection or out of it",
+        panel: true,
+    },
+    Action {
+        id: "panel.choose_range",
+        args: &[],
+        risk: Risk::None,
+        summary: "every row from the last one chosen to the selected one into the selection",
+        panel: true,
+    },
+    Action {
         id: "panel.close",
         args: &[],
         risk: Risk::None,
@@ -221,6 +242,13 @@ pub static ACTIONS: &[Action] = &[
         args: &[],
         risk: Risk::None,
         summary: "the first pane",
+        panel: true,
+    },
+    Action {
+        id: "panel.fold",
+        args: &[],
+        risk: Risk::None,
+        summary: "fold or unfold the group of the selected row",
         panel: true,
     },
     Action {

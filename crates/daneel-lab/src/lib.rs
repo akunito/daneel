@@ -191,6 +191,9 @@ pub fn lab_env_from<'c>(
         .env("XDG_STATE_HOME", home.join(".local/state"))
         .env("XDG_DATA_HOME", home.join(".local/share"))
         .env("XDG_CACHE_HOME", home.join(".cache"))
+        // exports go to the downloads folder (export.rs place): the lab's, said outright, never the developer's (an audit's probe outside
+        // this helper wrote two files to the real ~/Downloads/daneel)
+        .env("XDG_DOWNLOAD_DIR", home.join("Downloads"))
         .env("HOME", home)
 }
 

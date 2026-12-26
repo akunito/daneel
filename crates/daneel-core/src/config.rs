@@ -84,6 +84,8 @@ pub struct OnOpen {
     pub palette_history: bool,
     /// `panel.show_shells`: the panel lists panes with no agent too (ANSWER panel-shells (b): off, an agent inbox).
     pub show_shells: bool,
+    /// `panel.groups`: the rows of a group stand under its folder.
+    pub groups: bool,
 }
 
 impl std::hash::Hash for OnOpen {
@@ -775,6 +777,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         export_dir,
         palette_history: pv.bool("palette_history")?.unwrap_or(true),
         show_shells: t.table("panel")?.bool("show_shells")?.unwrap_or(false),
+        groups: t.table("panel")?.bool("groups")?.unwrap_or(true),
     };
 
     let mut hosts = Vec::new();

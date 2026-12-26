@@ -25,6 +25,12 @@ crate::texts! {
     CLOSE_BACK_ESC = "close, back · {0}, C-c", "cerrar, atrás · {0}, C-c", "zamknij, wstecz · {0}, C-c";
     FILTER = "filter", "filtrar", "filtruj";
     MENU_OF_THIS_ROW = "menu of this row", "menú de esta fila", "menu tego wiersza";
+    /// the help: what the fold key does
+    FOLD_A_GROUP = "fold or unfold a group", "plegar o desplegar un grupo", "zwiń lub rozwiń grupę";
+    /// the help: the selection keys
+    CHOOSE_ROW = "choose a row · the menu acts on them", "elegir una fila · el menú actúa sobre ellas", "wybierz wiersz · menu działa na nich";
+    CHOOSE_RANGE_HELP = "choose every row up to here", "elegir todas las filas hasta aquí", "wybierz wszystkie wiersze do tego";
+    CHOOSE_ALL_HELP = "choose every row of the section", "elegir todas las filas de la sección", "wybierz wszystkie wiersze sekcji";
     COMMAND_PALETTE = "command palette", "paleta de órdenes", "paleta poleceń";
     /// the help's words column is 27 cells at its narrowest (three columns of 38, a key column of 10): written for it
     PICK_A_HOST = "pick a host, pane, link…", "elegir equipo, panel…", "wskaż komputer, panel…";

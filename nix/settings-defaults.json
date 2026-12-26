@@ -4,6 +4,7 @@
   "panel.size": "66%x68%",
   "panel.preview_lines": 6,
   "panel.show_shells": false,
+  "panel.groups": true,
   "keys.prefix.panel": "g",
   "keys.prefix.next": "a",
   "keys.prefix.back": "b",

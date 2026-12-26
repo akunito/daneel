@@ -42,6 +42,14 @@ pub enum Do {
     New,
     /// Item 14 (decided 2026-12-22): the last snooze, seen or rename done from the panel, for 30 s.
     Undo,
+    /// The group of the selected row folds or unfolds, in the panel and on the bar (this desktop's look of it).
+    Fold,
+    /// The row under the cursor into the selection or out of it (a folder's row: all its rows); the row menu then acts on the selection.
+    Choose,
+    /// Every row from the last one chosen to the cursor into the selection.
+    ChooseRange,
+    /// Every row of the cursor's section into the selection, or out of it where all are in.
+    ChooseAll,
 }
 
 /// What it does, its name under `panel.keys` (and, after `panel.`, in the action registry), its keys, and the ones it has besides in `vim`.
@@ -86,6 +94,10 @@ const ALL: &[Entry] = &[
     (Do::Ended, "ended", &["E"], &[]),
     (Do::New, "new", &["n"], &[]),
     (Do::Undo, "undo", &["u"], &[]),
+    (Do::Fold, "fold", &["o"], &[]),
+    (Do::Choose, "choose", &["a"], &[]),
+    (Do::ChooseRange, "choose_range", &["A"], &[]),
+    (Do::ChooseAll, "choose_all", &["C-a"], &[]),
 ];
 
 pub const PRESETS: &[&str] = &["default", "vim"];
@@ -520,6 +532,10 @@ mod tests {
                 ("E", Do::Ended),
                 ("n", Do::New),
                 ("u", Do::Undo),
+                ("o", Do::Fold),
+                ("a", Do::Choose),
+                ("A", Do::ChooseRange),
+                ("C-a", Do::ChooseAll),
             ] {
                 assert_eq!(k.find(key), Some(d), "{preset} {key}");
             }
@@ -536,7 +552,7 @@ mod tests {
             Claim::Unfit("C-c always closes the panel")
         );
         assert_eq!(k.claim("open", "Enter"), Claim::Already);
-        assert_eq!(k.claim("open", "o"), Claim::Free);
+        assert_eq!(k.claim("open", "O"), Claim::Free);
         assert_eq!(k.claim("open", "x"), Claim::Takes("seen"));
         assert_eq!(k.keyless().count(), 0);
         k.set("open", vec!["x".into()]);

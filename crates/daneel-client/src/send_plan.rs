@@ -563,6 +563,7 @@ mod tests {
             degree: daneel_core::state::Degree::None,
             why: daneel_core::state::Why::NoAgent,
             last: None,
+            group: None,
         }
     }
 
