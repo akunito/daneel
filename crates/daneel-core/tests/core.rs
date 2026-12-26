@@ -11,7 +11,7 @@ use daneel_core::action::{ACTIONS, find};
 use daneel_core::config::{Config, from_value, load_dir, load_file};
 use daneel_core::error::{Code, Exit, envelope_err, envelope_ok};
 use daneel_core::log::{Level, Logger, Secret};
-use daneel_core::state::{AgentState, Block, Counts, Degree, Why, believe};
+use daneel_core::state::{AgentState, Block, Counts, Degree, WIRE_WORDS, Why, believe, wire_word};
 use daneel_core::{Error, quote};
 use daneel_json::{Value, parse};
 use daneel_proto::Pane;
@@ -1874,4 +1874,39 @@ fn theme_refuse_hash_and_rounding() {
         h(r#""theme":{}"#),
         h(r##""theme":{"tokens":{"dim":"#949dae"}}"##)
     );
+}
+
+/// What the log may say of a hook's word: exactly the words `from_wire` knows, each as itself; anything else (a hostile pane's text) is
+/// `unknown`, never itself.
+#[test]
+fn only_known_hook_words_are_logged_as_themselves() {
+    for w in WIRE_WORDS {
+        assert!(AgentState::from_wire(w).is_some(), "{w}");
+        assert_eq!(wire_word(w), w);
+    }
+    for w in ["", "-"] {
+        assert_eq!(wire_word(w), if w.is_empty() { "-" } else { "unknown" });
+    }
+    for w in [
+        "Busy",
+        "busy ",
+        "blocked:",
+        "blocked:other",
+        "#{pane_title}",
+        "CANARY-51d0",
+        "x\u{1b}[31m",
+    ] {
+        assert!(AgentState::from_wire(w).is_none(), "{w}");
+        assert_eq!(wire_word(w), "unknown", "{w}");
+    }
+    // the names a state.change says: every state from_wire gives has one, and the block shows
+    assert_eq!(
+        AgentState::Blocked(Block::Permission).full_name(),
+        "blocked:permission"
+    );
+    assert_eq!(
+        AgentState::Blocked(Block::Unspecified).full_name(),
+        "blocked"
+    );
+    assert_eq!(AgentState::Working.full_name(), "working");
 }

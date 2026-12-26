@@ -38,6 +38,16 @@ impl AgentState {
         })
     }
 
+    /// The state's name with its block (`blocked:permission`): the words of the service log's `state.change`.
+    pub fn full_name(self) -> &'static str {
+        match self {
+            AgentState::Blocked(Block::Question) => "blocked:question",
+            AgentState::Blocked(Block::Permission) => "blocked:permission",
+            AgentState::Blocked(Block::Auth) => "blocked:auth",
+            s => s.name(),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             AgentState::Idle => "idle",
@@ -56,6 +66,34 @@ impl AgentState {
             _ => None,
         }
     }
+}
+
+/// Every word `from_wire` knows, as the hook writes it.
+pub const WIRE_WORDS: [&str; 11] = [
+    "wait",
+    "idle",
+    "busy",
+    "working",
+    "done",
+    "error",
+    "ask",
+    "blocked",
+    "blocked:question",
+    "blocked:permission",
+    "blocked:auth",
+];
+
+/// The hook's word as one of `WIRE_WORDS`, `-` when there is none, `unknown` for any other: what may be logged of it. `@claude` is set by
+/// whatever runs in the pane (it has the tmux socket), so its text is never logged as it is.
+pub fn wire_word(s: &str) -> &'static str {
+    if s.is_empty() {
+        return "-";
+    }
+    WIRE_WORDS
+        .iter()
+        .find(|w| **w == s)
+        .copied()
+        .unwrap_or("unknown")
 }
 
 /// The programs that are an agent by their name in front (`pane_current_command`); bwrap is a sandbox one runs in, and shows in front of it.

@@ -45,6 +45,7 @@ pub mod select;
 pub mod send_plan;
 mod service;
 mod start;
+mod state_log;
 mod status;
 pub mod terminal;
 pub mod texts;

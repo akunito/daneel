@@ -1728,6 +1728,7 @@ fn watch(
     let mut person: Option<(Code, Instant)> = None;
     let mut poked_try = false;
     let files = std::cell::RefCell::new(files);
+    let mut seen = crate::state_log::Seen::default();
     // Starting the service again is how to make it forget a connection, after a change that only ssh knows about. An `ls` may be using it right now.
     agents.retire(host);
     loop {
@@ -1751,6 +1752,8 @@ fn watch(
         let wait = match answer {
             Ok(r) => {
                 backoff.good(now);
+                // before the state is locked, and so before ls can see the change: the line is in the log by then
+                crate::state_log::note(&mut seen, &host.name, &r, log);
                 let mut held = lock(state);
                 // board 23: a host that was down (◐ shown) is back; every client hears it
                 let came_back = std::mem::take(&mut held.lost);
