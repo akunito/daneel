@@ -145,12 +145,15 @@ dtl_check_live_dir() (
 	for d in "$r/run/user/$uid/tmux-$uid" "${TMUX_TMPDIR:-$r/tmp}/tmux-$uid" "$r/tmp/tmux-$uid"; do
 		case $seen in *" $d "*) continue ;; esac
 		seen="$seen$d "
+		# the default server's pair always, as its socket: it outlives the server (a kill-server, a crash) where the runtime dir stays (linger)
+		live="$live$d/default
+"
 		[ -d "$d" ] || continue
 		for s in "$d"/* "$d"/.[!.]*; do
 			[ -e "$s" ] || [ -L "$s" ] || continue
+			[ "${s##*/}" = default ] && continue
 			live="$live$s
 "
-			[ "${s##*/}" = default ] && continue
 			printf 'check-live-tmux-dir: stray entry in live tmux dir: %s\n' "$s" >&2
 			bad=1
 		done
@@ -172,8 +175,10 @@ dtl_check_live_dir() (
 			if [ -z "$names" ]; then
 				names=' '
 				while IFS= read -r s; do
-					[ -n "$s" ] || continue
-					n=$(dtl_fnv1a "$s") || exit 1
+					case $s in '') continue ;; esac
+					# by its folder's real path, as tmux names its socket: a TMUX_TMPDIR or /tmp that is a link
+					real=$(cd -P "${s%/*}" 2>/dev/null && pwd) || real=${s%/*}
+					n=$(dtl_fnv1a "$real/${s##*/}") || exit 1
 					names="${names}layout-$n.lock layout-$n.wait "
 				done <<EOF
 $live

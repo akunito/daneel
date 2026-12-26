@@ -145,18 +145,24 @@ fn a_stray_layout_lock_is_found() {
             });
         format!("layout-{hash:016x}.{ext}")
     };
-    let check = || {
-        Command::new("sh")
-            .arg("-c")
+    let check_with = |tmpdir: Option<&Path>| {
+        let mut c = Command::new("sh");
+        c.arg("-c")
             .arg(". \"$DTL_LIB\"\ndtl_check_live_dir")
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("DTL_LIB", LIB)
-            .env("DTL_LIVE_ROOT", &live)
-            .output()
-            .expect("spawn sh")
+            .env("DTL_LIVE_ROOT", &live);
+        if let Some(t) = tmpdir {
+            c.env("TMUX_TMPDIR", t);
+        }
+        c.output().expect("spawn sh")
     };
-    let default = socks.join("default");
+    let check = || check_with(None);
+    // tmux names its socket by its folder's real path
+    let default = std::fs::canonicalize(&socks)
+        .expect("real path")
+        .join("default");
     for ext in ["lock", "wait"] {
         std::fs::write(locks.join(name(&default, ext)), "").expect("write");
     }
@@ -179,10 +185,30 @@ fn a_stray_layout_lock_is_found() {
         );
         std::fs::remove_file(stray).expect("remove");
     }
-    // the live server's pair alone again, and that of the server once its socket is gone
+    // the live server's pair alone again, and still once that server has ended (a kill-server, a crash: the runtime dir stays with linger)
     assert_ok(&check());
     std::fs::remove_file(&default).expect("remove");
+    assert_ok(&check());
+    // another server's, gone: a fault
+    let gone = locks.join(name(&default.with_file_name("other"), "lock"));
+    std::fs::write(&gone, "").expect("write");
     assert_fails_with(&check(), "stray layout lock");
+    std::fs::remove_file(gone).expect("remove");
+    // a TMUX_TMPDIR that is a link: the pair of the live server there, named by the real path as tmux names it, is no fault
+    let real = live.join("realtmp");
+    let tdir = real.join(format!("tmux-{uid}"));
+    std::fs::create_dir_all(&tdir).expect("mkdir");
+    std::fs::write(tdir.join("default"), "").expect("write");
+    let link = live.join("linktmp");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let there = std::fs::canonicalize(&tdir)
+        .expect("real path")
+        .join("default");
+    for ext in ["lock", "wait"] {
+        std::fs::write(locks.join(name(&there, ext)), "").expect("write");
+    }
+    let out = check_with(Some(&link));
+    assert_ok(&out);
 }
 
 /// Whatever name it goes by, a server outside the lab is not stopped.
