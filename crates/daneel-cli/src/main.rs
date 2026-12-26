@@ -839,6 +839,21 @@ fn run(a: &Args) -> Result<Output, Error> {
             daneel_client::bar_layout::run(runtime().as_deref(), true);
             Ok(Output::ok(String::new(), Value::Null))
         }
+        // A press on another machine's session on the bar (bar.nix openClick): its view opened, or gone to; what went wrong said to the client
+        // that pressed (run-shell shows nothing a program prints).
+        #[cfg(feature = "client")]
+        ["bar", "open", id] => {
+            let c = load(a)?;
+            daneel_client::lang::install(&c);
+            let done = daneel_client::remote::open(&c, id);
+            if let (Err(why), Some(client)) = (&done, daneel_client::own::whose(&c)) {
+                use daneel_client::toast::Kind;
+                daneel_client::own::tell(&c, &client, Kind::Failure, "open", why);
+            }
+            // not a usage error: the words were right, the pill or its server is gone (the parser test takes exit 2 for a wrong command)
+            done.map_err(|m| Error::new(Code::PaneGone, m))?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
         // The paste: the text on stdin into the prompt of that pane, never sent (for dictation, groups and the inbox alike)
         #[cfg(feature = "client")]
         ["paste", name, server, pane] => paste(a, name, server, pane),
@@ -2490,6 +2505,7 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::Hours => "HH:MM-HH:MM, or empty · ".to_owned(),
         Kind::Colour => "#rrggbb · ".to_owned(),
         Kind::PrefixKey => "a key or none · ".to_owned(),
+        Kind::Names => "a list of hosts.<name>, each once · ".to_owned(),
         _ => String::new(),
     }
 }

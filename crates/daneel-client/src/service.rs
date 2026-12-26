@@ -1013,6 +1013,58 @@ pub fn serve(
     })
 }
 
+/// Other machines' sessions for the bar's pills (remote.rs), in the hosts' order and each machine's: the panes of an agent (a row of the panel
+/// without panel.show_shells, ended or not) of every enabled machine but this one, as `bar.remote.show` and `bar.remote.hosts` say. One
+/// rule for "not reached" and counted (P1's audit, LOW 3): a machine whose answer is still counted (`is_current`) is reached, its marks as
+/// they are; past that its pills stay with their last state, dim.
+fn remote_sessions(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+) -> Vec<crate::remote::Session> {
+    let mut out = Vec::new();
+    let show = config.bar.remote_show;
+    if show == "off" {
+        return out;
+    }
+    let (now, limit, at) = (since_boot(), age_limit(config), unix_now());
+    for (h, s) in hosts.iter().zip(states) {
+        if h.local || (show == "chosen" && !config.bar_remote_hosts.contains(&h.name)) {
+            continue;
+        }
+        let s = lock(s);
+        let Some((r, _)) = &s.last else { continue };
+        let Some(server) = &r.server else { continue };
+        let reached = s.is_current(now, limit);
+        let snoozed = held(r, &s.snoozed, at);
+        let server = format!("{}-{}", server.pid, server.start_time);
+        for (i, p) in r.panes.iter().enumerate() {
+            let shown = daneel_core::state::believe(p);
+            if !shown.listed() || r.panes[..i].iter().any(|q| q.pane_id == p.pane_id) {
+                continue;
+            }
+            let group = p
+                .group
+                .as_deref()
+                .filter(|g| crate::group::name_ok(g) && !g.contains(['␞', '␟']));
+            out.push(crate::remote::Session {
+                host: h.name.clone(),
+                server: server.clone(),
+                pane: p.pane_id,
+                group: group.map(str::to_owned),
+                name: crate::remote::pushed_name(&p.window_name),
+                mark: crate::remote::mark(
+                    shown.state,
+                    snoozed.iter().any(|z| z.0 == p.pane_id),
+                    reached,
+                ),
+                reached,
+            });
+        }
+    }
+    out
+}
+
 /// Keeps the line in the local tmux server: at once when it changes, and renewed before its time is up. Made anew each time, since it depends on the time.
 fn keep_bar(
     config: &Config,
@@ -1051,6 +1103,8 @@ fn keep_bar(
     let room = bar::room(config);
     let mut cut = status::Cut::default();
     let mut toast_cut = false;
+    // other machines' sessions on the bar (remote.rs): what was pushed of them
+    let mut remote = crate::remote::Pushed::default();
     loop {
         let news = std::mem::take(&mut *lock(&toasting.news));
         let fetched = if news.is_empty() {
@@ -1136,7 +1190,20 @@ fn keep_bar(
             };
             now.1.counts = status::counts(c, config.bar.counts_fixed, bold);
         }
-        if shown.as_ref() != Some(&now) || renewed.elapsed() >= bar::RENEW {
+        // No poll of their own: the rows the hosts already answered with. A records' change lays out (15 to 27 ms, measured by the plan on
+        // 3.8a); a name or a mark alone is drawn again, by `show` where it runs now anyway (73 to 90 M instructions a redraw, at most once a
+        // poll). A push that failed is pushed whole at the next wake.
+        let renewing = renewed.elapsed() >= bar::RENEW;
+        let showing = shown.as_ref() != Some(&now) || renewing;
+        // renewed as `show`'s values are: a new server or a bar off and on has none of them (remote.rs `renew`)
+        if renewing {
+            remote.renew();
+        }
+        let far = remote.change(&remote_sessions(config, hosts, states));
+        if !far.commands.is_empty() && !bar::remote(config, &far, !showing) {
+            remote = crate::remote::Pushed::default();
+        }
+        if showing {
             renewed = Instant::now();
             let clients = leaving.unless(None, || {
                 bar::show(config, now.0.trim_end(), &now.1, &toasts, &mut next_at)
@@ -4525,6 +4592,67 @@ mod tests {
         lock(&toasting.missed).clear(&shown);
         let m = missed_of(&panel_text(&config, &[&host], &states, &toasting));
         assert_eq!(m.iter().map(|m| m.pane).collect::<Vec<_>>(), [7]);
+    }
+
+    /// What the service puts on the bar of other machines' sessions (remote_sessions, the audit of B1, MEDIUM 4): every machine but this one;
+    /// a pane once, though the answer lists it twice; `chosen` only the machines of bar.remote.hosts; `off` none; a machine is reached while
+    /// its answer is still counted (`is_current`, the rule the panel keeps: P1's audit, LOW 3), past that its pills stay, not reached.
+    /// Negatives, each measured red: the `off` test taken out (two sessions), the `chosen` filter taken out (host-c's too), this machine kept
+    /// (three), the pane's duplicate kept (four), `reached` always true.
+    #[test]
+    fn the_bar_gets_other_machines_sessions_as_the_settings_say() {
+        let host = |name: &str, local| Host {
+            name: name.into(),
+            ssh: name.into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local,
+            alias: None,
+            new_roots: Vec::new(),
+            sync: true,
+        };
+        let (a, b, c) = (
+            host("host-a", true),
+            host("host-b", false),
+            host("host-c", false),
+        );
+        let config = |remote: &str| {
+            daneel_core::config::from_value(
+                daneel_json::parse(&format!(
+                    r#"{{"hosts":{{"host-b":{{}},"host-c":{{}}}},"bar":{{"remote":{remote}}}}}"#
+                ))
+                .expect("JSON"),
+            )
+            .expect("valid")
+        };
+        // host-c answered at the boot: long past what is counted
+        let answered = |at: Duration| {
+            Mutex::new(State {
+                last: Some((reply(42, 99, "busy"), at)),
+                ..State::default()
+            })
+        };
+        let states = [
+            answered(since_boot()),
+            answered(since_boot()),
+            answered(Duration::ZERO),
+        ];
+        let got = |remote: &str| {
+            remote_sessions(&config(remote), &[&a, &b, &c], &states)
+                .into_iter()
+                .map(|s| (s.host, s.pane, s.name, s.reached))
+                .collect::<Vec<_>>()
+        };
+        let both = [
+            ("host-b".to_owned(), 5, "w".to_owned(), true),
+            ("host-c".to_owned(), 5, "w".to_owned(), false),
+        ];
+        assert_eq!(got("{}"), both);
+        assert_eq!(got(r#"{"show":"all"}"#), both);
+        assert_eq!(got(r#"{"show":"chosen","hosts":["host-b"]}"#), both[..1]);
+        assert_eq!(got(r#"{"show":"chosen"}"#), []);
+        assert_eq!(got(r#"{"show":"off","hosts":["host-b"]}"#), []);
     }
 
     /// A snooze holds while its pane asks the same kind of thing on the same server, before its time; it ends with any of those, and the

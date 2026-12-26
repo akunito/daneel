@@ -34,6 +34,8 @@
   "bar.pill.style": "neutral",
   "bar.group.background": true,
   "bar.group.border": true,
+  "bar.remote.show": "all",
+  "bar.remote.hosts": [],
   "bar.counts_fixed": true,
   "bar.key_strip": true,
   "bar.hover": true,

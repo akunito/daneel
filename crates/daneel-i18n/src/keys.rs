@@ -199,6 +199,10 @@ crate::texts! {
     BAR_GROUP_BACKGROUND = "a tint of its colour under a whole group", "un tinte de su color bajo todo el grupo", "odcień koloru pod całą grupą";
     /// settings, bar: a contour around a group; only the pictures drawn under the text have one
     BAR_GROUP_BORDER = "a contour around each group, where the bar has pictures; text has none", "un contorno en torno a cada grupo, donde la barra tenga imágenes; el texto no lo tiene", "obwódka wokół każdej grupy, gdy pasek ma obrazki; w tekście jej nie ma";
+    /// settings, bar: other machines' sessions as pills on this bar: every machine's, the machines of bar.remote.hosts, or none
+    BAR_REMOTE_SHOW = "other machines' sessions as tabs on this bar: every machine's (all), those of bar.remote.hosts (chosen), or none (off)", "las sesiones de otras máquinas como pestañas en esta barra: las de todas (all), las de bar.remote.hosts (chosen) o ninguna (off)", "sesje innych maszyn jako karty na tym pasku: wszystkich (all), tych z bar.remote.hosts (chosen) albo żadnej (off)";
+    /// settings, bar: the machines whose sessions bar.remote.show chosen shows
+    BAR_REMOTE_HOSTS = "the machines whose sessions bar.remote.show = chosen puts on this bar", "las máquinas cuyas sesiones pone en esta barra bar.remote.show = chosen", "maszyny, których sesje bar.remote.show = chosen kładzie na tym pasku";
     /// settings, bar: the counts take their 15 columns always, so nothing after them moves; false: as wide as their text (the lines are laid out for 15 either way)
     BAR_COUNTS_FIXED = "the counts take their 15 columns always, so nothing after them moves; false: as wide as their text (the lines are laid out for 15 either way)", "los recuentos ocupan siempre sus 15 columnas, para que nada detrás se mueva; false: tan anchos como su texto (las líneas se maquetan para 15 de todas formas)", "liczniki zawsze zajmują swoje 15 kolumn, by nic za nimi się nie przesuwało; false: tak szerokie jak ich tekst (linie i tak są rozplanowane na 15)";
     /// settings, bar: a cut name shown whole under a resting pointer (nix/tmux/hover.nix)

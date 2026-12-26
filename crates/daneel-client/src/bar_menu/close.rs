@@ -216,18 +216,23 @@ fn named(tabs: &[&Tab]) -> String {
 }
 
 /// A tab's line in the question, its machine first: `host-a · main:3 db · working`. A view's tab is the other machine's session, whose
-/// session and number this machine does not know: `host-b · db · asking`.
-fn tab_line(a: &Ask, t: &Tab, does: Option<&daneel_i18n::T>) -> String {
-    let mut line = if t.machine.is_empty() {
-        format!("{} · {}:{} {}", a.here, a.session, t.index, t.name)
-    } else {
-        format!("{} · {}", t.machine, t.name)
-    };
-    if let Some(d) = does {
-        line.push_str(" · ");
-        line.push_str(d.get());
+/// session and number this machine does not know: `host-b · db · asking`. Where it is wider than `room`, the session's name is cut first,
+/// to two columns at least: the tab's own name is what the question is there to say (P1's audit, LOW 4: a long session name left every line
+/// `host-a · a-long-session-name…` on a narrow client). What is still too wide is cut at its end by the caller.
+fn tab_line(a: &Ask, t: &Tab, does: Option<&daneel_i18n::T>, room: usize) -> String {
+    let tail = does.map(|d| format!(" · {}", d.get())).unwrap_or_default();
+    if !t.machine.is_empty() {
+        return format!("{} · {}{tail}", t.machine, t.name);
     }
-    line
+    let rest = format!(":{} {}{tail}", t.index, t.name);
+    let fixed = daneel_term::columns(a.here) + 3 + daneel_term::columns(&rest);
+    let session = daneel_term::columns(a.session);
+    let session = if fixed + session > room && session > 2 {
+        cut(a.session, room.saturating_sub(fixed).max(2))
+    } else {
+        a.session.to_owned()
+    };
+    format!("{} · {session}{rest}", a.here)
 }
 
 /// A line of the question that says something and cannot be chosen. `ink` none: dim, for what cannot be done.
@@ -392,7 +397,9 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
         } else {
             None
         };
-        entries.push(said(mark(t), tab_line(a, t, does), text_ink));
+        // the room a line is cut to below
+        let fits = room.saturating_sub(2) - if mark(t).is_some() { 2 } else { 0 };
+        entries.push(said(mark(t), tab_line(a, t, does, fits), text_ink));
     }
     for line in panes {
         entries.push(said(None, format!("  {line}"), text_ink));

@@ -36,6 +36,8 @@ pub enum Kind {
     Hours,
     /// An https URL: no whitespace, quote, backslash or control character, at most 512 bytes.
     Url,
+    /// A list of machines, each a `hosts.<name>` once.
+    Names,
 }
 
 /// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
@@ -127,8 +129,8 @@ const fn key(
 
 use Apply::{Open, Reload, Restart, Tmux};
 use Kind::{
-    Bool, Colour, Enum, Hours, Int, Keys, Label, Milli, Name, Path, Paths, PrefixKey, Program,
-    Size, Url, Words,
+    Bool, Colour, Enum, Hours, Int, Keys, Label, Milli, Name, Names, Path, Paths, PrefixKey,
+    Program, Size, Url, Words,
 };
 use Scope::{Local, Machine, Shared};
 
@@ -901,6 +903,24 @@ pub const ALL: &[Key] = &[
         &daneel_i18n::keys::BAR_GROUP_BORDER,
     ),
     key(
+        "bar.remote.show",
+        Enum(&["all", "chosen", "off"]),
+        Some("\"all\""),
+        None,
+        Machine,
+        Reload,
+        &daneel_i18n::keys::BAR_REMOTE_SHOW,
+    ),
+    key(
+        "bar.remote.hosts",
+        Names,
+        Some("[]"),
+        None,
+        Machine,
+        Reload,
+        &daneel_i18n::keys::BAR_REMOTE_HOSTS,
+    ),
+    key(
         "bar.counts_fixed",
         Bool,
         Some("true"),
@@ -1598,7 +1618,7 @@ mod tests {
                             .is_some_and(|n| (lo..=hi).contains(&n))
                     })
                 }),
-                Kind::Paths => d.starts_with('['),
+                Kind::Paths | Kind::Names => d.starts_with('['),
                 Kind::Words(words) => {
                     d.starts_with('[')
                         && d.trim_matches(['[', ']'])

@@ -289,8 +289,9 @@ let
     ''if -F "#{m:g[0-9]*,#{mouse_status_range}}" { ${set "P" (var "I")} }''
     # on a blank of the bar the caret stands where the drop goes (aimBlank)
     ''if -F "${blankInBar}" { ${set "P" blankPlace} }''
-    # a full match: the range's name stands in the timers' commands (stillThere, aim; bar.nix foldClick)
-    ''if -F "#{m/r:^[lr][0-9]+$,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" "J" ]} } } { ${unset [ "O" "T" "J" ]} ; if -F "${same "#{mouse_status_range}" "s"}" { ${set "P" (var "I")} } }''
+    # a full match: the range's name stands in the timers' commands (stillThere, aim; bar.nix foldClick). Another machine's session (`o<I>`,
+    # remote.rs) is no place: the caret stays on the dragged tab's own, and a release there moves nothing (the plan's audit, HIGH 1)
+    ''if -F "#{m/r:^[lr][0-9]+$,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" "J" ]} } } { ${unset [ "O" "T" "J" ]} ; if -F "#{||:${same "#{mouse_status_range}" "s"},#{m/r:^o[0-9]+$,#{mouse_status_range}}}" { ${set "P" (var "I")} } }''
     (set "AF" after)
   ];
 

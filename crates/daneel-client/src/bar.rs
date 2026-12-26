@@ -422,6 +422,37 @@ pub(crate) fn doubt(config: &Config, doubted: &str) -> Option<Vec<Client>> {
     frame(config, "DANEEL_DOUBT", doubted, false, false)
 }
 
+/// Other machines' sessions (remote.rs): its commands, in lists under ARGV_MAX; then the layout where the records changed (with the bar on
+/// only, as `show`'s), else every client drawn again where `redraw` says so (no hook fires on a variable). False where a list was refused.
+pub(crate) fn remote(config: &Config, change: &crate::remote::Change, redraw_too: bool) -> bool {
+    let mut commands = change.commands.clone();
+    if change.layout {
+        commands.push(
+            [
+                "if-shell",
+                "-F",
+                "#{@daneel_rows}",
+                "run-shell -b \"#{@daneel_rows}\"",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        );
+    }
+    for list in crate::remote::lists(&commands, ARGV_MAX) {
+        let words: Vec<&str> = list.iter().map(String::as_str).collect();
+        if local_tmux(config, &words, DEADLINE).is_none() {
+            return false;
+        }
+    }
+    if !change.layout
+        && redraw_too
+        && let Some(c) = clients(config)
+    {
+        return redraw(config, &c);
+    }
+    true
+}
+
 /// One variable set and the clients redrawn, those with a hosts line only (`toasts`) or all; `gate`: without the layout's run (DANEEL_FRAME).
 fn frame(config: &Config, var: &str, value: &str, toasts: bool, gate: bool) -> Option<Vec<Client>> {
     let args = [

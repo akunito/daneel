@@ -656,10 +656,15 @@ fn the_nix_menus_run_through_the_parser() {
             .map(str::to_owned)
             .collect()
     });
+    // `@daneel_open_cmd` is `bar open`, the remote pill's number after it (bar.nix openClick)
+    let open_cmd = ["bar".to_owned(), "open".to_owned()];
+    let open: Vec<String> = ["bar", "open", "0"].map(str::to_owned).into();
     let refused: Vec<String> = found
         .iter()
-        .filter(|a| a[..] != alone[..] && a[..] != choose[..] && a[..] != menus[..])
-        .chain([&fold, &drop, &leave])
+        .filter(|a| {
+            a[..] != alone[..] && a[..] != choose[..] && a[..] != menus[..] && a[..] != open_cmd[..]
+        })
+        .chain([&fold, &drop, &leave, &open])
         .chain(&clicks)
         .chain(&opens)
         .filter_map(|a| lab.refusal(a))
@@ -675,6 +680,10 @@ fn the_nix_menus_run_through_the_parser() {
     assert!(
         text.contains("#{@daneel_select_cmd} #{?"),
         "the choosing click runs another verb"
+    );
+    assert!(
+        text.contains("#{@daneel_open_cmd} "),
+        "the remote pill's press runs another verb"
     );
     for what in ["tabs", "group", "add-menu", "out"] {
         assert!(

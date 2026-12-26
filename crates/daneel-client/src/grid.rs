@@ -17,6 +17,9 @@ pub const HOST_CHIP: u16 = 11;
 pub const CTX_CELL: u16 = CELL_MIN + CTX_CHIP;
 /// The two ends, the mark's two columns and the blank after the index; the index's digits come on top.
 const PILL_FIXED: u16 = 5;
+/// The layout lines that may hold another machine's pills (bar_layout.rs writes one session variable for each, `DANEEL_RMT_X<L>`, and the
+/// undo takes out that many); a pill that would go past them is counted in the last one's `+N`.
+pub const REMOTE_LINES: u16 = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Form {
@@ -39,6 +42,15 @@ pub struct Tab<'a> {
     pub state: Option<AgentState>,
     /// The current agent tab, where the ctx chip is shown.
     pub ctx_chip: bool,
+}
+
+/// A session of another machine, drawn as a pill that is no tmux window (bar_layout.rs): in this layout's group of that name, or in a block
+/// of its own after this machine's groups (`blocks`: a group only other machines have, or its machine's sessions in no group).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remote<'a> {
+    Group(&'a str),
+    /// The place in `Input::blocks`.
+    Block(u16),
 }
 
 /// What the caller keeps of a group; one that is not listed is unfolded, its slot by order.
@@ -64,6 +76,19 @@ pub struct Input<'a> {
     pub current: u32,
     pub tabs: &'a [Tab<'a>],
     pub groups: &'a [Group<'a>],
+    /// Other machines' sessions, in their machines' order.
+    pub remote: &'a [Remote<'a>],
+    /// The blocks that only other machines' sessions are in, in their order (crate::blocks): the width of each one's name, for the side column.
+    pub blocks: &'a [u16],
+}
+
+/// Where a remote session's pill went.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Placed {
+    pub line: u16,
+    pub col: u16,
+    /// Drawn: not inside a folded group, nor past `REMOTE_LINES`.
+    pub shown: bool,
 }
 
 /// One for each tab of the input, in its order.
@@ -122,6 +147,14 @@ pub enum Holds {
         from: u16,
         to: u16,
     },
+    /// Other machines' sessions of `Input::blocks[block]`.
+    Remote {
+        block: u16,
+    },
+    /// The header form's line that names that block.
+    RemoteHeader {
+        block: u16,
+    },
 }
 
 /// What the side column says on a line.
@@ -132,12 +165,17 @@ pub enum SideName {
     Name(u16),
     /// Dim: the group's first line is above the first shown one.
     Again(u16),
+    /// The name of `Input::blocks[n]`, on its first line.
+    Remote(u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Line {
     pub holds: Holds,
     pub side: SideName,
+    /// It has a pill, a header or an entry of this machine's: the bar walks the windows only on such a line (a line of other machines'
+    /// pills alone costs no `#{W:}`, about 4 million instructions a line at 30 tabs: plans' audit, measured on 3.8a).
+    pub local: bool,
 }
 
 /// The lines scrolled away at one end.
@@ -176,6 +214,12 @@ pub struct Layout {
     pub down: Hidden,
     /// The line of the current tab's pill.
     pub current_line: Option<u16>,
+    /// One for each of `Input::remote`, in its order.
+    pub remote: Vec<Placed>,
+    /// Remote sessions not drawn for want of lines (`REMOTE_LINES`), and the pill that says `+N` in their place (its own session among
+    /// them): an index into `remote`.
+    pub remote_more: u16,
+    pub more_at: Option<u16>,
     /// Each window's marked state, for the hidden lines' marks after a scroll.
     states: Vec<Option<AgentState>>,
     form: Form,
@@ -262,9 +306,18 @@ impl Layout {
         self.states
             .extend(input.tabs.iter().map(|t| marked(t.state)));
 
+        self.remote.clear();
+        self.remote.resize(input.remote.len(), Placed::default());
+        self.remote_more = 0;
+        self.more_at = None;
         self.side = 0;
         if input.form == Form::Side
-            && let Some(widest) = self.groups.iter().map(|g| g.width).max()
+            && let Some(widest) = self
+                .groups
+                .iter()
+                .map(|g| g.width)
+                .chain(input.blocks.iter().copied())
+                .max()
         {
             self.side = widest.min(SIDE_NAME) + SIDE_PAD;
         }
@@ -275,19 +328,58 @@ impl Layout {
         let mut pen = Pen::default();
         if input.form == Form::Off {
             self.pills_of(input, None, &mut pen);
+            // every remote pill after every tab, in no block
+            self.remote_of(
+                input,
+                |_| true,
+                Holds::Pills { group: None },
+                false,
+                &mut pen,
+            );
         } else {
             self.pills_of(input, Some(None), &mut pen);
             for g in 0..self.groups.len() as u16 {
+                let name = input.tabs[self.groups[usize::from(g)].first_tab as usize].group;
+                let of = |r: &Remote| Some(*r) == name.map(Remote::Group);
                 if self.groups[usize::from(g)].folded {
                     self.fold(input, g, &mut pen);
+                    // inside the folded entry, as the group's tabs are
                 } else {
                     pen.folded = false;
                     if input.form == Form::Header {
-                        self.push(Holds::Header { group: g });
+                        self.push(Holds::Header { group: g }, true);
                     }
                     self.pills_of(input, Some(Some(g)), &mut pen);
+                    // after the block's last tab, on its line and the lines after it
+                    self.remote_of(input, of, Holds::Pills { group: Some(g) }, false, &mut pen);
                 }
             }
+            for b in 0..input.blocks.len() as u16 {
+                if !input.remote.contains(&Remote::Block(b)) {
+                    continue;
+                }
+                pen.folded = false;
+                if input.form == Form::Header {
+                    self.push(Holds::RemoteHeader { block: b }, false);
+                }
+                let first = self.lines.len();
+                self.remote_of(
+                    input,
+                    |r| *r == Remote::Block(b),
+                    Holds::Remote { block: b },
+                    true,
+                    &mut pen,
+                );
+                if input.form == Form::Side
+                    && let Some(line) = self.lines.get_mut(first)
+                {
+                    line.side = SideName::Remote(b);
+                }
+            }
+            self.cap_remote();
+        }
+        if input.form == Form::Off {
+            self.cap_remote();
         }
         self.rows = self.rows_max.min(self.lines.len() as u16);
         self.show(input.top);
@@ -356,11 +448,69 @@ impl Layout {
         }
     }
 
-    fn push(&mut self, holds: Holds) {
+    fn push(&mut self, holds: Holds, local: bool) {
         self.lines.push(Line {
             holds,
             side: SideName::Blank,
+            local,
         });
+    }
+
+    /// The remote pills that `of` takes, on the pen's line (`fresh`: a line of their own) and the lines after it: a new one is `holds` and
+    /// has nothing of this machine's.
+    fn remote_of(
+        &mut self,
+        input: &Input,
+        of: impl Fn(&Remote) -> bool,
+        holds: Holds,
+        fresh: bool,
+        pen: &mut Pen,
+    ) {
+        let mut started = false;
+        for (i, r) in input.remote.iter().enumerate() {
+            if !of(r) {
+                continue;
+            }
+            if self.lines.is_empty() || pen.used == self.cols || (fresh && !started) {
+                self.push(holds, false);
+                pen.used = 0;
+            }
+            started = true;
+            let col = self.take(pen);
+            self.remote[i] = Placed {
+                line: self.lines.len() as u16 - 1,
+                col,
+                shown: true,
+            };
+        }
+    }
+
+    /// Nothing past `REMOTE_LINES`: the last remote pill shown says how many are not (`+N`, its own among them).
+    fn cap_remote(&mut self) {
+        let over = self
+            .remote
+            .iter()
+            .filter(|p| p.shown && p.line >= REMOTE_LINES)
+            .count();
+        if over == 0 {
+            return;
+        }
+        for p in &mut self.remote {
+            if p.line >= REMOTE_LINES {
+                p.shown = false;
+            }
+        }
+        // the lines of nothing but pills not drawn go
+        while self
+            .lines
+            .last()
+            .is_some_and(|l| !l.local && self.lines.len() as u16 > REMOTE_LINES)
+        {
+            self.lines.pop();
+        }
+        let last = (0..self.remote.len()).rev().find(|&i| self.remote[i].shown);
+        self.more_at = last.map(|i| i as u16);
+        self.remote_more = (over + usize::from(last.is_some())).min(usize::from(u16::MAX)) as u16;
     }
 
     /// The next cell's column on the last line.
@@ -380,7 +530,7 @@ impl Layout {
             let new_line = !started || pen.used == self.cols;
             if new_line {
                 let group = block.flatten();
-                self.push(Holds::Pills { group });
+                self.push(Holds::Pills { group }, true);
                 pen.used = 0;
                 if let (false, Some(g), Form::Side) = (started, group, self.form) {
                     let at = self.lines.len() - 1;
@@ -405,7 +555,7 @@ impl Layout {
     fn folded_line(&mut self, pen: &mut Pen) -> u16 {
         if !pen.folded || pen.used == self.cols {
             let from = self.entries.len() as u16;
-            self.push(Holds::Folded { from, to: from });
+            self.push(Holds::Folded { from, to: from }, true);
             *pen = Pen {
                 used: 0,
                 folded: true,
@@ -573,6 +723,8 @@ mod tests {
             current: 0,
             tabs,
             groups,
+            remote: &[],
+            blocks: &[],
         }
     }
 
@@ -1114,5 +1266,160 @@ mod tests {
         assert!(!l.lines.is_empty());
         // generous: a debug build on a loaded machine
         assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+    }
+
+    fn placed(l: &Layout) -> Vec<(u16, u16, bool)> {
+        l.remote.iter().map(|p| (p.line, p.col, p.shown)).collect()
+    }
+
+    fn local(l: &Layout) -> Vec<bool> {
+        l.lines.iter().map(|x| x.local).collect()
+    }
+
+    /// A remote session of a group that has tabs here goes after the block's last tab, on its line and the lines after it; those lines have
+    /// nothing of this machine's.
+    #[test]
+    fn a_remote_pill_follows_its_groups_last_tab() {
+        // 80 columns, the side column of "aa" (5): 75, 3 columns of 24
+        let t = of(&[(None, 1), (Some("aa"), 2)]);
+        let r = [Remote::Group("aa"); 3];
+        let mut i = input(80, Form::Side, &t, &[]);
+        i.remote = &r;
+        let l = layout(&i);
+        assert_eq!(holds(&l), [pills(None), pills(Some(0)), pills(Some(0))]);
+        assert_eq!(local(&l), [true, true, false]);
+        assert_eq!(line_of(&l), [0, 1, 1]);
+        assert_eq!(placed(&l), [(1, 55, true), (2, 5, true), (2, 30, true)]);
+    }
+
+    /// Groups only other machines have come after this machine's groups, then the machines' blocks, each from a line of its own, its name in
+    /// the side column; the header form gives each a line that names it. Nothing of a block that has no session.
+    #[test]
+    fn remote_blocks_come_after_this_machines_groups() {
+        let t = of(&[(Some("aa"), 1), (None, 1)]);
+        let r = [
+            Remote::Block(2),
+            Remote::Group("aa"),
+            Remote::Block(0),
+            Remote::Block(2),
+        ];
+        // block 1 has no session: no line
+        let b = [3, 4, 6];
+        let mut i = input(80, Form::Side, &t, &[]);
+        (i.remote, i.blocks) = (&r, &b);
+        let l = layout(&i);
+        // the side column fits the widest block name too: 6 + 3
+        assert_eq!(l.side, 9);
+        assert_eq!(
+            holds(&l),
+            [
+                pills(None),
+                pills(Some(0)),
+                Holds::Remote { block: 0 },
+                Holds::Remote { block: 2 }
+            ]
+        );
+        let side: Vec<SideName> = l.lines.iter().map(|x| x.side).collect();
+        assert_eq!(
+            side,
+            [
+                SideName::Blank,
+                SideName::Name(0),
+                SideName::Remote(0),
+                SideName::Remote(2)
+            ]
+        );
+        assert_eq!(local(&l), [true, true, false, false]);
+        // 71 columns: 2 of 35
+        assert_eq!(
+            placed(&l),
+            [(3, 9, true), (1, 45, true), (2, 9, true), (3, 45, true)]
+        );
+        i.form = Form::Header;
+        let l = layout(&i);
+        assert_eq!(
+            holds(&l),
+            [
+                pills(None),
+                Holds::Header { group: 0 },
+                pills(Some(0)),
+                Holds::RemoteHeader { block: 0 },
+                Holds::Remote { block: 0 },
+                Holds::RemoteHeader { block: 2 },
+                Holds::Remote { block: 2 }
+            ]
+        );
+        assert_eq!(local(&l), [true, true, true, false, false, false, false]);
+        assert!(l.lines.iter().all(|x| x.side == SideName::Blank));
+    }
+
+    /// The form off has no blocks: every remote pill after every tab, in its machines' order.
+    #[test]
+    fn in_the_form_off_remote_pills_follow_every_tab() {
+        let t = of(&[(Some("aa"), 2), (None, 1)]);
+        let r = [Remote::Block(0), Remote::Group("aa"), Remote::Group("zz")];
+        let b = [5];
+        let mut i = input(80, Form::Off, &t, &[]);
+        (i.remote, i.blocks) = (&r, &b);
+        let l = layout(&i);
+        assert_eq!(l.side, 0);
+        assert_eq!(holds(&l), [pills(None), pills(None)]);
+        assert_eq!(local(&l), [true, false]);
+        assert_eq!(placed(&l), [(1, 0, true), (1, 27, true), (1, 54, true)]);
+    }
+
+    /// A folded group's remote sessions are inside its entry, as its tabs are: not drawn.
+    #[test]
+    fn a_folded_groups_remote_pills_are_in_its_entry() {
+        let t = of(&[(Some("aa"), 2)]);
+        let r = [Remote::Group("aa"), Remote::Block(0)];
+        let b = [2];
+        let g = [group("aa", true)];
+        let mut i = input(80, Form::Side, &t, &g);
+        (i.remote, i.blocks) = (&r, &b);
+        let l = layout(&i);
+        assert!(!l.remote[0].shown);
+        assert!(l.remote[1].shown);
+        assert_eq!(l.lines.len(), 2);
+        assert_eq!(local(&l), [true, false]);
+    }
+
+    /// Remote lines are layout lines: the wheel's place, the lines shown and the lines hidden count them.
+    #[test]
+    fn remote_lines_scroll_with_the_grid() {
+        let t = of(&[(None, 3)]);
+        let r = [Remote::Block(0); 9];
+        let b = [2];
+        let mut i = input(80, Form::Side, &t, &[]);
+        (i.remote, i.blocks, i.rows_max) = (&r, &b, 2);
+        let mut l = layout(&i);
+        // 1 line of tabs, 9 pills of 3 columns: 3 lines more
+        assert_eq!((l.lines.len(), l.rows), (4, 2));
+        l.show(9);
+        assert_eq!((l.top, l.up.lines, l.down.lines), (2, 2, 0));
+        assert_eq!(l.shown(3), Some(1));
+    }
+
+    /// Past REMOTE_LINES nothing is drawn: the last pill shown says `+N`, its own session counted; the lines of nothing drawn go.
+    #[test]
+    fn remote_pills_stop_at_the_line_cap() {
+        let t = of(&[(None, 1)]);
+        let r = [Remote::Block(0); 200];
+        let b = [2];
+        // 45 columns: one column a line
+        let mut i = input(45, Form::Off, &t, &[]);
+        (i.remote, i.blocks) = (&r, &b);
+        let l = layout(&i);
+        assert_eq!(l.lines.len(), usize::from(REMOTE_LINES));
+        let shown = l.remote.iter().filter(|p| p.shown).count();
+        assert_eq!(shown, usize::from(REMOTE_LINES) - 1);
+        assert_eq!(l.more_at, Some(REMOTE_LINES - 2));
+        assert_eq!(usize::from(l.remote_more), 200 - shown + 1);
+        assert!(l.remote.iter().all(|p| !p.shown || p.line < REMOTE_LINES));
+        // under the cap: none of it
+        let mut i = input(45, Form::Off, &t, &[]);
+        (i.remote, i.blocks) = (&r[..10], &b);
+        let l = layout(&i);
+        assert_eq!((l.more_at, l.remote_more), (None, 0));
     }
 }

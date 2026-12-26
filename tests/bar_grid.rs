@@ -7,6 +7,12 @@
 
 #[path = "support/desk.rs"]
 mod desk;
+#[path = "support/mod.rs"]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the included lab helpers run programs with .output()"
+)]
+mod lab;
 #[path = "support/png.rs"]
 mod png;
 
@@ -2830,4 +2836,364 @@ fn the_drop_menus_insert_moves_saves_once_and_leaves_the_keys_to_the_pane() {
         "i",
         "shell alpha bravo charlie echo delta foxtrot",
     );
+}
+
+// ---- other machines' sessions on the bar (crates/daneel-client/src/remote.rs) ----
+
+/// Seconds since the epoch.
+fn unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// `n` sessions of host-b pushed as the service pushes them (records, names `rm-01`…, marks), its lease ten minutes ahead.
+fn push_remote(d: &Desk, n: usize) {
+    let mut records = String::new();
+    for i in 0..n {
+        records.push_str(&format!("␞{i}␟host-b␟100-200␟{i}␟␟1"));
+        let name = format!("rm-{:02}", i + 1);
+        d.here
+            .ok(&["set-environment", "-gh", &format!("DANEEL_RMT_N{i}"), &name]);
+        d.here
+            .ok(&["set-environment", "-gh", &format!("DANEEL_RMT_M{i}"), "  "]);
+    }
+    d.here.ok(&[
+        "set-environment",
+        "-gh",
+        "DANEEL_UNTIL",
+        &(unix() + 600).to_string(),
+    ]);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_RMT", &records]);
+}
+
+/// A notch of the wheel there, once `seen` is on the screen (the bar of a lease says no READY).
+fn notch(d: &Desk, (x, y): (usize, usize), down: bool, seen: &str) {
+    let button = if down { 65 } else { 64 };
+    d.out
+        .press_when("lab:0", seen, &["-l", &format!("\x1b[<{button};{x};{y}M")]);
+}
+
+/// Other machines' sessions are layout lines: four shown of nine, the wheel brings the next one in with no program, and the flag of a line
+/// of them alone (it walks no window) moves with it. Negative: without the wheel's S values the lines it brings in are blank (red with them
+/// taken out of bar.nix's `scrolled`).
+#[test]
+fn the_wheel_brings_remote_lines() {
+    let Some(d) = grid("rmtwheel", &[]) else {
+        return;
+    };
+    push_remote(&d, 30);
+    lay_out(&d);
+    // 120 columns and the side column of "host-b": four pills a line, the shell's tab on line 0, eight lines of host-b's after it
+    let t = d.out.wait(&SEE, |t| {
+        t.contains("rm-12") && !t.contains("rm-13") && t.contains("▼5")
+    });
+    assert!(t.contains("▾ host-b"), "{t}");
+    let gr = |k: u8| {
+        d.here.ok(&[
+            "show-options",
+            "-qv",
+            "-t",
+            "lab",
+            &format!("@daneel_gr{k}"),
+        ])
+    };
+    assert_eq!((gr(0).as_str(), gr(1).as_str()), ("", "1"));
+    let at = d.at("rm-05");
+    notch(&d, at, true, "rm-05");
+    d.out.wait(&SEE, |t| {
+        t.contains("rm-16") && !t.contains("0 shell") && t.contains("▲1") && t.contains("▼4")
+    });
+    assert_eq!(gr(0), "1");
+    notch(&d, at, false, "rm-16");
+    d.out.wait(&SEE, |t| {
+        t.contains("0 shell") && !t.contains("rm-13") && !t.contains("▲")
+    });
+    // empty, as the layout writes it: line 0's job may lay out again after the notch (it was 0 from the wheel, red 1 round of 10)
+    assert_eq!(gr(0), "");
+}
+
+/// A pill of another machine's session is no place for a dragged tab (the plan's audit, HIGH 1: its range is never the drag's `l`/`r`): the
+/// caret goes back to the tab's own place over it, wherever it stood before, and a release there moves nothing, opens nothing, changes no
+/// group. Negative: without drag.nix's `o<I>` branch the caret stayed where charlie put it, and the release moved alpha there.
+#[test]
+fn a_remote_pill_is_inert_in_a_drag() {
+    let Some(d) = grid("rmtdrag", &[("alpha", ""), ("bravo", ""), ("charlie", "")]) else {
+        return;
+    };
+    push_remote(&d, 2);
+    lay_out(&d);
+    let pill = d.at("rm-02");
+    let (x, y) = d.at("alpha");
+    std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: a press within 300 ms of the one before is another key, a double click's
+    d.out
+        .press_when("lab:0", "rm-02", &["-l", &format!("\x1b[<0;{x};{y}M")]);
+    d.out.press_when(
+        "lab:0",
+        "rm-02",
+        &["-l", &format!("\x1b[<32;{};{y}M", x + 2)],
+    );
+    d.here
+        .wait(&["display-message", "-p", "#{DND_L}"], |t| t.trim() == "1");
+    let p = |k: &str| {
+        d.here
+            .ok(&["display-message", "-p", &format!("#{{DND_{k}}}")])
+    };
+    let lifted = p("I");
+    // over charlie's right half first: the caret after it
+    let (cx, cy) = d.at("charlie");
+    d.out.press_when(
+        "lab:0",
+        "rm-02",
+        &["-l", &format!("\x1b[<32;{};{cy}M", cx + 4)],
+    );
+    d.here.wait(&["display-message", "-p", "#{DND_P}"], |t| {
+        t.trim() != lifted
+    });
+    d.out.press_when(
+        "lab:0",
+        "rm-02",
+        &["-l", &format!("\x1b[<32;{};{}M", pill.0, pill.1)],
+    );
+    // over the pill the caret is the tab's own place and nothing is aimed at
+    d.here.wait(&["display-message", "-p", "#{DND_X}"], |t| {
+        t.trim() == (pill.0 - 1).to_string()
+    });
+    assert_eq!(
+        (p("P"), p("T"), p("GT")),
+        (lifted, String::new(), String::new())
+    );
+    d.out.press_when(
+        "lab:0",
+        "rm-02",
+        &["-l", &format!("\x1b[<0;{};{}m", pill.0, pill.1)],
+    );
+    d.here.wait(&["display-message", "-p", "#{DND_S}"], |t| {
+        t.trim().is_empty()
+    });
+    order(&d, "shell alpha bravo charlie");
+    let all = d.here.ok(&[
+        "list-windows",
+        "-a",
+        "-F",
+        "#{@daneel_host}|#{@daneel_group}",
+    ]);
+    assert!(all.lines().all(|l| l == "|"), "{all}");
+}
+
+/// A desk on the lab's host `here`, whose tmux the service pushes into (tmux.push), with host-a and host-b over the lab's ssh, each a
+/// session of an agent: host-a's `logs`, host-b's `dbx`. The desk is a host of the lab and not a server of its own: the lab's tmux refuses
+/// any server outside its root, and what the desk runs (the layout, `bar open`, a view) reads the lab's configuration and reaches its ssh.
+/// `None` without the gate's set-up (the bar's configuration, sshd).
+struct Far {
+    lab: lab::Lab,
+    out: daneel_lab::Server,
+}
+
+impl Far {
+    fn here(&self, args: &[&str]) -> String {
+        self.lab.h.tmux("here", args)
+    }
+
+    /// Where `text` starts on the screen, 1-based, once it is there.
+    fn at(&self, text: &str) -> (usize, usize) {
+        let seen = screen_once(&self.out, |t| t.contains(text));
+        let found = seen
+            .lines()
+            .enumerate()
+            .find_map(|(y, l)| l.find(text).map(|b| (l[..b].chars().count(), y)));
+        let (x, y) = found.expect("just seen");
+        (x + 1, y + 1)
+    }
+
+    /// A click as a hand makes it (desk.rs click_at), once `seen` is on the screen.
+    fn press_at(&self, (x, y): (usize, usize), seen: &str) {
+        std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: a press within 300 ms of the one before is another key, a double click's
+        let to = |keys: String| self.out.press_when("lab:0", seen, &["-l", &keys]);
+        to(format!("\x1b[<35;{x};{y}M"));
+        to(format!("\x1b[<0;{x};{y}M"));
+        std::thread::sleep(std::time::Duration::from_millis(80)); // sleep: a button is held for about that long
+        to(format!("\x1b[<32;{0};{y}M\x1b[<0;{0};{y}m", x + 1));
+    }
+
+    /// A tmux command of the desk, until its output satisfies `pred`: the service's first poll goes over ssh, slower than `wait`'s 5 s on a
+    /// loaded machine.
+    fn until(&self, args: &[&str], pred: impl Fn(&str) -> bool) -> String {
+        daneel_lab::until(
+            &format!("{args:?}"),
+            std::time::Duration::from_secs(20),
+            std::time::Duration::from_millis(20),
+            || {
+                let got = self.here(args);
+                if pred(&got) { Ok(got) } else { Err(got) }
+            },
+        )
+    }
+
+    /// The I the service gave host-b's session, once its record is there.
+    fn remote_id(&self) -> String {
+        let rmt = self.until(&["display-message", "-p", "#{DANEEL_RMT}"], |t| {
+            t.contains("␟host-b␟")
+        });
+        let record = rmt
+            .split('␞')
+            .find(|r| r.contains("␟host-b␟"))
+            .expect("host-b's record");
+        record.split('␟').next().expect("its I").to_owned()
+    }
+
+    /// host-b's views open on the desk: `SESSION TARGET` of each.
+    fn views(&self) -> Vec<String> {
+        let all = self.here(&[
+            "list-windows",
+            "-a",
+            "-F",
+            "#{session_name} #{@daneel_host} #{@daneel_target}",
+        ]);
+        all.lines()
+            .filter(|l| l.split(' ').nth(1) == Some("host-b"))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+fn far(name: &str) -> Option<(Far, lab::Service)> {
+    let Ok(conf) = std::env::var("DANEEL_TMUX_CONF") else {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_TMUX_CONF").is_none(),
+            "DANEEL_TMUX_CONF is not set"
+        );
+        eprintln!("skipped: DANEEL_TMUX_CONF is not set");
+        return None;
+    };
+    let lab = lab::Lab::with(name, r#"{"interval_ms":500}"#, &["here"], |h| {
+        format!(
+            r#","tmux":{{"socket":"{}","push":true}},"self":{{"name":"here"}}"#,
+            h.path("here/tmux").display()
+        )
+    })?;
+    for (k, v) in lab.daneel(&[]).get_envs() {
+        let (k, v) = (k.to_str().expect("UTF-8"), v.and_then(|v| v.to_str()));
+        lab.h
+            .tmux("here", &["set-environment", "-g", k, v.expect("UTF-8")]);
+    }
+    desk::bar_on(&|a| lab.h.tmux("here", a), &conf);
+    lab.h
+        .tmux("here", &["set-option", "-g", "automatic-rename", "off"]);
+    lab.h
+        .tmux("here", &["rename-window", "-t", "main:0", "shell"]);
+    lab.h.tmux(
+        "here",
+        &["respawn-pane", "-k", "-t", "main:0", "exec /bin/sh"],
+    );
+    for (host, window) in [("host-a", "logs"), ("host-b", "dbx")] {
+        lab.h.tmux(host, &["rename-window", "-t", "main:0", window]);
+        lab.set_state(host, "working");
+    }
+    let out = daneel_lab::Server::start(&format!("{name}o"));
+    out.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "40"]);
+    let attach = format!(
+        "exec env -u TMUX tmux -u -S '{}' attach -t main",
+        lab.h.path("here/tmux").display()
+    );
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    out.wait(&SEE, |t| t.contains(READY));
+    let svc = lab.service();
+    Some((Far { lab, out }, svc))
+}
+
+/// The screen, once it satisfies `pred` (the first poll goes over ssh: 20 s).
+fn screen_once(out: &daneel_lab::Server, pred: impl Fn(&str) -> bool) -> String {
+    daneel_lab::until(
+        "the screen",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(20),
+        || {
+            let got = out.ok(&SEE);
+            if pred(&got) { Ok(got) } else { Err(got) }
+        },
+    )
+}
+
+/// A session of host-b, read by the service over the lab's ssh, is a pill on this machine's bar, in its machine's block after this machine's
+/// tab; a press on it opens its view (own::join) and the pill gives way to the view's tab in this session. In another session the pill
+/// stays, and a press there goes to the view: one view, no second. Negative: with `bar open` refusing every record (`find` taking every
+/// machine for one not in the configuration) nothing opened and the wait for the view was red.
+#[test]
+fn another_machines_session_is_a_pill_that_opens_its_view() {
+    let Some((d, _svc)) = far("rmtopen") else {
+        return;
+    };
+    let id = d.remote_id();
+    let pill = format!("|o{id}]");
+    let t = screen_once(&d.out, |t| t.contains("dbx") && t.contains("logs"));
+    let line = t.lines().find(|l| l.contains("dbx")).unwrap_or_default();
+    assert!(line.contains("host-b"), "{t}");
+    assert!(d.views().is_empty());
+    let at = d.at("dbx");
+    d.press_at(at, "dbx");
+    let v = d.until(
+        &[
+            "list-windows",
+            "-a",
+            "-F",
+            "#{session_name} #{@daneel_host}",
+        ],
+        |t| t.lines().any(|l| l == "main host-b"),
+    );
+    assert_eq!(d.views().len(), 1, "{v}");
+    // the pill gives way in this session: the view's tab is there
+    d.until(&["show-environment", "-h", "-t", "main"], |t| {
+        !t.contains(&pill)
+    });
+    // another session keeps it, and a press there goes to the view
+    let client = d.here(&["list-clients", "-F", "#{client_name}"]);
+    d.here(&["new-session", "-d", "-s", "two", "/bin/sh"]);
+    d.here(&["switch-client", "-c", client.trim(), "-t", "two"]);
+    d.until(&["show-environment", "-h", "-t", "two"], |t| {
+        t.contains(&pill)
+    });
+    let at = d.at("dbx");
+    d.press_at(at, "dbx");
+    d.until(
+        &["list-clients", "-F", "#{session_name} #{@daneel_host}"],
+        |t| t.trim() == "main host-b",
+    );
+    assert_eq!(d.views().len(), 1, "a second view: {:?}", d.views());
+}
+
+/// The service stopped (SIGTERM, as systemd stops it): its lease ends, and with it the remote pills, drawn and laid out (the plan's audit,
+/// MEDIUM 2). Negative: with neither the bar's lease test nor the layout's the pill stayed on the screen (each alone has its own: checks.tmux-bar
+/// and bar_layout's `past_the_lease_remote_pills_go`).
+#[test]
+fn remote_pills_go_with_the_service() {
+    let Some((d, mut svc)) = far("rmtstop") else {
+        return;
+    };
+    d.remote_id();
+    screen_once(&d.out, |t| t.contains("dbx"));
+    let pid = svc.0.id().to_string();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "kill returns at once: the signal is sent, nothing waited for"
+    )]
+    let killed = std::process::Command::new("kill")
+        .args(["-TERM", &pid])
+        .status()
+        .expect("kill");
+    assert!(killed.success());
+    daneel_lab::until(
+        "the service ends on SIGTERM",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || match svc.0.try_wait() {
+            Ok(Some(_)) => Ok(()),
+            other => Err(format!("{other:?}")),
+        },
+    );
+    screen_once(&d.out, |t| !t.contains("dbx"));
+    d.until(&["show-environment", "-h", "-t", "main"], |t| {
+        !t.contains("DANEEL_RMT_X")
+    });
 }

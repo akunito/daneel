@@ -359,11 +359,18 @@ let
     + "#{?#{@daneel_gpad},#{p/#{@daneel_gpad}/:},}#[fg=${pill}]#[bg=default]${rcap}#[norange]";
   head = "#{?#{==:#{@daneel_ghc},0},${header},${entry}}";
   # @daneel_gh<k>: the line shown k-th has a header or folded entries; without one no window is asked for its group's head
+  # @daneel_gr<k>: it has nothing of this machine's, only other machines' sessions: no window is walked at all (a line's #{W:} is about 4
+  # million instructions at 30 tabs, the plan's audit on 3.8a; the layout's flag, and the wheel's)
   tabs = k:
     let
       drawn = f: "#{E:@daneel_gpre}#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange]";
       loop = one: "#{W:${one "window-status-format"},${one "window-status-current-format"}}";
-    in "#{?${drag.on},${drag.tabs k},#{?#{@daneel_gh${toString k}},${loop (f: item k (drawn f))},${loop (f: pillOf k (drawn f))}}}";
+    in "#{?#{@daneel_gr${toString k}},,#{?${drag.on},${drag.tabs k},#{?#{@daneel_gh${toString k}},${loop (f: item k (drawn f))},${loop (f: pillOf k (drawn f))}}}}";
+  # Other machines' sessions (crates/daneel-client/src/remote.rs): the text the layout wrote for the layout line this status line shows, by
+  # the session's DANEEL_RMT_S<k> (`#{E:}` of a value `#{E:X}` expands X, measured on 3.8a by the plan); only while the service's lease
+  # runs, as the host chips (after a stop or a crash no pill stays). Nothing is asked while the session has none: the empty lookup is all a
+  # bar without them pays (+0.3 % at 30 tabs, measured by the plan on 3.8a). In the grid's branch of its line only, never the hosts line's.
+  remoteOf = k: let s = "DANEEL_RMT_S${toString k}"; in "#{?#{${s}},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:${s}},},}";
   # the marks of the lines scrolled away, clickable, coloured by the most urgent state in them
   # Worked out as it is drawn, from the tabs on the hidden lines: the wheel moves the lines with no program, and a mark of the layout's was
   # stale until the next run (up to status-interval after two notches in a second). One loop a mark that is shown, none while nothing is hidden.
@@ -407,7 +414,7 @@ let
   statusStock = n: let p = "status-format[${toString n}] "; in lib.removePrefix p (lib.findFirst (lib.hasPrefix p) (throw "status-stock.conf has no ${p}") (lib.splitString "\n" (builtins.readFile ./status-stock.conf)));
   tabLines = 12;
   line = n:
-    let gridLine = "#[align=left]${tabs n}"; in
+    let gridLine = "#[align=left]${tabs n}${remoteOf n}"; in
     if n == 0 then "#{?#{DANEEL_FRAME},,#(#{@daneel_rows})}${gridLine}"
     else if n == tabLines then machines
     else "#{?#{e|<|:${toString n},${shownLines}},${gridLine},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
@@ -454,7 +461,15 @@ let
   # next-window on the Status keys, nothing on the StatusDefault ones, which a cell with no range fires). No program runs for a notch.
   scrolled = to: lib.concatStringsSep " ; " ([ hover.reset ''set -F @daneel_bar_top "${to}"'' ''set -F @daneel_l0 "#{@daneel_bar_top}"'' ]
     ++ map (k: ''set -F @daneel_l${toString k} "#{e|+|:#{@daneel_bar_top},${toString k}}"'') (lib.range 1 (tabLines - 1))
-    ++ map (k: ''set -F @daneel_gh${toString k} "#{m:* #{@daneel_l${toString k}} *,#{@daneel_gheads}}"'') (lib.range 0 (tabLines - 1))
+    # each flag 1 or empty, as the layout writes it (bar_layout.rs `flag`): `#{m:}` alone gave 0, and a test read 0 or empty by which of the
+    # two wrote last (the audit of B1)
+    ++ map (k: ''set -F @daneel_gh${toString k} "#{?#{m:* #{@daneel_l${toString k}} *,#{@daneel_gheads}},1,}"'') (lib.range 0 (tabLines - 1))
+    # the lines of other machines' sessions alone (remote.rs), and which of their texts each status line shows: a format cannot build a
+    # variable's name, so each is set again (`##{E:…}` is `#{E:DANEEL_RMT_X<L>}` once -F has expanded it); only where the session has them
+    ++ map (k: ''set -F @daneel_gr${toString k} "#{?#{m:* #{@daneel_l${toString k}} *,#{@daneel_grem}},1,}"'') (lib.range 0 (tabLines - 1))
+    # (each under a full match of its line's number: the value is expanded again where it is drawn, and @daneel_l<k> is an option anything
+    # on the server can set; checks.tmux-bar's foreign-text guard)
+    ++ [ ''if -F "#{DANEEL_RMT_S0}" { ${lib.concatMapStringsSep " ; " (k: let l = "@daneel_l${toString k}"; in ''if -F "#{m/r:^[0-9]+$,#{${l}}}" { set-environment -hF DANEEL_RMT_S${toString k} "##{E:DANEEL_RMT_X#{${l}}}" }'') (lib.range 0 (tabLines - 1))} }'' ]
     # the picture moves with the lines: drawn by the layout, so a program runs for a notch only where there is a picture
     # (coalesced: a burst of notches lays out once or twice, the last position last)
     # not with the bar going off (the undo unsets @daneel_rows before these keys): `sh -c " wheel"` fails, and tmux shows that in the pane
@@ -474,6 +489,9 @@ let
   # left and a right click ran x (measured on 3.8a; `g12` passes both). A click costs one regex, ≈ 13 µs.
   scrollClick = ''if -F "#{==:#{mouse_status_range},scroll-u}" { ${scrollUp} } { ${scrollDown} }'';
   foldClick = ''run-shell -b "#{@daneel_group_cmd} fold-at '#{s/^g//:mouse_status_range}' '#{session_id}' >/dev/null 2>&1 || :"'';
+  # Another machine's session (remote.rs, range `o<I>`: no prefix any other matcher takes, checks.tmux-bar): its view opened, or gone to
+  # where one is open (`daneel bar open I`, which checks what it reads back before own::join). By its option, as @daneel_group_cmd.
+  openClick = ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_open_cmd} '#{s/^o//:mouse_status_range}' >/dev/null 2>&1 || :"'';
 
   program = lib.getExe daneel.package;
   generation = import ./live.nix { inherit lib pkgs; };
@@ -754,6 +772,9 @@ let
       ''run-shell -C "#{S:#{?#{!=:#{@daneel_glines},},set -qu -t '#{session_id}' status ; ,}}"''
       ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") ([ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ] ++ gridSession)}}"''
       ''run-shell -C "#{S:#{W:${lib.concatMapStrings (o: "set -wqu -t '#{window_id}' @${o} ; ") gridWindow}}}"''
+      # other machines' sessions (remote.rs): the service's names, the layout's lines in each session
+      (lib.concatMapStringsSep " ; " (v: "set-environment -gu ${v}") ([ "DANEEL_RMT" ] ++ lib.concatMap (i: [ "DANEEL_RMT_N${toString i}" "DANEEL_RMT_M${toString i}" ]) (lib.range 0 127)))
+      ''run-shell -C "#{S:${lib.concatMapStrings (v: "set-environment -u -t '#{session_id}' ${v} ; ") ([ "DANEEL_RMT_H" ] ++ map (l: "DANEEL_RMT_X${toString l}") (lib.range 0 63) ++ map (k: "DANEEL_RMT_S${toString k}") (lib.range 0 (tabLines - 1)))}}"''
     ];
   # Shown is seen: what a client is shown of here, its active pane's done is unset. crates/daneel-client's SEEN_HOOKS (bar.rs says what each
   # hook catches and what it costs; a Rust test holds the file equal to it, tests/bar.rs drives it), one set-hook a line.
@@ -865,6 +886,11 @@ let
     ''set -g @daneel_khint "${hinted}"''
     ''set -g @daneel_kstrip "${strip}"''
     ''set -g @daneel_kstrip_cols "${stripCols}"''
+    # what a remote pill is drawn in (crates/daneel-client/src/remote.rs Paint): the pill's paper and ink, the ink of a machine not reached,
+    # the machine chip's ink and paper; the layout writes them into its text, which holds only theme colours
+    ''set -g @daneel_rpaint "${pill} ${text} ${dim} ${host} ${hostTag}"''
+    # `daneel bar open`, for a remote pill's press (openClick)
+    ''set -g @daneel_open_cmd "${program} bar open"''
     # `daneel group`, for the click that folds; by an option, as @daneel_rows
     ''set -g @daneel_group_cmd "${program} group"''
     ''set -g @daneel_barmenu_cmd "${program} bar-menu"''
@@ -901,7 +927,7 @@ let
   # a click on a toast opens the panel (board 23: what it is about)
   # every press takes DANEEL_PRESSED first, whichever branch it runs (the toast's and the counts' too: pane.nix)
   # a press on a tab keeps a hover (hover.nix hooks: the double click's rename finds the whole name); a drag's lift takes it (drag.nix)
-  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; if -F \"#{!=:#{mouse_status_range},window}\" { ${hover.reset} } ; ${select.plain} ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m/r:^h[0-9]+$,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m/r:^g[0-9]+$,#{mouse_status_range}}\" { ${foldClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } }");
+  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; if -F \"#{!=:#{mouse_status_range},window}\" { ${hover.reset} } ; ${select.plain} ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m/r:^h[0-9]+$,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m/r:^g[0-9]+$,#{mouse_status_range}}\" { ${foldClick} } { if -F \"#{m/r:^o[0-9]+$,#{mouse_status_range}}\" { ${openClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } } }");
   # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
   awayLines = [
     # guarded (above): a focus-in's failure would take the pane just as the person comes back and types
@@ -920,7 +946,7 @@ let
     ++ map (k: undoKeys.back { } "root:${k}") hover.moveKeys ++ hover.undo
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
-    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of

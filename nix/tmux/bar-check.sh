@@ -603,11 +603,12 @@ for t in $TMUXES; do
   tm set -uw -t main:0 pane-border-status
   # nothing in the hidden environment, nor of the layout on a session (what a service pushed, and the rename marks, the old ones of the
   # whole server too: set here by hand)
-  for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE ESC RENAMES RENAMER RENAMING DOUBT; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
+  for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE ESC RENAMES RENAMER RENAMING DOUBT RMT RMT_N0 RMT_M127; do tm set-environment -gh DANEEL_$v 1; done; for v in X0 X63 S11 H; do tm set-environment -h -t main DANEEL_RMT_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
   tm set -w -t main:0 @daneel_gline 1; tm set -w -t main:0 @daneel_gct 1
-  traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; tm show -w -t main:0 | grep -E '^@daneel_g' || true; }
-  # 11 variables, 12 options of the session and 2 of the window, the three rename marks among them
-  [ "$(traces | wc -l)" -ge 25 ] && [ "$(traces | grep -cE '^DANEEL_RENAM(ES|ER|ING)=')" = 3 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
+  traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show-environment -h -t main | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; tm show -w -t main:0 | grep -E '^@daneel_g' || true; }
+  # 14 variables, 4 of the session's own (remote.rs: the layout's lines), 12 options of the session and 2 of the window, the three rename
+  # marks among them
+  [ "$(traces | wc -l)" -ge 32 ] && [ "$(traces | grep -cE '^DANEEL_RENAM(ES|ER|ING)=')" = 3 ] && [ "$(traces | grep -cE '^DANEEL_RMT_[XSH]')" = 4 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
   tm source-file "$BAR_OFF"; [ -z "$(traces)" ] || { echo "$t: the undo left:" >&2; traces >&2; exit 1; }
   [ "$(tm show -qv -t main @hint)" = mine ] || { echo "$t: the undo took a person's own @hint" >&2; exit 1; }
   [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
@@ -1970,7 +1971,7 @@ BEGIN {
   ALLOW["@daneel_tab_hidden"] = ALLOW["@daneel_ghead"] = "this configuration's own formats (bar.nix), copied as they are into DANEEL_HV_TABH and DANEEL_HV_HEAD, which draw them (hover.nix)"
   # (a name's wildcard is cut at its first _: DANEEL_HV_C is looked up as DANEEL_*, so the hover's are named one by one)
   ALLOW["DANEEL_HV_C"] = "a client name: the hover sets it from #{client_name} (hover.nix)"
-  PROG["@daneel_rows"] = PROG["@daneel_select_cmd"] = PROG["@daneel_group_cmd"] = PROG["@daneel_barmenu_cmd"] = 1
+  PROG["@daneel_rows"] = PROG["@daneel_select_cmd"] = PROG["@daneel_group_cmd"] = PROG["@daneel_barmenu_cmd"] = PROG["@daneel_open_cmd"] = 1
   for (k in PROG) ALLOW[k] = "Daneel's program and its words, set by this configuration (checked: a path and words, nothing that sh reads)"
   PROG["@daneel_save"] = PROG["@daneel_away"] = 1
   # the layout, the save and the away note: a program and words inside this configuration's guard (bar.nix `guarded`), the form checked (END)
@@ -2933,6 +2934,14 @@ EOF
     for _ in $(seq 29); do tp new-window -d -t main /bin/sh; done
     # tall: twelve lines of tabs in a client with room for them, in cells wide enough that sixty tabs take more
     [ "$tall" != tall ] || { height=30; tp set-environment -gh DANEEL_ROWS_MAX 12; tp set-environment -gh DANEEL_CELL_MIN 30; }
+    # rtall: bar.rows_max 12 and the room for it, the cells as they are: 30 tabs on 5 lines
+    [ "$tall" != rtall ] || { height=30; tp set-environment -gh DANEEL_ROWS_MAX 12; }
+    if [[ $mode == remote* ]]; then
+      # 40 sessions of another machine in no group (crates/daneel-client/src/remote.rs): its block, on the 7 lines after the tabs' 5, with
+      # names to cut and a mark each, as the service pushes them; its lease far ahead
+      rec=""; for k in $(seq 0 39); do rec="$rec␞$k␟host-b␟100-200␟$k␟␟1"; tp set-environment -gh "DANEEL_RMT_N$k" "remote-$k-session-name"; tp set-environment -gh "DANEEL_RMT_M$k" ' #[fg=#e6c07b]⧗'; done
+      tp set-environment -gh DANEEL_UNTIL 9999999999; tp set-environment -gh DANEEL_RMT "$rec"
+    fi
     "$t" -S "$o" -f "$TMPDIR/o.conf" new-session -d -s lab -x 160 -y "$height" "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
     await "a client" 5 not eq "" tp list-clients -F x
     c=$(tp list-clients -F '#{client_name}'); [ -n "$c" ] || { echo "$t: no client attached for the frame cost" >&2; exit 1; }
@@ -2965,6 +2974,14 @@ EOF
       # the wheel's place in the middle, so that both marks are worked out (the side form has no header: no line has a head)
       tp set -t main @daneel_bar_top 1; for k in $(seq 0 11); do tp set -t main @daneel_l"$k" $((1 + k)); done
       { [ "$(tp show -v -t main @daneel_ghidden_any)" = 1 ] && tp list-windows -t main -F '#{@daneel_gslot}' | grep -q .; } || { echo "$t: the worst case has no group or nothing hidden" >&2; exit 1; }
+    fi
+    if [ "$tall" = rtall ]; then
+      # the layout that tries the room asks for the next one in the background, as above: its lines waited for
+      # shellcheck disable=SC2329 # await calls it
+      rtallNow() { tp show -v -t main @daneel_gshown; }
+      await "the lines of the remote case" 10 eq "$([[ $mode == remote* ]] && echo 12 || echo 5)" rtallNow
+      # remoteheavy: the layout's flag ignored, every line walks its windows (the negative of the case's bound)
+      [ "$mode" != remoteheavy ] || for k in $(seq 0 11); do tp set -u -t main "@daneel_gr$k"; done
     fi
     perfPid[$name]=$(tp display -p '#{pid}') perfClient[$name]=$c
   }
@@ -3078,5 +3095,56 @@ EOF
   if within worstheavy worstheavy own60 6500; then echo "$t: the bound at 60 tabs does not see a heavier format: $heavy times tmux's own, within 6.500" >&2; exit 1; fi
   echo "$t: the grid's worst at 60 tabs: a redraw $worst instructions, tmux's own $own60: $(ratio "$worst" "$own60") (bound 6.500; the heavier one $heavy, red against it); with twelve lines of tabs $tall (no bound)"
   perfStop own60 worst worstheavy
+  # Other machines' sessions (crates/daneel-client/src/remote.rs), on the tmux that draws twelve lines of tabs (patch 0001).
+  if [ "$t" = "$SUPPORTED_TMUX" ]; then
+    perfStart rown stock 30; perfStart rtall bar 30 rtall; perfStart rem remote 30 rtall; perfStart remheavy remoteheavy 30 rtall
+    tr_() { "$t" -S "$TMPDIR/pi-rem" "$@"; }
+    # Range prefixes stay disjoint (the plan's audit, HIGH 1: a remote pill's `r<I>` was the drag's right half of tab I, which drag.nix takes
+    # by `[lr][0-9]*`, `r*` and `^[lr][0-9]+$`): every test the bar makes of #{mouse_status_range}, in its bindings and options, takes the
+    # ranges of one kind at most. A kind's samples: each range the bar draws, and the remote pill's as the layout wrote it.
+    rangeTests() { { tr_ list-keys; tr_ show -g; } 2>/dev/null | grep -oE '#\{(m(/r)?:[^,]*,#\{mouse_status_range\}|==:#\{mouse_status_range\},[^}]*)\}' | sort -u; }
+    # disjoint KIND:SAMPLE...: what a test takes of more than one kind is told
+    disjoint() {
+      local m s k kinds f pat='#{mouse_status_range}' n
+      n=$(rangeTests | wc -l); [ "$n" -ge 15 ] || { echo "$t: only $n tests of the range found" >&2; return 1; }
+      while IFS= read -r m; do
+        kinds=""
+        for s; do
+          k=${s%%:*} f=${m//"$pat"/${s#*:}}
+          [ "$(tr_ display -p "$f")" = 1 ] || continue
+          case " $kinds " in *" $k "*) ;; *) kinds="$kinds $k" ;; esac
+        done
+        [ "$(wc -w <<<"$kinds")" -le 1 ] || { echo "$t: $m takes$kinds" >&2; return 1; }
+      done < <(rangeTests)
+    }
+    remoteRange=$(tr_ show-environment -h -t main DANEEL_RMT_X5 | grep -oE 'range=user[|]o?[a-z]*[0-9]+' | head -1); remoteRange=${remoteRange#*|}
+    [ -n "$remoteRange" ] || { echo "$t: no remote pill on layout line 5: $(tr_ show-environment -h -t main | cut -c1-120)" >&2; exit 1; }
+    kinds=(window:window drag:l5 drag:r5 drag:s group:g5 host:h5 scroll:scroll-u scroll:scroll-d counts:daneel counts:daneel-asks toast:toast)
+    disjoint "${kinds[@]}" "remote:$remoteRange" || { echo "$t: the remote pill's range $remoteRange is taken by another kind's test" >&2; exit 1; }
+    # its own branch takes it (the press chain's): a test of no kind would pass the check above
+    [ "$(rangeTests | while IFS= read -r m; do tr_ display -p "${m//"#{mouse_status_range}"/$remoteRange}"; done | grep -c 1)" -ge 1 ] || { echo "$t: no test takes $remoteRange" >&2; exit 1; }
+    # negative: a remote range named as the drag's right half is told
+    if disjoint "${kinds[@]}" "remote:r5" 2>/dev/null; then echo "$t: a remote pill named r5 passed the disjoint check" >&2; exit 1; fi
+    # The lease (the plan's audit, MEDIUM 2): a status line draws the remote pills only while DANEEL_UNTIL is ahead, as the host chips; its
+    # negative, the same line without the lease, draws them past it, so the check sees what it is for.
+    drawsRemote() { tr_ display -p -t main "$1" | grep -q 'range=user|o'; }
+    line6=$(tr_ show -gv 'status-format[6]')
+    drawsRemote "$line6" || { echo "$t: status line 6 draws no remote pill" >&2; exit 1; }
+    tr_ set-environment -gh DANEEL_UNTIL 1
+    if drawsRemote "$line6"; then echo "$t: status line 6 draws remote pills past the lease" >&2; exit 1; fi
+    unleased=${line6//'#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:DANEEL_RMT_S6},}'/'#{E:DANEEL_RMT_S6}'}
+    if [ "$unleased" = "$line6" ] || ! drawsRemote "$unleased"; then echo "$t: the lease's negative draws nothing: the check sees nothing" >&2; exit 1; fi
+    tr_ set-environment -gh DANEEL_UNTIL 9999999999
+    # 30 tabs at bar.rows_max 12 and 40 remote pills on the 7 lines after them, against the same bar without them (rtall): measured on a
+    # laptop (2026-12-26, 3.8a, load 1) 1.095 times it, and the flag ignored (remoteheavy: each of those lines walks the 30 windows) 1.339.
+    # Over tmux's own that is 9.45 times, over the 8.500 of four lines: the 7 lines more cost about 0.67 million instructions each to draw
+    # whatever they hold (lines of 160 plain x's: 82.4 million against 77.7 without them), the pills' styles 0.6 and their names and marks
+    # by lookup 2.1 (67 thousand a pill, as the plan's audit measured). 1.150 is 5 % over the highest seen, 14 % under the negative.
+    pairs "rem rtall rem remheavy rown"
+    within rem rem rtall 1150 || { echo "$t: 40 remote pills take ${perfBest[rem.rem]} instructions, $(ratio "${perfBest[rem.rem]}" "${perfBest[rem.rtall]}") times the bar without them (${perfBest[rem.rtall]}), over 1.150" >&2; exit 1; }
+    if within rem remheavy rtall 1150; then echo "$t: the remote bound does not see the line flag ignored: $(ratio "${perfBest[rem.remheavy]}" "${perfBest[rem.rtall]}") times, within 1.150" >&2; exit 1; fi
+    echo "$t: 40 remote pills at bar.rows_max 12: a redraw ${perfBest[rem.rem]} instructions, $(ratio "${perfBest[rem.rem]}" "${perfBest[rem.rtall]}") times the same bar without them (bound 1.150; the line flag ignored $(ratio "${perfBest[rem.remheavy]}" "${perfBest[rem.rtall]}"), red against it), $(ratio "${perfBest[rem.rem]}" "${perfBest[rem.rown]}") times tmux's own"
+    perfStop rown rtall rem remheavy
+  fi
   echo "$t: ok"
 done

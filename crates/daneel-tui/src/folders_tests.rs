@@ -437,6 +437,33 @@ fn another_machines_rows_stand_in_their_groups_and_its_own_folder() {
     assert_eq!(p.chosen_tabs().1, 1);
 }
 
+/// One rule for "not reached" and counted (P1's audit, LOW 3): a machine that stopped answering a moment ago, within stale.after, its last
+/// answer still counted (stale.counts), is not said not reached anywhere: its rows are counted and say their age; past stale.after they say
+/// it and are not counted (the test above). Negative: with the words on health, as before, its folder line and its row said "not reached"
+/// while infra counted its row.
+#[test]
+fn not_reached_is_said_where_rows_are_not_counted() {
+    let lately = away("host-c", &[pane(7, "cache", r#""working""#, Some("infra"))])
+        .replace("900000", "2000");
+    let answer = format!(
+        r#"{{"hosts":[{},{lately}]}}"#,
+        host("host-a", &[pane(1, "api", r#""done""#, Some("infra"))])
+    );
+    let mut p = panel(&answer);
+    let t = text(&mut p, 120, 40);
+    let line = |what: &str| {
+        t.lines()
+            .find(|l| l.contains(what))
+            .unwrap_or_else(|| panic!("no {what}: {t}"))
+            .to_owned()
+    };
+    let infra = line("▾ infra");
+    assert!(infra.contains("▾ infra · host-a, host-c"), "{infra}");
+    assert!(!infra.contains("not reached"), "{infra}");
+    assert!(infra.trim_end().ends_with("✓1 ⧗1"), "{infra}");
+    assert!(!line(" cache").contains("not reached"), "{t}");
+}
+
 /// `o` on a machine's folder, or on a row of it, folds it here only (nothing for the bar); Enter on it unfolds it; the cursor stays on the
 /// folder; Tab goes to it as to any folder.
 #[test]

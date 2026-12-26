@@ -175,6 +175,37 @@ fn each_line_names_its_machine_first() {
     );
 }
 
+/// On a narrow client a long session name is cut first, so that each line still says its tab's own name (P1's audit, LOW 4); a short one
+/// stays whole, and a view's line has none to cut.
+#[test]
+fn a_long_session_name_is_cut_before_the_tabs_name() {
+    let tabs = [tab(1, "alpha", "busy", ""), tab(2, "there", "", "host-b")];
+    let panes = [at(1, 1, "working"), at(2, 2, "")];
+    let targets: Vec<&Tab> = tabs.iter().collect();
+    let ask = |session: &'static str, width: usize| Ask {
+        act: Act::Close,
+        group: None,
+        targets: &targets,
+        panes: &panes,
+        elsewhere: &[],
+        server: SERVER_THEN,
+        rows: 40,
+        width,
+        here: "host-a",
+        session,
+    };
+    let long = "a-very-long-session-name-of-the-desk";
+    let m = question(&ask(long, 50), &REACH).expect("a question");
+    let l = lines(&m);
+    assert!(l[0].contains(":1 alpha · working"), "{l:?}");
+    assert!(l[0].contains("a-very-") && !l[0].contains(long), "{l:?}");
+    assert!(daneel_term::columns(&l[0]) <= 50 - 6, "{l:?}");
+    assert_eq!(l[1], "host-b · there");
+    // with room, whole
+    let m = question(&ask(long, 120), &REACH).expect("a question");
+    assert_eq!(lines(&m)[0], format!("⧗ host-a · {long}:1 alpha · working"));
+}
+
 #[test]
 fn a_long_name_is_cut_to_the_clients_width() {
     assert_eq!(cut("abcdef", 6), "abcdef");

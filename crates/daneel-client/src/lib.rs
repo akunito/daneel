@@ -43,6 +43,7 @@ pub mod panel;
 pub mod picture;
 pub mod prefix_keys;
 mod pulse;
+pub mod remote;
 pub mod select;
 pub mod send_plan;
 mod service;

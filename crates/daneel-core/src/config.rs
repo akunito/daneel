@@ -58,6 +58,8 @@ pub struct Config {
     pub reconnect: Reconnect,
     pub open: OnOpen,
     pub bar: BarSettings,
+    /// `bar.remote.hosts`: the machines whose sessions `bar.remote.show = "chosen"` puts on the bar.
+    pub bar_remote_hosts: Vec<String>,
     pub notify: NotifySettings,
     pub theme: ThemeSettings,
     /// Sorted by name.
@@ -263,6 +265,8 @@ pub struct BarSettings {
     pub pill_style: &'static str,
     pub group_background: bool,
     pub group_border: bool,
+    /// `bar.remote.show`: other machines' sessions as pills on this bar, `all`, `chosen` (those of `Config::bar_remote_hosts`) or `off`.
+    pub remote_show: &'static str,
     /// `bar.counts_fixed`: the counts take their 15 columns always; false, as wide as their text.
     pub counts_fixed: bool,
     /// `ui.motion`.
@@ -643,6 +647,8 @@ fn build(tree: &Value) -> Result<Config, Error> {
     pill.only(&keys::under("bar.pill"))?;
     let group = bt.table("group")?;
     group.only(&keys::under("bar.group"))?;
+    let remote = bt.table("remote")?;
+    remote.only(&keys::under("bar.remote"))?;
     let mo = t.table("mouse")?;
     mo.only(&keys::under("mouse"))?;
     let md = mo.table("drag")?;
@@ -716,6 +722,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         pill_style: choice(&pill, "style", &["neutral", "fill", "border", "bare"])?,
         group_background: group.bool("background")?.unwrap_or(true),
         group_border: group.bool("border")?.unwrap_or(true),
+        remote_show: choice(&remote, "show", &["all", "chosen", "off"])?,
         counts_fixed: bt.bool("counts_fixed")?.unwrap_or(true),
         toast_ms: [
             shown("failure_s", 4000)?,
@@ -883,6 +890,28 @@ fn build(tree: &Value) -> Result<Config, Error> {
         });
     }
     hosts.sort_by(|a, b| a.name.cmp(&b.name));
+    // bar.remote.hosts: machines of hosts.<name>, each once
+    let bar_remote_hosts = match remote.get("hosts") {
+        None => Vec::new(),
+        Some(Value::Array(a)) => {
+            let mut out: Vec<String> = Vec::with_capacity(a.len());
+            for v in a {
+                match v.as_str() {
+                    Some(n) if hosts.iter().any(|h| h.name == n) && !out.iter().any(|o| o == n) => {
+                        out.push(n.to_owned());
+                    }
+                    _ => {
+                        return Err(invalid(
+                            &remote.at("hosts"),
+                            "must be a list of hosts.<name>, each once",
+                        ));
+                    }
+                }
+            }
+            out
+        }
+        Some(v) => return Err(wrong(&remote.at("hosts"), "a list of hosts.<name>", v)),
+    };
 
     Ok(Config {
         self_name,
@@ -908,6 +937,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         reconnect,
         open,
         bar,
+        bar_remote_hosts,
         notify,
         theme,
         hosts,

@@ -1559,8 +1559,9 @@ impl Panel {
             x += c.host + 1;
         }
         // a machine not reached: its row stays under its folder with the last state seen, and says so where the age goes (a heading says it
-        // for the rows under it, NEED YOU's row its own way)
-        let away = !waiting && h.health != Health::Ok && self.in_folder(at.0, p);
+        // for the rows under it, NEED YOU's row its own way). One rule with the counts (P1's audit, LOW 3): not reached is what is not counted
+        // (`counts`); a machine silent for less than stale.after, its answer still counted, is only faint, with its age
+        let away = !waiting && !h.counts() && self.in_folder(at.0, p);
         let age = if away {
             Some(pv::NOT_REACHED.get().to_owned())
         } else {
@@ -1803,7 +1804,7 @@ impl Panel {
                 x = f.put(x, y, if first { " · " } else { ", " }, faint_style(), w);
                 let host = &self.hosts[m];
                 let label = self.label(&host.name);
-                if host.health == Health::Ok {
+                if host.counts() {
                     x = f.put(x, y, label, faint_style(), w);
                 } else {
                     let said = pv::MACHINE_NOT_REACHED.fill(&[&label]).to_string();

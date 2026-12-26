@@ -96,6 +96,17 @@ fn config_defaults_and_values() {
     assert_eq!(c.enabled_hosts().count(), 1);
 }
 
+/// bar.remote: all by default, the chosen machines kept in their order.
+#[test]
+fn remote_pills_are_settings() {
+    let c = cfg("{}").expect("valid");
+    assert_eq!((c.bar.remote_show, c.bar_remote_hosts.len()), ("all", 0));
+    let c = cfg(r#"{"hosts":{"host-a":{},"host-b":{}},"bar":{"remote":{"show":"chosen","hosts":["host-b","host-a"]}}}"#)
+        .expect("valid");
+    assert_eq!(c.bar.remote_show, "chosen");
+    assert_eq!(c.bar_remote_hosts, ["host-b", "host-a"]);
+}
+
 /// notify.toast.*_s (board 23): board 23's times by default, seconds that need not be whole, 0.5 to 10.
 #[test]
 fn toast_times_are_settings() {
@@ -150,6 +161,20 @@ fn config_errors_name_the_key() {
         ),
         // under 18 a view tab's host chip does not fit its cell
         (r#"{"bar":{"cell_min":17}}"#, "bar.cell_min"),
+        // bar.remote.hosts: machines of hosts.<name>, each once
+        (r#"{"bar":{"remote":{"show":"some"}}}"#, "bar.remote.show"),
+        (
+            r#"{"hosts":{"host-a":{}},"bar":{"remote":{"hosts":["host-b"]}}}"#,
+            "bar.remote.hosts",
+        ),
+        (
+            r#"{"hosts":{"host-a":{}},"bar":{"remote":{"hosts":["host-a","host-a"]}}}"#,
+            "bar.remote.hosts",
+        ),
+        (
+            r#"{"bar":{"remote":{"hosts":"host-a"}}}"#,
+            "bar.remote.hosts",
+        ),
         (r#"{"poll":{"interval_ms":499}}"#, "poll.interval_ms"),
         (r#"{"poll":{"interval_ms":-1}}"#, "poll.interval_ms"),
         (r#"{"poll":{"interval_ms":2000.0}}"#, "poll.interval_ms"),

@@ -26,18 +26,32 @@ pub fn desk(name: &str) -> Option<Desk> {
         return None;
     };
     let here = Server::start(&format!("{name}-in"));
-    here.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
-    here.ok(&["source-file", conf.to_str().expect("UTF-8")]);
+    bar_on(&|a| here.ok(a), conf.to_str().expect("UTF-8"));
+    let out = Server::start(&format!("{name}-out"));
+    out.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "40"]);
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach(&here)]);
+    here.wait(&["list-clients", "-F", "#{client_width}"], |t| {
+        t.trim() == "120"
+    });
+    out.wait(&SEE, |t| t.contains(READY));
+    Some(Desk { out, here })
+}
+
+/// The configuration of `conf` on a server that `tmux` reaches, its programs this build's: what `desk` makes of its own server, for a server
+/// of the lab's hosts too.
+pub fn bar_on(tmux: &dyn Fn(&[&str]) -> String, conf: &str) {
+    tmux(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    tmux(&["source-file", conf]);
     // the bar's layout and `group` by this build: the configuration's own daneel may be a stub, and without a layout no tab is named
     let daneel = env!("CARGO_BIN_EXE_daneel");
     // the layout in the configuration's own guard (bar.nix `guarded`), its program, the last word, this build
-    let rows = here.ok(&["show-options", "-gv", "@daneel_rows"]);
+    let rows = tmux(&["show-options", "-gv", "@daneel_rows"]);
     let (guard, program) = rows
         .trim()
         .rsplit_once(' ')
         .expect("the guard and its program");
     assert!(program.ends_with("/bin/daneel"), "{rows}");
-    here.ok(&[
+    tmux(&[
         "set-option",
         "-g",
         "@daneel_rows",
@@ -47,20 +61,13 @@ pub fn desk(name: &str) -> Option<Desk> {
         ("@daneel_group_cmd", "group"),
         ("@daneel_select_cmd", "select"),
         ("@daneel_barmenu_cmd", "bar-menu"),
+        ("@daneel_open_cmd", "bar open"),
     ] {
-        here.ok(&["set-option", "-g", option, &format!("'{daneel}' {verb}")]);
+        tmux(&["set-option", "-g", option, &format!("'{daneel}' {verb}")]);
     }
     // the prefix keys as the bar's line binds them, by this build (a stub binds none)
-    here.ok(&["run-shell", &format!("'{daneel}' keys apply --load")]);
-    here.ok(&["set-option", "-g", "prefix", "C-b"]);
-    let out = Server::start(&format!("{name}-out"));
-    out.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "40"]);
-    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach(&here)]);
-    here.wait(&["list-clients", "-F", "#{client_width}"], |t| {
-        t.trim() == "120"
-    });
-    out.wait(&SEE, |t| t.contains(READY));
-    Some(Desk { out, here })
+    tmux(&["run-shell", &format!("'{daneel}' keys apply --load")]);
+    tmux(&["set-option", "-g", "prefix", "C-b"]);
 }
 
 fn attach(here: &Server) -> String {

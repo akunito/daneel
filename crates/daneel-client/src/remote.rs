@@ -1,0 +1,755 @@
+//! Other machines' sessions as pills on the bar (plans' remote pills, B1). The service pushes them into the server's hidden environment, the
+//! layout (bar_layout.rs) places them and writes each layout line's text, and a press runs `daneel bar open I`, which reads them back.
+//!
+//! What the service pushes: `DANEEL_RMT`, records `␞I␟HOST␟SERVER␟PANE␟GROUP␟REACHED` in its hosts' order and a last `␞+␟N` for the sessions
+//! past `MAX`; `DANEEL_RMT_N<I>` the session's window name and `DANEEL_RMT_M<I>` its mark, both read by the drawn text alone (a name through
+//! `q/h`, a mark styled here in the bar's theme), so that a change of either runs no layout. I is 0 to `MAX - 1`, kept for a session while it
+//! lives and never given to another in the push that freed it: a press names the session that was drawn.
+//!
+//! What the layout writes, in each session's hidden environment: `DANEEL_RMT_X<L>`, the text of layout line L's remote pills (L under
+//! grid::REMOTE_LINES), `DANEEL_RMT_S<k>` = `#{E:DANEEL_RMT_X<L>}` for the line that status line k shows (the wheel sets them again with
+//! `@daneel_l<k>`: a format cannot build a variable's name), and `DANEEL_RMT_H`, what it wrote last (`HASH:LINES`).
+//!
+//! An X line is a format with strftime (measured on 3.8a by the plan's audit: `LIT1%Y` drew `LIT12026`): it holds only ids, numbers, the
+//! theme's colours, `group::name_ok` text and a checked alias, each `#` and `%` doubled all the same, and at most `X_MAX` bytes.
+
+use std::fmt::Write as _;
+
+/// Sessions with an I; past that the last cell says `+N` (its click opens the panel).
+pub const MAX: usize = 128;
+/// The bytes of a window name pushed: 128 of them stay far under `bar::ARGV_MAX` (16 364) beside their commands.
+pub const NAME_MAX: usize = 64;
+/// The bytes of `DANEEL_RMT`: one value in one list, under `bar::ARGV_MAX` with its command. A record is about 70 bytes; what does not fit is
+/// counted in the `+N`.
+pub const RECORDS_MAX: usize = 12 * 1024;
+/// The bytes of an X line: whole lines go through strftime's buffer of 8192 (bar.nix: a status format with a % past 8191 bytes is drawn
+/// empty, measured on 3.8a), and a pill is about 380.
+pub const X_MAX: usize = 6 * 1024;
+
+/// A record of `DANEEL_RMT`, checked: what a press does with it goes into a tmux format (own.rs view_of) and a command's argv.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record<'a> {
+    pub id: u8,
+    pub host: &'a str,
+    /// `PID-START`.
+    pub server: &'a str,
+    pub pane: u32,
+    pub group: Option<&'a str>,
+    pub reached: bool,
+}
+
+fn digits(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `PID-START`, digits and one `-` (own::paste's rule).
+pub fn server_ok(s: &str) -> bool {
+    s.split_once('-')
+        .is_some_and(|(p, t)| digits(p) && digits(t))
+}
+
+/// One record, or None for anything that is not one exactly. Anything on the server can set the variable.
+pub fn record(r: &str) -> Option<Record<'_>> {
+    let mut f = r.split('␟');
+    let (id, host, server, pane, group, reached) = (
+        f.next()?,
+        f.next()?,
+        f.next()?,
+        f.next()?,
+        f.next()?,
+        f.next()?,
+    );
+    if f.next().is_some() || !digits(id) || !digits(pane) {
+        return None;
+    }
+    let id: u8 = id.parse().ok().filter(|&i| usize::from(i) < MAX)?;
+    let ok = daneel_core::config::valid_name(host)
+        && server_ok(server)
+        && (group.is_empty() || crate::group::name_ok(group))
+        && matches!(reached, "0" | "1");
+    ok.then_some(Record {
+        id,
+        host,
+        server,
+        pane: pane.parse().ok()?,
+        group: (!group.is_empty()).then_some(group),
+        reached: reached == "1",
+    })
+}
+
+/// The records of `DANEEL_RMT` that pass `record`, each I once, and the count after `+`.
+pub fn records(s: &str) -> (Vec<Record<'_>>, u16) {
+    let mut out: Vec<Record> = Vec::new();
+    let mut more = 0;
+    for r in s.split('␞').filter(|r| !r.is_empty()) {
+        if let Some(n) = r.strip_prefix("+␟") {
+            more = n.parse().unwrap_or(0);
+        } else if let Some(r) = record(r)
+            && !out.iter().any(|o| o.id == r.id)
+        {
+            out.push(r);
+        }
+    }
+    (out, more)
+}
+
+/// I's record, as `daneel bar open I` takes it: the host one of the configuration's other machines.
+pub fn find<'a>(rmt: &'a str, id: &str, hosts: &[&str]) -> Result<Record<'a>, &'static str> {
+    let id: u8 = id
+        .parse()
+        .ok()
+        .filter(|&i| digits(id) && usize::from(i) < MAX)
+        .ok_or("not a session of the bar")?;
+    let found = rmt
+        .split('␞')
+        .filter_map(record)
+        .find(|r| r.id == id)
+        .ok_or("that session is gone")?;
+    if !hosts.contains(&found.host) {
+        return Err("that machine is not in the configuration");
+    }
+    Ok(found)
+}
+
+/// `daneel bar open I`, a remote pill's press (bar.nix openClick): the record read back from the server and checked (`find`), then its view
+/// opened in the client's session, or gone to where one is open (own::join).
+pub fn open(config: &daneel_core::config::Config, id: &str) -> Result<(), &'static str> {
+    let rmt = daneel_transport::local_tmux(
+        config,
+        &["display-message", "-p", "#{DANEEL_RMT}"],
+        std::time::Duration::from_secs(3),
+    )
+    .ok_or("there is no tmux server on this machine")?;
+    let hosts: Vec<&str> = config
+        .enabled_hosts()
+        .filter(|h| !h.local)
+        .map(|h| h.name.as_str())
+        .collect();
+    let r = find(rmt.trim_end_matches('\n'), id, &hosts)?;
+    let host = config
+        .enabled_hosts()
+        .find(|h| h.name == r.host)
+        .ok_or("that machine is not in the configuration")?;
+    crate::own::join(config, host, r.server, i64::from(r.pane))
+}
+
+/// Text that goes into an X line as it is: `#` and `%` doubled (a label and a group name have neither; a check that fails here costs nothing).
+pub fn escaped(out: &mut String, s: &str) {
+    for c in s.chars() {
+        match c {
+            '#' => out.push_str("##"),
+            '%' => out.push_str("%%"),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+}
+
+/// `text` cut to `cols` columns with a `…` where it does not fit, and padded to them: as tmux's `#{p/N/:#{=/N-1/…:}}` draws a name (measured
+/// on 3.8a: `=/n/…` draws n + 1 where it cuts).
+pub fn fitted(out: &mut String, text: &str, cols: usize) {
+    if cols == 0 {
+        return;
+    }
+    let w = daneel_term::columns(text);
+    let used = if w <= cols {
+        escaped(out, text);
+        w
+    } else {
+        // `fits` leaves the `…` its column
+        let (end, _) = daneel_term::fits(text, cols);
+        escaped(out, &text[..end]);
+        out.push('…');
+        daneel_term::columns(&text[..end]) + 1
+    };
+    for _ in used..cols {
+        out.push(' ');
+    }
+}
+
+/// The bar's colours a remote pill is drawn in (`@daneel_rpaint`, bar.nix): the pill's paper, its ink, the ink of a machine not reached, and
+/// the machine chip's ink and paper. Each `#rrggbb`, else no pill is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Paint<'a> {
+    pub pill: &'a str,
+    pub text: &'a str,
+    pub dim: &'a str,
+    pub host: &'a str,
+    pub tag: &'a str,
+}
+
+impl<'a> Paint<'a> {
+    pub fn of(s: &'a str) -> Option<Paint<'a>> {
+        let ok = |c: &str| {
+            c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        let mut f = s.split(' ');
+        let p = Paint {
+            pill: f.next()?,
+            text: f.next()?,
+            dim: f.next()?,
+            host: f.next()?,
+            tag: f.next()?,
+        };
+        [p.pill, p.text, p.dim, p.host, p.tag]
+            .into_iter()
+            .all(ok)
+            .then_some(p)
+    }
+}
+
+/// The round ends of a pill (Nerd Font, as bar.nix's `left` and `right`).
+const LEFT: char = '\u{e0b6}';
+const RIGHT: char = '\u{e0b4}';
+/// The machine chip: its two ends, 8 columns of its label and the blank after it (grid::HOST_CHIP).
+const CHIP: u16 = 11;
+/// A pill's ends and its mark's two columns.
+const FIXED: u16 = 4;
+
+/// One pill, `cell` columns, after the blank before it: `#[range=user|o<I>]`, never the drag's `l`/`r` (drag.nix matches `[lr][0-9]*`). Its
+/// paper is a plain colour on every client: the picture draws no remote pill yet. `label`: the machine's alias or name.
+pub fn pill(
+    out: &mut String,
+    id: u8,
+    cell: u16,
+    label: &str,
+    reached: bool,
+    p: &Paint,
+    bare: bool,
+) {
+    let (l, r) = if bare { (' ', ' ') } else { (LEFT, RIGHT) };
+    let _ = write!(
+        out,
+        " #[range=user|o{id}]#[fg={0}]#[bg=default]{l}#[bg={0}]",
+        p.pill
+    );
+    let chip = cell >= CHIP + FIXED + 2;
+    if chip {
+        let _ = write!(
+            out,
+            "#[fg={t}]{LEFT}#[fg={h}]#[bg={t}]#[nobold]",
+            t = p.tag,
+            h = p.host
+        );
+        fitted(out, label, 8);
+        let _ = write!(out, "#[fg={t}]#[bg={0}]{RIGHT} ", p.pill, t = p.tag);
+    }
+    let n = cell.saturating_sub(FIXED + if chip { CHIP } else { 0 });
+    let _ = write!(out, "#[fg={}]", if reached { p.text } else { p.dim });
+    if n >= 2 {
+        // tmux cuts the name, so its width is tmux's own; q/h: a name is drawn, never read as a style or a format (the plan's audit, 3.8a)
+        let _ = write!(
+            out,
+            "#{{p/{n}/:#{{=/{}/…:#{{q/h:DANEEL_RMT_N{id}}}}}}}",
+            n - 1
+        );
+    } else {
+        out.extend(std::iter::repeat_n(' ', usize::from(n)));
+    }
+    let _ = write!(
+        out,
+        "#{{E:DANEEL_RMT_M{id}}}#[nobold]#[fg={0}]#[bg=default]{r}#[norange]",
+        p.pill
+    );
+}
+
+/// The cell that stands for the sessions not drawn: `+N`, a click on it opens the panel (`user|daneel`, as the counts).
+pub fn more(out: &mut String, n: u16, cell: u16, p: &Paint, bare: bool) {
+    let (l, r) = if bare { (' ', ' ') } else { (LEFT, RIGHT) };
+    let _ = write!(
+        out,
+        " #[range=user|daneel]#[fg={0}]#[bg=default]{l}#[bg={0}]#[fg={1}]",
+        p.pill, p.text
+    );
+    let said = format!("+{n}");
+    fitted(out, &said, usize::from(cell.saturating_sub(2)));
+    let _ = write!(out, "#[fg={0}]#[bg=default]{r}#[norange]", p.pill);
+}
+
+/// A block's name where its first line starts (the side column, `cols` columns after the line's first blank) or a header line's.
+pub fn named(out: &mut String, name: &str, cols: u16, p: &Paint, header: bool) {
+    let _ = write!(out, "#[fg={}]", p.dim);
+    if header {
+        out.push_str(" #[bold]▾ ");
+        escaped(out, name);
+        out.push_str("#[nobold]");
+    } else if cols >= 3 {
+        out.push_str("▾ ");
+        fitted(out, name, usize::from(cols - 2));
+    } else {
+        out.extend(std::iter::repeat_n(' ', usize::from(cols)));
+    }
+    out.push_str("#[fg=default]");
+}
+
+/// FNV-1a: the same from every build.
+pub fn hash(parts: &[&str]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for p in parts {
+        for &b in p.as_bytes().iter().chain(&[0]) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
+
+/// A session of another machine as the service has it, for a pill.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub host: String,
+    pub server: String,
+    pub pane: u32,
+    /// `group::name_ok`, else none: its machine's block.
+    pub group: Option<String>,
+    /// Its window's name, cut to `NAME_MAX` bytes, without ␞ and ␟.
+    pub name: String,
+    /// Its mark, styled (`mark`).
+    pub mark: String,
+    pub reached: bool,
+}
+
+/// The mark of a state, two columns whatever it is (bar.nix markChain and dimChain, in the colours of the running theme, as the counts are):
+/// dim where its machine is not reached, a snoozed ask `◷`.
+pub fn mark(state: Option<daneel_core::state::AgentState>, snoozed: bool, reached: bool) -> String {
+    use daneel_core::state::AgentState as S;
+    use daneel_core::theme;
+    let (glyph, colour) = match state {
+        Some(S::Blocked(_)) if snoozed => ("◷", theme::dim()),
+        Some(S::Blocked(_)) => ("!", theme::asks()),
+        Some(S::Error) => ("✗", theme::error()),
+        Some(S::Done) => ("✓", theme::done()),
+        Some(S::Working) => ("⧗", theme::working()),
+        Some(S::Idle) | None => return "  ".to_owned(),
+    };
+    match (glyph, reached) {
+        ("!", true) => format!(" #[fg=#{:06x}]#[bg=#{colour:06x}]#[bold]!", theme::ground()),
+        (g, true) => format!(" #[fg=#{colour:06x}]{g}"),
+        (g, false) => format!(" #[fg=#{:06x}]{g}", theme::dim()),
+    }
+}
+
+/// `name` as pushed: no record marks, at most `NAME_MAX` bytes on a character's boundary, a final `;` as `\;`: tmux ends a command at a
+/// word's last `;` (cmd-parse.y), and a value that is `;` alone failed the push's whole list there (measured on 3.8a: "no value specified",
+/// every later command dropped, DANEEL_RMT never set; the audit of B1). tmux gives `\;` back as `;` (folder.rs `literal`).
+pub fn pushed_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len().min(NAME_MAX));
+    for c in name
+        .chars()
+        .filter(|c| !matches!(c, '␞' | '␟') && !c.is_control())
+    {
+        if out.len() + c.len_utf8() > NAME_MAX {
+            break;
+        }
+        out.push(c);
+    }
+    if out.ends_with(';') {
+        out.pop();
+        out.push_str("\\;");
+    }
+    out
+}
+
+/// What was pushed, kept by the service between its wakes.
+#[derive(Default)]
+pub struct Pushed {
+    /// (host, server, pane) → I.
+    ids: Vec<(String, String, u32, u8)>,
+    records: String,
+    names: Vec<Option<String>>,
+    marks: Vec<Option<String>>,
+    /// Nothing pushed yet: the first push sets everything, as a service before may have left its own.
+    started: bool,
+    /// The next push sets again every value it holds (`renew`).
+    renewing: bool,
+}
+
+/// What a push changes: the commands, in lists under `bar::ARGV_MAX`, and whether the layout runs (records changed) or the bar is only
+/// drawn again (a name or a mark).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    pub commands: Vec<Vec<String>>,
+    pub layout: bool,
+}
+
+impl Pushed {
+    /// The next `change` sets again every value it holds, with no layout of its own: a server that started since, or a bar that went off and
+    /// on (its undo unsets them all), has none of them, and differences alone would never bring them back. The service asks at each
+    /// bar::RENEW, as `show` renews its own; the redraw `show` makes then runs the layout (line 0's job), which writes the lines a session lacks.
+    pub fn renew(&mut self) {
+        self.renewing = true;
+    }
+
+    /// The change from what was pushed to `now` (empty: nothing pushed, as with `bar.remote.show = "off"`).
+    pub fn change(&mut self, now: &[Session]) -> Change {
+        let mut change = Change::default();
+        let renew = std::mem::take(&mut self.renewing) && self.started;
+        // freed now: not given again in this push
+        let kept: Vec<(String, String, u32, u8)> = self
+            .ids
+            .iter()
+            .filter(|(h, s, p, _)| {
+                now.iter()
+                    .any(|n| n.host == *h && n.server == *s && n.pane == *p)
+            })
+            .cloned()
+            .collect();
+        let mut taken = [false; MAX];
+        for (.., i) in &self.ids {
+            taken[usize::from(*i)] = true;
+        }
+        let mut ids = kept;
+        let mut records = String::new();
+        let mut names: Vec<Option<String>> = vec![None; MAX];
+        let mut marks: Vec<Option<String>> = vec![None; MAX];
+        let mut more = 0usize;
+        for n in now {
+            let id = match ids
+                .iter()
+                .find(|(h, s, p, _)| n.host == *h && n.server == *s && n.pane == *p)
+            {
+                Some(x) => Some(x.3),
+                None => (0..MAX).find(|&i| !taken[i]).map(|i| {
+                    taken[i] = true;
+                    let i = i as u8;
+                    ids.push((n.host.clone(), n.server.clone(), n.pane, i));
+                    i
+                }),
+            };
+            let Some(id) = id else {
+                more += 1;
+                continue;
+            };
+            let mut one = String::new();
+            let _ = write!(
+                one,
+                "␞{id}␟{}␟{}␟{}␟{}␟{}",
+                n.host,
+                n.server,
+                n.pane,
+                n.group.as_deref().unwrap_or_default(),
+                u8::from(n.reached)
+            );
+            if records.len() + one.len() + 16 > RECORDS_MAX {
+                ids.retain(|x| x.3 != id);
+                more += 1;
+                continue;
+            }
+            records.push_str(&one);
+            names[usize::from(id)] = Some(n.name.clone());
+            marks[usize::from(id)] = Some(n.mark.clone());
+        }
+        if more > 0 {
+            let _ = write!(records, "␞+␟{more}");
+        }
+        if self.names.is_empty() {
+            self.names = vec![None; MAX];
+            self.marks = vec![None; MAX];
+        }
+        let set = |c: &mut Change, var: String, v: &Option<String>| {
+            c.commands.push(match v {
+                Some(v) => vec!["set-environment".into(), "-gh".into(), var, v.clone()],
+                None => vec!["set-environment".into(), "-gu".into(), var],
+            });
+        };
+        for i in 0..MAX {
+            if !self.started || names[i] != self.names[i] || (renew && names[i].is_some()) {
+                set(&mut change, format!("DANEEL_RMT_N{i}"), &names[i]);
+            }
+            if !self.started || marks[i] != self.marks[i] || (renew && marks[i].is_some()) {
+                set(&mut change, format!("DANEEL_RMT_M{i}"), &marks[i]);
+            }
+        }
+        // the records last: a layout that reads them finds their names
+        if !self.started || records != self.records {
+            let v = (!records.is_empty()).then(|| records.clone());
+            set(&mut change, "DANEEL_RMT".to_owned(), &v);
+            change.layout = true;
+        } else if renew && !records.is_empty() {
+            set(&mut change, "DANEEL_RMT".to_owned(), &Some(records.clone()));
+        }
+        // a first push that sets nothing but unsets of what nothing set: no layout
+        if !self.started && records.is_empty() && self.records.is_empty() {
+            change.layout = false;
+        }
+        self.started = true;
+        self.ids = ids;
+        self.records = records;
+        self.names = names;
+        self.marks = marks;
+        change
+    }
+}
+
+/// `commands` as tmux lists of at most `max` bytes of words (bar::cost) and fewer than bar::ARGV_WORDS words, each command whole, `;`
+/// between them.
+pub fn lists(commands: &[Vec<String>], max: usize) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = Vec::new();
+    let mut cost = 0;
+    for c in commands {
+        let one: usize = c.iter().map(|w| w.len() + 1).sum::<usize>() + 2;
+        let words = out.last().map_or(0, Vec::len);
+        if out.is_empty() || cost + one > max || words + c.len() + 1 >= crate::bar::ARGV_WORDS {
+            out.push(Vec::new());
+            cost = 0;
+        }
+        let list = out.last_mut().unwrap_or_else(|| unreachable!());
+        if !list.is_empty() {
+            list.push(";".to_owned());
+        }
+        list.extend(c.iter().cloned());
+        cost += one;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(host: &str, pane: u32, group: Option<&str>) -> Session {
+        Session {
+            host: host.to_owned(),
+            server: "100-200".to_owned(),
+            pane,
+            group: group.map(str::to_owned),
+            name: format!("w{pane}"),
+            mark: "  ".to_owned(),
+            reached: true,
+        }
+    }
+
+    fn sets<'a>(c: &'a Change, var: &str) -> Option<&'a Vec<String>> {
+        c.commands.iter().find(|x| x[2] == var)
+    }
+
+    /// A record passes only whole and checked: a host of the configuration's form, a server of digits and `-`, a pane of digits, a group by
+    /// the name rule; anything else that set the variable is passed over (LOW 4 of the plan's audit: what a press reads back goes into a
+    /// tmux format).
+    #[test]
+    fn a_forged_record_is_refused() {
+        let good = "␞3␟host-b␟100-200␟7␟ops␟1";
+        assert_eq!(
+            records(good).0,
+            [Record {
+                id: 3,
+                host: "host-b",
+                server: "100-200",
+                pane: 7,
+                group: Some("ops"),
+                reached: true
+            }]
+        );
+        for bad in [
+            "␞3␟host-b␟100-200#{pid}␟7␟ops␟1",
+            "␞3␟host-b␟100-200␟7';x;'␟ops␟1",
+            "␞3␟host-b␟100␟7␟ops␟1",
+            "␞3␟Host-B␟100-200␟7␟ops␟1",
+            "␞3␟host-b␟100-200␟7␟a#b␟1",
+            "␞3␟host-b␟100-200␟7␟ops␟2",
+            "␞3␟host-b␟100-200␟7␟ops␟1␟x",
+            "␞128␟host-b␟100-200␟7␟ops␟1",
+            "␞-1␟host-b␟100-200␟7␟ops␟1",
+            "␞3␟host-b␟100-200␟␟ops␟1",
+        ] {
+            assert_eq!(records(bad).0, [], "{bad}");
+        }
+        assert_eq!(records("␞+␟12").1, 12);
+    }
+
+    /// `bar open I` takes I's record only for a machine of the configuration, and says why it does nothing.
+    #[test]
+    fn bar_open_reads_back_only_a_checked_record() {
+        let rmt = "␞3␟host-b␟100-200␟7␟␟1␞4␟host-z␟100-200␟8␟␟1␞5␟host-b␟1-2␟9#{pid}␟␟1";
+        let hosts = ["host-a", "host-b"];
+        assert_eq!(
+            find(rmt, "3", &hosts).map(|r| (r.host, r.pane)),
+            Ok(("host-b", 7))
+        );
+        assert_eq!(
+            find(rmt, "4", &hosts),
+            Err("that machine is not in the configuration")
+        );
+        assert_eq!(find(rmt, "5", &hosts), Err("that session is gone"));
+        assert_eq!(find(rmt, "6", &hosts), Err("that session is gone"));
+        for id in ["", "x", "3x", "200", "+3", "03 "] {
+            assert_eq!(
+                find(rmt, id, &hosts),
+                Err("not a session of the bar"),
+                "{id:?}"
+            );
+        }
+    }
+
+    /// A session keeps its I while it lives; an I freed in a push is not given in the same push, and is in the next one; past MAX the rest is
+    /// `+N`.
+    #[test]
+    fn an_i_is_kept_and_a_freed_one_waits_a_push() {
+        let mut p = Pushed::default();
+        let a = session("host-b", 1, None);
+        let b = session("host-b", 2, Some("ops"));
+        let c = session("host-c", 3, None);
+        let first = p.change(&[a.clone(), b.clone()]);
+        assert!(first.layout);
+        let rec = |c: &Change| sets(c, "DANEEL_RMT").map(|x| x[3].clone());
+        assert_eq!(
+            rec(&first).as_deref(),
+            Some("␞0␟host-b␟100-200␟1␟␟1␞1␟host-b␟100-200␟2␟ops␟1")
+        );
+        // a goes, c comes: c does not take a's 0
+        let second = p.change(&[b.clone(), c.clone()]);
+        assert_eq!(
+            rec(&second).as_deref(),
+            Some("␞1␟host-b␟100-200␟2␟ops␟1␞2␟host-c␟100-200␟3␟␟1")
+        );
+        assert_eq!(
+            sets(&second, "DANEEL_RMT_N0").map(|x| x[1].as_str()),
+            Some("-gu")
+        );
+        // the next one does
+        let third = p.change(&[b, c, a]);
+        assert!(rec(&third).is_some_and(|r| r.ends_with("␞0␟host-b␟100-200␟1␟␟1")));
+        let many: Vec<Session> = (0..130).map(|i| session("host-d", i, None)).collect();
+        let mut p = Pushed::default();
+        let c = p.change(&many);
+        assert!(rec(&c).is_some_and(|r| r.ends_with("␞+␟2")));
+    }
+
+    /// Nothing changed pushes nothing; a name or a mark alone runs no layout (LOW 7: an automatic rename on another machine would lay out every
+    /// poll); a group or a machine reached again does.
+    #[test]
+    fn only_a_records_change_lays_out() {
+        let mut p = Pushed::default();
+        let a = session("host-b", 1, None);
+        p.change(std::slice::from_ref(&a));
+        assert_eq!(p.change(std::slice::from_ref(&a)), Change::default());
+        let mut renamed = a.clone();
+        renamed.name = "other".to_owned();
+        renamed.mark = " ✓".to_owned();
+        let c = p.change(std::slice::from_ref(&renamed));
+        assert!(!c.layout);
+        assert_eq!(c.commands.len(), 2, "{c:?}");
+        let mut grouped = renamed.clone();
+        grouped.group = Some("ops".to_owned());
+        assert!(p.change(std::slice::from_ref(&grouped)).layout);
+        grouped.reached = false;
+        assert!(p.change(&[grouped]).layout);
+        // and the first push of an empty list unsets what a service before may have left, without a layout
+        let mut p = Pushed::default();
+        let c = p.change(&[]);
+        assert!(
+            !c.layout && c.commands.len() == 2 * MAX + 1,
+            "{}",
+            c.commands.len()
+        );
+    }
+
+    /// A renewal sets again what is held, names, marks and records last, with no layout: after a new tmux server or a bar off and on, under an
+    /// unchanged list (the audit of B1, MEDIUM 2). Nothing held, nothing set; once renewed, the next push is differences again. Negative: without
+    /// `renew` the unchanged list pushed nothing, and the pills stayed away until a session came or went.
+    #[test]
+    fn a_renewal_sets_again_what_is_held() {
+        let mut p = Pushed::default();
+        let a = session("host-b", 1, None);
+        p.change(std::slice::from_ref(&a));
+        p.renew();
+        let c = p.change(std::slice::from_ref(&a));
+        assert!(!c.layout);
+        let vars: Vec<&str> = c.commands.iter().map(|c| c[2].as_str()).collect();
+        assert_eq!(vars, ["DANEEL_RMT_N0", "DANEEL_RMT_M0", "DANEEL_RMT"]);
+        assert!(c.commands.iter().all(|c| c[1] == "-gh"), "{c:?}");
+        assert_eq!(p.change(std::slice::from_ref(&a)), Change::default());
+        let mut empty = Pushed::default();
+        empty.change(&[]);
+        empty.renew();
+        assert_eq!(empty.change(&[]), Change::default());
+    }
+
+    /// A name that ends with `;` is pushed with it escaped, `;` alone too, which failed the push's whole list (the audit of B1, MEDIUM 1);
+    /// tmux gives `\;` back as `;` (cmd-parse.y). Negative: with the escape taken out these three were pushed as they are.
+    #[test]
+    fn a_final_semicolon_is_escaped() {
+        assert_eq!(pushed_name(";"), "\\;");
+        assert_eq!(pushed_name("x;"), "x\\;");
+        assert_eq!(pushed_name("x\\;"), "x\\\\;");
+        assert_eq!(pushed_name("a;b"), "a;b");
+    }
+
+    /// The push stays under tmux's limit whatever the names: each list at most what it is given, every command whole.
+    #[test]
+    fn the_push_is_split_under_argv_max() {
+        let long = "n".repeat(500);
+        let many: Vec<Session> = (0..MAX as u32)
+            .map(|i| Session {
+                name: pushed_name(&long),
+                ..session(
+                    "host-abcdefghijklmnopqrstuvwxyz12",
+                    i,
+                    Some("a-group-name-of-24-chars"),
+                )
+            })
+            .collect();
+        assert_eq!(many[0].name.len(), NAME_MAX);
+        let mut p = Pushed::default();
+        let c = p.change(&many);
+        let all = lists(&c.commands, crate::bar::ARGV_MAX);
+        assert!(all.len() > 1);
+        for l in &all {
+            let cost: usize = l.iter().map(|w| w.len() + 1).sum();
+            assert!(cost <= crate::bar::ARGV_MAX, "{cost}");
+            assert!(l.len() < crate::bar::ARGV_WORDS);
+        }
+        let words: usize = all.iter().map(Vec::len).sum();
+        assert_eq!(
+            words,
+            c.commands.iter().map(Vec::len).sum::<usize>() + c.commands.len() - all.len()
+        );
+        // and the records' value alone fits one list
+        let rec = sets(&c, "DANEEL_RMT").expect("records");
+        assert!(rec[3].len() <= RECORDS_MAX);
+    }
+
+    /// A name is pushed without the record marks and cut on a character's boundary.
+    #[test]
+    fn a_name_is_cut_in_bytes() {
+        assert_eq!(pushed_name("a␞b␟c\u{7}d"), "abcd");
+        let n = pushed_name(&"é".repeat(40));
+        assert!(n.len() <= NAME_MAX && n.chars().all(|c| c == 'é'));
+        assert_eq!(n.len(), NAME_MAX);
+    }
+
+    /// What an X line holds of text: `#` and `%` doubled, cut to its columns with a `…`.
+    #[test]
+    fn text_in_a_line_is_escaped_and_fitted() {
+        let mut s = String::new();
+        escaped(&mut s, "a#b%c");
+        assert_eq!(s, "a##b%%c");
+        s.clear();
+        fitted(&mut s, "laptop", 8);
+        assert_eq!(s, "laptop  ");
+        s.clear();
+        fitted(&mut s, "workstation", 8);
+        assert_eq!(s, "worksta…");
+        s.clear();
+        fitted(&mut s, "日本語の機械", 8);
+        assert_eq!(daneel_term::columns(&s), 8);
+    }
+
+    /// A pill is drawn in the range `o<I>`, its name through q/h and its mark from the environment; its columns are its cell's.
+    #[test]
+    fn a_pill_has_its_range_name_and_mark() {
+        let p = Paint::of("#111111 #222222 #333333 #444444 #555555").expect("paint");
+        let mut s = String::new();
+        pill(&mut s, 7, 24, "host-b", true, &p, false);
+        assert!(s.starts_with(" #[range=user|o7]"), "{s}");
+        assert!(s.contains("#{p/9/:#{=/8/…:#{q/h:DANEEL_RMT_N7}}}"), "{s}");
+        assert!(s.contains("#{E:DANEEL_RMT_M7}"), "{s}");
+        assert!(s.contains("host-b  "), "{s}");
+        assert!(s.ends_with("#[norange]"), "{s}");
+        assert!(!s.contains('%'));
+        let mut dim = String::new();
+        pill(&mut dim, 7, 24, "host-b", false, &p, false);
+        assert!(dim.contains("#[fg=#333333]#{p/"), "{dim}");
+        assert!(Paint::of("#111111 #222222 #333333 #444444").is_none());
+        assert!(Paint::of("#111111 #222222 #333333 #444444 #55555g").is_none());
+    }
+}

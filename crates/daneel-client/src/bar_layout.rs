@@ -22,7 +22,7 @@
 //! layout line (its status line is that less `@daneel_bar_top`, which the wheel changes without a layout), column on screen, cell width,
 //! colour slot (0: none). No state either.
 
-use crate::grid::{self, Form, Group, Input, Layout, Tab};
+use crate::grid::{self, Form, Group, Input, Layout, Remote, Tab};
 use crate::group::{Looks, name_ok};
 use daneel_core::state::{AgentState, Block};
 use std::collections::HashSet;
@@ -78,7 +78,7 @@ const W_M: usize = 14;
 const W_PAD: usize = 15;
 const W_PLATE: usize = 16;
 
-const SESSION_OPTIONS: [&str; 35] = [
+const SESSION_OPTIONS: [&str; 48] = [
     "@daneel_glines",
     "@daneel_gshown",
     "@daneel_bar_top",
@@ -114,6 +114,19 @@ const SESSION_OPTIONS: [&str; 35] = [
     "@daneel_gh9",
     "@daneel_gh10",
     "@daneel_gh11",
+    "@daneel_grem",
+    "@daneel_gr0",
+    "@daneel_gr1",
+    "@daneel_gr2",
+    "@daneel_gr3",
+    "@daneel_gr4",
+    "@daneel_gr5",
+    "@daneel_gr6",
+    "@daneel_gr7",
+    "@daneel_gr8",
+    "@daneel_gr9",
+    "@daneel_gr10",
+    "@daneel_gr11",
 ];
 const S_TOP: usize = 2;
 const S_SHOWN: usize = 1;
@@ -142,18 +155,20 @@ pub fn read_args(nonce: &str) -> Vec<String> {
     for o in WINDOW_OPTIONS {
         let _ = write!(window, "\t#{{{o}}}");
     }
-    // whether its ask plate is the picture's to draw (bar.nix)
-    window.push_str("\t#{E:@daneel_gasked}");
+    // whether its ask plate is the picture's to draw (bar.nix); the session of another machine a view shows (own.rs)
+    window.push_str("\t#{E:@daneel_gasked}\t#{@daneel_target}");
     let mut session =
         s("S\t#{session_id}\t#{?session_grouped,#{session_group},}\t#{status}\t#{?#{@away},1,}");
     for o in SESSION_OPTIONS {
         let _ = write!(session, "\t#{{{o}}}");
     }
+    // the session's own variable (remote.rs): what the layout wrote of other machines' pills
+    session.push_str("\t#{DANEEL_RMT_H}");
     vec![
         s("display-message"),
         s("-p"),
         format!(
-            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{{ROOM}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}\t#{{DANEEL_SEL}}\t#{{?#{{DND_L}},#{{DND_C}},}}\t#{{DND_S}}",
+            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{{ROOM}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}\t#{{DANEEL_SEL}}\t#{{?#{{DND_L}},#{{DND_C}},}}\t#{{DND_S}}\t#{{DANEEL_UNTIL}}\t#{{DANEEL_ALIASES}}\t#{{@daneel_rpaint}}\t#{{DANEEL_RMT}}",
             crate::group::KEPT
         ),
         s(";"),
@@ -202,6 +217,8 @@ struct Session<'a> {
     status: &'a str,
     away: bool,
     now: [&'a str; SESSION_OPTIONS.len()],
+    /// `DANEEL_RMT_H`.
+    remote: &'a str,
 }
 
 struct Window<'a> {
@@ -216,6 +233,8 @@ struct Window<'a> {
     group: &'a str,
     now: [&'a str; WINDOW_OPTIONS.len()],
     asked: bool,
+    /// `@daneel_target` of a view: `HOST/SERVER/PANE`.
+    target: &'a str,
 }
 
 #[derive(Default)]
@@ -242,6 +261,13 @@ struct Read<'a> {
     held: &'a str,
     /// `ROOM`, where known.
     room: Option<u16>,
+    /// Other machines' sessions (remote.rs), while the service's lease runs (DANEEL_UNTIL, as the host chips: none after a stop or a crash),
+    /// and those past remote::MAX.
+    remote: Vec<crate::remote::Record<'a>>,
+    remote_more: u16,
+    aliases: &'a str,
+    rpaint: Option<crate::remote::Paint<'a>>,
+    bare: bool,
     /// The room is to be asked: unknown, and `bar.rows_max` over what a stock server draws.
     tries: bool,
     clients: Vec<Client<'a>>,
@@ -268,7 +294,8 @@ fn tab_lines(room: Option<u16>) -> u16 {
     room.unwrap_or(STOCK_ROOM) - 1
 }
 
-fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
+/// `now`: seconds since the epoch, for the service's lease.
+fn parse<'a>(out: &'a str, nonce: &str, now: u64) -> Read<'a> {
     let mut read = Read {
         cell_min: grid::CELL_MIN,
         rows_max: ROWS,
@@ -287,6 +314,12 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                 (read.at, read.settings, read.kept) = (at, settings, kept);
                 let [colours, style, tinted, border, sent, selected, holder, held] = fields(&mut f);
                 (read.holder, read.held) = (holder, held);
+                let [until, aliases, rpaint, rmt] = fields(&mut f);
+                if until.parse::<u64>().is_ok_and(|u| now < u) {
+                    (read.remote, read.remote_more) = crate::remote::records(rmt);
+                }
+                (read.aliases, read.rpaint) = (aliases, crate::remote::Paint::of(rpaint));
+                read.bare = style == "bare";
                 read.paint = crate::picture::Paint::of(colours, style, tinted, border);
                 read.sent = sent;
                 read.selected = selected;
@@ -339,6 +372,7 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                     status,
                     away: away == "1",
                     now: fields(&mut f),
+                    remote: f.next().unwrap_or(""),
                 });
             }
             Some("W") => {
@@ -356,6 +390,7 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                     group: "",
                     now: fields(&mut f),
                     asked: f.next() == Some("1"),
+                    target: f.next().unwrap_or(""),
                 });
             }
             _ => {}
@@ -429,7 +464,9 @@ fn heads(l: &Layout, read: &Read, mine: &[usize], want: &mut [[String; WINDOW_OP
                     w[W_PAD] = counted(l.cell.saturating_sub(fixed + shown));
                 }
             }
-            grid::Holds::Pills { .. } => {}
+            grid::Holds::Pills { .. }
+            | grid::Holds::Remote { .. }
+            | grid::Holds::RemoteHeader { .. } => {}
         }
     }
 }
@@ -444,7 +481,10 @@ fn drop_zones(layout: &Layout, tabs: &[Tab], form: Form) -> String {
     let mut out = " ".to_owned();
     for (n, line) in (0..).zip(&layout.lines) {
         let group = match line.holds {
-            grid::Holds::Folded { .. } => continue,
+            // a line of other machines' sessions says nothing either: a drop there changes no group
+            grid::Holds::Folded { .. }
+            | grid::Holds::Remote { .. }
+            | grid::Holds::RemoteHeader { .. } => continue,
             grid::Holds::Header { group } => Some(group),
             grid::Holds::Pills { group } => group,
         };
@@ -462,6 +502,17 @@ fn drop_zones(layout: &Layout, tabs: &[Tab], form: Form) -> String {
 /// The command lists that bring the server to the layout: nothing where it is there already.
 pub fn plan(out: &str, nonce: &str, looks: &Looks) -> Vec<Vec<String>> {
     plan_with(out, nonce, looks, None).0
+}
+
+/// `plan` at `now` (seconds since the epoch), for the service's lease.
+pub fn plan_at(out: &str, nonce: &str, looks: &Looks, now: u64) -> Vec<Vec<String>> {
+    plan_sized(out, nonce, looks, None, PICTURE_MAX, now).0
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Where this server's pictures go, and whether a file is there already (a frame drawn before is known by its name alone).
@@ -497,7 +548,8 @@ pub fn plan_with(
     looks: &Looks,
     pictures: Option<&Pictures>,
 ) -> (Vec<Vec<String>>, Frames) {
-    plan_sized(out, nonce, looks, pictures, PICTURE_MAX)
+    let now = pictures.map_or_else(unix_now, |p| p.now);
+    plan_sized(out, nonce, looks, pictures, PICTURE_MAX, now)
 }
 
 /// `plan_with` with the largest frame tmux takes.
@@ -507,8 +559,9 @@ fn plan_sized(
     looks: &Looks,
     pictures: Option<&Pictures>,
     max: usize,
+    now: u64,
 ) -> (Vec<Vec<String>>, Frames) {
-    let read = parse(out, nonce);
+    let read = parse(out, nonce, now);
     let mut commands = Vec::new();
     let mut frames = Frames::default();
     let mut shapes = Vec::new();
@@ -545,6 +598,9 @@ fn plan_sized(
     let mut over: Vec<Vec<String>> = Vec::new();
     // each client's picture and its record, after all of them (`plan_with`)
     let mut pics: Vec<Vec<String>> = Vec::new();
+    // the sessions whose own variables were written (remote.rs): no hook redraws a status line for a variable, so their clients' are drawn
+    // again, last (a client gone meanwhile fails its refresh and ends that list, after everything else)
+    let mut redrawn: Vec<&str> = Vec::new();
     // the session that asks for the server's room (`ROOM`), one for all, and its status
     let mut probe: Option<(&str, u16)> = None;
     let mut layout = Layout::default();
@@ -627,6 +683,12 @@ fn plan_sized(
         }
         let current = mine.iter().map(|&i| &read.windows[i]).find(|w| w.active);
         let top: u16 = session.now[S_TOP].parse().unwrap_or(0);
+        let far = Far::of(&read, session.id, &groups, &|host| {
+            clients().all(|c| {
+                let mut records = read.hidden.split('␞');
+                records.any(|r| r.split_once(' ') == Some((c.key, host)))
+            })
+        });
         layout.compute(&Input {
             // every pill has one blank column before it
             width: last.width.saturating_sub(1),
@@ -637,6 +699,8 @@ fn plan_sized(
             current: current.map_or(0, |w| w.index),
             tabs: &tabs,
             groups: &groups,
+            remote: &far.input,
+            blocks: &far.widths,
         });
         // a tab switch brings the current tab's line into view; else the wheel's place stays
         let id = current.map_or("", |w| w.id);
@@ -706,7 +770,12 @@ fn plan_sized(
             );
         }
         let line = |k: u16| number(layout.top + k);
-        let headed = |x: &grid::Line| !matches!(x.holds, grid::Holds::Pills { .. });
+        let headed = |x: &grid::Line| {
+            matches!(
+                x.holds,
+                grid::Holds::Header { .. } | grid::Holds::Folded { .. }
+            )
+        };
         let mut heads = " ".to_owned();
         for (n, _) in layout.lines.iter().enumerate().filter(|(_, x)| headed(x)) {
             let _ = write!(heads, "{n} ");
@@ -732,6 +801,26 @@ fn plan_sized(
             drop_zones(&layout, &tabs, read.form),
         ]);
         values.extend((0..grid::ROWS_MAX).map(has_head));
+        let lines_of = far.lines(&layout, &read);
+        let mut alone = String::new();
+        for (n, x) in layout.lines.iter().enumerate() {
+            if !x.local {
+                let _ = write!(alone, " {n}");
+            }
+        }
+        if !alone.is_empty() {
+            alone.push(' ');
+        }
+        values.push(alone);
+        let remote_only = |k: u16| {
+            flag(
+                layout
+                    .lines
+                    .get(usize::from(layout.top + k))
+                    .is_some_and(|x| !x.local),
+            )
+        };
+        values.extend((0..grid::ROWS_MAX).map(remote_only));
         debug_assert_eq!(values.len(), SESSION_OPTIONS.len());
         for s in &all {
             // a session of the group with no bar (a view's, status off) keeps none: its status set here gave it one, and its client then
@@ -759,6 +848,9 @@ fn plan_sized(
             ] {
                 let (names, now) = (&SESSION_OPTIONS[r.clone()], &s.now[r.clone()]);
                 changes(&mut commands, "", s.id, names, now, &values[r]);
+            }
+            if lines_of.write(&mut commands, s, layout.top) {
+                redrawn.push(s.id);
             }
             if differs {
                 let n = number(status);
@@ -923,7 +1015,255 @@ fn plan_sized(
         commands.push(words(&all.join(&";")));
     }
     commands.append(&mut pics);
+    for c in read.clients.iter().filter(|c| redrawn.contains(&c.session)) {
+        commands.push(words(&["refresh-client", "-S", "-t", c.name]));
+    }
     (commands, frames)
+}
+
+/// Other machines' sessions for one session's layout (remote.rs): not one whose view tab is in this session (its tab's `@daneel_target`
+/// says so; another session keeps its pill, whose press goes to the view), nor one of a machine that every client here hides (bar.nix
+/// hiddenTab's rule for a view). Their blocks in crate::blocks's order, this session's groups in the bar's order (P1's audit, NIT 3).
+struct Far<'a> {
+    records: Vec<&'a crate::remote::Record<'a>>,
+    input: Vec<Remote<'a>>,
+    widths: Vec<u16>,
+    /// Each block's name as its line shows it: a group's, or its machine's alias.
+    names: Vec<&'a str>,
+}
+
+/// A view's target, `HOST/SERVER/PANE`, is that session's.
+fn targets(target: &str, r: &crate::remote::Record) -> bool {
+    let mut f = target.split('/');
+    f.next() == Some(r.host)
+        && f.next() == Some(r.server)
+        && f.next().and_then(|p| p.parse::<u32>().ok()) == Some(r.pane)
+        && f.next().is_none()
+}
+
+/// `hosts.<n>.alias` as DANEEL_ALIASES has it (`␞NAME␟ALIAS`, bar.nix hostLabel), checked as the configuration checks one, else the name.
+fn label<'a>(aliases: &'a str, host: &'a str) -> &'a str {
+    aliases
+        .split('␞')
+        .filter_map(|r| r.split_once('␟'))
+        .find(|(n, _)| *n == host)
+        .map(|(_, a)| a)
+        .filter(|a| daneel_core::config::valid_label(a))
+        .unwrap_or(host)
+}
+
+impl<'a> Far<'a> {
+    fn of(
+        read: &'a Read<'a>,
+        session: &str,
+        groups: &[Group<'a>],
+        hidden: &dyn Fn(&str) -> bool,
+    ) -> Far<'a> {
+        use crate::blocks::{Block as B, Held, blocks};
+        let mut far = Far {
+            records: Vec::new(),
+            input: Vec::new(),
+            widths: Vec::new(),
+            names: Vec::new(),
+        };
+        if read.rpaint.is_none() {
+            return far;
+        }
+        far.records = read
+            .remote
+            .iter()
+            .filter(|r| {
+                !read
+                    .windows
+                    .iter()
+                    .any(|w| w.session == session && targets(w.target, r))
+                    && !hidden(r.host)
+            })
+            .collect();
+        let mut held: Vec<Held<'a>> = Vec::new();
+        for r in &far.records {
+            match held.iter_mut().find(|h| h.host == r.host) {
+                Some(h) => h.groups.push(r.group),
+                None => held.push(Held {
+                    host: r.host,
+                    groups: vec![r.group],
+                }),
+            }
+        }
+        let local: Vec<&'a str> = groups.iter().map(|g| g.name).collect();
+        let order = if read.form == Form::Off {
+            Vec::new()
+        } else {
+            blocks(None, &local, &held)
+        };
+        let rest = &order[local.len().min(order.len())..];
+        for b in rest {
+            let name = match *b {
+                B::Group(g) => g,
+                B::Machine(h) => label(read.aliases, held[h].host),
+            };
+            far.names.push(name);
+            far.widths
+                .push(daneel_term::columns(name).min(usize::from(u16::MAX)) as u16);
+        }
+        let host_of = |h: &str| held.iter().position(|x| x.host == h);
+        for r in &far.records {
+            let joins = match r.group {
+                Some(g) if local.contains(&g) => Remote::Group(g),
+                _ => {
+                    let at = rest.iter().position(|b| match (*b, r.group) {
+                        (B::Group(g), Some(rg)) => g == rg,
+                        (B::Machine(h), None) => Some(h) == host_of(r.host),
+                        _ => false,
+                    });
+                    Remote::Block(at.unwrap_or(0) as u16)
+                }
+            };
+            far.input.push(joins);
+        }
+        far
+    }
+
+    /// Each layout line's text of remote pills, under grid::REMOTE_LINES and remote::X_MAX bytes.
+    fn lines(&self, layout: &Layout, read: &Read) -> Lines {
+        use crate::remote;
+        let mut out = Lines::default();
+        let Some(p) = read.rpaint.filter(|_| !self.records.is_empty()) else {
+            return out;
+        };
+        // the `+N`: the grid's for its lines, and the service's for the sessions past remote::MAX
+        let (mut more, mut more_at) = (layout.remote_more, layout.more_at);
+        if read.remote_more > 0 {
+            if more_at.is_none() {
+                more_at = (0..layout.remote.len())
+                    .rev()
+                    .find(|&i| layout.remote[i].shown)
+                    .map(|i| i as u16);
+                more = u16::from(more_at.is_some());
+            }
+            more = more.saturating_add(read.remote_more);
+        }
+        let mut piece = String::new();
+        for (l, line) in (0..grid::REMOTE_LINES).zip(&layout.lines) {
+            let mut x = String::new();
+            if let grid::Holds::RemoteHeader { block } = line.holds {
+                let name = self.names.get(usize::from(block)).copied().unwrap_or("");
+                remote::named(&mut x, name, 0, &p, true);
+                out.x.push((l, x));
+                continue;
+            }
+            let mut any = false;
+            for (i, at) in layout.remote.iter().enumerate() {
+                if !at.shown || at.line != l {
+                    continue;
+                }
+                if !any && !line.local && layout.side > 0 {
+                    // the line's first blank and the side column, as bar.nix `pre` draws them before a line's first pill
+                    x.push(' ');
+                    match line.side {
+                        grid::SideName::Remote(b) => {
+                            let name = self.names.get(usize::from(b)).copied().unwrap_or("");
+                            remote::named(&mut x, name, layout.side - 1, &p, false);
+                        }
+                        _ => x.extend(std::iter::repeat_n(' ', usize::from(layout.side - 1))),
+                    }
+                }
+                any = true;
+                piece.clear();
+                let r = self.records[i];
+                if more_at == Some(i as u16) {
+                    remote::more(&mut piece, more, layout.cell, &p, read.bare);
+                } else {
+                    let name = label(read.aliases, r.host);
+                    remote::pill(
+                        &mut piece,
+                        r.id,
+                        layout.cell,
+                        name,
+                        r.reached,
+                        &p,
+                        read.bare,
+                    );
+                }
+                if x.len() + piece.len() > remote::X_MAX {
+                    break;
+                }
+                x.push_str(&piece);
+            }
+            if any {
+                out.x.push((l, x));
+            }
+        }
+        out
+    }
+}
+
+/// What a session's variables hold of remote pills (remote.rs): each line's text, by its layout line.
+#[derive(Default)]
+struct Lines {
+    x: Vec<(u16, String)>,
+}
+
+impl Lines {
+    /// The writes to `s`'s own variables where they differ from what it holds (`DANEEL_RMT_H`): the lines, the twelve the status lines show
+    /// from `top`, and the mark.
+    fn write(&self, commands: &mut Vec<Vec<String>>, s: &Session, top: u16) -> bool {
+        let lines = self.x.last().map_or(0, |(l, _)| l + 1);
+        let shown: Vec<String> = if self.x.is_empty() {
+            Vec::new()
+        } else {
+            (0..grid::ROWS_MAX)
+                .map(|k| format!("#{{E:DANEEL_RMT_X{}}}", top + k))
+                .collect()
+        };
+        let mark = if self.x.is_empty() {
+            String::new()
+        } else {
+            let mut parts: Vec<&str> = self.x.iter().map(|(_, x)| x.as_str()).collect();
+            parts.extend(shown.iter().map(String::as_str));
+            let at: Vec<String> = self.x.iter().map(|(l, _)| l.to_string()).collect();
+            parts.extend(at.iter().map(String::as_str));
+            format!("{:016x}:{lines}", crate::remote::hash(&parts))
+        };
+        if s.remote == mark {
+            return false;
+        }
+        let set = |c: &mut Vec<Vec<String>>, name: String, v: Option<&str>| {
+            c.push(match v {
+                Some(v) => words(&["set-environment", "-h", "-t", s.id, &name, v]),
+                None => words(&["set-environment", "-u", "-t", s.id, &name]),
+            });
+        };
+        let before: u16 = s
+            .remote
+            .split_once(':')
+            .and_then(|(_, n)| n.parse().ok())
+            .unwrap_or(0)
+            .min(grid::REMOTE_LINES);
+        for l in 0..lines.max(before) {
+            let v = self
+                .x
+                .iter()
+                .find(|(at, _)| *at == l)
+                .map(|(_, x)| x.as_str());
+            if v.is_some() || l < before {
+                set(commands, format!("DANEEL_RMT_X{l}"), v);
+            }
+        }
+        for k in 0..grid::ROWS_MAX {
+            set(
+                commands,
+                format!("DANEEL_RMT_S{k}"),
+                shown.get(usize::from(k)).map(String::as_str),
+            );
+        }
+        set(
+            commands,
+            "DANEEL_RMT_H".to_owned(),
+            (!mark.is_empty()).then_some(mark.as_str()),
+        );
+        true
+    }
 }
 
 /// A picture's command (and its record), as plan_with makes it.
@@ -1305,6 +1645,7 @@ mod tests {
                 &Looks::default(),
                 Some(&p),
                 png - 1,
+                p.now,
             )
         };
         let (commands, frames) = big(" 7.8=0000000000000001");
@@ -2044,6 +2385,235 @@ mod tests {
             held, want,
             "nix/layout-options.conf is not the layout's: DANEEL_UPDATE_GOLDEN=1 cargo test -p daneel-client"
         );
+    }
+
+    const PAINT: &str = "#111111 #222222 #333333 #444444 #555555";
+    const NOW: u64 = 1_000;
+
+    /// `read` with the service's remote sessions (remote.rs): its lease, aliases, the bar's colours for them and the records; `targets`:
+    /// windows that are views of `HOST/SERVER/PANE`; `h`: what the session holds of them (`DANEEL_RMT_H`).
+    fn remoted(
+        out: &str,
+        until: u64,
+        aliases: &str,
+        rmt: &str,
+        targets: &[(u32, &str)],
+        h: &str,
+    ) -> String {
+        out.lines()
+            .map(|l| {
+                let mut f = l.split('\t');
+                match f.next() {
+                    Some("O") => {
+                        format!("{l}\t\tneutral\t\t\t\t\t\t\t{until}\t{aliases}\t{PAINT}\t{rmt}\n")
+                    }
+                    Some("S") => format!("{l}\t{h}\n"),
+                    Some("W") => {
+                        let id = f.nth(1).unwrap_or("");
+                        let t = targets
+                            .iter()
+                            .find(|(w, _)| format!("@{w}") == id)
+                            .map_or("", |x| x.1);
+                        format!("{l}\t\t{t}\n")
+                    }
+                    _ => format!("{l}\n"),
+                }
+            })
+            .collect()
+    }
+
+    /// The session variables the commands leave: `(session, name) -> value`, empty for unset; and the options apart.
+    fn env_of(commands: &[Vec<String>]) -> std::collections::BTreeMap<(String, String), String> {
+        commands
+            .iter()
+            .flat_map(|c| c.split(|w| w == ";"))
+            .filter(|c| c[0] == "set-environment")
+            .map(|c| {
+                if c[1] == "-u" {
+                    ((c[3].clone(), c[4].clone()), String::new())
+                } else {
+                    assert_eq!(&c[1..3], ["-h", "-t"], "{c:?}");
+                    ((c[3].clone(), c[4].clone()), c[5].clone())
+                }
+            })
+            .collect()
+    }
+
+    fn options_of(commands: &[Vec<String>]) -> Vec<Vec<String>> {
+        commands
+            .iter()
+            .filter(|c| c[0] == "set-option")
+            .cloned()
+            .collect()
+    }
+
+    /// The clients drawn again for what the session's variables hold now.
+    fn redrawn(commands: &[Vec<String>]) -> usize {
+        commands.iter().filter(|c| c[0] == "refresh-client").count()
+    }
+
+    const TWO: &str = "␞0␟host-b␟100-200␟7␟ops␟1␞1␟host-b␟100-200␟8␟␟0";
+
+    /// Another machine's sessions on lines of their own, after this machine's tabs: a group only it has, then its machine's block named by its
+    /// alias; each pill in its range `o<I>`, its name read by q/h from its own variable; those lines walk no window (`@daneel_gr<k>`), and each
+    /// status line shows its layout line's text (`DANEEL_RMT_S<k>`).
+    #[test]
+    fn remote_sessions_are_drawn_on_their_lines() {
+        let windows = [(0, 0, true, "", ""), (1, 1, false, "", "")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let out = remoted(&base, NOW + 30, "␞host-b␟bee␞", TWO, &[], "");
+        let c = plan_at(&out, NONCE, &Looks::default(), NOW);
+        let env = env_of(&c);
+        let at = |n: &str| env.get(&("$0".to_owned(), n.to_owned())).cloned();
+        assert_eq!(at("DANEEL_RMT_X0"), None, "{env:?}");
+        let x1 = at("DANEEL_RMT_X1").expect("line 1");
+        let x2 = at("DANEEL_RMT_X2").expect("line 2");
+        assert!(
+            x1.contains("▾ ops") && x1.contains("#[range=user|o0]"),
+            "{x1}"
+        );
+        assert!(
+            x1.contains("#{q/h:DANEEL_RMT_N0}") && x1.contains("#{E:DANEEL_RMT_M0}"),
+            "{x1}"
+        );
+        assert!(
+            x2.contains("▾ bee") && x2.contains("#[range=user|o1]"),
+            "{x2}"
+        );
+        // the machine not reached: its name dim
+        assert!(x2.contains("#[fg=#333333]#{p/"), "{x2}");
+        assert!(x1.contains("#[fg=#222222]#{p/"), "{x1}");
+        assert_eq!(at("DANEEL_RMT_S0").as_deref(), Some("#{E:DANEEL_RMT_X0}"));
+        assert_eq!(at("DANEEL_RMT_S11").as_deref(), Some("#{E:DANEEL_RMT_X11}"));
+        assert!(at("DANEEL_RMT_H").is_some_and(|h| h.ends_with(":3")));
+        let w = written(&options_of(&c));
+        assert_eq!(value(&w, "$0", "@daneel_grem"), " 1 2 ");
+        assert_eq!(value(&w, "$0", "@daneel_gr0"), "");
+        assert_eq!(value(&w, "$0", "@daneel_gr1"), "1");
+        assert_eq!(value(&w, "$0", "@daneel_gr2"), "1");
+        assert_eq!(value(&w, "$0", "@daneel_glines"), "3");
+        // its client is drawn again: no hook does for a variable
+        assert_eq!(redrawn(&c), 1);
+        // what is there already is not written again, nor drawn
+        let h = at("DANEEL_RMT_H").unwrap_or_default();
+        let again = remoted(&base, NOW + 30, "␞host-b␟bee␞", TWO, &[], &h);
+        let c = plan_at(&again, NONCE, &Looks::default(), NOW);
+        assert!(env_of(&c).is_empty());
+        assert_eq!(redrawn(&c), 0);
+    }
+
+    /// A remote session whose group this session has goes after that group's last tab, on its line: that line still walks its windows.
+    #[test]
+    fn a_remote_session_joins_its_groups_line() {
+        let windows = [(0, 0, true, "", "ops")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let out = remoted(
+            &base,
+            NOW + 30,
+            "",
+            &TWO[..TWO.find("␞1").unwrap_or(0)],
+            &[],
+            "",
+        );
+        let c = plan_at(&out, NONCE, &Looks::default(), NOW);
+        let env = env_of(&c);
+        let x0 = env
+            .get(&("$0".to_owned(), "DANEEL_RMT_X0".to_owned()))
+            .expect("line 0");
+        // no side column of its own: the window's pill draws it
+        assert!(x0.starts_with(" #[range=user|o0]"), "{x0}");
+        assert!(x0.contains("host-b  "), "{x0}");
+        let w = written(&options_of(&c));
+        assert_eq!(value(&w, "$0", "@daneel_gr0"), "");
+        assert_eq!(value(&w, "$0", "@daneel_grem"), "");
+    }
+
+    /// One pill a session: none where the view tab of that session is in this one (its `@daneel_target`); the one beside it stays.
+    #[test]
+    fn no_pill_where_its_view_tab_is_in_this_session() {
+        let windows = [(0, 0, true, "", ""), (5, 1, false, "", "")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let out = remoted(&base, NOW + 30, "", TWO, &[(5, "host-b/100-200/7")], "");
+        let env = env_of(&plan_at(&out, NONCE, &Looks::default(), NOW));
+        let all: String = env.values().cloned().collect();
+        assert!(!all.contains("|o0]"), "{env:?}");
+        assert!(all.contains("|o1]"), "{env:?}");
+        // a target of another pane is no view of it
+        let out = remoted(&base, NOW + 30, "", TWO, &[(5, "host-b/100-200/77")], "");
+        let all: String = env_of(&plan_at(&out, NONCE, &Looks::default(), NOW))
+            .values()
+            .cloned()
+            .collect();
+        assert!(all.contains("|o0]") && all.contains("|o1]"), "{all}");
+    }
+
+    /// Past the service's lease nothing of other machines is drawn (MEDIUM 2 of the plan's audit: a stop or a crash leaves no stale pill), and
+    /// what a session held of them goes.
+    #[test]
+    fn past_the_lease_remote_pills_go() {
+        let windows = [(0, 0, true, "", "")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let live = remoted(&base, NOW + 1, "", TWO, &[], "");
+        let h = env_of(&plan_at(&live, NONCE, &Looks::default(), NOW))
+            .get(&("$0".to_owned(), "DANEEL_RMT_H".to_owned()))
+            .cloned()
+            .expect("drawn while the lease runs");
+        for until in [NOW, NOW - 5, 0] {
+            let out = remoted(&base, until, "", TWO, &[], &h);
+            let c = plan_at(&out, NONCE, &Looks::default(), NOW);
+            let env = env_of(&c);
+            assert!(
+                !env.is_empty() && env.values().all(String::is_empty),
+                "{until}: {env:?}"
+            );
+            assert!(env.contains_key(&("$0".to_owned(), "DANEEL_RMT_X2".to_owned())));
+            assert_eq!(
+                value(&written(&options_of(&c)), "$0", "@daneel_glines"),
+                "1"
+            );
+        }
+        // and a server without the lease at all draws none
+        let out = remoted(&base, 0, "", TWO, &[], "");
+        assert!(env_of(&plan_at(&out, NONCE, &Looks::default(), NOW)).is_empty());
+    }
+
+    /// The status lines show the lines from the wheel's place: after a scroll the twelve S values start there.
+    #[test]
+    fn the_shown_lines_follow_the_wheels_place() {
+        let windows = [(0, 0, true, "", "")];
+        let now = [
+            ("", "rows", "2"),
+            ("$0", "@daneel_bar_top", "1"),
+            ("$0", "@daneel_gcur", "@0"),
+        ];
+        let base = read(120, ("side", ""), &windows, &now);
+        let out = remoted(&base, NOW + 30, "", TWO, &[], "");
+        let c = plan_at(&out, NONCE, &Looks::default(), NOW);
+        let env = env_of(&c);
+        assert_eq!(
+            env.get(&("$0".to_owned(), "DANEEL_RMT_S0".to_owned()))
+                .map(String::as_str),
+            Some("#{E:DANEEL_RMT_X1}")
+        );
+        let w = written(&options_of(&c));
+        assert_eq!(value(&w, "$0", "@daneel_gr0"), "1");
+        assert_eq!(value(&w, "$0", "@daneel_gr1"), "1");
+    }
+
+    /// A line holds only ids, numbers, the theme's colours and checked text: an alias the configuration would refuse is the machine's name, a
+    /// record a forged one; nothing of a name but its variable's.
+    #[test]
+    fn a_remote_line_holds_nothing_that_is_not_checked() {
+        let windows = [(0, 0, true, "", "")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let rmt = format!("{TWO}␞2␟host-b␟1-2␟9␟a%Y#[bg=red]␟1␞3␟host-b;x␟1-2␟9␟␟1");
+        let out = remoted(&base, NOW + 30, "␞host-b␟b#[bg=red]%Y␞", &rmt, &[], "");
+        let env = env_of(&plan_at(&out, NONCE, &Looks::default(), NOW));
+        let all: String = env.values().cloned().collect();
+        assert!(all.contains("▾ host-b"), "{all}");
+        for bad in ["%", "bg=red", "|o2]", "|o3]", ";x"] {
+            assert!(!all.contains(bad), "{bad}: {all}");
+        }
     }
 
     #[test]

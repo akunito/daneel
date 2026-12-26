@@ -121,7 +121,7 @@ pub fn shapes(
         match layout.lines.get(line)?.holds {
             Holds::Pills { group } => group,
             Holds::Header { group } => Some(group),
-            Holds::Folded { .. } => None,
+            Holds::Folded { .. } | Holds::Remote { .. } | Holds::RemoteHeader { .. } => None,
         }
     };
     let top = usize::from(layout.top);
@@ -370,6 +370,8 @@ mod tests {
             current: 0,
             tabs,
             groups: &groups,
+            remote: &[],
+            blocks: &[],
         })
     }
 
