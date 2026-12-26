@@ -675,10 +675,11 @@ let
     # a greyed item says why, as the panel's do (b4e55fa), after " · " as "not built yet" (Panel release check F5); short: the menu fits 45
     # columns
     ''"${at 6 pView "#{?${ofTab (is "done")},,-}Mark seen#{?${ofTab (is "done")},, · it is not done}"}" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
-    # Private (asks.reviewer's view, docs/configuration.md): the tab's active pane private or not again, said by a toast. A plain toggle, its
-    # label without the state: a label from a window option needs the service to keep that option in every window of this machine as marks,
-    # groups and conversations change, a write per window for a word shown when the menu opens. Left out where the menu is short, as Peek.
-    ''"#{?${short tabNeed},,Private: not for the reviewer}" P { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} private #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
+    # Private (asks.reviewer's view, docs/configuration.md): the tab's active pane private, said by a toast. On only: off and the toggle say the
+    # state, so the service takes them only from a shell's pane of this machine, and a run-shell has no pane of its own (measured on 3.8a: its
+    # TMUX_PANE is whatever the server's global environment holds, none or a stale one). Its label without a state: one from a window option
+    # needs the service to keep that option in every window. Left out where the menu is short, as Peek.
+    ''"#{?${short tabNeed},,Private: not for the reviewer}" P { run-shell -b "DANEEL_CLIENT='#{client_name}' TMUX_PANE= ${program} private #{DANEEL_TAB} on >/dev/null 2>&1 || :" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
     ''"${at 7 pView "#{?${ofTab (is "ask")},,-}#{?${ofTab snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}#{?${ofTab (is "ask")},, · it does not ask}"}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${ofTab snz},unsnooze,snooze} #{DANEEL_TAB} >/dev/null 2>&1 || :" } ${rule}''
     # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), where this one was:

@@ -16,6 +16,8 @@ pub enum Exit {
     NotReviewer = 5,
     /// `daneel review` of a pane that has no open ask.
     NoAsk = 6,
+    /// `daneel private` off, toggle or what shows the marks, from a caller that is not a shell's pane of this machine.
+    Refused = 7,
     /// What was waited for did not come in the time given (`daneel wait --timeout`); 124 as timeout(1) says it.
     Timeout = 124,
 }
@@ -103,6 +105,7 @@ codes! {
     Timeout "timeout" Timeout TIMEOUT detail "what was waited for did not come in time"
     NotReviewer "not_reviewer" NotReviewer NOT_REVIEWER detail "only the pane of the conversation that asks.reviewer names may review an ask"
     NoAsk "no_ask" NoAsk NO_ASK detail "that pane has no open ask"
+    Refused "refused" Refused PRIVATE_REFUSED detail "only a shell's pane of this machine may take a private mark off or see the marks"
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

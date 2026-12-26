@@ -48,6 +48,7 @@ crate::texts! {
     TIMEOUT = "what was waited for did not come in time";
     NOT_REVIEWER = "only the pane of the conversation that asks.reviewer names may review an ask";
     NO_ASK = "that pane has no open ask";
+    PRIVATE_REFUSED = "only a shell's pane of this machine may take a private mark off or see the marks";
 }
 
 crate::texts! {

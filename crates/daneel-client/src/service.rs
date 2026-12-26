@@ -2312,24 +2312,43 @@ fn caller_in(pid: &str, pane: &str) -> Option<(u32, u32)> {
     pid.parse::<u32>().ok().zip(pane.parse::<u32>().ok())
 }
 
-/// Whether a caller gets the private asks withheld: `asks.reviewer` is set and the caller is the reviewer's pane, or the service cannot place it
-/// (no caller, no answer of this machine yet, another terminal server, a pane not in that answer): it might be the reviewer. A label, as the
-/// reviewer check (`not_reviewer`): it trusts `$TMUX` and `$TMUX_PANE`.
-fn withheld(
-    config: &Config,
-    hosts: &[&Host],
-    states: &[Mutex<State>],
-    caller: Option<(u32, u32)>,
-) -> bool {
-    let here = hosts.iter().position(|h| h.local).map(|i| lock(&states[i]));
-    matches!(
-        crate::asks::not_reviewer(
-            config.asks_reviewer.as_deref(),
-            here.as_ref().and_then(|s| s.last.as_ref()).map(|(r, _)| r),
-            caller,
-        ),
-        None | Some("unknown")
-    )
+/// Where a request's caller is, by its `$TMUX` and `$TMUX_PANE` against this machine's latest answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// A pane of that answer whose snapshot carries no Claude Code or OpenCode conversation: the person's shell.
+    Plain,
+    /// A pane of that answer that runs an agent (it carries a conversation).
+    Agent,
+    /// No caller, no answer of this machine yet, another terminal server, or a pane that answer does not list.
+    Unplaced,
+}
+
+/// The caller's place, under this machine's state's lock alone (the inbox's is taken after it is let go).
+fn place(hosts: &[&Host], states: &[Mutex<State>], caller: Option<(u32, u32)>) -> Place {
+    let Some((pid, pane)) = caller else {
+        return Place::Unplaced;
+    };
+    let Some(here) = hosts.iter().position(|h| h.local).map(|i| lock(&states[i])) else {
+        return Place::Unplaced;
+    };
+    let found = here.last.as_ref().and_then(|(r, _)| {
+        (r.server.as_ref().map(|s| s.pid) == Some(pid))
+            .then(|| r.panes.iter().find(|p| p.pane_id == pane))
+            .flatten()
+            .map(|p| p.claude_session.is_empty() && p.opencode_session.is_empty())
+    });
+    match found {
+        Some(true) => Place::Plain,
+        Some(false) => Place::Agent,
+        None => Place::Unplaced,
+    }
+}
+
+/// Whether a caller gets the private asks withheld: with `asks.reviewer` set, every caller but a placed pane of this machine with no agent in
+/// it (an agent's pane, the reviewer's among them, and one the service cannot place, which might be either). A label: it trusts `$TMUX` and
+/// `$TMUX_PANE`, as the reviewer check does, and a process of the user in a new window with no agent gets the whole list.
+fn withheld(config: &Config, place: Place) -> bool {
+    config.asks_reviewer.is_some() && place != Place::Plain
 }
 
 /// `daneel asks` and `daneel wait`'s request after its header: `PID PANE`, the caller (`-` for not known), or nothing (a CLI of before, which
@@ -2346,18 +2365,20 @@ fn asks_in(
         (Some(pid), Some(pane), None) => caller_in(pid, pane),
         _ => None,
     };
-    // this machine's latest answer under its state's lock alone (withheld): the inbox's is taken after it is let go
-    let withhold = withheld(config, hosts, states, caller);
+    let withhold = withheld(config, place(hosts, states, caller));
     // three polls missed, and never less than 5 s: a poll may take a few seconds on a busy machine
     let stale_after = (3 * config.poll_interval).max(Duration::from_secs(5));
     lock(&toasting.asks).wire(stale_after, since_boot(), withhold)
 }
 
-/// `daneel private`'s request after its header: `HOST SERVER PANE on|off|toggle`. The pane is read from the host's latest answer (its
-/// conversation, else its window, and its group); the mark is kept in the inbox's memory and its own file. Answers `ok on`, `ok off`, `ok group`
-/// (no mark, but its group is private), or `ERR usage`, `ERR no_host`, `ERR no_pane`, `ERR full`. Nothing else: no pane, no program, no log
-/// line (it would name the pane).
+/// `daneel private`'s request after its header: `PID PANE` (the caller, `-` for not known), then `on|off|toggle HOST SERVER PANE`. On is taken
+/// from anyone and answers `ok on` whatever the pane was (a mark that covers it already is kept). Off and toggle, which say or change the
+/// state, only from a caller that is not withheld (`withheld`) and is placed: any other gets `ERR refused`, before the pane is looked up, and
+/// nothing changes. The pane is read from the host's latest answer (its conversation, else its window, and its group); the mark is kept in
+/// the inbox's memory and its own file. Answers `ok on`, `ok off`, `ok group` (no mark, but its group is private), or `ERR usage`, `ERR
+/// refused`, `ERR no_host`, `ERR no_pane`, `ERR full`. A change of the marks is logged as `private.marked`, never with host, pane or id.
 fn private_in(
+    config: &Config,
     hosts: &[&Host],
     states: &[Mutex<State>],
     toasting: &Toasting,
@@ -2365,11 +2386,13 @@ fn private_in(
     args: &str,
 ) -> &'static str {
     let mut f = args.split(' ');
-    let (Some(host), Some(server), Some(Ok(pane)), Some(Some(how)), None) = (
+    let (Some(pid), Some(at), Some(Some(how)), Some(host), Some(server), Some(Ok(pane)), None) = (
+        f.next(),
+        f.next(),
+        f.next().map(crate::private::How::word),
         f.next(),
         f.next(),
         f.next().map(str::parse::<u32>),
-        f.next().map(crate::private::How::word),
         f.next(),
     ) else {
         return "ERR usage\n";
@@ -2380,6 +2403,12 @@ fn private_in(
     else {
         return "ERR usage\n";
     };
+    if how != crate::private::How::On {
+        let at = place(hosts, states, caller_in(pid, at));
+        if at == Place::Unplaced || withheld(config, at) {
+            return "ERR refused\n";
+        }
+    }
     let Some(i) = hosts.iter().position(|h| h.name == host) else {
         return "ERR no_host\n";
     };
@@ -2391,17 +2420,26 @@ fn private_in(
     let Some(p) = found else {
         return "ERR no_pane\n";
     };
-    let (said, marks) = {
+    let (said, changed, marks) = {
         let mut inbox = lock(&toasting.asks);
         let group = inbox.group_private(p.group.as_deref());
+        let before = inbox.marks.generation();
         let said = match inbox.marks.set(host, server, &p, group, how) {
             Ok(crate::private::Now::On) => "ok on\n",
             Ok(crate::private::Now::Off) => "ok off\n",
             Ok(crate::private::Now::Group) => "ok group\n",
             Err(crate::private::Full) => "ERR full\n",
         };
-        (said, inbox.marks.take_write())
+        let changed = inbox.marks.generation() != before;
+        (said, changed, inbox.marks.take_write())
     };
+    if changed {
+        lock(log).event(
+            Level::Info,
+            "private.marked",
+            &[("on", Value::Bool(said == "ok on\n"))],
+        );
+    }
     save_marks(toasting, log, marks);
     said
 }
@@ -2833,7 +2871,7 @@ fn answer(
             && g.starts_with(&format!("{} ", request("private", config).trim_end())) =>
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
-            let said = private_in(hosts, states, toasting, log, rest);
+            let said = private_in(config, hosts, states, toasting, log, rest);
             return peer.write_all(said.as_bytes());
         }
         g if g == request("budget", config) => {
@@ -3701,18 +3739,32 @@ pub enum Private {
     Group,
 }
 
+/// `daneel private`'s one refusal, the same whatever the pane is: a caller that is withheld from, or not placed, may not see or change the marks.
+fn refused() -> Error {
+    Error::new(
+        Code::Refused,
+        "only a shell's pane of this machine (one with no agent in it, found by $TMUX and $TMUX_PANE) may take a mark off or see the marks",
+    )
+}
+
 /// `daneel private`: the running service marks the pane of `host`'s `server` private (`on`), takes its marks off (`off`) or the one of the two
-/// that changes it (`toggle`). The mark is kept in the service's inbox and its file; it goes to no pane.
+/// that changes it (`toggle`); `caller` (`asks::caller_from`) for off and toggle, which only a shell's pane of this machine may ask. The mark is
+/// kept in the service's inbox and its file; it goes to no pane.
 pub fn private_now(
     config: &Config,
     runtime: &Path,
+    caller: Option<(u32, u32)>,
     host: &str,
     server: &str,
     pane: u32,
     how: &str,
 ) -> Result<Private, Error> {
+    let (pid, at) = caller.map_or_else(
+        || ("-".to_owned(), "-".to_owned()),
+        |(p, a)| (p.to_string(), a.to_string()),
+    );
     let line = format!(
-        "{} {host} {server} {pane} {how}\n",
+        "{} {pid} {at} {how} {host} {server} {pane}\n",
         request("private", config).trim_end()
     );
     let said = match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
@@ -3728,6 +3780,7 @@ pub fn private_now(
         b"ok on\n" => Ok(Private::On),
         b"ok off\n" => Ok(Private::Off),
         b"ok group\n" => Ok(Private::Group),
+        b"ERR refused\n" => Err(refused()),
         b"ERR no_host\n" => Err(Error::new(
             Code::Usage,
             format!("no host {host} in the service's configuration"),
@@ -5275,10 +5328,11 @@ mod tests {
         );
     }
 
-    /// The socket's asks withhold the private ones from the reviewer's pane and from a caller it cannot place (none, a CLI of before, another
-    /// server): the rest and how many; the person's pane gets all. `private` marks a pane of the latest answer (its window here, it has no
-    /// conversation), toggles and takes it off; a review of a private ask is refused as no ask. Negatives: with asks.reviewer unset, or nothing
-    /// private, nothing is withheld.
+    /// With asks.reviewer set, the socket's asks withhold the private ones from every caller that is not a placed pane of this machine with no
+    /// agent in it: the reviewer, any agent's pane, no caller, a CLI of before, another server, a pane not in the answer; the shell's pane gets
+    /// all. `private on` is taken from anyone and answers the same whatever the pane was; off and toggle only from the shell's pane, every other
+    /// caller getting the one refusal (before the pane is looked up) and nothing changing. A review of a private ask is refused as no ask.
+    /// Negatives: with asks.reviewer unset, or nothing private, nothing is withheld.
     #[test]
     fn the_socket_withholds_private_asks_from_the_reviewer() {
         use std::os::unix::net::UnixStream;
@@ -5315,11 +5369,12 @@ mod tests {
             f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
         };
         let text = format!(
-            "DANEEL 1 0 hello UP 42 99 3.8a\n{}\n{}\n{}\n{}\nEND n\n",
+            "DANEEL 1 0 hello UP 42 99 3.8a\n{}\n{}\n{}\n{}\n{}\nEND n\n",
             line("@5", "%5", "idle", R),
             line("@6", "%6", "blocked:permission", ""),
             line("@8", "%8", "blocked:permission", "c-eight"),
-            line("@9", "%9", "idle", "c-nine")
+            line("@9", "%9", "idle", "c-nine"),
+            line("@10", "%10", "idle", "")
         );
         let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
         let toasting = Toasting {
@@ -5383,26 +5438,33 @@ mod tests {
         // nothing private yet: the reviewer sees all
         assert_eq!(shown(&config, "42 5"), (vec![6, 8], 0));
         for (rest, want) in [
-            ("host-a 42-99 6 on", "ok on\n"),
-            ("host-a 42-99 6 toggle", "ok off\n"),
-            ("host-a 42-99 6 toggle", "ok on\n"),
-            ("host-a 42-99 6 on", "ok on\n"),
-            ("host-a 42-99 77 on", "ERR no_pane\n"),
-            ("host-a 41-99 6 on", "ERR no_pane\n"),
-            ("host-b 42-99 6 on", "ERR no_host\n"),
-            ("host-a 42-99 6 maybe", "ERR usage\n"),
-            ("host-a 42 6 on", "ERR usage\n"),
-            ("host-a 42-99 6", "ERR usage\n"),
+            // on from anyone, the same answer marked or not
+            ("42 5 on host-a 42-99 6", "ok on\n"),
+            ("42 5 on host-a 42-99 6", "ok on\n"),
+            ("- - on host-a 42-99 77", "ERR no_pane\n"),
+            ("- - on host-a 41-99 6", "ERR no_pane\n"),
+            ("- - on host-b 42-99 6", "ERR no_host\n"),
+            ("- - on host-a 42 6", "ERR usage\n"),
+            ("- - maybe host-a 42-99 6", "ERR usage\n"),
+            ("- - on host-a 42-99 6 7", "ERR usage\n"),
+            // off and toggle: the reviewer, an agent's pane, no caller, another server, a pane not in the answer are refused, before the
+            // pane is looked up
+            ("42 5 off host-a 42-99 6", "ERR refused\n"),
+            ("42 8 toggle host-a 42-99 6", "ERR refused\n"),
+            ("- - off host-a 42-99 6", "ERR refused\n"),
+            ("43 10 off host-a 42-99 6", "ERR refused\n"),
+            ("42 77 toggle host-a 42-99 6", "ERR refused\n"),
+            ("42 5 off host-a 42-99 77", "ERR refused\n"),
         ] {
             assert_eq!(said(&config, "private", rest), want, "{rest:?}");
         }
-        // the reviewer, no caller, a CLI of before (no caller field), another server: withheld; the person's pane: all
-        for rest in ["42 5", "- -", "", "43 9", "42 77"] {
+        // withheld from all of those, and from another agent's pane; the shell's pane gets all
+        for rest in ["42 5", "42 8", "42 9", "- -", "", "43 10", "42 77"] {
             let out = said(&config, "asks", rest);
             assert!(!out.contains("\"pane\":6"), "{rest:?}: {out}");
             assert_eq!(shown(&config, rest), (vec![8], 1), "{rest:?}");
         }
-        assert_eq!(shown(&config, "42 9"), (vec![6, 8], 0));
+        assert_eq!(shown(&config, "42 10"), (vec![6, 8], 0));
         // no reviewer: nothing withheld from anybody
         assert_eq!(shown(&with(""), "- -"), (vec![6, 8], 0));
         // a review of the private ask is refused as none; the other is kept
@@ -5411,11 +5473,26 @@ mod tests {
             "ERR no_ask\n"
         );
         assert_eq!(said(&config, "review", "host-a 8 42 5 fine"), "ok\n");
-        // off: the reviewer sees it again
-        assert_eq!(said(&config, "private", "host-a 42-99 6 off"), "ok off\n");
+        // the shell's pane: toggle and off
+        assert_eq!(
+            said(&config, "private", "42 10 toggle host-a 42-99 6"),
+            "ok off\n"
+        );
+        assert_eq!(shown(&config, "42 5"), (vec![6, 8], 0));
+        assert_eq!(
+            said(&config, "private", "42 10 toggle host-a 42-99 6"),
+            "ok on\n"
+        );
+        assert_eq!(
+            said(&config, "private", "42 10 off host-a 42-99 6"),
+            "ok off\n"
+        );
         assert_eq!(shown(&config, "42 5"), (vec![6, 8], 0));
         // by its conversation
-        assert_eq!(said(&config, "private", "host-a 42-99 8 on"), "ok on\n");
+        assert_eq!(
+            said(&config, "private", "42 5 on host-a 42-99 8"),
+            "ok on\n"
+        );
         assert_eq!(shown(&config, "42 5"), (vec![6], 1));
     }
 

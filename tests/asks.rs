@@ -1121,6 +1121,23 @@ fn hosts_of(list: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// A pane of this machine (host-c) with no agent in it: the person's shell, which gets every ask.
+fn shell_pane(l: &Lab) -> String {
+    l.h.tmux(
+        "host-c",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            "sleep 600",
+        ],
+    )
+}
+
 /// `with_reviewer` with asks.private_groups too.
 fn with_private_groups(name: &str, groups: &str) -> Option<Lab> {
     Lab::with(name, r#"{"interval_ms":500}"#, &["host-c"], |h| {
@@ -1132,7 +1149,7 @@ fn with_private_groups(name: &str, groups: &str) -> Option<Lab> {
 }
 
 /// A private ask, by its window's group (asks.private_groups): the reviewer's `asks` lists the public one and says `1 private`, and nothing of
-/// the private one (its host, pane, window name); outside tmux the same; the person's pane gets both. `review` of it is refused exactly as a
+/// the private one (its host, pane, window name); outside tmux the same, and another agent's pane too; the person's shell pane gets both. `review` of it is refused exactly as a
 /// pane with no open ask is. The log names neither its host nor its pane. The negative first: before its group is set, the reviewer sees it.
 #[test]
 fn a_private_ask_is_withheld_from_the_reviewer() {
@@ -1140,7 +1157,7 @@ fn a_private_ask_is_withheld_from_the_reviewer() {
         return;
     };
     let reviewer = conversation_pane(&l, REVIEWER);
-    let person = conversation_pane(&l, "2f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+    let person = shell_pane(&l);
     let canary = "PRIVNAME-3a";
     // a pane number that host-b's asking pane (main:0) does not have too
     l.h.tmux(
@@ -1240,7 +1257,11 @@ fn a_private_ask_is_withheld_from_the_reviewer() {
         plain.ends_with("\n1 private\n") && !plain.contains("host-a"),
         "{plain:?}"
     );
-    // the person's pane: both, nothing withheld
+    // another agent's pane: withheld too
+    let agent = conversation_pane(&l, "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+    let (list, private) = asks_from(&l, Some(&agent));
+    assert_eq!((hosts_of(&list), private), (vec!["host-b".to_owned()], 1));
+    // the person's shell pane: both, nothing withheld
     let (list, private) = asks_from(&l, Some(&person));
     let mut seen = hosts_of(&list);
     seen.sort();
@@ -1306,7 +1327,7 @@ fn wait_never_returns_a_private_ask_to_the_reviewer() {
         return;
     };
     let reviewer = conversation_pane(&l, REVIEWER);
-    let person = conversation_pane(&l, "2f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+    let person = shell_pane(&l);
     l.h.tmux(
         "host-a",
         &[
@@ -1372,6 +1393,7 @@ fn a_mark_survives_a_service_restart() {
         return;
     };
     let reviewer = conversation_pane(&l, REVIEWER);
+    let shell = shell_pane(&l);
     l.h.tmux(
         "host-a",
         &[
@@ -1438,7 +1460,11 @@ fn a_mark_survives_a_service_restart() {
     l.wait("every host after the restart", |v| {
         served(v) && ok(v, "host-c")
     });
-    let (rc, v) = run(&l, &["private", "host-a", &a_server, &a0, "off"]);
+    let (rc, v) = from_pane(
+        &l,
+        Some(&shell),
+        &["private", "host-a", &a_server, &a0, "off"],
+    );
     assert_eq!(rc, Some(0), "{v}");
     assert_eq!(
         std::fs::read_to_string(&file).expect("file"),
@@ -1491,7 +1517,7 @@ fn a_mark_survives_a_service_restart() {
             }
         },
     );
-    let (rc, v) = run(&l, &["private", &w]);
+    let (rc, v) = from_pane(&l, Some(&shell), &["private", &w]);
     assert_eq!(rc, Some(0), "{v}");
     assert_eq!(
         v.get("data")
@@ -1507,7 +1533,7 @@ fn a_mark_survives_a_service_restart() {
         "{text:?}"
     );
     assert_eq!(asks_from(&l, Some(&reviewer)).1, 1);
-    let (rc, v) = run(&l, &["private", &w]);
+    let (rc, v) = from_pane(&l, Some(&shell), &["private", &w]);
     assert_eq!(rc, Some(0), "{v}");
     assert_eq!(
         v.get("data")
@@ -1518,4 +1544,86 @@ fn a_mark_survives_a_service_restart() {
     );
     assert_eq!(asks_from(&l, Some(&reviewer)).1, 0);
     drop(service);
+}
+
+/// Only a shell's pane of this machine takes a mark off: the reviewer's off is refused (exit 7, `refused`) and the mark stays, its toggle of
+/// the tab too; its `on` answers the same for a pane marked and not; the person's shell pane takes it off.
+#[test]
+fn only_a_shell_pane_takes_a_mark_off() {
+    let Some(l) = with_private_groups("askprivoff", "[]") else {
+        return;
+    };
+    let reviewer = conversation_pane(&l, REVIEWER);
+    let shell = shell_pane(&l);
+    let a0 = pane_id(&l, "host-a", "main:0").to_string();
+    let a_server = server(&l, "host-a");
+    l.set_state("host-a", "blocked:permission");
+    let _service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    daneel_lab::until(
+        "host-a's ask",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let (list, _) = asks_from(&l, Some(&shell));
+            if hosts_of(&list) == ["host-a"] {
+                Ok(())
+            } else {
+                Err(format!("{list:?}"))
+            }
+        },
+    );
+    let on = ["private", "host-a", a_server.as_str(), a0.as_str(), "on"];
+    let first = in_pane(&l, Some(&reviewer), &on).output().expect("spawn");
+    let again = in_pane(&l, Some(&reviewer), &on).output().expect("spawn");
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(
+        (first.status.code(), &first.stdout, &first.stderr),
+        (again.status.code(), &again.stdout, &again.stderr),
+        "on said something else for a pane already marked"
+    );
+    let file = l.h.path("state/daneel/private");
+    let marked = std::fs::read_to_string(&file).expect("the marks' file");
+    assert_eq!(asks_from(&l, Some(&reviewer)), (Vec::new(), 1));
+    // the reviewer, and a caller outside tmux, may not take it off, nor toggle the tab: one refusal, nothing changes
+    let w = l.h.tmux(
+        "host-c",
+        &["display-message", "-p", "-t", &reviewer, "#{window_id}"],
+    );
+    for (pane, args) in [
+        (
+            Some(reviewer.as_str()),
+            vec!["private", "host-a", a_server.as_str(), a0.as_str(), "off"],
+        ),
+        (
+            None,
+            vec!["private", "host-a", a_server.as_str(), a0.as_str(), "off"],
+        ),
+        (Some(reviewer.as_str()), vec!["private", w.as_str()]),
+    ] {
+        let (rc, v) = from_pane(&l, pane, &args);
+        assert_eq!((rc, code(&v)), (Some(7), Some("refused")), "{args:?}: {v}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).expect("file"), marked);
+    assert_eq!(asks_from(&l, Some(&reviewer)), (Vec::new(), 1));
+    // the person's shell pane takes it off
+    let (rc, v) = from_pane(
+        &l,
+        Some(&shell),
+        &["private", "host-a", &a_server, &a0, "off"],
+    );
+    assert_eq!(rc, Some(0), "{v}");
+    let (list, private) = asks_from(&l, Some(&reviewer));
+    assert_eq!((hosts_of(&list), private), (vec!["host-a".to_owned()], 0));
+    // a change of the marks is logged without host, pane or id
+    let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+    let marked: Vec<Value> = log_events(&log, "private.marked");
+    assert_eq!(marked.len(), 2, "{log}");
+    for m in &marked {
+        let k = m.get("k").expect("fields").to_string();
+        assert!(
+            !k.contains("host") && !k.contains(&a0) && !k.contains("pane"),
+            "{k}"
+        );
+    }
 }

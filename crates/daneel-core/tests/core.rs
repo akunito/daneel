@@ -395,10 +395,11 @@ fn codes_are_unique() {
             Exit::Partial,
             Exit::NotReviewer,
             Exit::NoAsk,
+            Exit::Refused,
             Exit::Timeout
         ]
         .map(|e| e as u8),
-        [0, 1, 2, 3, 4, 5, 6, 124]
+        [0, 1, 2, 3, 4, 5, 6, 7, 124]
     );
 }
 

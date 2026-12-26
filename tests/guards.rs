@@ -1574,8 +1574,8 @@ fn reads_only(body: &str) -> Result<(), String> {
 /// `review_in` and `review_now`, the CLI's `review` (a review is kept in the inbox's memory and file, and reaches no pane). Negative: each
 /// word is found, the short names and a call by another name too; a word that only looks alike is not; a function's body ends at its own
 /// brace; a review body that acts on a pane is found. The private asks' path too: private.rs whole, the service's `asks_in`, `withheld`,
-/// `private_in`, `save_marks` and `private_now`, the CLI's `private` (a mark is kept in the inbox's memory and its own file); a mark body that
-/// acts on a pane is found.
+/// `place`, `private_in`, `save_marks` and `private_now`, the CLI's `private`, `private_pane` and `private_tab` (its tab read and its toast let through
+/// by name); a mark is kept in the inbox's memory and its own file. A mark body that acts on a pane is found, in `private_tab` too.
 #[test]
 fn the_ask_inbox_only_watches() {
     let repo = PathBuf::from(REPO);
@@ -1603,11 +1603,12 @@ fn the_ask_inbox_only_watches() {
         ("service.rs", &service, "review_now"),
         ("main.rs", &cli, "review"),
         ("service.rs", &service, "asks_in"),
-        ("service.rs", &service, "withheld"),
+        ("service.rs", &service, "place"),
         ("service.rs", &service, "private_in"),
         ("service.rs", &service, "save_marks"),
         ("service.rs", &service, "private_now"),
         ("main.rs", &cli, "private"),
+        ("main.rs", &cli, "private_pane"),
     ] {
         let body = fn_body(text, name);
         assert!(body.lines().count() > 5, "{file}: no fn {name}: {body:?}");
@@ -1617,6 +1618,38 @@ fn the_ask_inbox_only_watches() {
         );
         scanned.push((name, body));
     }
+    // a short one: three lines
+    let short = fn_body(&service, "withheld");
+    assert!(
+        short.starts_with("fn withheld(") && next_is_an_item(&service, short),
+        "service.rs: fn withheld: {short:?}"
+    );
+    scanned.push(("withheld", short));
+    // the CLI's `private @WINDOW` arm, as a function: it reads the tab (own::tab_pane, a display-message) and says the result to the client
+    // (own::whose, own::tell: a toast, else tmux's message), and those three calls alone are let through; any other word is caught
+    let tab = fn_body(&cli, "private_tab");
+    assert!(
+        tab.lines().count() > 5 && next_is_an_item(&cli, tab),
+        "main.rs: fn private_tab: {tab:?}"
+    );
+    let let_through = |body: &str| {
+        let mut b = body.to_owned();
+        for allowed in [
+            "daneel_client::own::tab_pane(",
+            "daneel_client::own::whose(",
+            "daneel_client::own::tell(",
+        ] {
+            b = b.replace(allowed, "");
+        }
+        b
+    };
+    let tab_scanned = let_through(tab);
+    scanned.push(("private_tab", tab_scanned.as_str()));
+    let planted = format!(
+        "{tab}\n    daneel_client::own::{}to(&c, p, t);",
+        ["pas", "te_"].concat()
+    );
+    assert_eq!(pane_writes(&let_through(&planted)).len(), 1, "{planted}");
     let found: Vec<String> = scanned
         .iter()
         .flat_map(|(what, text)| {

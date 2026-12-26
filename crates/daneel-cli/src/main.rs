@@ -71,9 +71,11 @@ usage: daneel [--json] [--config FILE] COMMAND
   wait [asks]             wait until there is an open ask, not a stale or doubted one, and print it as asks does (--json: one object); --new: one that opened
                           after the wait began; --timeout SECONDS (1 to 86400; none: no end), then exit 124. It only watches:
                           nothing is ever answered, typed or pasted into a pane
-  private HOST SERVER PANE on|off  that pane's asks private, or not: the reviewer (asks.reviewer), and a caller outside tmux, get only
-                          how many there are, in asks and never in wait; by its conversation, else by its window until that tmux server
-                          ends. private @WINDOW: the tab menu's toggle for that tab's active pane. asks.private_groups: by group
+  private HOST SERVER PANE on|off  that pane's asks private, or not: with asks.reviewer set, every caller but a shell's pane of this
+                          machine (agents' panes, outside tmux) gets only how many there are, in asks and never in wait; by its
+                          conversation, else by its window until that tmux server ends. private @WINDOW [on|off]: that tab's active pane
+                          (none: toggle). on from anyone; off and toggle only from a shell's pane of this machine, else exit 7.
+                          asks.private_groups: by group
   review HOST PANE TEXT   a note on that open ask (PANE as asks says it), shown beside it in asks and the panel, from the pane of the
                           conversation asks.reviewer names only; at most 200 characters, no control or invisible one; it ends with its ask.
                           Never an answer: it goes to no pane. Exit 5 not the reviewer, 6 no such open ask
@@ -118,7 +120,7 @@ usage: daneel [--json] [--config FILE] COMMAND
 --dry-run goes with config set, config unset, config import, snooze, unsnooze, new, group send and select send: what would
 change is said and nothing is done; any other command refuses it. After --, nothing is an option.
 
-Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed, 5 not the reviewer, 6 no such open ask, 124 the wait's time is up.
+Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed, 5 not the reviewer, 6 no such open ask, 7 refused (daneel private), 124 the wait's time is up.
 ";
 
 struct Output {
@@ -677,30 +679,13 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["wait"] | ["wait", "asks"] => wait(a),
         #[cfg(feature = "client")]
         ["private", host, server, pane, how @ ("on" | "off")] => {
-            let c = load(a)?;
-            if !c.enabled_hosts().any(|h| h.name == *host) {
-                return Err(usage(format!("no host {host:?} in the configuration")));
-            }
-            server_id(server)?;
-            let pane = pane_number(pane)?;
-            private(&c, host, server, pane, how).map(|(out, _)| out)
+            private_pane(a, host, server, pane, how)
         }
-        // The tab menu's "Private: not for the reviewer": that tab's active pane, toggled; said as a toast to the client that chose it.
+        // The tab menu's "Private: not for the reviewer" (`on`); without one, the toggle
         #[cfg(feature = "client")]
-        ["private", window] => {
-            let c = load(a)?;
-            let (name, server, pane) = daneel_client::own::tab_pane(&c, window).map_err(usage)?;
-            let done = private(&c, &name, &server, pane, "toggle");
-            if let Some(client) = daneel_client::own::whose(&c) {
-                use daneel_client::toast::Kind;
-                let (kind, said) = match &done {
-                    Ok((_, said)) => (Kind::Result, (*said).to_owned()),
-                    Err(e) => (Kind::Failure, e.message.clone()),
-                };
-                daneel_client::own::tell(&c, &client, kind, "private", &said);
-            }
-            done.map(|(out, _)| out)
-        }
+        ["private", window, how @ ("on" | "off")] => private_tab(a, window, how),
+        #[cfg(feature = "client")]
+        ["private", window] => private_tab(a, window, "toggle"),
         #[cfg(feature = "client")]
         ["client", "reload"] => client_reload(a),
         #[cfg(feature = "client")]
@@ -3660,8 +3645,44 @@ fn review(a: &Args, host: &str, pane: &str, text: &str) -> Result<Output, Error>
     ))
 }
 
-/// `daneel private HOST SERVER PANE on|off` (and the tab menu's toggle): the running service marks that pane private, or takes its marks
-/// off; what it is then, as a line and as the toast's words. Only the service's inbox and its file change; nothing reaches the pane.
+/// `daneel private HOST SERVER PANE on|off`.
+#[cfg(feature = "client")]
+fn private_pane(
+    a: &Args,
+    host: &str,
+    server: &str,
+    pane: &str,
+    how: &str,
+) -> Result<Output, Error> {
+    let c = load(a)?;
+    if !c.enabled_hosts().any(|h| h.name == host) {
+        return Err(usage(format!("no host {host:?} in the configuration")));
+    }
+    server_id(server)?;
+    let pane = pane_number(pane)?;
+    private(&c, host, server, pane, how).map(|(out, _)| out)
+}
+
+/// `daneel private @WINDOW [on|off]`: that tab's active pane (the tab menu's item sends `on`; without a word, the toggle); said as a toast to the
+/// client that chose it. Reads the tab (tab_pane) and says to the client (tell), nothing more: the mark is the service's.
+#[cfg(feature = "client")]
+fn private_tab(a: &Args, window: &str, how: &str) -> Result<Output, Error> {
+    let c = load(a)?;
+    let (name, server, pane) = daneel_client::own::tab_pane(&c, window).map_err(usage)?;
+    let done = private(&c, &name, &server, pane, how);
+    if let Some(client) = daneel_client::own::whose(&c) {
+        use daneel_client::toast::Kind;
+        let (kind, said) = match &done {
+            Ok((_, said)) => (Kind::Result, (*said).to_owned()),
+            Err(e) => (Kind::Failure, e.message.clone()),
+        };
+        daneel_client::own::tell(&c, &client, kind, "private", &said);
+    }
+    done.map(|(out, _)| out)
+}
+
+/// What `daneel private` asks the running service, as the caller (`$TMUX`, `$TMUX_PANE`): it marks that pane private, or takes its marks off;
+/// what it is then, as a line and as the toast's words. Only the service's inbox and its file change; nothing reaches the pane.
 #[cfg(feature = "client")]
 fn private(
     c: &config::Config,
@@ -3672,7 +3693,10 @@ fn private(
 ) -> Result<(Output, &'static str), Error> {
     let runtime =
         runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
-    let now = daneel_client::private_now(c, &runtime, host, server, pane, how)?;
+    let var = |k: &str| std::env::var(k).ok();
+    let caller =
+        daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
+    let now = daneel_client::private_now(c, &runtime, caller, host, server, pane, how)?;
     let (word, said) = match now {
         daneel_client::Private::On => ("on", "private · the reviewer does not see its asks"),
         daneel_client::Private::Off => ("off", "not private · the reviewer sees its asks"),

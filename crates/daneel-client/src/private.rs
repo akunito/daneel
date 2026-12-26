@@ -251,10 +251,11 @@ impl Marks {
             How::Toggle => !(covered || group),
         };
         if on {
+            // full is said whether the pane is covered or not: on answers the same whatever the pane was
+            if self.list.len() >= MOST {
+                return Err(Full);
+            }
             if !covered {
-                if self.list.len() >= MOST {
-                    return Err(Full);
-                }
                 self.list.push(Mark::of(host, server, p));
                 self.changed();
             }
@@ -276,6 +277,11 @@ impl Marks {
         if self.list.len() != before {
             self.changed();
         }
+    }
+
+    /// One more at each change: whether a request changed the marks.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     fn changed(&mut self) {
