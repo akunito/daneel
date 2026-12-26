@@ -154,12 +154,16 @@ answer() {
 
 # usage NONCE: this machine's use per Claude session, from its own Daneel service's state file (daneel-client usage.rs, `s SESSION
 # MINUTE:SUM,…`): `U<nonce> US SESSION US 3H US 24H`, the weighted sums of the minutes in the last 3 and 24 hours (to now, none ahead of it),
-# numbers and lowercase UUIDs only, at most 512 sessions. No tmux: the header says DOWN, so that no pane is read from it. Nothing when there
-# is no such file (no service of ours here), a link, one of another layout, or one not saved for 30 minutes (the service is gone: its numbers
-# would only age). awk's numbers are doubles: a sum past 2^53 is printed rounded, which a share does not see. The state folder as the
-# service finds it (terminal.rs state_path): XDG_STATE_HOME when absolute, else an absolute HOME's .local/state.
+# numbers and lowercase UUIDs only, the newest 512 sessions (the file lists them in the order first seen). No tmux: the header says DOWN, so
+# that no pane is read from it. Nothing when there is no such file (no service of ours here), a link, or one of another layout. Not refused
+# for its age: the service saves only after a change, so an idle machine's file stays old while its windows still hold use (audit), and the
+# windows count from this clock, so a gone service's numbers only fall out. awk's numbers are doubles: a sum past 2^53 is printed rounded,
+# which a share does not see. The state folder as the service finds it (terminal.rs state_path): XDG_STATE_HOME when absolute, else an
+# absolute HOME's .local/state (sshd gives a forced key only HOME). What it says that the snapshot does not: every Claude session of the
+# last day in that machine's transcripts (an IDE's, `claude -p` runs, ended ones) with its weighted use, and whether a service of ours runs.
 usage_verb() {
 	case $nonce in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
+	[ ${#nonce} -le 64 ] || fail bad_nonce 2
 	dir=
 	case ${XDG_STATE_HOME-} in
 	/*) dir=$XDG_STATE_HOME ;;
@@ -176,8 +180,8 @@ usage_verb() {
 				return length(x) == 36 && x !~ /[^0-9a-f-]/ && substr(x, 9, 1) == "-" && substr(x, 14, 1) == "-" &&
 					substr(x, 19, 1) == "-" && substr(x, 24, 1) == "-" && gsub(/-/, "-", x) == 4
 			}
-			NR == 1 { if ($1 != "daneel-usage" || $2 != "1" || NF != 3 || !digits($3) || now - $3 > 1800) exit; mnow = int(now / 60); m3 = int((now - 10800) / 60); m24 = int((now - 86400) / 60); next }
-			$1 == "s" && NF == 3 && uuid($2) && out < 512 {
+			NR == 1 { if ($1 != "daneel-usage" || $2 != "1" || NF != 3 || !digits($3)) exit; ok = 1; mnow = int(now / 60); m3 = int((now - 10800) / 60); m24 = int((now - 86400) / 60); next }
+			$1 == "s" && NF == 3 && uuid($2) {
 				k = split($3, pairs, ",")
 				s3 = 0; s24 = 0
 				for (i = 1; i <= k; i++) {
@@ -187,8 +191,9 @@ usage_verb() {
 					s24 += p[2]
 					if (m >= m3) s3 += p[2]
 				}
-				if (s24 > 0) { printf "U%s\037%s\037%.0f\037%.0f\n", n, $2, s3, s24; out++ }
+				if (s24 > 0) { kept[out % 512] = sprintf("U%s\037%s\037%.0f\037%.0f", n, $2, s3, s24); out++ }
 			}
+			END { if (ok) for (i = (out > 512 ? out - 512 : 0); i < out; i++) print kept[i % 512] }
 		' "$file" 2>/dev/null
 	fi
 	printf 'END %s\n' "$nonce"
@@ -2047,8 +2052,8 @@ main() {
 			nonce=$w
 		done
 		# Its own list: what else this script learns is not for that key.
-		# usage too: numbers and conversation ids only, which the snapshot already lists (a decision of 26 Dec: the poller's key is how another
-		# machine's numbers arrive)
+		# usage too (a decision of 26 Dec: the poller's key is how another machine's numbers arrive): numbers and the ids of the last day's
+		# Claude sessions, nothing it can act on (see usage_verb for what it says that the snapshot does not)
 		case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | usage) ;; *) fail unknown_verb 2 ;; esac
 	fi
 	case $verb in

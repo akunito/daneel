@@ -288,7 +288,7 @@ Install `agent/daneel-agent` (POSIX sh; needs tmux and the usual system tools: `
 
 Or install nothing, with `hosts.<name>.deliver = "streamed"`: that host then needs a POSIX `sh` and tmux; the login shell may be any. But the key that logs in there has to be allowed to run anything, so a service without a person watching should not have one like that.
 
-A key that can do nothing but read the list of panes, for the polling service, is one line in the host's `authorized_keys`:
+A key that can do nothing but read the list of panes and the machine's use per Claude session (`usage`: weighted sums and the ids of the last day's sessions, from that machine's own Daneel service), for the polling service, is one line in the host's `authorized_keys`:
 
 ```
 restrict,command="daneel-agent forced",from="ADDRESS" ssh-ed25519 AAAA… daneel

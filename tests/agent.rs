@@ -3454,7 +3454,8 @@ fn snapshot2_tells_dead_panes_and_agents_in_the_start_command() {
 
 /// `usage` says this machine's use per Claude session from its Daneel service's state file, in every shell, over the forced key too: the
 /// minutes of the last 3 and 24 hours to now (an old one, one ahead of now left out), a session that is no lowercase UUID and a pair that is
-/// no two numbers left out; nothing from a file not saved for 30 minutes, one of another layout, a link, or none.
+/// no two numbers left out; the edges as the client counts them, the newest 512, an idle machine's old file read, HOME alone as sshd gives it;
+/// nothing from one of another layout, a link, or none; a bad nonce refused.
 #[test]
 fn usage_says_each_sessions_use_from_the_services_file() {
     const A: &str = "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
@@ -3507,13 +3508,6 @@ fn usage_says_each_sessions_use_from_the_services_file() {
         let want = vec![(A.to_owned(), 100, 150), (B.to_owned(), 5, 5)];
         assert_eq!(run(false), want, "{shell}");
         assert_eq!(run(true), want, "{shell}: over the forced key");
-        // not saved for 30 minutes: the service is gone
-        std::fs::write(
-            &file,
-            format!("daneel-usage 1 {}\ns {A} {m}:1\n", now - 4000),
-        )
-        .expect("write");
-        assert_eq!(run(false), vec![], "{shell}: an old file");
         std::fs::write(&file, format!("daneel-usage 2 {now}\ns {A} {m}:1\n")).expect("write");
         assert_eq!(run(false), vec![], "{shell}: another layout");
         // a link to a good file is not read
@@ -3527,6 +3521,99 @@ fn usage_says_each_sessions_use_from_the_services_file() {
         // the negative: the same good file read again says its numbers
         std::fs::rename(&real, &file).expect("mv");
         assert_eq!(run(false), vec![(A.to_owned(), 1, 1)], "{shell}");
+        // not refused for its age: an idle machine's service saves nothing new while its windows still hold use
+        std::fs::write(
+            &file,
+            format!("daneel-usage 1 {}\ns {A} {}:1\n", now - 7200, m - 30),
+        )
+        .expect("write");
+        assert_eq!(
+            run(false),
+            vec![(A.to_owned(), 1, 1)],
+            "{shell}: an idle machine's file"
+        );
+        // the windows' edges, both ends in and nothing past now, as the client's shares count them; a minute boundary may pass between
+        // writing and reading: either minute's answer is right
+        let edges = |now: u64| {
+            let (m, m3, m24) = (now / 60, (now - 10_800) / 60, (now - 86_400) / 60);
+            format!(
+                "s {A} {}:1,{}:1000,{m3}:10,{}:100000,{m}:1000000,{}:7\n",
+                m24,
+                m24 - 1,
+                m3 - 1,
+                m + 1
+            )
+        };
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_secs();
+        std::fs::write(&file, format!("daneel-usage 1 {t}\n{}", edges(t))).expect("write");
+        let got = run(false);
+        // the minute the file was written, or the next (each edge moves with it)
+        assert!(
+            got == vec![(A.to_owned(), 1_000_010, 1_100_011)]
+                || got == vec![(A.to_owned(), 1_000_007, 1_100_017)],
+            "{shell}: {got:?}"
+        );
+        // the newest 512 sessions, in the file's order (first seen first)
+        let many: String = (0..515u32)
+            .map(|i| format!("s 00000000-0000-0000-0000-{i:012x} {m}:1\n"))
+            .collect();
+        std::fs::write(&file, format!("daneel-usage 1 {now}\n{many}")).expect("write");
+        let got = run(false);
+        assert_eq!(got.len(), 512, "{shell}");
+        assert_eq!(got[0].0, "00000000-0000-0000-0000-000000000003", "{shell}");
+        assert_eq!(
+            got[511].0, "00000000-0000-0000-0000-000000000202",
+            "{shell}"
+        );
+        // as sshd gives it: HOME alone, and a relative XDG_STATE_HOME falls back to HOME's
+        let home_state = home.join(".local/state/daneel");
+        std::fs::create_dir_all(&home_state).expect("mkdir");
+        std::fs::write(
+            home_state.join("usage"),
+            format!("daneel-usage 1 {now}\ns {B} {m}:3\n"),
+        )
+        .expect("write");
+        for xdg in [None, Some("rel/state")] {
+            let mut c = Command::new(shell);
+            c.arg(AGENT)
+                .arg("forced")
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").expect("PATH"))
+                .env("HOME", &home)
+                .env("SSH_ORIGINAL_COMMAND", "daneel-agent usage n1");
+            if let Some(x) = xdg {
+                c.env("XDG_STATE_HOME", x);
+            }
+            let o = c.output().expect("spawn agent");
+            let r = daneel_proto::parse(&o.stdout, "n1").expect("parses");
+            assert_eq!(
+                r.usage
+                    .iter()
+                    .map(|u| (u.session.as_str(), u.h24))
+                    .collect::<Vec<_>>(),
+                [(B, 3)],
+                "{shell}: {xdg:?}"
+            );
+        }
+        // a nonce of another shape or past 64 characters is refused
+        for bad in ["A", "a;b", &"a".repeat(65)] {
+            let o = Command::new(shell)
+                .arg(AGENT)
+                .args(["usage", bad])
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").expect("PATH"))
+                .env("HOME", &home)
+                .output()
+                .expect("spawn agent");
+            assert_eq!(
+                String::from_utf8_lossy(&o.stdout),
+                "ERR bad_nonce\n",
+                "{shell}: {bad}"
+            );
+        }
         std::fs::remove_dir_all(&home).expect("rm");
     }
 }

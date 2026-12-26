@@ -394,6 +394,10 @@ fn usage_lines_say_each_sessions_use() {
     ] {
         assert_eq!(read_use(&bad), (vec![], 1), "{bad:?}");
     }
+    // in an answer of a running server (a snapshot) a U line is rejected, as before the verb
+    let r =
+        read(format!("{HEAD}U{N}\u{1f}{A}\u{1f}1\u{1f}2\nEND {N}\n").as_bytes()).expect("parses");
+    assert_eq!((r.usage.len(), r.rejected), (0, 1));
     let many: String = (0..daneel_proto::MAX_USES + 3)
         .map(|_| format!("U{N}\u{1f}{A}\u{1f}1\u{1f}2\n"))
         .collect();

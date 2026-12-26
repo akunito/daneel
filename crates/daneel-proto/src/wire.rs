@@ -61,8 +61,8 @@ pub struct Reply {
     pub panes: Vec<Pane>,
     /// Lines that are not a valid record. They are left out, never guessed at.
     pub rejected: usize,
-    /// `usage`: this machine's Daneel service's use per Claude session, weighted sums of the last 3 and 24 hours (only that verb's answer has
-    /// any; an agent of before never prints a U line).
+    /// `usage`: this machine's Daneel service's use per Claude session, weighted sums of the last 3 and 24 hours. Taken only from a DOWN
+    /// answer (that verb runs no tmux); a U line in an answer of a running server is rejected, as before the verb (`?N`).
     pub usage: Vec<Use>,
 }
 
@@ -145,7 +145,9 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
         }
         if let Some(u) = l.strip_prefix('U').and_then(|l| l.strip_prefix(nonce)) {
             match u.strip_prefix(US).and_then(usage_line) {
-                Some(u) if reply.usage.len() < MAX_USES => reply.usage.push(u),
+                Some(u) if reply.server.is_none() && reply.usage.len() < MAX_USES => {
+                    reply.usage.push(u)
+                }
                 _ => reply.rejected += 1,
             }
             continue;
