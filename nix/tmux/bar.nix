@@ -285,6 +285,23 @@ let
   # lines there are. It runs from the module's hooks (relayout, scrollHook) and from line 0's #(), and everything runs it by the option
   # @daneel_rows, so that a test can put its own build there.
   rows = "PATH=${tmux}/bin ${program} bar layout";
+  # A program that run-shell runs (-b or not; from a key, a hook, or with no client at all) must never write or fail as tmux sees it.
+  # Measured on 3.8a: whatever it prints on stdout, or an exit other than 0, tmux puts over the active pane in view mode, and view mode
+  # takes every key typed next (a drop's saver: Escape, x and y never reached the pane); stderr alone with exit 0 is not shown. 127 comes
+  # back for a store path that is gone: a server started before a garbage collection still names its generation's. So such a program runs
+  # inside a /bin/sh of its own, silenced as a whole (a redirection after `a; b` binds to b only: measured, `echo a; false >/dev/null 2>&1
+  # || :` still took the pane), and that sh always ends 0; a failure is said by display-message, which from a run-shell job reaches this
+  # server through the job's TMUX and takes no pane (measured, the inner tmux found by PATH when the store's is gone too). `run` is the
+  # script: the program "$0", the words a call adds "$@". It is in the option and not at the calls, as they add words (` wheel`): where
+  # tmux expands a command before it parses it (a menu's item, run-shell -C) the call says ##{@daneel_rows}, or the quotes in here would
+  # end the call's own (drag.nix).
+  guarded = say: run: "/bin/sh -c '{ ${run} ; } >/dev/null 2>&1 || PATH=${tmux}/bin:$PATH tmux display-message -d 5000 \"${say}\" >/dev/null 2>&1 ; exit 0'";
+  # an option's value in tmux's double quotes, where \ " and $ are tmux's own (measured on 3.8a: set, then show -v gives it back as it was)
+  quoted = v: "\"${lib.replaceStrings [ "\\" "\"" "$" ] [ "\\\\" "\\\"" "\\$" ] v}\"";
+  rowsRun = "${guarded "daneel: the bar layout failed ($?): load the tmux configuration again" ''PATH=${tmux}/bin "$0" bar layout "$@"''} ${program}";
+  # the save is text (a program, or `cd … && …`): in the script's single quotes
+  saveRun = "${guarded "daneel: the save after a move failed ($?)" (lib.replaceStrings [ "'" ] [ "'\\''" ] save)} daneel-save";
+  awayRun = "${guarded "daneel: the away note failed ($?): load the tmux configuration again" ''"$0" "$@"''} ${away}";
   layoutNow = ''run-shell -b \"#{@daneel_rows}\"'';
 
   # Board 27's Hide from bar, per client: a view of a hidden machine is not drawn for that client (own::hide's ␞KEY HOST␞ records, KEY
@@ -656,7 +673,7 @@ let
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it); none on a tab of this machine (hand check D4)
     ''"${at 10 "0" "#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}"}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
-    ''"${at 9 "#{e|+|:${pView},${pLocal}}" "#{?${ofTab "#{@daneel_host}"},,Restart…}"}" R { ${sureTab "restart" ''kill-pane -a -t "${firstOfTab}" ; respawn-pane -k -t "${firstOfTab}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Close…}" X { if -F "${viewOfTab}" { run-shell -b "${program} close-view '${viewOfTab}' >/dev/null 2>&1; ${tmux}/bin/tmux kill-pane -t '${viewOfTab}' >/dev/null 2>&1 || :" } { ${sureTab "close" ''kill-window -t "#{DANEEL_TAB}"''} } }''
+    ''"${at 9 "#{e|+|:${pView},${pLocal}}" "#{?${ofTab "#{@daneel_host}"},,Restart…}"}" R { ${sureTab "restart" ''kill-pane -a -t "${firstOfTab}" ; respawn-pane -k -t "${firstOfTab}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Close…}" X { if -F "${viewOfTab}" { run-shell -b "{ ${program} close-view '${viewOfTab}' >/dev/null 2>&1 ; ${tmux}/bin/tmux kill-pane -t '${viewOfTab}' ; } >/dev/null 2>&1 || :" } { ${sureTab "close" ''kill-window -t "#{DANEEL_TAB}"''} } }''
   ];
   pressed = ''set-environment -ghF DANEEL_TAB "#{window_id}"'';
   # from a click: at the pointer; from prefix u (the current tab, no pointer): at its tab
@@ -813,10 +830,10 @@ let
     # the service and the menus draw with this one (daneel-client's install_bar_theme), whatever theme.name says until this is loaded again
     "set -g @daneel_theme ${theme}"
     # for the service, which runs the layout again when bar.rows_max changed (bar.rs)
-    # double quotes: tests/menus.rs reads what follows this program up to one
-    ''set -g @daneel_rows "${rows}"''
-    # for `daneel group set`, which saves after it moves a tab as the drag does (daneel-client's group.rs)
-    (if save != null then "set -g @daneel_save '${save}'" else "set -gu @daneel_save")
+    # guarded (above): every call runs it by this option
+    "set -g @daneel_rows ${quoted rowsRun}"
+    # for the drag and `daneel group set`, which saves after it moves a tab as the drag does (daneel-client's group.rs); guarded
+    (if save != null then "set -g @daneel_save ${quoted saveRun}" else "set -gu @daneel_save")
     # read with #{E:} by the tabs and the arrows (D3 frame cost)
     ''set -g @daneel_tab_state "${stateText}"''
     ''set -g @daneel_tab_hidden "${hiddenTab}"''
@@ -887,10 +904,12 @@ let
   drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; if -F \"#{!=:#{mouse_status_range},window}\" { ${hover.reset} } ; ${select.plain} ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m/r:^h[0-9]+$,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m/r:^g[0-9]+$,#{mouse_status_range}}\" { ${foldClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } }");
   # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
   awayLines = [
-    "set-hook -g 'client-focus-out[11]' \"run-shell -b '${away} out #{s/[$]//:session_id}'\""
-    "set-hook -g 'client-focus-in[11]' \"run-shell -b '${away} in #{s/[$]//:session_id}'\""
+    # guarded (above): a focus-in's failure would take the pane just as the person comes back and types
+    "set -g @daneel_away ${quoted awayRun}"
+    "set-hook -g 'client-focus-out[11]' \"run-shell -b '#{@daneel_away} out #{s/[$]//:session_id}'\""
+    "set-hook -g 'client-focus-in[11]' \"run-shell -b '#{@daneel_away} in #{s/[$]//:session_id}'\""
   ];
-  unaway = [ "set-hook -gu 'client-focus-out[11]'" "set-hook -gu 'client-focus-in[11]'" ];
+  unaway = [ "set-hook -gu 'client-focus-out[11]'" "set-hook -gu 'client-focus-in[11]'" "set -gu @daneel_away" ];
   # a tab switch brings its line into view and moves the ctx chip's room and a folded group's pill: the layout each time
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'run-shell -b "#{@daneel_rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list. @daneel_panes, the pane titles' switch (pane.nix), goes with
@@ -945,7 +964,7 @@ whole // {
       # source-file lets other commands in halfway: a choice made then, while the selection's lines were out, gets its Escape here (not where
       # `daneel select` declined it for a person's own: DANEEL_ESC 0; nor where Escape is bound at all: a `daneel select` from before that
       # mark declined without saying so). No shell but where tabs are chosen and nothing is said.
-      ''if -F "#{&&:#{DANEEL_SEL},#{==:#{DANEEL_ESC},}}" { run-shell "${tmux}/bin/tmux list-keys -T root Escape >/dev/null 2>&1 || ${tmux}/bin/tmux run-shell -C '##{@daneel_esc_on}'" }''
+      ''if -F "#{&&:#{DANEEL_SEL},#{==:#{DANEEL_ESC},}}" { run-shell "{ ${tmux}/bin/tmux list-keys -T root Escape || ${tmux}/bin/tmux run-shell -C '##{@daneel_esc_on}' ; } >/dev/null 2>&1 || :" }''
     ];
   };
   inherit (generation) offPrologue offEpilogue;

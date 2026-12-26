@@ -36,7 +36,67 @@ small "$TAB_MENU" || { echo "the tab menu's command is $(wc -c <"$TAB_MENU") byt
 if small "$TMPDIR/menu-twice"; then echo "a tab menu twice as long passed the size bound" >&2; exit 1; fi
 grep -qF 'Snooze #{?#{!=:#{DANEEL_SNOOZE_M},},#{DANEEL_SNOOZE_M},15} m' "$TAB_MENU" || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
 # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
-grep -qF "run-shell -b '/bin/daneel-save-probe'" "$BAR_ON"
+grep -qF "run-shell -b '#{@daneel_save}'" "$BAR_ON"
+# Every run-shell that runs a program (not -C, which runs tmux commands) can never put a pane in view mode: what such a program prints,
+# or its failure, tmux shows over the active pane in view mode, which takes the keys typed next (bar.nix `guarded`, measured on 3.8a).
+# Allowed: a call of a guarded option (@daneel_rows, @daneel_save, @daneel_away; each one's value is the guard), `{ … ; } >/dev/null 2>&1
+# || :`, or one simple command (no ; & | ` or $( once formats and '…' are taken out) and `>/dev/null 2>&1 || :`. Prints what is not.
+unquiet() {
+  awk '
+    function report(what) { print FILENAME ":" FNR ": " what; bad = 1 }
+    # a value of a guarded option, as tmux keeps it after the line is read
+    /^set -g @daneel_(rows|save|away) "/ {
+      v = $0; sub(/^set -g @daneel_[a-z]+ "/, "", v); sub(/"$/, "", v)
+      if (v !~ /^\/bin\/sh -c '"'"'\{ .* ; \} >\/dev\/null 2>&1 \|\| .* >\/dev\/null 2>&1 ; exit 0'"'"' [^ ]+$/) report("an option not guarded: " $0)
+    }
+    {
+      line = $0
+      while ((i = index(line, "run-shell")) > 0) {
+        line = substr(line, i + 9)
+        rest = line
+        skip = 0
+        # its flags: -d, -t and -c take a value
+        while (match(rest, /^ -[A-Za-z]+/)) {
+          f = substr(rest, 2, RLENGTH - 1); rest = substr(rest, RLENGTH + 1)
+          if (f ~ /C/) skip = 1
+          if (f ~ /[dtc]$/ && match(rest, /^ [^ ]+/)) rest = substr(rest, RLENGTH + 1)
+        }
+        if (skip) continue
+        if (rest !~ /^ /) continue
+        rest = substr(rest, 2)
+        if (rest ~ /^(;|}|$)/) continue
+        if (!match(rest, /^\\*["'"'"']/)) { report("unquoted: run-shell " substr(rest, 1, 80)); continue }
+        q = substr(rest, 1, RLENGTH); body = substr(rest, RLENGTH + 1)
+        # the closing quote: the same, not escaped once more
+        end = 0; from = 1
+        while ((k = index(substr(body, from), q)) > 0) {
+          at = from + k - 1
+          if (at == 1 || substr(body, at - 1, 1) != "\\" || q ~ /^'"'"'$/) { end = at; break }
+          from = at + 1
+        }
+        if (!end) { report("no end: run-shell " substr(rest, 1, 80)); continue }
+        c = substr(body, 1, end - 1)
+        if (c ~ /^#+\{@daneel_(rows|save|away)\}( |$)/) continue
+        if (c ~ /^\{ .* ; \} >\/dev\/null 2>&1 \|\| :$/) continue
+        if (c ~ / >\/dev\/null 2>&1 \|\| :$/) {
+          s = c; sub(/ >\/dev\/null 2>&1 \|\| :$/, "", s)
+          while (gsub(/#+\{[^{}]*\}/, "F", s)) {}
+          gsub(/\\*'"'"'[^'"'"']*\\*'"'"'/, "Q", s)
+          if (s !~ /[;&|`]/ && index(s, "$(") == 0) continue
+        }
+        report("not silenced: run-shell " q c q)
+      }
+    }
+    END { exit bad }
+  ' "$@"
+}
+unquiet "$BAR_ON" "$BAR_ON_LIGHT" "$BAR_OFF" "$LIVE_ON" "$LIVE_OFF" "$PANES_ON" "$PANES_OFF" || { echo "a run-shell of the bar can put a pane in view mode (above)" >&2; exit 1; }
+# and it can fail: one unsilenced call, one silenced in part, one of a guarded option that is not guarded, each is seen
+for bad in 'bind -n F12 run-shell -b "/bin/x"' "bind -n F12 run-shell '/bin/x'" 'bind -n F12 run-shell -b "echo a; false >/dev/null 2>&1 || :"' \
+  'bind -n F12 { run-shell -b \"x | y >/dev/null 2>&1 || :\" }' 'set -g @daneel_save "/bin/x"'; do
+  { cat "$BAR_ON"; printf '%s\n' "$bad"; } >"$TMPDIR/unquiet.conf"
+  if unquiet "$TMPDIR/unquiet.conf" >/dev/null; then echo "the view-mode guard passed: $bad" >&2; exit 1; fi
+done
 if grep -qE "run-shell -b ['\"]['\"]" "$BAR_NO_SAVE"; then echo "with no command to save with, the drag runs an empty one" >&2; exit 1; fi
 [ "$(grep -o 'run-shell -b' "$BAR_NO_SAVE" | wc -l)" -gt 0 ]
 # await WHAT SECONDS COMMAND...: until COMMAND succeeds; when it does not, the check fails and says WHAT never came. (The loops here before
@@ -322,7 +382,7 @@ for t in $TMUXES; do
   [ -n "$(tm show -gqv @daneel_rows)" ] || { echo "$t: no @daneel_rows for the service" >&2; exit 1; }
   # the layout's own command, for the runs by hand below
   layoutCmd=$(tm show -gqv @daneel_rows)
-  [ "$(tm show -gqv @daneel_save)" = /bin/daneel-save-probe ] || { echo "$t: no @daneel_save for daneel group set" >&2; exit 1; }
+  case $(tm show -gqv @daneel_save) in "/bin/sh -c '{ /bin/daneel-save-probe ; } "*) ;; *) false ;; esac || { echo "$t: no @daneel_save for daneel group set" >&2; exit 1; }
   tm set -g @daneel_rows_at 2
   # board 21: a title row only in a window of two panes or more, not while one is zoomed (the owner's answer, 2026-12-13); the
   # window-layout-changed hook keeps it so, and the load sets the windows there already. Each check is a function, so that its
@@ -885,6 +945,8 @@ for t in $TMUXES; do
   ti -f /dev/null new-session -d -s main -x 45 -y 10 /bin/sh
   ti set -g default-shell /bin/sh
   ti source-file "$BAR_ON"
+  # no saver: the stub's does not exist, and its failure is said on line 0 for 5 s (bar.nix `guarded`), over the tabs read below
+  ti set -g @daneel_save ''
   ti rename-window -t main:0 one
   for w in two three four five six seven eight nine ten eleven twelve; do ti new-window -d -t main -n "$w" /bin/sh; done
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/o.conf"
@@ -1389,7 +1451,7 @@ for t in $TMUXES; do
   # a tab whose view ended before these lines were there (or under those of an older Daneel) is one of here once they are loaded
   vtab -d; sp=$(ti split-window -d -P -F '#{pane_id}' -t "$vp" /bin/sh); ti set-hook -gu 'window-layout-changed[12]'; ti kill-pane -t "$vp"
   [ "$(here_)" = 4 ] || { echo "$t: with no hook the tab was cleaned all the same: the check sees nothing" >&2; exit 1; }
-  ti source-file "$BAR_ON"; [ "$(here_) $(alive "$sp")" = "0 1" ] || { echo "$t: a tab left by a view before the load: $(ti show -w -t "$vw")" >&2; exit 1; }
+  ti source-file "$BAR_ON"; ti set -g @daneel_save ''; [ "$(here_) $(alive "$sp")" = "0 1" ] || { echo "$t: a tab left by a view before the load: $(ti show -w -t "$vw")" >&2; exit 1; }
   ti kill-window -t "$vw"; ti switch-client -c "$c" -t "$home_"
   app=$(ti split-window -h -d -P -F '#{pane_id}' -t main:0 "sh -c 'printf \"\\033[?1000h\\033[?1006h\"; stty raw -echo; exec cat >$TMPDIR/app.log'")
   left=$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)
@@ -1864,6 +1926,16 @@ for t in $TMUXES; do
 # hook, of show-hooks -B), `opt NAME VALUE`.
 # -v cmds=FILE: tmux list-commands (which flags take an argument, and the aliases). -v floor=N: fewer strings read than N fails.
 # -v unused=1: an entry of the list that nothing used fails too (the loaded bar's run; not the small configuration's).
+# bar.nix's guard around a program, exactly: what it runs ("$0" the program, "$@" a call's words), its message ($? its one variable) and
+# the program are a path and words each
+function guarded(v,   r, m, p) {
+  if (v !~ /^\/bin\/sh -c '\{ .* ; \} >\/dev\/null 2>&1 \|\| PATH=[A-Za-z0-9_\/.+-]+:\$PATH tmux display-message -d [0-9]+ "[^"]*" >\/dev\/null 2>&1 ; exit 0' [^ ]+$/) return 0
+  r = v; sub(/^\/bin\/sh -c '\{ /, "", r); sub(/ ; \} >\/dev\/null 2>&1 \|\| .*$/, "", r)
+  m = v; sub(/^.* display-message -d [0-9]+ "/, "", m); sub(/" >\/dev\/null 2>&1 ; exit 0' [^ ]+$/, "", m)
+  p = v; sub(/^.*exit 0' /, "", p)
+  gsub(/"\$[0@]"/, "", r); gsub(/\(\$\?\)/, "", m)
+  return r !~ /[^A-Za-z0-9 _\/.,:=@%+-]/ && m !~ /[^A-Za-z0-9 _\/.,:=@%+-]/ && p !~ /[^A-Za-z0-9 _\/.,:=@%+-]/
+}
 BEGIN {
   while ((getline l < cmds) > 0) {
     # list-commands prints some usages as `[-O order][-t target-session]`
@@ -1900,7 +1972,9 @@ BEGIN {
   ALLOW["DANEEL_HV_C"] = "a client name: the hover sets it from #{client_name} (hover.nix)"
   PROG["@daneel_rows"] = PROG["@daneel_select_cmd"] = PROG["@daneel_group_cmd"] = PROG["@daneel_barmenu_cmd"] = 1
   for (k in PROG) ALLOW[k] = "Daneel's program and its words, set by this configuration (checked: a path and words, nothing that sh reads)"
-  PROG["@daneel_save"] = 1
+  PROG["@daneel_save"] = PROG["@daneel_away"] = 1
+  # the layout, the save and the away note: a program and words inside this configuration's guard (bar.nix `guarded`), the form checked (END)
+  ALLOW["@daneel_rows"] = ALLOW["@daneel_save"] = ALLOW["@daneel_away"] = "Daneel's program and its words in bar.nix's guard, set by this configuration (checked: the guard's form, and a path and words inside it)"
   # options that hold commands: run by run-shell -C, or put in a menu by `daneel menu` (expanded, then parsed)
   CMDOPT["@daneel_drag_finish"] = CMDOPT["@daneel_esc_on"] = CMDOPT["@daneel_panel_cmd"] = CMDOPT["@daneel_palette_cmd"] = 1
   # options run only as run-shell -C "#{@name}" alone: the value goes in unexpanded and is parsed (format.c format_replace expands a value
@@ -1960,7 +2034,7 @@ END {
     if (o in RUNOPT) { NT++; walkList(OPT[o], "", "option " o) }
     if (o ~ /^command-alias\[/) { x = OPT[o]; sub(/^[^=]*=/, "", x); walkList(x, "", "option " o) }
     jobs(OPT[o], "option " o)
-    if (o in PROG && OPT[o] ~ /[^A-Za-z0-9 _\/.,:=@%+-]/) problem("option " o, "a program's option holds more than a path and words: " OPT[o])
+    if (o in PROG && OPT[o] ~ /[^A-Za-z0-9 _\/.,:=@%+-]/ && !guarded(OPT[o])) problem("option " o, "a program's option holds more than a path and words: " OPT[o])
   }
   printf "read: %d tmux, %d sh, %d menu items, %d prompts; %d unsafe in tmux's own keys, left as they are\n", NT, NS, NI, NP, NSTOCK
   total = NT + NS
@@ -2459,6 +2533,7 @@ set-hook -g -B "@fgmon:%0:#{pane_title}" "display-message '#{pane_title}'"
 set-hook -t main client-attached "run-shell 'echo #{pane_title}'"
 set -g @fgrange "#{mouse_status_range}"
 set -g @daneel_select_cmd "/bin/true;x"
+set -g @daneel_save "/bin/sh -c '{ x; y ; } >/dev/null 2>&1 || PATH=/a:\$PATH tmux display-message -d 1 \"m\" >/dev/null 2>&1 ; exit 0' /p"
 set -g @daneel_hv_bind 'run-shell -C "display-message #{pane_title}"'
 set -g @daneel_hv_unbind 'set-environment -g FGZ "#{pane_title}"'
 NEG
@@ -2467,6 +2542,7 @@ NEG
   if foreignGuard "$fn" "$nstock" 0 0 >"$TMPDIR/foreign-neg"; then echo "$t: the guard passed its bad commands" >&2; exit 1; fi
   found=$({ grep '^UNSAFE' "$TMPDIR/foreign-neg" || :; } | cut -f2 | awk '$1 == "key" { print $3 }' | LC_ALL=C sort -u | tr -d '\n')
   grep -qF 'option @daneel_select_cmd	a program' "$TMPDIR/foreign-neg" || { echo "$t: the guard let a program's option with a ; through" >&2; exit 1; }
+  grep -qF 'option @daneel_save	a program' "$TMPDIR/foreign-neg" || { echo "$t: the guard let bar.nix's guard with a ; inside through" >&2; exit 1; }
   # the hover's lists are parsed as they are: a title that one of their commands expands is seen, and one that only goes in as text is not
   grep -qF 'UNSAFE	option @daneel_hv_bind	' "$TMPDIR/foreign-neg" || { echo "$t: the guard let a hover list that runs a title through" >&2; exit 1; }
   ! grep -qF 'option @daneel_hv_unbind' "$TMPDIR/foreign-neg" || { echo "$t: the guard expanded a hover list before parsing it" >&2; exit 1; }
@@ -2785,8 +2861,9 @@ EOF
   "$t" -S "$lo" -f "$TMPDIR/o.conf" new-session -d -s lab -x 120 -y 30 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $li attach -t main"
   await "the client of the held layout" 5 not eq "" tl list-clients -F x
   tl source-file "$BAR_ON"; tl set-environment -gh DANEEL_FRAME 1; tl run-shell "#{@daneel_rows}"
-  rows=$(tl show -gv @daneel_rows); [ "${rows#PATH=}" != "$rows" ] || { echo "$t: the layout's line has no PATH: $rows" >&2; exit 1; }
-  tl set -g @daneel_rows "PATH=$b:${rows#PATH=}"
+  # the layout's PATH, inside bar.nix's guard
+  rows=$(tl show -gv @daneel_rows); [ "${rows/"{ PATH="/}" != "$rows" ] || { echo "$t: the layout's line has no PATH: $rows" >&2; exit 1; }
+  tl set -g @daneel_rows "${rows/"{ PATH="/"{ PATH=$b:"}"
   # the layout's own; the undo takes it back (a session where the bar set lines: the undo is whole), before the held write is let through.
   # That write changes no status here (the same rows): what it would write is the grid's options, `left` below (negative: the undo without
   # its first line, `set -gu @daneel_rows`, is red there)

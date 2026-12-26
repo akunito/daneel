@@ -320,8 +320,13 @@ let
   motion = ''if -F "${var "S"}" { ${stay} ; if -F "#{&&:${not (var "L")},${far}}" { ${lift} } ; if -F "${var "L"}" { if -F "${overBar}" { ${onBar} } { ${onPane} } } }'';
 
   source = "${var "B"}:${var "S"}";
-  saveNow = lib.optionalString (save != null) " ; run-shell -b '${save}'";
-  settle = [ "run-shell -b '#{@daneel_rows}'" ] ++ lib.optional (save != null) "run-shell -b '${save}'";
+  # The layout and the saver by their options, which are guarded (bar.nix `guarded`). Measured on 3.8a: a run-shell program's stdout, or
+  # an exit other than 0, goes over the active pane in view mode, which took every key typed after a drop (stderr alone with exit 0 does
+  # not); from a key, a hook, or a run with no client alike. `h` is # where the call is parsed as it is, ## where tmux expands it first (a menu's item, run-shell -C):
+  # expanded there, the option's quotes would end the call's own.
+  settleWith = h: [ "run-shell -b '${h}{@daneel_rows}'" ] ++ lib.optional (save != null) "run-shell -b '${h}{@daneel_save}'";
+  settle = settleWith "#";
+  saveNow = lib.optionalString (save != null) " ; run-shell -b '##{@daneel_save}'";
   # motion.drop_flash_ms 0, or ui.motion off (board 22: "off: none"): no flash at all, not one for the frame before a timer of 0 ms
   # Full then blends to the current tab's colour in three frames 17 ms apart (board 22: 3 frames, 48 ms; ≥ 16.5 ms a frame): each step its own
   # timer from the release, none inside another, each only while E is still this tab (a later drop owns it).
@@ -397,14 +402,15 @@ let
     ++ [ ''if -F "${is "swap"}" { ${do "swap-window -s '${source}' -t '${var "U"}'"} }'' ] ++ settle);
   target = "${var "B"}:#{W:#{?${aimed},#{window_id},}}";
   nameOf = which: "#{W:#{?${which},#{=/20/…:#{q/h:window_name}},}}";
-  rowsNow = "run-shell -b \"#{@daneel_rows}\"" + lib.optionalString (save != null) " ; run-shell -b \"${save}\"";
+  # in a menu's item: ## (settleWith)
+  rowsNow = "run-shell -b \"##{@daneel_rows}\"" + lib.optionalString (save != null) " ; run-shell -b \"##{@daneel_save}\"";
   # tmux expands the command of an item, then parses it: ids only (see the menu of bar.nix)
   # Board 19 (Drag-target) and the letter table: s i │ | - │ # m ▸ │ esc. Measured on 3.7b: | - and a quoted # are item keys (bare, # starts a
   # comment); a greyed item's key is not shown, so the label says why; an Escape key shows "(Escape)", so Cancel has no key and says "(esc)" the
   # way tmux draws one: Esc closes any menu, and the drag is over already (release resets after opening this). null: a separator.
   menuItems = [
     { name = "Swap places"; key = "s"; run = ''{ swap-window -d -s "${source}" -t "${target}" ; ${rowsNow} }''; }
-    { name = "Insert after it"; key = "i"; run = ''"move-window -a -s '${source}' -t '${target}' ; move-window -r -t '${var "B"}:' ; run-shell -b '#{@daneel_rows}'${saveNow}"''; }
+    { name = "Insert after it"; key = "i"; run = ''"move-window -a -s '${source}' -t '${target}' ; move-window -r -t '${var "B"}:' ; run-shell -b '##{@daneel_rows}'${saveNow}"''; }
     null
     # join-pane without -d selects the target window; a select-window after it aborted tmux 3.8 (flake.nix: selectAfterRenumber)
     # a greyed item says why, after " · " (Panel release check F5, closed for every menu of Daneel's)
@@ -501,9 +507,11 @@ let
   pMove = lib.concatStringsSep " ; " (map (s: ''if -F '${pis s.z}' { join-pane ${s.f} -s '${pvar "S"}' -t '${pvar "U"}' }'') splits
     ++ [ "if -F '${pis "swap"}' { swap-pane -s '${pvar "S"}' -t '${pvar "U"}' ; select-pane -t '${pvar "S"}' }" ]);
   # The flash's pane goes, then the move: expanded at the release (run-shell -C at its call, laterMs), so the drag's variables may go at once.
-  pSettle = lib.concatMapStringsSep " ; " (c: c) settle;
+  pSettle = lib.concatStringsSep " ; " settle;
+  # inside run-shell -C (settleWith)
+  pSettleLater = lib.concatStringsSep " ; " (settleWith "##");
   flashing = "#{&&:#{!=:${hold},0},#{!=:${bar.pushed "MOTION" "ui.motion"},off}}";
-  pGo = ''if -F "${flashing}" { ${pFlash} ; run-shell -b -C -d 0.4 "${pMove}${pKills} ; ${pSettle}" } { ${do "${pMove}"} ; ${pSettle} }'';
+  pGo = ''if -F "${flashing}" { ${pFlash} ; run-shell -b -C -d 0.4 "${pMove}${pKills} ; ${pSettleLater}" } { ${do "${pMove}"} ; ${pSettle} }'';
   # Only the dragging client's release and keys act (audit: another client's lift took the state, and the first one's release moved its pane).
   # A source pane gone meanwhile: nothing to move, cancelled.
   pDrop = zone: ''if -F "${pOn}" { ${pset "Z" zone} ; ${pset "U" "#{pane_id}"} ; if -F "#{&&:${pvar "Z"},${pSrcIs}}" { ${pRestore} ; ${pGo} } { ${cancelled} } ; ${pEnd} }'';

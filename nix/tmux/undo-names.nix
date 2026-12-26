@@ -35,7 +35,7 @@ rec {
     # binding as the person's).
     ++ [ "script:keys-undo.sh" ]
     ++ each "DANEEL_" "PRESSED RENAMES RENAMING RENAMER SEL ESC TAB SWAP RDOWN MINE HV_*"
-    ++ each "@daneel_" "rows panes arrow_l arrow_r gname gshown_r gshown_c gslow_r gslow_c dpaper tab_filled tab_grouped tab_tinted tab_picked tab_picked_current gcolour gbg gpre ghead gmarks gtight gleft gasked gpbg group_cmd barmenu_cmd khint kstrip kstrip_cols theme save tab_state tab_hidden state panel_cmd palette_cmd paper rpaper rpaper_tinted tab_pulsed tab pic lcap rcap esc_on chosen select_cmd m_* dm_* s_*";
+    ++ each "@daneel_" "rows away panes arrow_l arrow_r gname gshown_r gshown_c gslow_r gslow_c dpaper tab_filled tab_grouped tab_tinted tab_picked tab_picked_current gcolour gbg gpre ghead gmarks gtight gleft gasked gpbg group_cmd barmenu_cmd khint kstrip kstrip_cols theme save tab_state tab_hidden state panel_cmd palette_cmd paper rpaper rpaper_tinted tab_pulsed tab pic lcap rcap esc_on chosen select_cmd m_* dm_* s_*";
   kept =
     # pushed by the service, or set by it and the CLI for a client
     each "DANEEL_" "ALIASES AWAY_ON AWAY_S BAR_GROUPS CELL_MIN PILL_STYLE GROUP_BG GROUP_BORDER CLOCK COUNTS COUNTS_CLICK CTX_SHOW CTX_WARN DOUBLE_CLICK DRAG_CELLS DRAG_DWELL DRAG_EDGE DRAG_ON DROP_FLASH FRAME HIDDEN HOSTS HOVER KEY_STRIP LANG MOTION PANEL_H PANEL_W PULSE RIGHT_MENU ROWS_MAX SELECT_ONE SELF SNOOZED DOUBT SNOOZE_M STATUS TOAST UNTIL NEXT_ BACK_ ALIAS_IN_ MNAME_"

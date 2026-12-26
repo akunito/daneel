@@ -12,7 +12,7 @@ let
 in
 rec {
   # (tables of Daneel's own go whole, unbind -a; not listed)
-  ask = ''run-shell "${tmux}/bin/tmux set-environment -gh DANEEL_MINE \"\$(${tmux}/bin/tmux list-keys -F '##{?##{&&:##{m/r:^(root|prefix)$,##{key_table}},##{m/r:${marker},##{key_command}}}, ##{key_table}:##{key_string} ,}')\""'';
+  ask = ''run-shell "{ ${tmux}/bin/tmux set-environment -gh DANEEL_MINE \"\$(${tmux}/bin/tmux list-keys -F '##{?##{&&:##{m/r:^(root|prefix)$,##{key_table}},##{m/r:${marker},##{key_command}}}, ##{key_table}:##{key_string} ,}')\" ; } >/dev/null 2>&1 || :"'';
   asked = "set-environment -gu DANEEL_MINE";
   mine = key: "#{m:* ${key} *,#{DANEEL_MINE}}";
   # `stock`: "table:KEY" to tmux's own command; a key without one is unbound

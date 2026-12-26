@@ -813,6 +813,7 @@ const AFTER: [&str; 10] = [
     "if-shell",
     "-F",
     "#{@daneel_save}",
+    // the option is guarded (nix/tmux/bar.nix `guarded`): no word or failure of the saver goes over the active pane
     "run-shell -b \"#{@daneel_save}\"",
 ];
 

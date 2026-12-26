@@ -355,7 +355,7 @@
               asksFirst = lines: builtins.all (l: !(lib.hasPrefix "set-hook -g 'window-" l && lib.hasInfix "run-shell -C" l) || lib.hasInfix "{ if -F \\\"##{@daneel_panes}\\\" {" l) lines;
               paneStock = ./nix/tmux/pane-stock.conf;
               menuStock = ./nix/tmux/menu-stock.conf;
-              awayScript = builtins.head (matches "run-shell -b '(/nix/store/[^ ']*-daneel-away) out" (lib.concatLines bar.awayLines));
+              awayScript = builtins.head (matches "exit 0' (/nix/store/[^ \"]*-daneel-away)\"" (lib.concatLines bar.awayLines));
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
               tabMenu = pkgs.writeText "tab-menu" bar.keyCommands.tab_menu;
               strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";

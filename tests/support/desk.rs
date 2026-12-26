@@ -30,8 +30,20 @@ pub fn desk(name: &str) -> Option<Desk> {
     here.ok(&["source-file", conf.to_str().expect("UTF-8")]);
     // the bar's layout and `group` by this build: the configuration's own daneel may be a stub, and without a layout no tab is named
     let daneel = env!("CARGO_BIN_EXE_daneel");
+    // the layout in the configuration's own guard (bar.nix `guarded`), its program, the last word, this build
+    let rows = here.ok(&["show-options", "-gv", "@daneel_rows"]);
+    let (guard, program) = rows
+        .trim()
+        .rsplit_once(' ')
+        .expect("the guard and its program");
+    assert!(program.ends_with("/bin/daneel"), "{rows}");
+    here.ok(&[
+        "set-option",
+        "-g",
+        "@daneel_rows",
+        &format!("{guard} '{daneel}'"),
+    ]);
     for (option, verb) in [
-        ("@daneel_rows", "bar layout"),
         ("@daneel_group_cmd", "group"),
         ("@daneel_select_cmd", "select"),
         ("@daneel_barmenu_cmd", "bar-menu"),
@@ -56,6 +68,48 @@ fn attach(here: &Server) -> String {
 }
 
 impl Desk {
+    /// The configuration's saver, guarded as it writes it (bar.nix `guarded`), around `program`; `None`: the stub configuration's own path,
+    /// which does not exist (a failure, said on line 0 for 5 s).
+    pub fn guarded_saver(&self, program: Option<&std::path::Path>) {
+        let conf = std::env::var(CONF_VAR).expect("set: a desk was made");
+        let text = std::fs::read_to_string(conf).expect("read");
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("set -g @daneel_save "))
+            .expect("the configuration's saver");
+        assert!(line.contains("/bin/daneel-save-probe"), "{line}");
+        let line = match program {
+            Some(p) => line.replace("/bin/daneel-save-probe", p.to_str().expect("UTF-8")),
+            None => line.to_owned(),
+        };
+        let file = self.here.root().join("save.conf");
+        std::fs::write(&file, format!("{line}\n")).expect("write");
+        self.here
+            .ok(&["source-file", file.to_str().expect("UTF-8")]);
+    }
+
+    /// A saver that exists and succeeds, guarded: each save adds a line to a file of the lab's (`saves`).
+    pub fn saver(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        let mark = self.here.root().join("saved");
+        let stub = self.here.root().join("save-stub");
+        std::fs::write(
+            &stub,
+            format!("#!/bin/sh\necho saved >>'{}'\n", mark.display()),
+        )
+        .expect("write");
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        self.guarded_saver(Some(&stub));
+    }
+
+    /// How many saves `saver`'s stub has made.
+    pub fn saves(&self) -> usize {
+        std::fs::read_to_string(self.here.root().join("saved"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
     /// A tab of its own that runs `program`, current: its window and pane.
     pub fn tab(&self, program: &str) -> (String, String) {
         // new-window expands -n itself: ##{ is #{ in the name, and #[ stays (measured on 3.8)

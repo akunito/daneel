@@ -20,6 +20,8 @@ fn grid(name: &str, tabs: &[(&str, &str)]) -> Option<Desk> {
     let config = format!(r#"{{"tmux":{{"socket":"{}"}}}}"#, d.here.sock());
     std::fs::write(dir.join("config.json"), config).expect("write");
     d.here.ok(&["set-option", "-g", "automatic-rename", "off"]);
+    // a saver that succeeds: the stub configuration's does not exist, and its failure is said on line 0 for 5 s, over the tabs these tests read
+    d.saver();
     d.here.ok(&["rename-window", "-t", ":0", "shell"]);
     for (tab, group) in tabs {
         let made = d.here.ok(&[
@@ -2122,7 +2124,12 @@ fn between(d: &Desk) -> std::path::PathBuf {
     std::fs::write(&stub, script).expect("write");
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let rows = d.here.ok(&["show-options", "-gv", "@daneel_rows"]);
-    let rows = format!("PATH='{at}':\"$PATH\" {}", rows.trim());
+    // the stub first on the PATH that the configuration's guard gives the layout (bar.nix `guarded`): inside its '…', so unquoted
+    assert!(!at.to_string().contains([' ', '\'']), "{at}");
+    let rows = rows
+        .trim()
+        .replacen("{ PATH=", &format!("{{ PATH={at}:"), 1);
+    assert!(rows.contains(&format!("{{ PATH={at}:")), "{rows}");
     // no layout but the ones that a test starts: the status line's own stays out, first, or it starts one through the stub
     d.here.ok(&["set-environment", "-g", "DANEEL_FRAME", "1"]);
     d.here.ok(&["set-option", "-g", "@daneel_rows", &rows]);
@@ -2590,5 +2597,147 @@ fn a_move_from_pill_to_pill_repaints_no_screen() {
     assert!(
         moved < 200,
         "a move from pill to pill drew {moved} bytes (a whole repaint here: {repaint})"
+    );
+}
+
+// ---- keys after a drop (nix/tmux/drag.nix, quietSave) ----
+
+/// What a pane reading its input byte by byte has been given, once it is `want`.
+fn typed(log: &std::path::Path, want: &[u8]) {
+    daneel_lab::until(
+        "the keys in the pane's input",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let got = std::fs::read(log).unwrap_or_default();
+            (got == want).then_some(()).ok_or(format!("{got:?}"))
+        },
+    );
+}
+
+/// Keys typed right after a drop reach the pane. The stub configuration's saver does not exist: run unguarded, tmux put its failure over the
+/// pane in view mode, which took Escape, x and y (in every run before the fix, ui.motion full and reduced alike); guarded, it is said on line 0.
+#[test]
+fn keys_typed_right_after_a_drop_reach_the_pane() {
+    let Some(d) = grid("dropkeys", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let log = d.here.root().join("keys.log");
+    let pane = d
+        .here
+        .ok(&["display-message", "-p", "-t", ":0", "#{pane_id}"]);
+    let pane = pane.trim();
+    let record = format!(
+        "stty raw -echo; exec dd bs=1 of='{}' 2>/dev/null",
+        log.display()
+    );
+    // the shell tab's pane runs it in place of its shell: no key typed before the drop
+    d.here.ok(&["respawn-pane", "-k", "-t", pane, &record]);
+    d.runs(pane, "dd");
+    // the configuration's own saver again, which fails (grid gives one that succeeds), guarded as the configuration writes it
+    d.guarded_saver(None);
+    lift(&d, "shell");
+    // at the bar's right end a held tab's ghost leaves the hint no room, and the held tab's own name is gone: the caret is what is waited for
+    let (x, y) = right_half(&d, "foxtrot");
+    d.out
+        .press_when("lab:0", "foxtrot", &["-l", &format!("\x1b[<32;{x};{y}M")]);
+    d.out.wait(&SEE, |t| t.contains('┃'));
+    d.out
+        .press_when("lab:0", "┃", &["-l", &format!("\x1b[<0;{x};{y}m")]);
+    order(&d, "alpha bravo charlie delta echo foxtrot shell");
+    // the saver has failed and said so on line 0, where it took the pane before; Escape alone first: within escape-time an x after it
+    // would be M-x. A key takes the message away, and line 0 shows the tabs again.
+    d.out.press_when(
+        "lab:0",
+        "daneel: the save after a move failed (127)",
+        &["Escape"],
+    );
+    typed(&log, b"\x1b");
+    d.out.press_when("lab:0", "5 foxtrot", &["-l", "xy"]);
+    typed(&log, b"\x1bxy");
+    let mode = d
+        .here
+        .ok(&["display-message", "-p", "-t", pane, "#{pane_in_mode}"]);
+    assert_eq!(mode.trim(), "0", "the pane is in a mode after the drop");
+}
+
+// ---- the drop menu's items (nix/tmux/drag.nix menuItems): the guarded layout and saver by ##{…} ----
+
+/// echo held over charlie until it arms, then released: the drop menu, where `key` chooses an item. The tabs move, the saver runs once, the
+/// pane takes no mode, and a key typed afterwards reaches it. Measured on 3.8a: with one # in the item, tmux expanded the guard's quotes into
+/// it before parsing it; the item did nothing and its syntax error went over the pane in view mode.
+fn drop_menu_choice(name: &str, key: &str, want: &str) {
+    let Some(d) = grid(name, &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    // the shell's pane and the held tab's each record what they are given: the item may leave the client on either
+    let mut logs = Vec::new();
+    for tab in ["shell", "echo"] {
+        let log = d.here.root().join(format!("keys-{tab}.log"));
+        let pane = d
+            .here
+            .ok(&["display-message", "-p", "-t", &id(&d, tab), "#{pane_id}"]);
+        let pane = pane.trim().to_owned();
+        let record = format!(
+            "stty raw -echo; exec dd bs=1 of='{}' 2>/dev/null",
+            log.display()
+        );
+        d.here.ok(&["respawn-pane", "-k", "-t", &pane, &record]);
+        d.runs(&pane, "dd");
+        logs.push((tab, pane, log));
+    }
+    let before = d.saves();
+    lift(&d, "echo");
+    let half = right_half(&d, "charlie");
+    over(&d, half, "release joins web");
+    d.out.wait(&SEE, |t| {
+        t.contains("release outside the bar cancels") && !t.contains("release joins")
+    });
+    release(&d, half, "release outside the bar cancels");
+    d.out.press_when("lab:0", "Swap places", &[key]);
+    order(&d, want);
+    daneel_lab::until(
+        "the saver after the item",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let n = d.saves();
+            (n > before)
+                .then_some(())
+                .ok_or(format!("{n} saves, {before} before"))
+        },
+    );
+    d.out.wait(&SEE, |t| !t.contains("Swap places"));
+    let now = d.here.ok(&["display-message", "-p", "#{window_name}"]);
+    let (_, pane, log) = logs
+        .iter()
+        .find(|(tab, _, _)| *tab == now.trim())
+        .unwrap_or_else(|| panic!("the client is on {now}"));
+    let mode = d
+        .here
+        .ok(&["display-message", "-p", "-t", pane, "#{pane_in_mode}"]);
+    assert_eq!(mode.trim(), "0", "the pane is in a mode after the item");
+    d.out.press_when("lab:0", "6 foxtrot", &["-l", "x"]);
+    typed(log, b"x");
+    assert_eq!(d.saves(), before + 1, "the saver ran more than once");
+}
+
+#[test]
+fn the_drop_menus_swap_moves_saves_once_and_leaves_the_keys_to_the_pane() {
+    drop_menu_choice(
+        "menuswap",
+        "s",
+        "shell alpha bravo echo delta charlie foxtrot",
+    );
+}
+
+#[test]
+fn the_drop_menus_insert_moves_saves_once_and_leaves_the_keys_to_the_pane() {
+    drop_menu_choice(
+        "menuins",
+        "i",
+        "shell alpha bravo charlie echo delta foxtrot",
     );
 }

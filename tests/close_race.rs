@@ -25,8 +25,8 @@ fn tabs(name: &str) -> Option<Desk> {
     let config = format!(r#"{{"tmux":{{"socket":"{}"}}}}"#, d.here.sock());
     std::fs::write(dir.join("config.json"), config).expect("write");
     d.here.ok(&["set-option", "-g", "automatic-rename", "off"]);
-    // no saver: the stub configuration's path does not exist, and tmux shows that failure over the pane in view mode
-    d.here.ok(&["set-option", "-g", "@daneel_save", ""]);
+    // a saver that succeeds: the stub configuration's does not exist, and its failure is said on line 0 for 5 s, over the tabs these tests read
+    d.saver();
     d.here.ok(&["rename-window", "-t", ":0", "zulu"]);
     for (tab, group) in [
         ("alpha", "api"),

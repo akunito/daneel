@@ -539,6 +539,166 @@ mod tests {
         assert!(glued("[\"run-shell\", \"-b\", x]\n// \"run-shell y\"").is_empty());
     }
 
+    /// A run-shell's command that runs a program, quiet as tmux sees it: what such a program prints, or its failure, tmux puts over the active
+    /// pane in view mode, which takes the keys typed next (measured on 3.8a; nix/tmux/bar.nix `guarded`). The rule of bar-check.sh's
+    /// `unquiet` for the configuration: a guarded option's call, `{ … ; } >/dev/null 2>&1 || :`, or one simple command and that tail.
+    fn quiet_enough(c: &str) -> bool {
+        const TAIL: &str = " >/dev/null 2>&1 || :";
+        let guarded = ["#{@daneel_rows}", "#{@daneel_save}", "#{@daneel_away}"];
+        if guarded
+            .iter()
+            .any(|g| c == *g || c.strip_prefix(g).is_some_and(|r| r.starts_with(' ')))
+        {
+            return true;
+        }
+        let Some(head) = c.strip_suffix(TAIL) else {
+            return false;
+        };
+        if head.starts_with("{ ") && head.ends_with(" ; }") {
+            return true;
+        }
+        // formats and '…' out: what is left is the shell's
+        let mut s = head.to_owned();
+        while let Some(at) = s.find("#{") {
+            let mut depth = 0;
+            let mut end = None;
+            for (i, ch) in s[at..].char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(at + i);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some(end) = end else { return false };
+            s.replace_range(at..=end, "F");
+        }
+        let mut plain = String::new();
+        let mut inside = false;
+        let mut chars = s.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\'' {
+                inside = !inside;
+            } else if !inside && ch == '\\' {
+                // \' between two quoted parts: a quote, no shell
+                chars.next();
+            } else if !inside {
+                plain.push(ch);
+            }
+        }
+        !inside && !plain.contains([';', '&', '|', '`']) && !plain.contains("$(")
+    }
+
+    #[test]
+    fn the_quiet_rule_tells_them_apart() {
+        for ok in [
+            "#{@daneel_rows}",
+            "#{@daneel_rows} wheel",
+            "#{@daneel_save}",
+            "{ echo a; false ; } >/dev/null 2>&1 || :",
+            "DANEEL_CLIENT='#{client_name}' /x/daneel seen '#{s|;|x:a}' >/dev/null 2>&1 || :",
+        ] {
+            assert!(quiet_enough(ok), "{ok}");
+        }
+        for bad in [
+            "/x/daneel next",
+            "/x/daneel next >/dev/null",
+            "echo a; false >/dev/null 2>&1 || :",
+            "echo a && true >/dev/null 2>&1 || :",
+            "x | y >/dev/null 2>&1 || :",
+            "x $(y) >/dev/null 2>&1 || :",
+            "#{@daneel_rowsx}",
+        ] {
+            assert!(!quiet_enough(bad), "{bad}");
+        }
+        // quiet(): its words are quoted, so a ; or | in one is no command of its own
+        let line = ShellLine::new(["/x/daneel", "a;b", "c|d", "it's"]);
+        let q = quiet(&[("DANEEL_CLIENT", Value::Text("c 1"))], &line, 1);
+        assert!(quiet_enough(&q), "{q}");
+    }
+
+    /// The run-shell on `lines[i]`: of tmux commands (-C), of a guarded option, made by `quiet`, or only matched against.
+    fn known_run_shell(lines: &[&str], i: usize) -> bool {
+        let t = lines[i].trim();
+        let next = lines[i..(i + 4).min(lines.len())].join(" ");
+        let before = lines[i.saturating_sub(8)..i].join(" ");
+        let tmux = t.contains("run-shell -C") || next.contains("\"-C\"");
+        // the command of `run-shell -b \"…\"` in a string, or of an argv's next word
+        let literal = t
+            .split_once("run-shell -b \\\"")
+            .and_then(|(_, r)| r.split_once("\\\""))
+            .map(|(c, _)| c.to_owned())
+            .or_else(|| {
+                next.split_once("\"-b\", \"")
+                    .and_then(|(_, r)| r.split_once('"'))
+                    .map(|(c, _)| c.to_owned())
+            });
+        let made_quiet = t.contains("quiet(")
+            || (t.contains("run-shell -b {}") && before.contains("quiet("))
+            || (t.contains("&arg") && before.contains("background_arg("));
+        let matched = t.contains("strip_prefix(");
+        tmux || matched || made_quiet || literal.as_deref().is_some_and(quiet_enough)
+    }
+
+    #[test]
+    fn an_unknown_run_shell_is_seen() {
+        for bad in [
+            r#"tmux(config, &["run-shell", "-b", "/x/daneel next"])"#,
+            r#"const X: &str = "run-shell -b \"/x/daneel next\"";"#,
+            r#"let c = format!("run-shell -b '{p}'");"#,
+        ] {
+            assert!(!known_run_shell(&[bad], 0), "{bad}");
+        }
+        for good in [
+            r##""run-shell -b \"#{@daneel_rows} wheel\"","##,
+            r##"&["run-shell", "-b", "#{@daneel_rows}"],"##,
+        ] {
+            assert!(known_run_shell(&[good], 0), "{good}");
+        }
+    }
+
+    /// Every run-shell of the workspace's code runs tmux commands (-C), a guarded option, or what `quiet` makes; one this test does not know
+    /// is a failure until it is told here.
+    #[test]
+    fn every_run_shell_of_the_code_is_quiet() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        for c in std::fs::read_dir(&crates).expect("crates") {
+            let c = c.expect("a crate").path();
+            if c.join("src").is_dir() && !c.ends_with("daneel-lab") {
+                sources(&c.join("src"), &mut files);
+            }
+        }
+        let mut seen = 0;
+        for f in files
+            .iter()
+            .filter(|f| !f.to_string_lossy().ends_with("_tests.rs"))
+        {
+            let text = std::fs::read_to_string(f).expect("read");
+            let code = text.split("#[cfg(test)]").next().unwrap_or(&text);
+            let lines: Vec<&str> = code.lines().collect();
+            for (i, l) in lines.iter().enumerate() {
+                let t = l.trim();
+                if t.starts_with("//") || !t.contains("run-shell") {
+                    continue;
+                }
+                seen += 1;
+                assert!(
+                    known_run_shell(&lines, i),
+                    "{}:{}: a run-shell that may print or fail: {t}",
+                    f.display(),
+                    i + 1
+                );
+            }
+        }
+        assert!(seen > 15, "{seen} run-shell lines read");
+    }
+
     /// The parts of the two ways to a client that is named: without them tmux takes the one used last (seen with two, audit of R3).
     #[test]
     fn a_client_that_is_named_is_named() {
