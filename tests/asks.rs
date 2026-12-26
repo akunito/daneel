@@ -1765,8 +1765,9 @@ fn only_a_shell_pane_takes_a_mark_off() {
     );
     // a change of the marks is logged without host, pane or id
     let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+    // every accepted on, the second on of the marked pane too
     let marked: Vec<Value> = log_events(&log, "private.marked");
-    assert_eq!(marked.len(), 5, "{log}");
+    assert_eq!(marked.len(), 6, "{log}");
     for m in &marked {
         let k = m.get("k").expect("fields").to_string();
         assert!(

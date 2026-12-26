@@ -2532,7 +2532,8 @@ fn private_in(
             views(&mut inbox),
         )
     };
-    if changed {
+    // every accepted on is logged, changed or not, so that the log does not tell a marked pane from an unmarked one
+    if changed || (how == crate::private::How::On && said == "ok on\n") {
         marked(said == "ok on\n");
     }
     let saved = save_marks(toasting, log, marks);

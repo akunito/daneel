@@ -439,6 +439,23 @@ impl Marks {
         }
     }
 
+    /// A whole answer of `host`'s `server` (none of its lines left out): a window mark of that server whose window it no longer lists ends, since
+    /// a terminal server never gives a window's id again in its run.
+    pub(crate) fn windows_seen(&mut self, host: &str, server: (u32, u64), panes: &[Pane]) {
+        let before = self.list.len();
+        self.list.retain(|(m, _)| match m {
+            Mark::Window {
+                host: h,
+                server: s,
+                window,
+            } if h == host && *s == server => panes.iter().any(|p| p.window_id == *window),
+            _ => true,
+        });
+        if self.list.len() != before {
+            self.changed();
+        }
+    }
+
     /// One more at each change: whether a request changed the marks.
     pub(crate) fn generation(&self) -> u64 {
         self.generation
@@ -822,5 +839,27 @@ mod tests {
         let mut none = Marks::load(Some(file.clone()));
         assert_eq!(none.set_aside(), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A whole answer of the same server without the marked window ends its mark (the window is gone: its server never reuses its id); another
+    /// host's or another server's marks stay.
+    #[test]
+    fn a_window_mark_ends_with_its_window() {
+        let mut m = Marks::load(None);
+        m.set("host-a", S, &pane(3, 3, "", ""), false, How::On, 0)
+            .expect("room");
+        m.set("host-b", S, &pane(3, 3, "", ""), false, How::On, 0)
+            .expect("room");
+        let g = m.generation();
+        m.windows_seen("host-a", S, &[pane(3, 4, "", ""), pane(5, 5, "", "")]);
+        assert_eq!(m.generation(), g, "its window is there");
+        m.windows_seen("host-a", (8, 9), &[pane(5, 5, "", "")]);
+        assert!(
+            m.has_window("host-a", S, Some(3)),
+            "another server's answer"
+        );
+        m.windows_seen("host-a", S, &[pane(5, 5, "", "")]);
+        assert!(!m.has_window("host-a", S, Some(3)));
+        assert!(m.has_window("host-b", S, Some(3)));
     }
 }

@@ -544,14 +544,6 @@ impl Inbox {
             Some((_, at)) => *at = boot,
             None => self.answered.push((host.to_owned(), boot)),
         }
-        // a partial answer names its server too: the window marks of another one have ended
-        self.marks.server_seen(host, server);
-        // the conversations it shows are seen; marks of those no poll has shown for long end
-        self.marks.seen(panes, now);
-        // only once every host has answered in this run: after a long stop, the first host's poll must not end what another shows
-        if self.answered.len() >= self.hosts {
-            self.marks.expire(now);
-        }
         let mut events = Vec::new();
         let mut changed = false;
         // (pane, kind, agent, conversation, shown, window, group): a window linked into two sessions lists its panes twice
@@ -686,6 +678,18 @@ impl Inbox {
                 });
                 changed = true;
             }
+        }
+        // the marks this answer ends, after the closes above, so that an ask closing with its window or its server is still logged as private:
+        // the window marks of another server (a partial answer names its server too), and a marked window a whole answer lacks
+        self.marks.server_seen(host, server);
+        if let (Some(server), false) = (server, partial) {
+            self.marks.windows_seen(host, server, panes);
+        }
+        // the conversations it shows are seen; marks of those no poll has shown for long end, only once every host has answered in this run:
+        // after a long stop, the first host's poll must not end what another shows
+        self.marks.seen(panes, now);
+        if self.answered.len() >= self.hosts {
+            self.marks.expire(now);
         }
         changed |= self.assign_views();
         (events, changed)
@@ -2212,5 +2216,43 @@ mod tests {
         .expect("an ask");
         assert_eq!((got.id, got.pane), (6, 8));
         assert!(calls.get() >= 4);
+    }
+
+    /// An ask that closes with its window or its server, whose window mark ends with them, is still closed as private: the log never names it.
+    #[test]
+    fn a_private_ask_closing_with_its_mark_is_closed_private() {
+        use crate::private::{How, Now};
+        let mut i = Inbox::load(None, &[]);
+        let mut bare = grouped(4, "");
+        bare.claude_session.clear();
+        i.see("host-a", &reply(7, vec![bare.clone(), grouped(2, "")]), 1);
+        assert_eq!(
+            i.marks.set("host-a", (7, 9), &bare, false, How::On, 0),
+            Ok(Now::On)
+        );
+        let closed = |ev: &[Event]| -> Vec<(u32, bool)> {
+            ev.iter()
+                .filter_map(|e| match e {
+                    Event::Closed { pane, private, .. } => Some((*pane, *private)),
+                    _ => None,
+                })
+                .collect()
+        };
+        // its window gone in a whole answer
+        let (ev, _) = i.see("host-a", &reply(7, vec![grouped(2, "")]), 2);
+        assert_eq!(closed(&ev), [(4, true)]);
+        assert!(
+            !i.marks.has_window("host-a", (7, 9), Some(4)),
+            "the mark ended with its window"
+        );
+        // its server gone
+        i.see("host-a", &reply(7, vec![bare.clone(), grouped(2, "")]), 3);
+        assert_eq!(
+            i.marks.set("host-a", (7, 9), &bare, false, How::On, 0),
+            Ok(Now::On)
+        );
+        let (ev, _) = i.see("host-a", &reply(8, vec![]), 4);
+        assert_eq!(closed(&ev), [(2, false), (4, true)]);
+        assert!(!i.marks.has_window("host-a", (7, 9), None));
     }
 }
