@@ -159,6 +159,10 @@ crate::texts! {
     INBOX_TOKEN_FILE_UNSET = "none: needed with inbox.url";
     /// settings: whether the report names each session's window
     INBOX_REPORT_WINDOW = "whether the inbox report names each session's window (what its name says goes to the server)";
+    /// settings: the one conversation whose pane may store a review on an open ask (daneel review)
+    ASKS_REVIEWER = "the conversation id (Claude Code or OpenCode) whose pane may store a review on an open ask with daneel review: a note shown beside the ask, never an answer to it";
+    /// settings: what an unset asks.reviewer amounts to
+    ASKS_REVIEWER_UNSET = "none: no review is kept";
     /// settings, log: how much the service logs
     LOG_LEVEL = "how much the service logs", "cuánto registra el servicio", "jak dużo loguje usługa";
     /// settings, stale: a host silent this long is off (·); until then what it said holds (◐)

@@ -12,6 +12,10 @@ pub enum Exit {
     Human = 3,
     /// Part of the work succeeded: some hosts answered and some did not.
     Partial = 4,
+    /// `daneel review` from a pane that is not the reviewer's (`asks.reviewer`), or with no reviewer set.
+    NotReviewer = 5,
+    /// `daneel review` of a pane that has no open ask.
+    NoAsk = 6,
     /// What was waited for did not come in the time given (`daneel wait --timeout`); 124 as timeout(1) says it.
     Timeout = 124,
 }
@@ -97,6 +101,8 @@ codes! {
     ProgramMissing "program_missing" Human PROGRAM_MISSING detail "the program is not on that host's PATH"
     NotPasted "not_pasted" Human NOT_PASTED detail "nothing was pasted: the pane is not an agent at its prompt"
     Timeout "timeout" Timeout TIMEOUT detail "what was waited for did not come in time"
+    NotReviewer "not_reviewer" NotReviewer NOT_REVIEWER detail "only the pane of the conversation that asks.reviewer names may review an ask"
+    NoAsk "no_ask" NoAsk NO_ASK detail "that pane has no open ask"
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

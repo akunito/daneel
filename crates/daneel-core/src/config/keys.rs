@@ -38,6 +38,8 @@ pub enum Kind {
     Url,
     /// A list of machines, each a `hosts.<name>` once.
     Names,
+    /// A conversation id of Claude Code or OpenCode (`config::valid_conversation`), or `none`.
+    Conversation,
 }
 
 /// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
@@ -129,8 +131,8 @@ const fn key(
 
 use Apply::{Open, Reload, Restart, Tmux};
 use Kind::{
-    Bool, Colour, Enum, Hours, Int, Keys, Label, Milli, Name, Names, Path, Paths, PrefixKey,
-    Program, Size, Url, Words,
+    Bool, Colour, Conversation, Enum, Hours, Int, Keys, Label, Milli, Name, Names, Path, Paths,
+    PrefixKey, Program, Size, Url, Words,
 };
 use Scope::{Local, Machine, Shared};
 
@@ -730,6 +732,15 @@ pub const ALL: &[Key] = &[
         Machine,
         Reload,
         &daneel_i18n::keys::INBOX_REPORT_WINDOW,
+    ),
+    key(
+        "asks.reviewer",
+        Conversation,
+        None,
+        Some(&daneel_i18n::keys::ASKS_REVIEWER_UNSET),
+        Local,
+        Reload,
+        &daneel_i18n::keys::ASKS_REVIEWER,
     ),
     key(
         "log.level",
@@ -1642,9 +1653,13 @@ mod tests {
                         && d.ends_with('"')
                         && d[2..8].bytes().all(|b| b.is_ascii_hexdigit())
                 }
-                Kind::Path | Kind::Program | Kind::Name | Kind::Label | Kind::Keys | Kind::Url => {
-                    d.starts_with('"') && d.ends_with('"') && d.len() > 2
-                }
+                Kind::Path
+                | Kind::Program
+                | Kind::Name
+                | Kind::Label
+                | Kind::Keys
+                | Kind::Url
+                | Kind::Conversation => d.starts_with('"') && d.ends_with('"') && d.len() > 2,
                 Kind::PrefixKey => crate::keymap::tmux_key(d.trim_matches('"')).is_ok(),
             };
             assert!(ok, "{}: default {d} is not a {:?}", k.name, k.kind);
@@ -1668,6 +1683,7 @@ mod tests {
                 "window",
                 "tailscale",
                 "inbox",
+                "asks",
                 "log",
                 "stale",
                 "counts",

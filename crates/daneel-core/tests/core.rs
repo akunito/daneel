@@ -356,10 +356,12 @@ fn codes_are_unique() {
             Exit::Usage,
             Exit::Human,
             Exit::Partial,
+            Exit::NotReviewer,
+            Exit::NoAsk,
             Exit::Timeout
         ]
         .map(|e| e as u8),
-        [0, 1, 2, 3, 4, 124]
+        [0, 1, 2, 3, 4, 5, 6, 124]
     );
 }
 
@@ -1351,6 +1353,24 @@ fn the_registry_ranges_are_what_validation_keeps() {
                     "\"8:00-9:00\"".into(),
                     "\"10:00-10:00\"".into(),
                     "\"23:00\"".into(),
+                    "1".into(),
+                ],
+            ),
+            // a UUID, an OpenCode id, the longest; a blank, a quote, a control character, a letter past ASCII, one too long, empty, not a string
+            Kind::Conversation => (
+                vec![
+                    "\"0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3\"".into(),
+                    "\"ses_4Fa9.x\"".into(),
+                    format!("\"{}\"", "a".repeat(128)),
+                    "\"none\"".into(),
+                ],
+                vec![
+                    "\"a b\"".into(),
+                    "\"a'b\"".into(),
+                    "\"a\\u001bb\"".into(),
+                    "\"zażółć\"".into(),
+                    format!("\"{}\"", "a".repeat(129)),
+                    "\"\"".into(),
                     "1".into(),
                 ],
             ),

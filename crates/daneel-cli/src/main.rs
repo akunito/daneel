@@ -2532,6 +2532,7 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::Colour => "#rrggbb · ".to_owned(),
         Kind::PrefixKey => "a key or none · ".to_owned(),
         Kind::Names => "a list of hosts.<name>, each once · ".to_owned(),
+        Kind::Conversation => "a conversation id or none · ".to_owned(),
         _ => String::new(),
     }
 }

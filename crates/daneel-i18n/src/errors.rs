@@ -46,6 +46,8 @@ crate::texts! {
     PROGRAM_MISSING = "the program is not on that host's PATH", "el programa no está en el PATH de ese equipo", "programu nie ma w PATH tego komputera";
     NOT_PASTED = "nothing was pasted: the pane is not an agent at its prompt";
     TIMEOUT = "what was waited for did not come in time";
+    NOT_REVIEWER = "only the pane of the conversation that asks.reviewer names may review an ask";
+    NO_ASK = "that pane has no open ask";
 }
 
 crate::texts! {

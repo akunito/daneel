@@ -34,6 +34,8 @@ pub struct Config {
     pub tailscale_program: Option<String>,
     /// The inbox server this machine reports to (docs/inbox.md); none: nothing of the inbox exists
     pub inbox: Option<Inbox>,
+    /// `asks.reviewer`: the one conversation (Claude Code or OpenCode) whose pane may store a review on an open ask; none: no review is kept
+    pub asks_reviewer: Option<String>,
     pub log_level: Level,
     /// The local tmux server's socket; where tmux would look when unset.
     pub tmux_socket: Option<String>,
@@ -558,6 +560,17 @@ fn build(tree: &Value) -> Result<Config, Error> {
         }),
     };
 
+    let a = t.table("asks")?;
+    a.only(&keys::under("asks"))?;
+    let asks_reviewer = a.str("reviewer")?.filter(|c| *c != "none");
+    if asks_reviewer.is_some_and(|c| !valid_conversation(c)) {
+        return Err(invalid(
+            "asks.reviewer",
+            "must be a conversation id: 1 to 128 of a-z, A-Z, 0-9, ., - and _, or none",
+        ));
+    }
+    let asks_reviewer = asks_reviewer.map(str::to_owned);
+
     let l = t.table("log")?;
     l.only(&keys::under("log"))?;
     let log_level = match l.str("level")? {
@@ -923,6 +936,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         sync_command,
         tailscale_program,
         inbox,
+        asks_reviewer,
         log_level,
         tmux_socket,
         tmux_push,
@@ -1131,6 +1145,14 @@ fn size(s: &str) -> Option<(u8, u8)> {
             .filter(|n| (30..=100).contains(n))
     };
     Some((one(w)?, one(h)?))
+}
+
+/// A conversation id as `asks.reviewer` takes it: Claude Code's is a UUID, OpenCode's `ses_` and letters and digits; 1 to 128 of a-z, A-Z,
+/// 0-9, `.`, `-` and `_`: what the agent's list keeps as it is (its other characters become `_`).
+pub fn valid_conversation(s: &str) -> bool {
+    (1..=128).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
 /// A label (hosts.<n>.alias): 1 to 12 columns, counted from above (anything from U+1100 on as two, which tmux may draw as one), so that it
