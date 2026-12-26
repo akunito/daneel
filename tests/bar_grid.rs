@@ -2552,9 +2552,26 @@ fn settled_bytes(path: &std::path::Path) -> u64 {
     }
 }
 
+/// The rows of the test's pane drawn in these bytes of its client's terminal: a whole repaint draws each of them again, a redraw of the status
+/// lines none.
+fn pane_rows(bytes: &[u8]) -> usize {
+    const ROW: &[u8] = b"a whole repaint draws again ";
+    bytes.windows(ROW.len()).filter(|w| *w == ROW).count()
+}
+
+/// Bytes a person can read in an assertion's message: escapes as \e, the first `most` of them.
+fn shown(bytes: &[u8], most: usize) -> String {
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(most)]);
+    text.replace('\x1b', "\\e")
+}
+
 /// A move from one uncut pill to the next repaints no screen: in tmux 3.8a any set-option redraws every client whole (hover.nix, why the state
-/// is in the environment), and with the hover's state in options each such move was a whole screen to every client. Its negative: one set
-/// -g of an option is a whole screen here, so the count would see one.
+/// is in the environment), and with the hover's state in options each such move was a whole screen to every client. What is counted is the
+/// pane's rows drawn again, not bytes: a byte bound (under 200 for the move, over 1500 for a set-option) was red at a load of ~30, "a move
+/// drew 1635 bytes" (2026-12-26). That was the hosts line's clock turning a minute inside the window: tmux then draws all the status lines
+/// again, 1635 bytes and none of the pane's rows (reproduced by a move made just after a minute turned: the same 1635 bytes, ending in the new
+/// time); a whole repaint here is 3394 bytes with the 30 rows. A loaded machine only makes the window longer. Its negative: one set -g of
+/// an option draws the pane's rows here, so the count would see one.
 #[test]
 fn a_move_from_pill_to_pill_repaints_no_screen() {
     let Some(d) = hover_grid("gridhoverbytes", &HOVER_TABS) else {
@@ -2582,21 +2599,36 @@ fn a_move_from_pill_to_pill_repaints_no_screen() {
     let (x, y) = d.at("2 bravo");
     rest(&d, (x + 3, y), "2 bravo");
     reached(&d, "bravo");
-    let at_bravo = settled_bytes(&path);
+    let at_bravo = settled_bytes(&path) as usize;
     let (x, y) = d.at("3 charlie");
     rest(&d, (x + 3, y), "3 charlie");
     reached(&d, "charlie");
-    let moved = settled_bytes(&path) - at_bravo;
+    let at_charlie = settled_bytes(&path) as usize;
     d.here.ok(&["set-option", "-g", "@daneel_repaint", "1"]);
-    let repaint = settled_bytes(&path) - at_bravo - moved;
-    d.here.ok(&["set-option", "-gu", "@daneel_repaint"]);
-    assert!(
-        repaint > 1500,
-        "a set-option drew {repaint} bytes: this test sees no repaint"
+    // the repaint's rows, all 30 of them, are waited for: a settling that ended before they came saw none (fails red, not silent)
+    let all = daneel_lab::until(
+        "a whole repaint after the set-option",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let all = std::fs::read(&path).expect("the bytes");
+            let rows = pane_rows(all.get(at_charlie..).unwrap_or_default());
+            if rows >= 30 {
+                Ok(all)
+            } else {
+                Err(format!("{rows} rows"))
+            }
+        },
     );
-    assert!(
-        moved < 200,
-        "a move from pill to pill drew {moved} bytes (a whole repaint here: {repaint})"
+    d.here.ok(&["set-option", "-gu", "@daneel_repaint"]);
+    let moved = &all[at_bravo..at_charlie];
+    let rows = pane_rows(moved);
+    assert_eq!(
+        rows,
+        0,
+        "a move from pill to pill drew {rows} rows of the pane in {} bytes: {}",
+        moved.len(),
+        shown(moved, 2000)
     );
 }
 
