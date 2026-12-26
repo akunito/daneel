@@ -356,7 +356,7 @@ fn the_state_log_holds_no_names() {
         "\x1b",
         "\\u001b",
         "q'",
-        "\"q",
+        "\"q'",
         "NL-9c",
         "\x07",
         "\\u0007",
@@ -465,8 +465,14 @@ fn the_state_log_holds_no_names() {
     };
     set(&a, "busy");
     l.wait("busy", |_| shows(pa, "working"));
-    // a plain word that is no state: kept out as `unknown`, and over the agent in front no state at all
-    set(&a, "HOSTILE-4e1a");
+    // the whole marker as the hook's word: tmux 3.8a's `set -p` takes ESC, BEL and LF and gives them back (measured 2026-12-26), so this is
+    // the way control characters reach the agent; it is no state word, so over the agent in front there is no state at all
+    set(&a, marker);
+    assert_eq!(
+        l.h.tmux("host-a", &["show-options", "-p", "-v", "-t", &a, "@claude"]),
+        marker,
+        "tmux did not keep the whole marker as the word"
+    );
     l.h.tmux("host-a", &["kill-window", "-t", &b]);
     let want = [
         "state.first".to_owned(),
