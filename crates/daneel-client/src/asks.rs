@@ -365,7 +365,7 @@ impl Inbox {
                 a.agent,
                 a.conversation,
             ));
-            // only with a review: a line of nine fields is what a service of before reads, so a rollback keeps its asks. The review holds no
+            // only with a review: a line of nine fields is what a service of before reads, so a rollback keeps its asks that have no review (a reviewed one comes back at the next poll with a new id). The review holds no
             // tab or newline (review_refused): the line stays whole
             if !a.review.is_empty() {
                 s.push('\t');
@@ -1593,7 +1593,7 @@ mod tests {
         );
         i.review("host-a", 2, "only reads: fine \u{2764}\u{fe0f}");
         i.save().expect("save");
-        // a line with no review has the nine fields an older service reads: a rollback keeps its asks
+        // a line with no review has the nine fields an older service reads: a rollback keeps the asks that have no review
         let written = std::fs::read_to_string(&file).expect("read");
         let fields: Vec<usize> = written
             .lines()
