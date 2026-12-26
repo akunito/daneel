@@ -2557,7 +2557,7 @@ fn put_cut_right_after_its_folder_is_made_leaves_nothing() {
         std::fs::write(
             &shim,
             format!(
-                "#!/bin/sh\n'{}' \"$@\" || exit $?\ncase $1 in ????????????????) kill -HUP $PPID; sleep 1 ;; esac\nexit 0\n",
+                "#!/bin/sh\n'{}' \"$@\" || exit $?\ncase $1 in ????????????????) : > \"$HOME/shim-hup\"; kill -HUP $PPID; sleep 1 ;; esac\nexit 0\n",
                 real.display()
             ),
         )
@@ -2567,7 +2567,7 @@ fn put_cut_right_after_its_folder_is_made_leaves_nothing() {
             &std::env::var_os("PATH").expect("PATH"),
         )))
         .expect("PATH");
-        let o = Command::new(shell)
+        let mut o = Command::new(shell)
             .args([AGENT, "put", "10", "half"])
             .env_clear()
             .env("PATH", &path)
@@ -2575,18 +2575,23 @@ fn put_cut_right_after_its_folder_is_made_leaves_nothing() {
             .env("HOME", &state)
             .env("XDG_STATE_HOME", &state)
             .current_dir(&state)
-            .stdin(std::process::Stdio::null())
-            .output()
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
             .expect("agent");
+        // the whole file on its input: an agent the HUP missed (ignored on entry: nohup, some wrappers) answers OK, or ERR cut, never nothing
+        let _ = std::io::Write::write_all(&mut o.stdin.take().expect("stdin"), b"0123456789");
+        let o = o.wait_with_output().expect("agent");
         assert_ne!(o.status.code(), Some(0), "{shell}");
-        // the shim ran: its folder was made (the files folder is there) and the agent did not answer OK
+        // the shim hung it up on the folder's mkdir (its mark), and the hang-up path prints nothing
         assert!(
-            state.join("daneel/files").is_dir(),
-            "{shell}: no files folder"
+            state.join("shim-hup").is_file(),
+            "{shell}: the shim did not hang up"
         );
-        assert!(
-            !String::from_utf8_lossy(&o.stdout).starts_with("OK "),
-            "{shell}"
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout),
+            "",
+            "{shell}: the hang-up did not end it"
         );
         assert_eq!(
             put_folders(&state),
