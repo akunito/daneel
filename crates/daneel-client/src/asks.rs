@@ -18,12 +18,15 @@ pub(crate) const FILE: &str = "asks";
 const HEADER: &str = "daneel-asks 1";
 /// More than any file this writes: MAX_PANES lines of at most ~700 bytes for a few hosts; one larger is not read (none come back).
 const MOST: u64 = 4 << 20;
+/// The wire's numbers are i64: an id and `next` past it are not this service's (and the next id after the last must fit too).
+const ID_MOST: u64 = i64::MAX as u64;
 /// A conversation id is a short token; a longer value is not kept.
 const CONVERSATION_MOST: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Ask {
-    /// This service's number for it: one more than any before, also across restarts (the file keeps the next one). `wait --new` counts from it.
+    /// This service's number for it: one more than any before, and across restarts while the file is written (the file keeps the next one;
+    /// after a failed write a restart may give a number again). `wait --new` counts from it and copes with a count that went back.
     pub(crate) id: u64,
     /// The host's name in the configuration.
     pub(crate) host: String,
@@ -115,11 +118,13 @@ impl Inbox {
             .and_then(|h| h.strip_prefix(HEADER))
             .and_then(|n| n.strip_prefix(' '))
             .and_then(|n| n.parse::<u64>().ok())
+            .filter(|n| *n <= ID_MOST)
         else {
             return;
         };
         self.next = next.max(1);
-        for l in lines {
+        // MAX_PANES a host at most: what is past it is not this service's file, and the duplicate scan below stays bounded
+        for l in lines.take(daneel_proto::MAX_PANES.saturating_mul(hosts.len())) {
             let f: Vec<&str> = l.split('\t').collect();
             let [
                 id,
@@ -138,8 +143,8 @@ impl Inbox {
             let server = server
                 .split_once('-')
                 .and_then(|(p, s)| Some((p.parse::<u32>().ok()?, s.parse::<u64>().ok()?)));
-            let (Ok(id), Some(host), Some(server), Ok(pane), Some(kind), Ok(since), Some(agent)) = (
-                id.parse::<u64>(),
+            let (Some(id), Some(host), Some(server), Ok(pane), Some(kind), Ok(since), Some(agent)) = (
+                id.parse::<u64>().ok().filter(|i| *i < ID_MOST),
                 hosts.iter().find(|h| **h == host),
                 server,
                 pane.parse::<u32>(),
@@ -529,7 +534,8 @@ fn read_small(file: &Path) -> Option<String> {
     std::fs::read_to_string(file).ok()
 }
 
-/// Whole or not at all: beside it by a temporary name of this process, synced, renamed over it; 0600 in a folder only this user can use.
+/// Whole or not at all: beside it by a temporary name of this process, synced, renamed over it; 0600. The folder is made 0700 when this makes
+/// it; one that is there keeps its mode.
 fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
     let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::DirBuilder::new()
@@ -803,6 +809,37 @@ mod tests {
         w.write((2, "new\n".into(), file.clone())).expect("write");
         w.write((1, "old\n".into(), file.clone())).expect("skip");
         assert_eq!(std::fs::read_to_string(&file).expect("read"), "new\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Numbers past i64::MAX (the wire's) are refused, a low header gives way to the highest id, and the lines read stop at MAX_PANES a host:
+    /// the duplicate scan stays bounded.
+    #[test]
+    fn the_file_is_bounded_and_its_numbers_fit() {
+        let dir = std::env::temp_dir().join(format!("daneel-asks-b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let file = dir.join(FILE);
+        let line = |id: u64, pane: u32| format!("{id}\thost-a\t7-9\t{pane}\tother\t50\t0\t\t\n");
+        let big = i64::MAX as u64 + 1;
+        std::fs::write(&file, format!("daneel-asks 1 {big}\n{}", line(3, 1))).expect("write");
+        let i = Inbox::load(Some(file.clone()), &["host-a"]);
+        assert!(i.open().is_empty() && i.next == 1, "{:?}", i.open());
+        std::fs::write(
+            &file,
+            format!("daneel-asks 1 1\n{}{}", line(big, 1), line(7, 2)),
+        )
+        .expect("write");
+        let i = Inbox::load(Some(file.clone()), &["host-a"]);
+        assert_eq!(panes(&i), [("host-a", 2, "other")]);
+        assert_eq!(i.next, 8);
+        let mut text = "daneel-asks 1 1\n".to_owned();
+        for n in 0..daneel_proto::MAX_PANES as u32 + 3 {
+            text.push_str(&line(u64::from(n) + 1, n));
+        }
+        std::fs::write(&file, text).expect("write");
+        let i = Inbox::load(Some(file.clone()), &["host-a"]);
+        assert_eq!(i.open().len(), daneel_proto::MAX_PANES);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
