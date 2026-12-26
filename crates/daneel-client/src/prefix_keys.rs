@@ -357,6 +357,24 @@ pub fn hand_made(command: &str) -> bool {
         .is_some_and(|rest| rest.split_whitespace().any(program))
 }
 
+/// What was on KEY before Daneel, as the records say: the `_was` of the action whose key it is (after a rollback where the keys moved
+/// in between, that may be another action than the one taking it now), unless that is itself an old bar's binding; with no record,
+/// tmux's own (audit of the bump to 54780ec0).
+fn before_daneel(s: &Server, key: &str) -> String {
+    match s.options.iter().find(|o| o.at == key) {
+        Some(o) => not_hand_made(&o.was, key),
+        None => stock_line(key),
+    }
+}
+
+/// WAS, unless it is an old bar's hand-made binding (a version before the rollback rule could keep one): then tmux's own on KEY.
+fn not_hand_made(was: &str, key: &str) -> String {
+    match was_bound(was) {
+        Some(b) if hand_made(&b.command) => stock_line(key),
+        _ => was.to_owned(),
+    }
+}
+
 /// What a run changes: the lines it sources, and the keys it binds, each with what the key had before.
 #[derive(Debug, Default)]
 pub struct Plan {
@@ -380,7 +398,6 @@ enum Slot<'s> {
 /// key given up gets back what was there before Daneel where it is still Daneel's binding (one a person bound after is left alone).
 pub fn plan(s: &Server, want: &[Option<String>; 5], load: bool) -> Plan {
     let mut p = Plan::default();
-    let fresh = s.fresh();
     let mut slots: Vec<(&str, Slot<'_>)> = s
         .table
         .iter()
@@ -433,20 +450,14 @@ pub fn plan(s: &Server, want: &[Option<String>; 5], load: bool) -> Plan {
             _ => None,
         };
         let was = if keep {
-            o.was.clone()
+            not_hand_made(&o.was, key)
         } else {
             match slot {
                 Some(Slot::Back(w)) => w.clone().unwrap_or_default(),
                 // an old bar's binding is never the person's, records or not: after a rollback to a bar that binds its keys by hand and
                 // this one again, its records are still there and the key has the old bar's (the dotfiles' switch test, 2026-12-25). What
-                // was there before Daneel is then the record's own, on the key the action had; else tmux's own.
-                Some(Slot::Now(b)) if hand_made(&b.command) => {
-                    if fresh || o.at != key {
-                        stock_line(key)
-                    } else {
-                        o.was.clone()
-                    }
-                }
+                // was there before Daneel is then what the records say of that key, whichever action had it; else tmux's own.
+                Some(Slot::Now(b)) if hand_made(&b.command) => before_daneel(s, key),
                 Some(Slot::Now(b)) => b.line(),
                 Some(Slot::Taken) | None => String::new(),
             }
@@ -475,7 +486,7 @@ pub fn plan(s: &Server, want: &[Option<String>; 5], load: bool) -> Plan {
             if let Slot::Now(b) = slot
                 && hand_made(&b.command)
             {
-                match stock_line(key) {
+                match before_daneel(s, key) {
                     s if s.is_empty() => {
                         let _ = writeln!(l, "unbind-key -T prefix {}", escaped_key(key));
                     }
@@ -1092,6 +1103,82 @@ mod tests {
             p.lines
                 .contains(&was("bind-key -T prefix g display-message mine"))
                 && !p.lines.contains(&stock_line("x")),
+            "{}",
+            p.lines
+        );
+    }
+
+    #[test]
+    fn an_old_bars_key_gets_back_what_its_record_kept_and_no_kept_old_binding_stays() {
+        let old = "/nix/store/9bnx3hirp5bqd730lawj4qrh7fw6j4jk-daneel/bin/daneel";
+        let next = format!(
+            "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' {old} next >/dev/null 2>&1 || :\""
+        );
+        let panel = format!(
+            "if-shell -F \"#{{e|<|:#{{client_width}},140}}\" {{ run-shell -C \"display-popup -E -E -b rounded -w 80 -e DANEEL_CLIENT=#{{client_name}} '{old} panel'\" }}"
+        );
+        assert!(hand_made(&next) && hand_made(&panel));
+        let mine = "bind-key -T prefix a display-message mine";
+        // next's record: on a, where the person had a binding of their own; then a rollback to a bar that binds a by hand, and now next
+        // moves to n: a gets the person's binding back, not tmux's own (nothing)
+        let moved = |was: &str| {
+            let mut s = Server {
+                table: vec![bound("a", &next)],
+                ..Server::default()
+            };
+            s.options[1] = Options {
+                cmd: "cmd1".into(),
+                at: "a".into(),
+                ours: bound("a", "OURS-next").ours(),
+                was: was.into(),
+            };
+            s
+        };
+        let mut want: [Option<String>; 5] = Default::default();
+        want[1] = Some("n".into());
+        let p = plan(&moved(mine), &want, true);
+        assert!(
+            p.lines.contains(&format!("\n{mine}\n"))
+                && !p.lines.contains("unbind-key -T prefix a\n"),
+            "{}",
+            p.lines
+        );
+        // negative: no binding of the person's in the record: a is unbound, as tmux has it
+        let p = plan(&moved(""), &want, true);
+        assert!(p.lines.contains("unbind-key -T prefix a\n"), "{}", p.lines);
+        // a key kept as Daneel's whose record holds an old bar's binding (written before the rollback rule): tmux's own is kept instead
+        let kept = |was: String| {
+            let mut s = Server {
+                table: vec![bound("g", "OURS-panel")],
+                ..Server::default()
+            };
+            s.options[0] = Options {
+                cmd: "cmd0".into(),
+                at: "g".into(),
+                ours: bound("g", "OURS-panel").ours(),
+                was,
+            };
+            s
+        };
+        let mut want: [Option<String>; 5] = Default::default();
+        want[0] = Some("g".into());
+        let line = |w: &str| {
+            let mut e = String::from("set -g @daneel_key_panel_was ");
+            quoted(&mut e, w);
+            e.push('\n');
+            e
+        };
+        let p = plan(&kept(format!("bind-key -T prefix g {panel}")), &want, true);
+        assert!(p.lines.contains(&line(&stock_line("g"))), "{}", p.lines);
+        // negative: a person's binding in the record is kept as it is
+        let p = plan(
+            &kept("bind-key -T prefix g display-message mine".into()),
+            &want,
+            true,
+        );
+        assert!(
+            p.lines
+                .contains(&line("bind-key -T prefix g display-message mine")),
             "{}",
             p.lines
         );
