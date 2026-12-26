@@ -265,14 +265,15 @@ impl Engine {
                 && !input.stale.contains(&i.host)
         };
         // after a restart: what is on the screen, as the kind it was told as (one that changed meanwhile is said again), and the done items
-        // told. An ask or error the way out closed is not on the screen any more, so it is said again
+        // told, and an ended agent's last word told (Ctrl-Z across a restart). An ask or error the way out closed is not on the screen any
+        // more, so it is said again
         let kept = |key: &str| self.kept.iter().find(|(_, k, _)| k == key).map(|t| t.2);
         for i in input.items {
             let kind = if self.adopted.contains(&i.key) {
                 self.urgent |= i.kind != Kind::Done;
                 kept(&i.key).unwrap_or(i.kind)
-            } else if i.kind == Kind::Done && kept(&i.key) == Some(Kind::Done) {
-                Kind::Done
+            } else if (i.kind == Kind::Done || i.ended) && kept(&i.key) == Some(i.kind) {
+                i.kind
             } else {
                 continue;
             };
@@ -1657,6 +1658,26 @@ mod tests {
             shown(go(&mut e, &at(std::slice::from_ref(&a), 311), &s)).0,
             "laptop · tab 4 mobile asks"
         );
+        // a restart during the spell: what the service before told of the ended pane is taken as told, and nothing is said after fg
+        let restarted = |kept: bool| {
+            let mut e = Engine::default();
+            if kept {
+                e.adopt_told(vec![("laptop".to_owned(), "a".to_owned(), Kind::Asks)]);
+            }
+            for now in 0..300 {
+                assert_eq!(
+                    go(&mut e, &at(std::slice::from_ref(&stopped), now), &s),
+                    None,
+                    "{now}"
+                );
+            }
+            (300..600)
+                .filter_map(|now| go(&mut e, &at(std::slice::from_ref(&a), now), &s))
+                .count()
+        };
+        assert_eq!(restarted(true), 0);
+        // negative: nothing kept from before, and the ask is told
+        assert_eq!(restarted(false), 1);
         // stopped inside the delay, never told: told after fg once it has waited
         let mut e = Engine::default();
         go(&mut e, &at(std::slice::from_ref(&a), 0), &s);
