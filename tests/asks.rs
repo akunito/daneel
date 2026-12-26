@@ -254,10 +254,33 @@ fn an_ask_shown_on_a_client_is_seen() {
     wait_asks(&l, "seen", |v| {
         v.len() == 1 && field(&v[0], "seen").as_bool() == Some(true)
     });
-    // detached again: it stays seen
+    // detached again: it stays seen, also after the polls that saw it detached
     l.h.tmux("host-a", &["detach-client", "-s", "main"]);
+    let calls = l.calls("host-a");
+    daneel_lab::until(
+        "two polls more",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || {
+            if l.calls("host-a") >= calls + 2 {
+                Ok(())
+            } else {
+                Err(String::new())
+            }
+        },
+    );
+    assert_eq!(l.h.tmux("host-a", &["list-clients"]), "");
     let list = asks(&l);
     assert_eq!(field(&list[0], "seen").as_bool(), Some(true), "{list:?}");
+    // no tmux server there any more (tmux_down): the ask has ended, as `server`
+    l.h.stop_tmux("host-a");
+    wait_asks(&l, "closed with its server", <[Value]>::is_empty);
+    let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+    let why: Vec<String> = log_events(&log, "ask.close")
+        .iter()
+        .filter_map(|v| Some(v.get("k")?.get("why")?.as_str()?.to_owned()))
+        .collect();
+    assert_eq!(why, ["server"], "{log}");
 }
 
 fn spawn_wait(l: &Lab, args: &[&str]) -> Child {
