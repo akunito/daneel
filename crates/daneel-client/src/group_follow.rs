@@ -5,7 +5,7 @@
 //! exactly the group, holds none of the line's conversations and is a tab the restore made. Each line is settled once a tmux server run, so
 //! a person's change afterwards is never undone. Other machines' tabs are theirs to correct.
 //!
-//! Cost: the socket path is asked once a server run, the record read once and again when it changes (a stat a poll); tmux is asked about groups
+//! Only in the first ten minutes of a tmux server (FOLLOW_SECS). Cost: the socket path is asked once a server run, the record read once and again when it changes (a stat a poll); tmux is asked about groups
 //! only when the snapshot the poll already has shows a recorded conversation in another tab, and again only when that set changes.
 
 use crate::group::name_ok;
@@ -22,6 +22,15 @@ const DEADLINE: Duration = Duration::from_secs(2);
 /// rarely; its record ends being one of before at its first save).
 const WAIT_FIRST: Duration = Duration::from_secs(2);
 const WAIT_MOST: Duration = Duration::from_secs(300);
+/// Corrections only in this long after the tmux server started: continuum restores at the server's start and the resumed agents' hooks set
+/// their ids within seconds, while a line whose conversation never comes back would otherwise wait until the first save, and a `claude
+/// --resume` of it hours later would take the group off the tab the person kept working in (audit). A restore by hand later than this puts
+/// the groups back by place only. Anchored on the server's start, not the service's, so that a service started again does not open it anew.
+const FOLLOW_SECS: u64 = 600;
+
+fn following(start_time: u64, now: u64) -> bool {
+    now <= start_time.saturating_add(FOLLOW_SECS)
+}
 
 /// POSIX cksum's CRC (the agent names a server's records by the cksum of its socket path, `save_filter_record_path`): the CRC-32 of the bytes
 /// and then of their length, least significant byte first and only as many bytes as it needs, not reflected, complemented. Written here rather
@@ -251,13 +260,14 @@ fn decide(
         }
     }
     let mut acts = Vec::new();
+    let mut freed = Vec::new();
     let mut done = Vec::new();
     for (k, &(i, w)) in cands.iter().enumerate() {
         if moving[k] {
             if let Some(r) = clears[k]
                 && !cands.iter().enumerate().any(|(j, c)| moving[j] && c.1 == r)
             {
-                acts.push(Act::Clear(r));
+                freed.push(Act::Clear(r));
             }
             done.push(i);
             continue;
@@ -275,12 +285,15 @@ fn decide(
             done.push(i);
         }
     }
-    // the clears first: a tab both freed and given another group keeps the new one
+    // the sets first, then the clears (never of a tab a set targets, above): a list that fails half way (a target tab killed meanwhile ends it
+    // at its set) then leaves the recorded place its group rather than no tab with it (measured on 3.8a by the audit: clear, set of a gone
+    // window, rest of the list not run)
     for (k, &(i, w)) in cands.iter().enumerate() {
         if moving[k] {
             acts.push(Act::Set(w, i));
         }
     }
+    acts.append(&mut freed);
     (acts, done)
 }
 
@@ -290,7 +303,7 @@ pub(crate) struct Follow {
     record: Option<PathBuf>,
     /// The socket path could not be asked: not before then.
     path_retry: Option<Instant>,
-    stamp: Option<(SystemTime, u64)>,
+    stamp: Option<(SystemTime, u64, u64)>,
     lines: Vec<Line>,
     /// The lines settled in this server run, by their text.
     settled: Vec<String>,
@@ -313,6 +326,13 @@ impl Follow {
                 run: Some(run),
                 ..Follow::default()
             };
+        }
+        let epoch = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if !following(run.1, epoch) {
+            self.lines.clear();
+            return None;
         }
         let now = Instant::now();
         if self.record.is_none() {
@@ -374,6 +394,8 @@ impl Follow {
             Act::Set(..) => (m + 1, c),
             Act::Clear(_) => (m, c + 1),
         });
+        let settled = &self.settled;
+        self.lines.retain(|l| !settled.contains(&l.text));
         self.asked = candidates(&self.lines, &mut self.settled, &r.panes);
         self.again = None;
         self.wait = Duration::ZERO;
@@ -394,10 +416,12 @@ impl Follow {
         let Some(path) = &self.record else {
             return;
         };
+        use std::os::unix::fs::MetadataExt;
+        // the inode too: a record replaced by one of the same size within the clock's step (the agent writes a new file and moves it)
         let stamp = std::fs::metadata(path)
             .ok()
             .filter(std::fs::Metadata::is_file)
-            .and_then(|m| Some((m.modified().ok()?, m.len())));
+            .and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())));
         if stamp == self.stamp {
             return;
         }
@@ -405,10 +429,13 @@ impl Follow {
         self.lines.clear();
         self.asked.clear();
         self.again = None;
-        let Some((_, len)) = stamp.filter(|&(_, len)| len <= MOST) else {
+        let Some((_, len, _)) = stamp.filter(|&(_, len, _)| len <= MOST) else {
             return;
         };
-        let Ok(bytes) = std::fs::read(path) else {
+        let mut bytes = Vec::with_capacity(len as usize);
+        let Ok(_) = std::fs::File::open(path).and_then(|f| {
+            std::io::Read::read_to_end(&mut std::io::Read::take(f, MOST + 1), &mut bytes)
+        }) else {
             return;
         };
         if bytes.len() as u64 != len {
@@ -431,6 +458,8 @@ impl Follow {
 /// The agent's record of this server's groups: `groups.CKSUM` of the socket path as tmux says it, in Daneel's state folder (as the agent's
 /// `save_filter_record_path`; terminal.rs `state_path`, which also asks an absolute HOME where the agent asks only a set one).
 fn record_path(config: &Config) -> Option<PathBuf> {
+    // no state folder (HOME relative or unset): no tmux call either, every WAIT_MOST
+    crate::terminal::state_path("")?;
     let out = daneel_transport::local_tmux_bytes(
         config,
         &["display-message", "-p", "#{socket_path}"],
@@ -477,7 +506,7 @@ fn ask(config: &Config, windows: &[u32]) -> Option<Asked> {
     Some((restored.to_owned(), from, groups))
 }
 
-/// The corrections in one command list, the clears first; then the bar laid out again where there is one (not the saver: a save now would
+/// The corrections in one command list, in `decide`'s order (the sets first); then the bar laid out again where there is one (not the saver: a save now would
 /// make the record this server's, and end the corrections still waiting for a conversation).
 fn act(config: &Config, acts: &[Act], lines: &[Line]) -> bool {
     let ids: Vec<String> = acts
@@ -663,7 +692,7 @@ mod tests {
             from: None,
         };
         let (acts, done) = decide(&lines, &[], &[(0, 13)], &panes, &seen);
-        assert_eq!(acts, [Act::Clear(11), Act::Set(13, 0)]);
+        assert_eq!(acts, [Act::Set(13, 0), Act::Clear(11)]);
         assert_eq!(done, [0]);
         // the recorded place is the person's own tab (a pane from before the restore): the group stays there, and goes to the new tab too
         let seen = Seen {
@@ -680,6 +709,14 @@ mod tests {
         };
         let (acts, _) = decide(&lines, &[], &[(0, 13)], &panes, &seen);
         assert_eq!(acts, [Act::Set(13, 0)]);
+    }
+
+    #[test]
+    fn corrections_only_soon_after_the_server_started() {
+        assert!(following(1000, 1000));
+        assert!(following(1000, 1000 + FOLLOW_SECS));
+        assert!(!following(1000, 1001 + FOLLOW_SECS));
+        assert!(following(u64::MAX, 0));
     }
 
     #[test]
