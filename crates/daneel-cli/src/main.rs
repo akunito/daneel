@@ -67,8 +67,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   seen --all              mark every done pane as seen: this tmux's, and every other machine's over your own ssh
   connect HOST            the service tries that host now (its waits between tries start again)
   asks                    the open asks of every host, oldest first, from the running service: host, server, pane, kind
-                          (permission, question, other), age, seen; an ask stays until its pane no longer asks (--json too)
-  wait [asks]             wait until there is an open ask and print it as asks does (--json: one object); --new: one that opened
+                          (permission, question, other), age, seen, fresh or stale (its host has not answered lately); an ask stays until its pane no longer asks (--json too)
+  wait [asks]             wait until there is an open ask, not a stale one, and print it as asks does (--json: one object); --new: one that opened
                           after the wait began; --timeout SECONDS (1 to 86400; none: no end), then exit 124. It only watches:
                           nothing is ever answered, typed or pasted into a pane
   new --on HOST FOLDER PROGRAM [--name NAME] [--dry-run]

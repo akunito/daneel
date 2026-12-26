@@ -65,6 +65,8 @@ pub(crate) struct Inbox {
     open: Vec<Ask>,
     next: u64,
     file: Option<PathBuf>,
+    /// When each host last answered (a poll, or one that found no terminal server), in this service's run: none yet for a host whose asks came from the file.
+    answered: Vec<(String, Instant)>,
     /// One more at each change that is to be written: a write of an older one, which lost the race for the writer, is skipped.
     generation: u64,
 }
@@ -104,6 +106,7 @@ impl Inbox {
             next: 1,
             file,
             generation: 0,
+            answered: Vec::new(),
         };
         if let Some(text) = inbox.file.as_deref().and_then(read_small) {
             inbox.parse(&text, hosts);
@@ -236,6 +239,10 @@ impl Inbox {
         partial: bool,
         now: i64,
     ) -> (Vec<Event>, bool) {
+        match self.answered.iter_mut().find(|(h, _)| h == host) {
+            Some((_, at)) => *at = Instant::now(),
+            None => self.answered.push((host.to_owned(), Instant::now())),
+        }
         let mut events = Vec::new();
         let mut changed = false;
         // (pane, kind, agent, conversation, shown): a window linked into two sessions lists its panes twice
@@ -330,9 +337,21 @@ impl Inbox {
         (events, changed)
     }
 
-    /// The socket's answer: `{"asks":[…],"next":N}`, oldest first.
-    pub(crate) fn wire(&self) -> String {
-        let asks: Vec<Value> = self.open.iter().map(ask_value).collect();
+    /// The socket's answer: `{"asks":[…],"next":N}`, oldest first. An ask is stale when its host has not answered since this service started,
+    /// or not within `stale_after`.
+    pub(crate) fn wire(&self, stale_after: Duration) -> String {
+        let asks: Vec<Value> = self
+            .open
+            .iter()
+            .map(|a| {
+                let since = self
+                    .answered
+                    .iter()
+                    .find(|(h, _)| *h == a.host)
+                    .map(|(_, at)| at.elapsed());
+                ask_value(a, since, since.is_none_or(|e| e > stale_after))
+            })
+            .collect();
         let mut s = Value::object([
             ("asks", Value::from(asks)),
             ("next", Value::Int(self.next as i64)),
@@ -343,7 +362,7 @@ impl Inbox {
     }
 }
 
-fn ask_value(a: &Ask) -> Value {
+fn ask_value(a: &Ask, answered: Option<Duration>, stale: bool) -> Value {
     Value::object([
         ("id", Value::Int(a.id as i64)),
         ("host", Value::from(a.host.as_str())),
@@ -371,6 +390,11 @@ fn ask_value(a: &Ask) -> Value {
         ("kind", Value::from(a.kind)),
         ("since", Value::Int(a.since)),
         ("seen", Value::Bool(a.seen)),
+        (
+            "answered_s",
+            answered.map_or(Value::Null, |d| Value::Int(d.as_secs() as i64)),
+        ),
+        ("stale", Value::Bool(stale)),
     ])
 }
 
@@ -386,6 +410,10 @@ pub struct Listed {
     pub kind: String,
     pub since: i64,
     pub seen: bool,
+    /// Seconds since its host last answered the service; none since the service started.
+    pub answered_s: Option<i64>,
+    /// Its host has not answered for a while (the service's limit): what it shows may be over.
+    pub stale: bool,
 }
 
 impl Listed {
@@ -403,19 +431,25 @@ impl Listed {
             ("since", Value::Int(self.since)),
             ("age_s", Value::Int(now.saturating_sub(self.since).max(0))),
             ("seen", Value::Bool(self.seen)),
+            (
+                "answered_s",
+                self.answered_s.map_or(Value::Null, Value::Int),
+            ),
+            ("stale", Value::Bool(self.stale)),
         ])
     }
 
-    /// One line: host, server, pane (what `daneel open` and `daneel snooze` take), kind, age, seen or unseen.
+    /// One line: host, server, pane (what `daneel open` and `daneel snooze` take), kind, age, seen or unseen, fresh or stale.
     pub fn line(&self, now: i64) -> String {
         format!(
-            "{} {} {} {} {} {}\n",
+            "{} {} {} {} {} {} {}\n",
             self.host,
             self.server,
             self.pane,
             self.kind,
             age(now.saturating_sub(self.since).max(0)),
-            if self.seen { "seen" } else { "unseen" }
+            if self.seen { "seen" } else { "unseen" },
+            if self.stale { "stale" } else { "fresh" }
         )
     }
 }
@@ -445,6 +479,8 @@ pub(crate) fn from_wire(v: &Value) -> Option<(Vec<Listed>, u64)> {
             kind: text("kind")?,
             since: a.get("since")?.as_i64()?,
             seen: a.get("seen")?.as_bool()?,
+            answered_s: a.get("answered_s").and_then(Value::as_i64),
+            stale: a.get("stale").and_then(Value::as_bool).unwrap_or(false),
         });
     }
     Some((out, next))
@@ -473,7 +509,8 @@ pub fn wait(
     let mut list = first;
     let mut failing: Option<Instant> = None;
     loop {
-        if let Some(a) = list.iter().find(|a| a.id >= from) {
+        // a stale ask may be over already: what comes is one its host still shows
+        if let Some(a) = list.iter().find(|a| a.id >= from && !a.stale) {
             return Ok(a.clone());
         }
         let left = timeout.map(|t| t.saturating_sub(start.elapsed()));
@@ -843,17 +880,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An ask of a host that has not answered since this service started, or not for longer than the limit, is stale; an answer makes it
+    /// fresh.
+    #[test]
+    fn a_host_that_has_not_answered_is_stale() {
+        let dir = std::env::temp_dir().join(format!("daneel-asks-s-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join(FILE);
+        let mut i = Inbox::load(Some(file.clone()), &["host-a"]);
+        i.see("host-a", &reply(7, vec![pane(1, "ask")]), 50);
+        i.save().expect("save");
+        let back = Inbox::load(Some(file.clone()), &["host-a"]);
+        let stale = |i: &Inbox, limit: Duration| {
+            let v = daneel_json::parse(i.wire(limit).trim_end()).expect("JSON");
+            let (l, _) = from_wire(&v).expect("asks");
+            (l[0].stale, l[0].answered_s)
+        };
+        let day = Duration::from_secs(86400);
+        assert_eq!(stale(&back, day), (true, None));
+        assert_eq!(stale(&i, day), (false, Some(0)));
+        assert_eq!(stale(&i, Duration::ZERO), (true, Some(0)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_wire_goes_and_comes_back() {
         let mut i = Inbox::load(None, &[]);
         i.see("host-a", &reply(7, vec![pane(1, "ask")]), 100);
-        let v = daneel_json::parse(i.wire().trim_end()).expect("JSON");
+        let v = daneel_json::parse(i.wire(Duration::from_secs(60)).trim_end()).expect("JSON");
         let (l, next) = from_wire(&v).expect("asks");
         assert_eq!(next, 2);
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].server, "7-9");
         assert_eq!(l[0].conversation.as_deref(), Some("c1"));
-        assert_eq!(l[0].line(225), "host-a 7-9 1 other 2m unseen\n");
+        assert_eq!(l[0].line(225), "host-a 7-9 1 other 2m unseen fresh\n");
         let object = l[0].json(225);
         let keys: Vec<&str> = object
             .as_object()
@@ -873,7 +933,9 @@ mod tests {
                 "kind",
                 "since",
                 "age_s",
-                "seen"
+                "seen",
+                "answered_s",
+                "stale"
             ]
         );
         assert!(from_wire(&daneel_json::parse("{}").expect("JSON")).is_none());
@@ -892,6 +954,8 @@ mod tests {
             kind: "other".into(),
             since: 1,
             seen: false,
+            answered_s: Some(0),
+            stale: false,
         };
         let calls = Cell::new(0);
         let answers = |n: usize| {
@@ -920,6 +984,16 @@ mod tests {
             "{:?}",
             t.elapsed()
         );
+        // a stale ask is not what came
+        let mut stale = one.clone();
+        stale.stale = true;
+        let e = wait(
+            || Ok((vec![stale.clone()], 4)),
+            false,
+            Some(Duration::from_secs(1)),
+        )
+        .expect_err("stale");
+        assert_eq!(e.code, daneel_core::Code::Timeout);
         let e = wait(
             || Err(daneel_core::Error::new(daneel_core::Code::NoService, "x")),
             false,

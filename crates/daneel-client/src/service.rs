@@ -2505,7 +2505,9 @@ fn answer(
             return peer.write_all(text.as_bytes());
         }
         g if g == request("asks", config) => {
-            let text = lock(&toasting.asks).wire();
+            // three polls missed, and never less than 5 s: a poll may take a few seconds on a busy machine
+            let stale_after = (3 * config.poll_interval).max(Duration::from_secs(5));
+            let text = lock(&toasting.asks).wire(stale_after);
             return peer.write_all(text.as_bytes());
         }
         g if g == request("budget", config) => {

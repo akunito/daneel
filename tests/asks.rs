@@ -146,6 +146,11 @@ fn an_ask_stays_until_its_pane_no_longer_asks() {
     service = l.service();
     let list = wait_asks(&l, "the restored ask", |v| !v.is_empty());
     assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(field(&list[0], "stale").as_bool(), Some(true), "{list:?}");
+    assert_eq!(field(&list[0], "answered_s"), &Value::Null, "{list:?}");
+    // a plain wait does not take an ask of a host that has not answered
+    let (rc, v) = run(&l, &["wait", "--timeout", "1"]);
+    assert_eq!(rc, Some(124), "{v}");
     for k in [
         "id",
         "host",
@@ -165,8 +170,9 @@ fn an_ask_stays_until_its_pane_no_longer_asks() {
     }
     frozen.resume();
     l.wait("both hosts after the restart", served);
-    let list = asks(&l);
-    assert_eq!(list.len(), 1, "{list:?}");
+    let list = wait_asks(&l, "fresh again", |v| {
+        v.len() == 1 && field(&v[0], "stale").as_bool() == Some(false)
+    });
     assert_eq!(field(&list[0], "id"), field(&b, "id"));
     assert_eq!(field(&list[0], "since"), field(&b, "since"));
     // answered while no service ran: closed at the first poll
@@ -361,11 +367,12 @@ fn wait_returns_when_a_pane_asks() {
     let words: Vec<&str> = line.split_whitespace().collect();
     assert!(
         o.status.code() == Some(0)
-            && words.len() == 6
+            && words.len() == 7
             && words[0] == "host-a"
             && words[1] == server(&l, "host-a")
             && words[3] == "permission"
-            && words[5] == "unseen",
+            && words[5] == "unseen"
+            && words[6] == "fresh",
         "{line:?}"
     );
 
