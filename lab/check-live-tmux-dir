@@ -1,5 +1,6 @@
 #!/bin/sh
-# Exits 1 if a test or one-off probe left a socket in the live tmux dirs or a tmux lock of a non-default server in the runtime dir.
+# Exits 1 if a test or one-off probe left a socket in the live tmux dirs, a tmux lock of a non-default server in the runtime dir, or a layout lock pair
+# (daneel/s/layout-*.lock, .wait) in the runtime dir of a server that is neither the default one nor has a socket in the live tmux dirs.
 # Run it at the end of every test run and after any manual tmux probe.
 set -eu
 . "$(dirname "$0")/tmux-lab.sh"
