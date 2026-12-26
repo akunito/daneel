@@ -5,6 +5,7 @@ mod local;
 pub mod new;
 pub mod osc;
 mod run;
+pub mod send;
 mod ssh;
 
 pub use local::peek as peek_here;

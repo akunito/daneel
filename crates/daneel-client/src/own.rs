@@ -1207,6 +1207,16 @@ pub fn paste(config: &Config, server: &str, pane: u32, text: &str) -> Result<Pas
     )
 }
 
+/// A file to another machine by its agent's `put` (daneel_transport::send): where it is there. `progress(read, size)` hears how far ssh read.
+pub fn send_file(
+    config: &Config,
+    host: &Host,
+    path: &std::path::Path,
+    progress: impl FnMut(u64, u64),
+) -> Result<daneel_transport::send::Sent, Error> {
+    daneel_transport::send::send_file(config, host, path, progress)
+}
+
 /// The paste for every caller (the CLI, dictation, groups, the inbox): this machine by its own tmux call ([`paste`]), another over the
 /// person's own login (`daneel-agent paste`). `Ok` says what came of it; `Err` is why it could not be tried, or that it is not known.
 pub fn paste_to(

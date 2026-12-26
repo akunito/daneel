@@ -12,6 +12,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
+use std::os::unix::fs::FileTypeExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,32 @@ fn out(cmd: &str, args: &[&str]) -> String {
         .expect("utf-8")
         .trim()
         .to_owned()
+}
+
+/// A FIFO with no writer: a plain open waits for one, an open with OPEN_NONBLOCK returns at once (send-file opens what it is given so).
+#[test]
+fn open_nonblock_opens_a_fifo_at_once() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!("daneel-sys-fifo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let fifo = dir.join("f");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let at = fifo.clone();
+    let opened = within("an open of a FIFO", move || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(daneel_sys::OPEN_NONBLOCK)
+            .open(&at)
+            .map(|f| f.metadata().expect("stat").file_type().is_fifo())
+    });
+    std::fs::remove_dir_all(&dir).expect("rm");
+    assert!(opened.expect("open"), "not a FIFO");
 }
 
 #[test]

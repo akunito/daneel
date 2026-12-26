@@ -509,7 +509,7 @@ pub(crate) fn ended_by(code: Option<i32>, how: How) -> Ended {
 }
 
 /// ssh over the user's own login, with no terminal and no question: as a view, as the poller's key may only list panes.
-fn own_login(config: &Config, host: &Host, call: &str) -> Command {
+pub(crate) fn own_login(config: &Config, host: &Host, call: &str) -> Command {
     let mut c = Command::new(&config.ssh_program);
     c.env("SSH_ASKPASS_REQUIRE", "never");
     if let Some(f) = &config.ssh_config {
@@ -900,7 +900,7 @@ fn change_with(
 }
 
 /// What a verb that changes a pane answered (`change`), apart from running it.
-fn changed(f: &Finished) -> Result<String, Error> {
+pub(crate) fn changed(f: &Finished) -> Result<String, Error> {
     let error = |code, m: &str| Err(Error::new(code, m));
     let said = String::from_utf8_lossy(&f.stdout);
     let said = said.lines().last().unwrap_or_default();

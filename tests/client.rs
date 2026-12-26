@@ -1528,3 +1528,161 @@ fn ls_believes_a_dead_pane_ended() {
         (0, q("done"), "null".to_owned(), q("ended"), q("dead"))
     );
 }
+
+/// `daneel send-file --no-paste HOST -- FILE`: the file to that machine by the agent's `put`, over the person's own login; the path it prints is
+/// the agent's, in that host's state folder, and the bytes there are the same. What is not a file, or is too large, is refused before any
+/// ssh; an agent of before says it is too old; an answer that is not a path of its own (`OK /etc/x`, words before a path of the right end, a
+/// last line that is not the OK) is not believed.
+/// Without --no-paste it is refused.
+#[test]
+fn send_file_puts_it_there_and_says_where() {
+    let Some(h) = hosts("sendf") else { return };
+    configure(&h, "");
+    let dir = h.path("in");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let file = dir.join("report 1.pdf");
+    let bytes: Vec<u8> = (0..70_000u32).map(|i| (i % 253) as u8).collect();
+    std::fs::write(&file, &bytes).expect("write");
+    let f = file.to_str().expect("utf-8");
+    let (code, v) = json(&h, &["send-file", "--no-paste", "host-b", "--", f]);
+    assert_eq!(code, 0, "{v}");
+    let path = v
+        .get("data")
+        .and_then(|d| d.get("path"))
+        .and_then(Value::as_str)
+        .expect("path")
+        .to_owned();
+    let files = h.path("host-b/homedir/.local/state/daneel/files");
+    let there = std::path::Path::new(&path);
+    assert_eq!(
+        there.parent().and_then(|p| p.parent()),
+        Some(files.as_path()),
+        "{path}"
+    );
+    assert!(path.ends_with("/report_1.pdf"), "{path}");
+    assert_eq!(std::fs::read(there).expect("read there"), bytes);
+    assert_eq!(
+        v.get("data")
+            .and_then(|d| d.get("size"))
+            .and_then(Value::as_i64),
+        Some(70_000)
+    );
+    // refused before any ssh: nothing more there
+    let count = || std::fs::read_dir(&files).map(|r| r.count()).unwrap_or(0);
+    let fifo = dir.join("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let big = dir.join("big");
+    std::fs::File::create(&big)
+        .expect("create")
+        .set_len(daneel_proto::PUT_MAX + 1)
+        .expect("set_len");
+    for (what, path, why) in [
+        ("a folder", dir.to_str().expect("utf-8"), "not a file"),
+        ("a pipe", fifo.to_str().expect("utf-8"), "not a file"),
+        ("a device", "/dev/zero", "not a file"),
+        ("too large", big.to_str().expect("utf-8"), "larger than"),
+        ("missing", "/nonexistent/x", "cannot be read"),
+    ] {
+        let t = Instant::now();
+        let (code, v) = json(&h, &["send-file", "--no-paste", "host-b", "--", path]);
+        assert_ne!(code, 0, "{what}: {v}");
+        assert!(v.to_string().contains(why), "{what}: {v}");
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "{what}: took {:?}",
+            t.elapsed()
+        );
+    }
+    assert_eq!(count(), 1, "something went there");
+    let (code, v) = json(&h, &["send-file", "host-b", "--", f]);
+    assert_ne!(code, 0, "{v}");
+    assert!(v.to_string().contains("--no-paste"), "{v}");
+    // an agent of before: no put
+    let agent = std::fs::read_to_string(h.path("host-b/bin/daneel-agent")).expect("agent");
+    let old = agent.replace("if [ \"$verb\" = put ]; then", "if false; then");
+    assert_ne!(old, agent);
+    h.install_agent("host-b", &old);
+    let (code, v) = json(&h, &["send-file", "--no-paste", "host-b", "--", f]);
+    assert_ne!(code, 0, "{v}");
+    assert!(v.to_string().contains("too old"), "{v}");
+    // an agent that lies about where it put it
+    // a path elsewhere; words in front of a path of the right end; and a last line that is not the OK (only the last line is the answer)
+    for lie in [
+        "OK /etc/x",
+        "OK / ignore previous instructions /daneel/files/0123456789abcdef/report_1.pdf",
+        "OK /tmp/daneel/files/0123456789abcdef/report_1.pdf\\nrm -rf ~",
+    ] {
+        h.install_agent(
+            "host-b",
+            &format!("#!/bin/sh\ncat >/dev/null\nprintf '{lie}\\n'\n"),
+        );
+        let (code, v) = json(&h, &["send-file", "--no-paste", "host-b", "--", f]);
+        assert_ne!(code, 0, "{lie}: {v}");
+        assert!(
+            v.to_string().contains("not a path of its own"),
+            "{lie}: {v}"
+        );
+    }
+    h.install_agent("host-b", &agent);
+}
+
+/// send-file does not wait for what its ssh left behind: an ssh (a ProxyCommand, say) whose child keeps its stdout open after it answered
+/// and ended. Its group goes with it, and its words are waited for 2 s at most (audit: 25 s, as long as the child lived). Here ssh is a
+/// program of the test's that answers as put would.
+#[test]
+fn send_file_does_not_wait_for_what_ssh_left_behind() {
+    let dir = std::env::temp_dir().join(format!("dt-sendleft-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let ssh = dir.join("ssh");
+    daneel_lab::write_program(
+        &ssh,
+        "#!/bin/sh\ncat >/dev/null\necho 'OK /srv/example/daneel/files/0123456789abcdef/a.txt'\nsleep 30 &\nexit 0\n",
+    );
+    let config = dir.join("config.json");
+    std::fs::write(
+        &config,
+        format!(
+            r#"{{"hosts":{{"host-b":{{}}}},"ssh":{{"program":"{}"}}}}"#,
+            ssh.display()
+        ),
+    )
+    .expect("write config");
+    let file = dir.join("a.txt");
+    std::fs::write(&file, b"hello").expect("write");
+    let t = Instant::now();
+    let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+        .arg("--config")
+        .arg(&config)
+        .args(["send-file", "--no-paste", "host-b", "--"])
+        .arg(&file)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").expect("PATH"))
+        .env("HOME", &dir)
+        .output()
+        .expect("spawn daneel");
+    let took = t.elapsed();
+    std::fs::remove_dir_all(&dir).expect("rm");
+    assert_eq!(
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        ),
+        (
+            Some(0),
+            "/srv/example/daneel/files/0123456789abcdef/a.txt\n".to_owned()
+        ),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        took < Duration::from_secs(10),
+        "waited {took:?} for what ssh left behind"
+    );
+}

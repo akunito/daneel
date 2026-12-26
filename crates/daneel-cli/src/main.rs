@@ -125,6 +125,8 @@ struct Args {
     no_redact: bool,
     /// `export --copy`: onto tmux's buffer and the client's clipboard, no file (the tab menu's Copy as Markdown).
     copy: bool,
+    /// `send-file --no-paste`: the file goes there and its path is printed; nothing goes into a pane.
+    no_paste: bool,
     dry_run: bool,
     detect: bool,
     /// `init --detect --write` (board 42).
@@ -261,6 +263,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         out: None,
         no_redact: false,
         copy: false,
+        no_paste: false,
         dry_run: false,
         detect: false,
         write: false,
@@ -402,6 +405,10 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             if std::mem::replace(&mut a.copy, true) {
                 return Err(usage("--copy is given twice"));
             }
+        } else if arg == "--no-paste" {
+            if std::mem::replace(&mut a.no_paste, true) {
+                return Err(usage("--no-paste is given twice"));
+            }
         } else if arg == "--no-redact" {
             if std::mem::replace(&mut a.no_redact, true) {
                 return Err(usage("--no-redact is given twice"));
@@ -469,6 +476,9 @@ fn run(a: &Args) -> Result<Output, Error> {
     }
     if a.copy && a.out.is_some() {
         return Err(usage("--copy or --out: one of them"));
+    }
+    if a.no_paste && words.first() != Some(&"send-file") {
+        return Err(usage("--no-paste goes with send-file"));
     }
     if a.scope.is_some() && !matches!(words.as_slice(), ["config", "set" | "unset" | "import", ..])
     {
@@ -789,6 +799,9 @@ fn run(a: &Args) -> Result<Output, Error> {
         // The paste: the text on stdin into the prompt of that pane, never sent (for dictation, groups and the inbox alike)
         #[cfg(feature = "client")]
         ["paste", name, server, pane] => paste(a, name, server, pane),
+        // A file to that machine, by the agent's put; its path there is printed
+        #[cfg(feature = "client")]
+        ["send-file", name, file] => send_file(a, name, file),
         // What is in that tab.
         #[cfg(feature = "client")]
         ["view", name, server, pane] if !a.json => {
@@ -1785,6 +1798,45 @@ fn paste(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Error
         Code::NotPasted,
         format!("{} ({})", got.says(), got.word()),
     ))
+}
+
+/// `daneel send-file --no-paste NAME -- FILE`: the file to that machine (the agent's `put`, over the person's own login), and where it is there,
+/// once its agent said so; on this machine nothing is copied, its real path is the answer. Putting the path into a pane is not done here:
+/// without --no-paste it is refused, so that nobody takes the printed path for a paste.
+#[cfg(feature = "client")]
+fn send_file(a: &Args, name: &str, file: &str) -> Result<Output, Error> {
+    if !a.no_paste {
+        return Err(usage(
+            "send-file needs --no-paste: it sends the file and prints where it is there, and puts nothing into a pane",
+        ));
+    }
+    let c = load(a)?;
+    let h = any_host(&c, name)?;
+    let (path, size) = if h.local {
+        let real = std::fs::canonicalize(file)
+            .map_err(|e| usage(format!("{file} cannot be read: {e}")))?;
+        let m = std::fs::metadata(&real).map_err(|e| usage(format!("{file}: {e}")))?;
+        if !m.is_file() {
+            return Err(usage(format!("{file} is not a file: only a file is sent")));
+        }
+        let real = real
+            .into_os_string()
+            .into_string()
+            .map_err(|_| usage("its path is not UTF-8"))?;
+        // printed, and later pasted: a name with a control or format character would reach the terminal raw (audit)
+        daneel_proto::paste_text_ok(&real)
+            .map_err(|_| usage("its path has a character that cannot be shown or pasted"))?;
+        (real, m.len())
+    } else {
+        let sent = daneel_client::own::send_file(&c, h, std::path::Path::new(file), |_, _| {})?;
+        (sent.path, sent.size)
+    };
+    let v = Value::Object(vec![
+        ("path".to_owned(), Value::Str(path.clone())),
+        ("size".to_owned(), Value::Int(size as i64)),
+    ]);
+    // one line: `| while read -r p` takes a last line only with its newline (audit)
+    Ok(Output::ok(format!("{path}\n"), v))
 }
 
 /// A text from stdin (never argv, which `ps` shows), at most PASTE_MAX bytes.

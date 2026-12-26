@@ -34,6 +34,8 @@ const F_SETFL: c_int = 4;
 const O_NONBLOCK: c_int = 0o4000;
 #[cfg(target_os = "macos")]
 const O_NONBLOCK: c_int = 0x4;
+/// For `OpenOptionsExt::custom_flags`: an open that does not wait (a FIFO with no writer would hold `open` for ever).
+pub const OPEN_NONBLOCK: i32 = O_NONBLOCK;
 #[cfg(target_os = "linux")]
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGKILL: c_int = 9;
