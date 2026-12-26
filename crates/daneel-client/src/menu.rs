@@ -1078,6 +1078,7 @@ mod tests {
             missed: Vec::new(),
             ended: Vec::new(),
             ended_since: 0,
+            usage: false,
         }
     }
 

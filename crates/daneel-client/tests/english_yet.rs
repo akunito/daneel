@@ -30,6 +30,7 @@ fn host(name: &str, health: Health) -> HostPanes {
         missed: Vec::new(),
         ended: Vec::new(),
         ended_since: 0,
+        usage: false,
     }
 }
 
