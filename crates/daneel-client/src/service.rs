@@ -1885,6 +1885,13 @@ fn watch(
                 keep_asks(toasting, log, &host.name, |i| {
                     i.see_at(&host.name, &r, unix_now(), since_boot())
                 });
+                // this machine's asks that no longer draw are doubted (asks.rs DOUBT_AFTER): one tmux call a poll, only while one is open
+                if host.local
+                    && lock(&toasting.asks).asks_on(&host.name)
+                    && let Some(counts) = output_counts(config)
+                {
+                    lock(&toasting.asks).see_output(&host.name, &counts, since_boot());
+                }
                 if let Some((moved, cleared)) = follow.as_mut().and_then(|f| f.see(config, &r)) {
                     lock(log).event(
                         Level::Info,
@@ -2130,6 +2137,29 @@ fn watch(
             }
         }
     }
+}
+
+/// This machine's panes and how much each has printed: tmux 3.8a counts the reads of a pane's output (`pane_output_generation`, 0 before the
+/// first; measured in daneel-lab's fakes.rs, OUTPUT_COUNT). It only reads. `None` when tmux does not answer within its second.
+fn output_counts(config: &Config) -> Option<Vec<(u32, u64)>> {
+    let out = daneel_transport::local_tmux(
+        config,
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{pane_id} #{pane_output_generation}",
+        ],
+        Duration::from_secs(1),
+    )?;
+    Some(
+        out.lines()
+            .filter_map(|l| {
+                let (p, n) = l.split_once(' ')?;
+                Some((p.strip_prefix('%')?.parse().ok()?, n.parse().ok()?))
+            })
+            .collect(),
+    )
 }
 
 /// A poll's news for the ask inbox: what opened or closed logged, by host and pane number only, and the file written again when the set

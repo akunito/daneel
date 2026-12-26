@@ -13,6 +13,11 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// An open ask of this machine whose pane printed nothing this long is doubted: after Esc on a permission or plan prompt no hook fires, so the
+/// state stays `ask` (seen with a real Claude Code, 2026-12-26), while a prompt that waits redraws (a Claude at a permission prompt prints
+/// every second, measured on Claude Code 2.1.337: service.rs `Snooze`). Doubted, it stays listed and closes only when the state leaves.
+pub(crate) const DOUBT_AFTER: Duration = Duration::from_secs(10);
+
 /// The file's name in the state folder.
 pub(crate) const FILE: &str = "asks";
 const HEADER: &str = "daneel-asks 1";
@@ -43,6 +48,9 @@ pub(crate) struct Ask {
     /// A poll found the pane shown while it asked: its session has a client, its window is the session's current one and it is the active
     /// pane. A toast alone is not seen. On another machine a client there counts too (the poll does not say whose client it is).
     pub(crate) seen: bool,
+    /// This machine's asks only: the pane's output count as last read, and when (boot clock) it last moved. Not kept in the file: a restart
+    /// reads it again.
+    pub(crate) out: Option<(u64, Duration)>,
 }
 
 /// What a poll changed, for the log: no name of anything in it.
@@ -177,6 +185,7 @@ impl Inbox {
                 kind,
                 since,
                 seen: seen == "1",
+                out: None,
             });
         }
         self.open.sort_by_key(|a| (a.since, a.id));
@@ -219,6 +228,24 @@ impl Inbox {
 
     pub(crate) fn open(&self) -> &[Ask] {
         &self.open
+    }
+
+    /// Whether `host` has an open ask: the service reads its panes' output counts only then.
+    pub(crate) fn asks_on(&self, host: &str) -> bool {
+        self.open.iter().any(|a| a.host == host)
+    }
+
+    /// The output counts of `host`'s panes (this machine's), read at `boot`: an ask whose count moved, or was not read before, starts its
+    /// quiet time again. A pane not in the list keeps what it had.
+    pub(crate) fn see_output(&mut self, host: &str, counts: &[(u32, u64)], boot: Duration) {
+        for a in self.open.iter_mut().filter(|a| a.host == host) {
+            let Some(&(_, n)) = counts.iter().find(|c| c.0 == a.pane) else {
+                continue;
+            };
+            if a.out.is_none_or(|(was, _)| was != n) {
+                a.out = Some((n, boot));
+            }
+        }
     }
 
     /// A host's answer: what asks opens or stays, what no longer does closes. Whether anything kept changed (the file is then written again).
@@ -349,6 +376,7 @@ impl Inbox {
                     kind,
                     since: now,
                     seen: shown,
+                    out: None,
                 });
                 self.next += 1;
                 events.push(Event::Opened { pane, kind });
@@ -370,7 +398,10 @@ impl Inbox {
                     .iter()
                     .find(|(h, _)| *h == a.host)
                     .map(|(_, at)| boot.saturating_sub(*at));
-                ask_value(a, since, since.is_none_or(|e| e > stale_after))
+                let doubted = a
+                    .out
+                    .is_some_and(|(_, at)| boot.saturating_sub(at) >= DOUBT_AFTER);
+                ask_value(a, since, since.is_none_or(|e| e > stale_after), doubted)
             })
             .collect();
         let mut s = Value::object([
@@ -383,7 +414,7 @@ impl Inbox {
     }
 }
 
-fn ask_value(a: &Ask, answered: Option<Duration>, stale: bool) -> Value {
+fn ask_value(a: &Ask, answered: Option<Duration>, stale: bool, doubted: bool) -> Value {
     Value::object([
         ("id", Value::Int(a.id as i64)),
         ("host", Value::from(a.host.as_str())),
@@ -416,6 +447,7 @@ fn ask_value(a: &Ask, answered: Option<Duration>, stale: bool) -> Value {
             answered.map_or(Value::Null, |d| Value::Int(d.as_secs() as i64)),
         ),
         ("stale", Value::Bool(stale)),
+        ("doubted", Value::Bool(doubted)),
     ])
 }
 
@@ -435,6 +467,8 @@ pub struct Listed {
     pub answered_s: Option<i64>,
     /// Its host has not answered for a while (the service's limit): what it shows may be over.
     pub stale: bool,
+    /// This machine's ask whose pane has printed nothing for DOUBT_AFTER: its prompt may be gone with no hook to say so (Esc).
+    pub doubted: bool,
 }
 
 impl Listed {
@@ -457,20 +491,22 @@ impl Listed {
                 self.answered_s.map_or(Value::Null, Value::Int),
             ),
             ("stale", Value::Bool(self.stale)),
+            ("doubted", Value::Bool(self.doubted)),
         ])
     }
 
-    /// One line: host, server, pane (what `daneel open` and `daneel snooze` take), kind, age, seen or unseen, fresh or stale.
+    /// One line: host, server, pane (what `daneel open` and `daneel snooze` take), kind, age, seen or unseen, fresh or stale, doubted or -.
     pub fn line(&self, now: i64) -> String {
         format!(
-            "{} {} {} {} {} {} {}\n",
+            "{} {} {} {} {} {} {} {}\n",
             self.host,
             self.server,
             self.pane,
             self.kind,
             age(now.saturating_sub(self.since).max(0)),
             if self.seen { "seen" } else { "unseen" },
-            if self.stale { "stale" } else { "fresh" }
+            if self.stale { "stale" } else { "fresh" },
+            if self.doubted { "doubted" } else { "-" }
         )
     }
 }
@@ -502,6 +538,7 @@ pub(crate) fn from_wire(v: &Value) -> Option<(Vec<Listed>, u64)> {
             seen: a.get("seen")?.as_bool()?,
             answered_s: a.get("answered_s").and_then(Value::as_i64),
             stale: a.get("stale").and_then(Value::as_bool).unwrap_or(false),
+            doubted: a.get("doubted").and_then(Value::as_bool).unwrap_or(false),
         });
     }
     Some((out, next))
@@ -530,8 +567,8 @@ pub fn wait(
     let mut list = first;
     let mut failing: Option<Instant> = None;
     loop {
-        // a stale ask may be over already: what comes is one its host still shows
-        if let Some(a) = list.iter().find(|a| a.id >= from && !a.stale) {
+        // a stale or doubted ask may be over already: what comes is one its host still shows, and that still draws
+        if let Some(a) = list.iter().find(|a| a.id >= from && !a.stale && !a.doubted) {
             return Ok(a.clone());
         }
         let left = timeout.map(|t| t.saturating_sub(start.elapsed()));
@@ -929,6 +966,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The doubt: an ask of this machine whose pane's output count has not moved for DOUBT_AFTER; moving again undoubts it; never without a
+    /// count; another host's counts change nothing; the doubt alone never closes it.
+    #[test]
+    fn an_ask_whose_pane_is_quiet_is_doubted() {
+        let mut i = Inbox::load(None, &[]);
+        i.see("host-a", &reply(7, vec![pane(1, "ask")]), 100);
+        i.see("host-b", &reply(7, vec![pane(1, "ask")]), 100);
+        let doubted = |i: &Inbox, boot: u64| -> Vec<(String, bool)> {
+            let v = daneel_json::parse(
+                i.wire(Duration::from_secs(86400), Duration::from_secs(boot))
+                    .trim_end(),
+            )
+            .expect("JSON");
+            let (l, _) = from_wire(&v).expect("asks");
+            l.into_iter().map(|a| (a.host, a.doubted)).collect()
+        };
+        let both = |a: bool, b: bool| vec![("host-a".to_owned(), a), ("host-b".to_owned(), b)];
+        // no count read: never doubted, however long
+        assert_eq!(doubted(&i, 10_000), both(false, false));
+        assert!(i.asks_on("host-a") && !i.asks_on("host-c"));
+        i.see_output("host-a", &[(1, 5), (9, 1)], Duration::from_secs(100));
+        assert_eq!(doubted(&i, 109), both(false, false));
+        assert_eq!(doubted(&i, 110), both(true, false));
+        // the same count read again: the quiet time goes on
+        i.see_output("host-a", &[(1, 5)], Duration::from_secs(111));
+        assert_eq!(doubted(&i, 111), both(true, false));
+        // it printed: undoubted, and doubted again after another quiet DOUBT_AFTER
+        i.see_output("host-a", &[(1, 6)], Duration::from_secs(112));
+        assert_eq!(doubted(&i, 121), both(false, false));
+        assert_eq!(doubted(&i, 122), both(true, false));
+        // another host's counts are not this pane's
+        i.see_output("host-b", &[(1, 7)], Duration::from_secs(122));
+        assert_eq!(doubted(&i, 122), both(true, false));
+        // the doubt never closes it: the next poll that still shows it asking keeps it, with its count
+        let (ev, _) = i.see_at(
+            "host-a",
+            &reply(7, vec![pane(1, "ask")]),
+            130,
+            Duration::from_secs(130),
+        );
+        assert!(ev.is_empty());
+        assert_eq!(doubted(&i, 130), both(true, false));
+        let (ev, _) = i.see_at(
+            "host-a",
+            &reply(7, vec![pane(1, "busy")]),
+            131,
+            Duration::from_secs(131),
+        );
+        assert!(matches!(ev[..], [Event::Closed { why: "left", .. }]));
+    }
+
     #[test]
     fn the_wire_goes_and_comes_back() {
         let mut i = Inbox::load(None, &[]);
@@ -943,7 +1031,7 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].server, "7-9");
         assert_eq!(l[0].conversation.as_deref(), Some("c1"));
-        assert_eq!(l[0].line(225), "host-a 7-9 1 other 2m unseen fresh\n");
+        assert_eq!(l[0].line(225), "host-a 7-9 1 other 2m unseen fresh -\n");
         let object = l[0].json(225);
         let keys: Vec<&str> = object
             .as_object()
@@ -965,7 +1053,8 @@ mod tests {
                 "age_s",
                 "seen",
                 "answered_s",
-                "stale"
+                "stale",
+                "doubted"
             ]
         );
         assert!(from_wire(&daneel_json::parse("{}").expect("JSON")).is_none());
@@ -986,6 +1075,7 @@ mod tests {
             seen: false,
             answered_s: Some(0),
             stale: false,
+            doubted: false,
         };
         let calls = Cell::new(0);
         let answers = |n: usize| {
@@ -1023,6 +1113,16 @@ mod tests {
             Some(Duration::from_secs(1)),
         )
         .expect_err("stale");
+        assert_eq!(e.code, daneel_core::Code::Timeout);
+        // nor a doubted one
+        let mut doubted = one.clone();
+        doubted.doubted = true;
+        let e = wait(
+            || Ok((vec![doubted.clone()], 4)),
+            false,
+            Some(Duration::from_secs(1)),
+        )
+        .expect_err("doubted");
         assert_eq!(e.code, daneel_core::Code::Timeout);
         let e = wait(
             || Err(daneel_core::Error::new(daneel_core::Code::NoService, "x")),

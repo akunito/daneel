@@ -382,12 +382,13 @@ fn wait_returns_when_a_pane_asks() {
     let words: Vec<&str> = line.split_whitespace().collect();
     assert!(
         o.status.code() == Some(0)
-            && words.len() == 7
+            && words.len() == 8
             && words[0] == "host-a"
             && words[1] == server(&l, "host-a")
             && words[3] == "permission"
             && words[5] == "unseen"
-            && words[6] == "fresh",
+            && words[6] == "fresh"
+            && words[7] == "-",
         "{line:?}"
     );
 
@@ -523,4 +524,113 @@ fn asks_and_wait_never_touch_the_pane() {
             other => Err(format!("{other:?}")),
         },
     );
+}
+
+/// This machine is `host-c`: its asks are the ones the doubt reads.
+fn with_this_machine(name: &str) -> Option<Lab> {
+    Lab::with(name, r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}}"#,
+            h.path("host-c/tmux").display()
+        )
+    })
+}
+
+fn of_this_machine(list: &[Value]) -> Option<Value> {
+    list.iter()
+        .find(|a| field(a, "host").as_str() == Some("host-c"))
+        .cloned()
+}
+
+/// After Esc on a permission prompt no hook fires and the state stays `ask`: an ask of this machine whose pane draws nothing for 10 s is
+/// doubted. The replay: a pane in `ask` that prints a byte a second is never doubted, and `wait` takes it; quiet with no hook, it is doubted
+/// (listed, `doubted` in the line, `wait` passes it over); printing again undoes it; the state leaving `ask` closes it.
+#[test]
+fn a_quiet_ask_of_this_machine_is_doubted() {
+    let Some(l) = with_this_machine("askdoubt") else {
+        return;
+    };
+    let flag = l.h.path("draws");
+    std::fs::write(&flag, "").expect("flag");
+    let script = format!(
+        "while :; do if [ -e {} ]; then printf .; fi; sleep 1; done",
+        flag.display()
+    );
+    let agent = l.h.as_agent("host-c", &script);
+    let p = l.h.tmux(
+        "host-c",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            &agent,
+        ],
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            &p,
+            "@claude",
+            "blocked:permission",
+        ],
+    );
+    let _service = l.service();
+    let doubted = |what: &str, want: bool, limit: u64| -> Duration {
+        let t = Instant::now();
+        daneel_lab::until(
+            what,
+            Duration::from_secs(limit),
+            Duration::from_millis(100),
+            || {
+                let (rc, v) = run(&l, &["asks"]);
+                let a = v
+                    .get("data")
+                    .and_then(|d| d.get("asks"))
+                    .and_then(Value::as_array)
+                    .and_then(of_this_machine);
+                match (rc, a) {
+                    (Some(0), Some(a)) if field(&a, "doubted").as_bool() == Some(want) => {
+                        Ok(t.elapsed())
+                    }
+                    _ => Err(v.to_string()),
+                }
+            },
+        )
+    };
+    doubted("this machine's ask", false, 15);
+    // the negative: never doubted while it draws, past DOUBT_AFTER
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(13) {
+        let a = of_this_machine(&asks(&l)).expect("the ask");
+        assert_eq!(field(&a, "doubted").as_bool(), Some(false), "{a}");
+        std::thread::sleep(Duration::from_millis(500)); // sleep: that it stays undoubted over time is what is tested
+    }
+    let (rc, v) = run(&l, &["wait", "--timeout", "5"]);
+    assert_eq!(rc, Some(0), "{v}");
+    // quiet, no hook: doubted after about 10 s of no output, not before 8
+    std::fs::remove_file(&flag).expect("rm flag");
+    let took = doubted("doubted", true, 30);
+    assert!(took >= Duration::from_secs(8), "doubted after {took:?}");
+    let line =
+        String::from_utf8(l.daneel(&["asks"]).output().expect("spawn").stdout).expect("utf-8");
+    let words: Vec<&str> = line
+        .lines()
+        .find(|w| w.starts_with("host-c "))
+        .map(|w| w.split_whitespace().collect())
+        .unwrap_or_default();
+    assert_eq!(words.get(7), Some(&"doubted"), "{line:?}");
+    let (rc, v) = run(&l, &["wait", "--timeout", "1"]);
+    assert_eq!(rc, Some(124), "{v}");
+    // it draws again: undoubted; the state leaves ask: closed
+    std::fs::write(&flag, "").expect("flag");
+    doubted("undoubted", false, 15);
+    l.h.tmux("host-c", &["set-option", "-p", "-t", &p, "@claude", "busy"]);
+    wait_asks(&l, "closed", |v| of_this_machine(v).is_none());
 }
