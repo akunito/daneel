@@ -163,6 +163,8 @@ crate::texts! {
     ASKS_REVIEWER = "the conversation id (Claude Code or OpenCode) whose pane may store a review on an open ask with daneel review: a note shown beside the ask, never an answer to it";
     /// settings: what an unset asks.reviewer amounts to
     ASKS_REVIEWER_UNSET = "none: no review is kept";
+    /// settings: the groups whose panes' asks the reviewer does not see (daneel asks says only how many)
+    ASKS_PRIVATE_GROUPS = "the groups (as daneel group names them) whose panes' asks the reviewer, and a caller outside tmux, does not see: daneel asks says only how many; a tab is made private by its menu too";
     /// settings, log: how much the service logs
     LOG_LEVEL = "how much the service logs", "cuánto registra el servicio", "jak dużo loguje usługa";
     /// settings, stale: a host silent this long is off (·); until then what it said holds (◐)

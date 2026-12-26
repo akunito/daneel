@@ -116,6 +116,34 @@ fn remote_pills_are_settings() {
     assert_eq!(hash(&c), hash(&plain));
 }
 
+/// asks.private_groups: none by default; group names by the groups' own rule (a space inside is fine), each once, kept in their order.
+#[test]
+fn private_groups_are_a_setting() {
+    assert!(cfg("{}").expect("valid").asks_private_groups.is_empty());
+    let c = cfg(r#"{"asks":{"private_groups":["secret work","api"]}}"#).expect("valid");
+    assert_eq!(c.asks_private_groups, ["secret work", "api"]);
+    for bad in [
+        r#"{"asks":{"private_groups":["api","api"]}}"#,
+        r#"{"asks":{"private_groups":[""]}}"#,
+        r#"{"asks":{"private_groups":[" api"]}}"#,
+        r#"{"asks":{"private_groups":["a#b"]}}"#,
+        r#"{"asks":{"private_groups":["a\u200bb"]}}"#,
+        r#"{"asks":{"private_groups":["aaaaaaaaaaaaaaaaaaaaaaaaa"]}}"#,
+        r#"{"asks":{"private_groups":[3]}}"#,
+        r#"{"asks":{"private_groups":"api"}}"#,
+    ] {
+        let e = cfg(bad).expect_err(bad);
+        assert_eq!(
+            e.path.as_deref(),
+            Some("asks.private_groups"),
+            "{bad}: {e:?}"
+        );
+    }
+    // the groups' rule is daneel-core's one: 24 characters pass, as `daneel group set` takes them
+    assert!(daneel_core::config::valid_group(&"a".repeat(24)));
+    assert!(!daneel_core::config::valid_group(&"a".repeat(25)));
+}
+
 /// notify.toast.*_s (board 23): board 23's times by default, seconds that need not be whole, 0.5 to 10.
 #[test]
 fn toast_times_are_settings() {

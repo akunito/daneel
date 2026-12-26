@@ -272,8 +272,14 @@ pub fn typed(key: &str, text: &str) -> Value {
         ) => as_text(),
         Some(Kind::Keys) if !text.trim_start().starts_with('[') => as_text(),
         // a list typed bare (audit D6a 7): words by commas or spaces, folders by commas only (a folder may have a space in its name)
-        Some(Kind::Words(_) | Kind::Paths | Kind::Names) if !text.trim_start().starts_with('[') => {
-            let paths = matches!(super::keys::find(key).map(|k| k.kind), Some(Kind::Paths));
+        Some(Kind::Words(_) | Kind::Paths | Kind::Names | Kind::Groups)
+            if !text.trim_start().starts_with('[') =>
+        {
+            // a group's name may hold a space, as a folder's
+            let paths = matches!(
+                super::keys::find(key).map(|k| k.kind),
+                Some(Kind::Paths | Kind::Groups)
+            );
             let items = text
                 .split(|c: char| c == ',' || (!paths && c.is_whitespace()))
                 .map(str::trim)

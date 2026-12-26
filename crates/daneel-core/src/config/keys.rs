@@ -40,6 +40,8 @@ pub enum Kind {
     Names,
     /// A conversation id of Claude Code or OpenCode (`config::valid_conversation`), or `none`.
     Conversation,
+    /// A list of group names (`config::valid_group`), each once.
+    Groups,
 }
 
 /// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
@@ -131,8 +133,8 @@ const fn key(
 
 use Apply::{Open, Reload, Restart, Tmux};
 use Kind::{
-    Bool, Colour, Conversation, Enum, Hours, Int, Keys, Label, Milli, Name, Names, Path, Paths,
-    PrefixKey, Program, Size, Url, Words,
+    Bool, Colour, Conversation, Enum, Groups, Hours, Int, Keys, Label, Milli, Name, Names, Path,
+    Paths, PrefixKey, Program, Size, Url, Words,
 };
 use Scope::{Local, Machine, Shared};
 
@@ -741,6 +743,15 @@ pub const ALL: &[Key] = &[
         Local,
         Reload,
         &daneel_i18n::keys::ASKS_REVIEWER,
+    ),
+    key(
+        "asks.private_groups",
+        Groups,
+        Some("[]"),
+        None,
+        Local,
+        Reload,
+        &daneel_i18n::keys::ASKS_PRIVATE_GROUPS,
     ),
     key(
         "log.level",
@@ -1629,7 +1640,7 @@ mod tests {
                             .is_some_and(|n| (lo..=hi).contains(&n))
                     })
                 }),
-                Kind::Paths | Kind::Names => d.starts_with('['),
+                Kind::Paths | Kind::Names | Kind::Groups => d.starts_with('['),
                 Kind::Words(words) => {
                     d.starts_with('[')
                         && d.trim_matches(['[', ']'])

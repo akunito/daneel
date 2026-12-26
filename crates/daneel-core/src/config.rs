@@ -36,6 +36,9 @@ pub struct Config {
     pub inbox: Option<Inbox>,
     /// `asks.reviewer`: the one conversation (Claude Code or OpenCode) whose pane may store a review on an open ask; none: no review is kept
     pub asks_reviewer: Option<String>,
+    /// `asks.private_groups`: the groups (`@daneel_group`) whose panes' asks are withheld from the reviewer and from a caller that cannot say
+    /// which pane it is; a pane can be private by a mark too (the service's state file). Each once, by `valid_group`.
+    pub asks_private_groups: Vec<String>,
     pub log_level: Level,
     /// The local tmux server's socket; where tmux would look when unset.
     pub tmux_socket: Option<String>,
@@ -581,6 +584,27 @@ fn build(tree: &Value) -> Result<Config, Error> {
         ));
     }
     let asks_reviewer = asks_reviewer.map(str::to_owned);
+    let asks_private_groups = match a.get("private_groups") {
+        None => Vec::new(),
+        Some(Value::Array(list)) => {
+            let mut out: Vec<String> = Vec::with_capacity(list.len());
+            for v in list {
+                match v.as_str() {
+                    Some(g) if valid_group(g) && !out.iter().any(|o| o == g) => {
+                        out.push(g.to_owned())
+                    }
+                    _ => {
+                        return Err(invalid(
+                            &a.at("private_groups"),
+                            "must be a list of group names, each once (1 to 24 characters, no blank at an end, no control or invisible character, # or %)",
+                        ));
+                    }
+                }
+            }
+            out
+        }
+        Some(v) => return Err(wrong(&a.at("private_groups"), "a list of group names", v)),
+    };
 
     let l = t.table("log")?;
     l.only(&keys::under("log"))?;
@@ -948,6 +972,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         tailscale_program,
         inbox,
         asks_reviewer,
+        asks_private_groups,
         log_level,
         tmux_socket,
         tmux_push,
@@ -1185,6 +1210,72 @@ pub fn valid_label(s: &str) -> bool {
     (1..=12).contains(&cols)
         && !s.starts_with(char::is_whitespace)
         && !s.ends_with(char::is_whitespace)
+}
+
+/// The one rule for a group's name (`@daneel_group`, `daneel group`, asks.private_groups). No `#` (a format) and no `%` (strftime, where the
+/// bar reads it with `#{E:}`); nothing that could make it pass for another group's: no unseen character, no blank at an end. A name is only
+/// ever data: a word of an argv for `set-option`, never in a format, a range or a command.
+pub fn valid_group(name: &str) -> bool {
+    let mut n = 0;
+    let mut before: Option<char> = None;
+    for c in name.chars() {
+        if c.is_control() || c == '#' || c == '%' || unseen(c) {
+            return false;
+        }
+        // a variation selector only where it changes a drawing (an emoji or another non-ASCII letter): after ASCII, or first, it draws
+        // nothing and "api" + U+FE0E looks as "api"; a combining mark first draws on nothing (re-audit)
+        if (('\u{FE00}'..='\u{FE0F}').contains(&c) && !before.is_some_and(|b| !b.is_ascii()))
+            || (combining(c) && before.is_none())
+        {
+            return false;
+        }
+        before = Some(c);
+        n += 1;
+    }
+    (1..=24).contains(&n)
+        && !name.starts_with(char::is_whitespace)
+        && !name.ends_with(char::is_whitespace)
+}
+
+/// What draws nothing or turns the text around: every format character (Unicode's Cf), the line and paragraph separators, the blank letters
+/// and the combining grapheme joiner; and U+FFFD, which is what a byte that is not UTF-8 reads as. Variation selectors stay: emoji have them.
+fn unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AD}'
+            | '\u{34F}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61C}'
+            | '\u{6DD}'
+            | '\u{70F}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8E2}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{FFFD}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E007F}'
+            // the supplementary variation selectors (no emoji has them) and the Braille blank, which draws nothing
+            | '\u{E0100}'..='\u{E01EF}'
+            | '\u{2800}'
+    )
+}
+
+/// The combining marks' main blocks: one first in a name has nothing to sit on.
+fn combining(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
 }
 
 /// `[a-z0-9][a-z0-9-]{0,31}`: host names become tmux session names, file names and arguments.

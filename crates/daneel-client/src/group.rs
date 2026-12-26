@@ -31,70 +31,9 @@ const NOT_A_VIEW: &str = "#{!:#{@dnl_agent}}";
 /// Windows asked for in one command list: tmux refuses a list past its 16 KiB message ("command too long"), about 200 of these.
 const AT_ONCE: usize = 100;
 
-/// The one rule for a group's name. No `#` (a format) and no `%` (strftime, where the bar reads it with `#{E:}`); nothing that could make it pass
-/// for another group's: no unseen character, no blank at an end. A name is only ever data: a word of an argv for `set-option`, never in a format,
-/// a range or a command.
+/// The one rule for a group's name: daneel-core's, which the configuration's asks.private_groups takes too.
 pub fn name_ok(name: &str) -> bool {
-    let mut n = 0;
-    let mut before: Option<char> = None;
-    for c in name.chars() {
-        if c.is_control() || c == '#' || c == '%' || unseen(c) {
-            return false;
-        }
-        // a variation selector only where it changes a drawing (an emoji or another non-ASCII letter): after ASCII, or first, it draws
-        // nothing and "api" + U+FE0E looks as "api"; a combining mark first draws on nothing (re-audit)
-        if (('\u{FE00}'..='\u{FE0F}').contains(&c) && !before.is_some_and(|b| !b.is_ascii()))
-            || (combining(c) && before.is_none())
-        {
-            return false;
-        }
-        before = Some(c);
-        n += 1;
-    }
-    (1..=24).contains(&n)
-        && !name.starts_with(char::is_whitespace)
-        && !name.ends_with(char::is_whitespace)
-}
-
-/// What draws nothing or turns the text around: every format character (Unicode's Cf), the line and paragraph separators, the blank letters
-/// and the combining grapheme joiner; and U+FFFD, which is what a byte that is not UTF-8 reads as. Variation selectors stay: emoji have them.
-fn unseen(c: char) -> bool {
-    matches!(
-        c,
-        '\u{AD}'
-            | '\u{34F}'
-            | '\u{600}'..='\u{605}'
-            | '\u{61C}'
-            | '\u{6DD}'
-            | '\u{70F}'
-            | '\u{890}'..='\u{891}'
-            | '\u{8E2}'
-            | '\u{115F}'..='\u{1160}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{3164}'
-            | '\u{FEFF}'
-            | '\u{FFA0}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{FFFD}'
-            | '\u{110BD}'
-            | '\u{110CD}'
-            | '\u{13430}'..='\u{1343F}'
-            | '\u{1BCA0}'..='\u{1BCA3}'
-            | '\u{1D173}'..='\u{1D17A}'
-            | '\u{E0000}'..='\u{E007F}'
-            // the supplementary variation selectors (no emoji has them) and the Braille blank, which draws nothing
-            | '\u{E0100}'..='\u{E01EF}'
-            | '\u{2800}'
-    )
-}
-
-/// The combining marks' main blocks: one first in a name has nothing to sit on.
-fn combining(c: char) -> bool {
-    matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
+    daneel_core::config::valid_group(name)
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
