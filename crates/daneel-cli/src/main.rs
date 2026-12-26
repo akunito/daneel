@@ -3779,7 +3779,7 @@ fn wait(a: &Args) -> Result<Output, Error> {
         daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
     // a private ask never comes to a caller the service withholds it from: it is not in what the service gives
     let got = daneel_client::asks::wait(
-        || daneel_client::asks_now(&config, &runtime, caller).map(|l| (l.asks, l.next)),
+        || daneel_client::asks_now(&config, &runtime, caller).map(|l| (l.asks, l.next, l.withheld)),
         a.new,
         a.timeout.map(std::time::Duration::from_secs),
     )?;

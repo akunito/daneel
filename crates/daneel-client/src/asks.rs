@@ -754,6 +754,7 @@ impl Inbox {
                 Value::Int(if withhold { self.next_view } else { self.next } as i64),
             ),
             ("private", Value::Int(private)),
+            ("withheld", Value::Bool(withhold)),
         ])
         .to_string();
         s.push('\n');
@@ -891,6 +892,13 @@ pub struct Listing {
     pub asks: Vec<Listed>,
     pub next: u64,
     pub private: u64,
+    /// The answer is a withheld caller's view: its ids and next are that view's (`wait` does not compare them with the full ones).
+    pub withheld: bool,
+}
+
+/// Whether the service's answer is a withheld caller's view (false from a service that does not say).
+pub(crate) fn withheld_of(v: &Value) -> bool {
+    v.get("withheld").and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// How many private asks the service's answer left out (0 from a service that does not say).
@@ -937,14 +945,17 @@ const WAIT_GAP: Duration = Duration::from_secs(10);
 /// 20 s was 8 ticks of 10 ms idle and 10 with a `wait` re-asking (40 re-asks: at most 0.5 ms each, the tick's resolution); the waiting
 /// process used under one tick in 20 s; a whole `daneel asks` process, start to end, 8 ms. `--timeout 1`, `3`, `5` ended after 1.008 s,
 /// 3.007 s, 5.010 s. `asks_now` is the service's answer.
+/// `asks_now` also says whether the answer is a withheld caller's view (its own ids, `Inbox::wire`): when that changes during a wait (the
+/// caller's pane got placed, or the service restarted with another setting), `--new` takes that answer's next as its start and returns
+/// nothing of it, since ids of the two spaces cannot be compared.
 pub fn wait(
-    asks_now: impl Fn() -> Result<(Vec<Listed>, u64), daneel_core::Error>,
+    asks_now: impl Fn() -> Result<(Vec<Listed>, u64, bool), daneel_core::Error>,
     new: bool,
     timeout: Option<Duration>,
 ) -> Result<Listed, daneel_core::Error> {
     use daneel_core::{Code, Error};
     let start = Instant::now();
-    let (first, next) = asks_now()?;
+    let (first, next, mut space) = asks_now()?;
     let mut from = if new { next } else { 0 };
     let mut list = first;
     let mut failing: Option<Instant> = None;
@@ -965,8 +976,15 @@ pub fn wait(
         }
         std::thread::sleep(left.map_or(WAIT_STEP, |l| l.min(WAIT_STEP)));
         match asks_now() {
-            Ok((l, next)) => {
+            Ok((l, next, now_space)) => {
                 failing = None;
+                if new && now_space != space {
+                    space = now_space;
+                    from = next;
+                    list.clear();
+                    continue;
+                }
+                space = now_space;
                 // a service that lost its file starts its numbers again: what it opens from now on is new
                 if next < from {
                     from = next;
@@ -1873,9 +1891,9 @@ mod tests {
             if calls.get() > n {
                 let mut two = one.clone();
                 two.id = 4;
-                Ok((vec![one.clone(), two], 5))
+                Ok((vec![one.clone(), two], 5, false))
             } else {
-                Ok((vec![one.clone()], 4))
+                Ok((vec![one.clone()], 4, false))
             }
         };
         assert_eq!(wait(|| answers(9), false, None).expect("ask").id, 3);
@@ -1883,7 +1901,7 @@ mod tests {
         assert_eq!(wait(|| answers(1), true, None).expect("ask").id, 4);
         let t = Instant::now();
         let e = wait(
-            || Ok((vec![one.clone()], 4)),
+            || Ok((vec![one.clone()], 4, false)),
             true,
             Some(Duration::from_secs(1)),
         )
@@ -1898,7 +1916,7 @@ mod tests {
         let mut stale = one.clone();
         stale.stale = true;
         let e = wait(
-            || Ok((vec![stale.clone()], 4)),
+            || Ok((vec![stale.clone()], 4, false)),
             false,
             Some(Duration::from_secs(1)),
         )
@@ -1908,7 +1926,7 @@ mod tests {
         let mut doubted = one.clone();
         doubted.doubted = true;
         let e = wait(
-            || Ok((vec![doubted.clone()], 4)),
+            || Ok((vec![doubted.clone()], 4, false)),
             false,
             Some(Duration::from_secs(1)),
         )
@@ -2153,5 +2171,46 @@ mod tests {
         );
         assert_eq!(view(&back, true), (vec![(1, 1), (2, 4), (3, 2), (4, 3)], 5));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `wait --new` that starts in a withheld caller's view and goes on in the full one (its pane got placed) compares no ids across the two:
+    /// at the answer of the other space it takes that answer's next as its start and returns nothing of it; an ask that opens after is new.
+    #[test]
+    fn wait_new_starts_again_when_its_id_space_changes() {
+        use std::cell::Cell;
+        let ask = |id: u64, pane: u32| Listed {
+            id,
+            host: "host-a".into(),
+            server: "1-2".into(),
+            pane,
+            agent: None,
+            conversation: None,
+            kind: "other".into(),
+            since: 1,
+            seen: false,
+            answered_s: Some(0),
+            stale: false,
+            doubted: false,
+            review: None,
+        };
+        let calls = Cell::new(0);
+        let got = wait(
+            || {
+                calls.set(calls.get() + 1);
+                Ok(match calls.get() {
+                    // withheld: the open ask is 1 in the view, next 2
+                    1 => (vec![ask(1, 7)], 2, true),
+                    // placed: the same ask is 5 in the inbox's ids, next 6; not new
+                    2 | 3 => (vec![ask(5, 7)], 6, false),
+                    // one that opened after: new
+                    _ => (vec![ask(5, 7), ask(6, 8)], 7, false),
+                })
+            },
+            true,
+            Some(Duration::from_secs(10)),
+        )
+        .expect("an ask");
+        assert_eq!((got.id, got.pane), (6, 8));
+        assert!(calls.get() >= 4);
     }
 }

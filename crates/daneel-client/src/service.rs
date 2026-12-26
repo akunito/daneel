@@ -3779,6 +3779,7 @@ pub fn asks_now(
                     asks,
                     next,
                     private,
+                    withheld: crate::asks::withheld_of(&v),
                 })
             })
             .ok_or_else(|| {
