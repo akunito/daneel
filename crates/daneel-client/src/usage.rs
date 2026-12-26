@@ -1102,7 +1102,7 @@ pub(crate) fn keep(shared: &Mutex<Uses>, log: &Log) {
 /// machine once its first read is done, another one with sessions in a `usage` answer of the last OTHER_KEEP (one that answered none cannot
 /// be told from one where no service of ours runs). Each such host says `"use": true`, for the panel's header. No `use` where there is no
 /// number: an OpenCode pane, a machine without numbers, a session with nothing in the window. The same session on two machines (a moved
-/// conversation): each row its own machine's sums.
+/// conversation): each row its own machine's sums, the totals the session once at its largest.
 pub(crate) fn on_rows(wire: &mut Value, local: Option<&str>, u: &Uses, now: Instant) {
     let waiting = local.is_some() && !u.ready;
     let table = |name: &str| -> Option<&[Sums]> {
@@ -1124,7 +1124,9 @@ pub(crate) fn on_rows(wire: &mut Value, local: Option<&str>, u: &Uses, now: Inst
     let Some((_, Value::Array(all))) = o.iter_mut().find(|(k, _)| k == "hosts") else {
         return;
     };
-    let (mut t3, mut t24) = (0u128, 0u128);
+    // each session once, at its largest sums across the machines: a moved conversation is in both machines' sums (the second read its
+    // history again from the fetched transcript; audit)
+    let mut once: HashMap<SessionId, (u64, u64)> = HashMap::new();
     for h in all.iter() {
         for r in h
             .get("host")
@@ -1132,9 +1134,14 @@ pub(crate) fn on_rows(wire: &mut Value, local: Option<&str>, u: &Uses, now: Inst
             .and_then(table)
             .unwrap_or_default()
         {
-            t3 += u128::from(r.1);
-            t24 += u128::from(r.2);
+            let e = once.entry(r.0).or_insert((0, 0));
+            *e = (e.0.max(r.1), e.1.max(r.2));
         }
+    }
+    let (mut t3, mut t24) = (0u128, 0u128);
+    for &(s3, s24) in once.values() {
+        t3 += u128::from(s3);
+        t24 += u128::from(s24);
     }
     for h in all {
         let name = h.get("host").and_then(Value::as_str);
@@ -1989,7 +1996,7 @@ mod tests {
     }
 
     /// The shares are of what every machine with numbers used: this one's sums and host-b's answer, over both; host-c, which did not answer,
-    /// is left out and its rows say nothing. The same session on two machines: each row its own machine's sums. Negatives beside: before this
+    /// is left out and its rows say nothing. The same session on two machines: each row its own machine's sums, the totals A once. Negatives beside: before this
     /// machine's first read every Claude row of a machine with numbers waits; host-b's numbers past OTHER_KEEP count no more; an answer with no
     /// session does not make host-b one with numbers; a total of zero is no division.
     #[test]
@@ -2008,9 +2015,9 @@ mod tests {
             [
                 (
                     true,
-                    vec!["[3000,2000]".into(), "[1000,2000]".into(), "-".into()]
+                    vec!["[3000,2500]".into(), "[1000,2500]".into(), "-".into()]
                 ),
-                (true, vec!["[6000,4000]".into(), "[0,2000]".into()]),
+                (true, vec!["[6000,5000]".into(), "[0,2500]".into()]),
                 (false, vec!["-".into()]),
             ]
         );
@@ -2021,17 +2028,17 @@ mod tests {
             got[0],
             (
                 true,
-                vec!["[1500,1000]".into(), "[500,1000]".into(), "-".into()]
+                vec!["[1500,1111]".into(), "[500,1111]".into(), "-".into()]
             )
         );
-        assert_eq!(got[2], (true, vec!["[5000,5000]".into()]));
+        assert_eq!(got[2], (true, vec!["[5000,5555]".into()]));
         // the negative: host-c's answer is older than OTHER_KEEP, so the shares are over host-a and host-b again
         u.others[1].at = now - OTHER_KEEP - Duration::from_secs(1);
         assert_eq!(
             rows_said(&u, &[C, A], &[D], now)[2],
             (false, vec!["-".into()])
         );
-        assert_eq!(rows_said(&u, &[C, A], &[D], now)[0].1[0], "[3000,2000]");
+        assert_eq!(rows_said(&u, &[C, A], &[D], now)[0].1[0], "[3000,2500]");
         // an answer with no session: no numbers, not counted
         u.others[1] = other("host-c", &[], now);
         assert!(!rows_said(&u, &[C, A], &[D], now)[2].0);
@@ -2065,6 +2072,28 @@ mod tests {
             (false, vec!["-".into(), "-".into(), "-".into()])
         );
         assert_eq!(said(&v)[1], (true, vec!["[10000,10000]".into()]));
+    }
+
+    /// A moved conversation is in two machines' sums (the second read its history again from the fetched transcript): the totals count each
+    /// session once, at its largest sums across the machines, and each row keeps its own machine's. A on host-a 1000, A on host-b 1200, D on
+    /// host-b 800: the total is 2000, not 3000. Negative beside: two different sessions both count.
+    #[test]
+    fn a_moved_conversation_counts_once_in_the_totals() {
+        let now = Instant::now();
+        let u = Uses {
+            ready: true,
+            rows: vec![(id(A), 1_000, 1_000)],
+            others: vec![other("host-b", &[(A, 1_200, 1_200), (D, 800, 800)], now)],
+            ..Uses::default()
+        };
+        let got = rows_said(&u, &[A, D], &[], now);
+        assert_eq!(got[0].1[0], "[5000,5000]");
+        assert_eq!(got[1].1, ["[6000,6000]", "[4000,4000]"]);
+        let u = Uses {
+            others: vec![other("host-b", &[(C, 1_200, 1_200), (D, 800, 800)], now)],
+            ..u
+        };
+        assert_eq!(rows_said(&u, &[C, D], &[], now)[0].1[0], "[3333,3333]");
     }
 
     /// An answer replaces the host's numbers (sorted, a repeated session once, an id of another shape left out); a refusal of the verb drops
