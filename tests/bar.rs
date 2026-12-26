@@ -3845,8 +3845,15 @@ fn a_frozen_tmux_server_holds_up_nothing() {
     // while the line is drawn "" (a toast of the first run may still end in it, which only keeps the bar inside a call longer). Held up, a change waits out a push (1 s, the bar's
     // deadline): ~1 s more for each change after the first if a push were in the poll's path, up to 1 s while the bar is inside a call if
     // the poll waited on the bar's thread. A busy machine slows both runs alike. The times are printed: a measurement, out of the gate
-    // (coordinator, 12:55: a bound that measures the machine). The line after the server goes on says what the frozen run left (✓1).
-    let changes = [("ask", "blocked"), ("busy", "working"), ("done", "done")];
+    // (coordinator, 12:55: a bound that measures the machine). The line after the server goes on says what the frozen run left (✓1). Five
+    // changes, not three: a stall of the machine in one of them is outvoted (held_up).
+    let changes = [
+        ("ask", "blocked"),
+        ("busy", "working"),
+        ("done", "done"),
+        ("ask", "blocked"),
+        ("done", "done"),
+    ];
     let reset = || {
         l.set_state("host-a", "wait");
         l.wait("idle", |v| state(v, "host-a") == Some("idle"));
@@ -3895,17 +3902,24 @@ fn a_frozen_tmux_server_holds_up_nothing() {
     logged("bar.up");
 }
 
-/// Whether the changes seen with a server frozen took longer than the same ones unfrozen allow: twice the slowest unfrozen one (measured
-/// unfrozen and frozen alike: 430-510 ms). Held up, a change takes a push (1 s) more: 1.5 s against 1 s on a calm machine. Its limits: blind
-/// once a poll reaches about the push's 1 s (busy enough, a hold-up passes: it fails silent, never red); a stall in the frozen run alone,
-/// after a calm unfrozen one, fails as the old 1000 ms bound did.
+/// Whether the changes seen with a server frozen took longer than the same ones unfrozen allow: the middle one frozen more than half a push
+/// (500 ms) over the middle one unfrozen. Held up, every change after the first waits out a push (1 s, a timer: a busy machine does not
+/// shorten it), so four of five are late; a stall of the machine is one or two changes, which the middle one does not see. Measured
+/// unfrozen and frozen alike on a calm machine: 430-510 ms each. Red before (twice the slowest unfrozen one against every frozen one): at a
+/// load of ~30, one frozen change of 1.75 s against 0.50 s unfrozen (2026-12-26). Its limits: a stall over three of the five frozen changes
+/// alone is still red; a hold-up of the bar's thread alone (up to 1 s, the next poll waiting on it) is seen only when it costs the middle
+/// change over 500 ms.
 fn held_up(free: &[Duration], frozen: &[Duration]) -> bool {
-    let most = free.iter().max().copied().unwrap_or_default() * 2;
-    frozen.iter().any(|t| *t > most)
+    let middle = |v: &[Duration]| {
+        let mut v = v.to_vec();
+        v.sort_unstable();
+        v.get(v.len() / 2).copied().unwrap_or_default()
+    };
+    middle(frozen) > middle(free) + Duration::from_millis(500)
 }
 
-/// Its negative: changes that each wait out a 1 s push are held up, on a calm machine and on a busy one; changes as quick as unfrozen,
-/// or as slow as a busy machine makes both, are not.
+/// Its negative: changes that each wait out a 1 s push after the first are held up, on a calm machine and on a busy one; changes as
+/// quick as unfrozen, as slow as a busy machine makes both, or one or two stalled ones among quick ones, are not.
 #[test]
 fn held_up_tells_a_wait_from_a_busy_machine() {
     let ms = |v: &[u64]| {
@@ -3913,15 +3927,29 @@ fn held_up_tells_a_wait_from_a_busy_machine() {
             .map(|m| Duration::from_millis(*m))
             .collect::<Vec<_>>()
     };
-    assert!(held_up(&ms(&[430, 490, 500]), &ms(&[1430, 1490, 1500])));
-    assert!(held_up(&ms(&[800, 900, 900]), &ms(&[1800, 1900, 1900])));
-    assert!(!held_up(&ms(&[430, 490, 500]), &ms(&[490, 500, 500])));
-    assert!(!held_up(&ms(&[900, 1100, 1200]), &ms(&[1000, 1500, 1700])));
-    // the slowest unfrozen one sets the bar (not the quickest, not the mean); one late change among quick ones counts; twice is not
-    // held up
-    assert!(!held_up(&ms(&[430, 900]), &ms(&[1500])));
-    assert!(held_up(&ms(&[450, 480, 500]), &ms(&[480, 1300, 490])));
-    assert!(!held_up(&ms(&[500]), &ms(&[1000])));
+    let calm = ms(&[430, 490, 500, 470, 480]);
+    assert!(held_up(&calm, &ms(&[450, 1430, 1490, 1500, 1480])));
+    assert!(held_up(
+        &ms(&[800, 900, 900, 850, 950]),
+        &ms(&[850, 1800, 1900, 1900, 1850])
+    ));
+    // the bar's thread holding up the next poll: about 1 s a change
+    assert!(held_up(&calm, &ms(&[480, 1100, 1050, 1150, 1000])));
+    assert!(!held_up(&calm, &ms(&[490, 500, 500, 470, 460])));
+    assert!(!held_up(
+        &ms(&[900, 1100, 1200, 1000, 950]),
+        &ms(&[1000, 1500, 1700, 1100, 1200])
+    ));
+    // the red run of 2026-12-26 (one change of 1.75 s), and two stalls
+    assert!(!held_up(&calm, &ms(&[480, 1750, 490, 500, 470])));
+    assert!(!held_up(&calm, &ms(&[1300, 1750, 490, 500, 470])));
+    // the middle ones, not the slowest or the mean; half a push over is not held up
+    assert!(held_up(
+        &ms(&[430, 2000, 480, 470, 450]),
+        &ms(&[450, 1100, 990, 1000, 400])
+    ));
+    assert!(!held_up(&calm, &ms(&[980, 980, 980, 980, 980])));
+    assert!(held_up(&calm, &ms(&[981, 981, 981, 981, 981])));
 }
 
 /// With no socket in the configuration, the server is found where the environment says, and only there.
