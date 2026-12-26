@@ -132,12 +132,30 @@ pub fn send_file(
         Ok(_) => {}
         Err(e) => return Err(refuse(format!("{} cannot be read: {e}", path.display()))),
     }
-    // non-blocking: a FIFO put there since would hold the open for ever; its kind is then read again from the open file
+    // non-blocking: a FIFO put there since would hold the open for ever; its kind is then read again from the open file. A pinned path (the
+    // popup's, made canonical when it was shown) is never a link in its last part: one there now was swapped in after, and a link to a device
+    // could act on it at the open, before the pin refuses it (audit). A parent swapped for a link is not caught here (it would take an openat
+    // walk); nothing is sent then either, the pin refuses. Without a pin (`send-file NAME -- FILE`) a link is followed, as a person may mean it.
+    let nofollow = if pin.is_some() {
+        daneel_sys::OPEN_NOFOLLOW
+    } else {
+        0
+    };
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(daneel_sys::OPEN_NONBLOCK)
+        .custom_flags(daneel_sys::OPEN_NONBLOCK | nofollow)
         .open(path)
-        .map_err(|e| refuse(format!("{} cannot be read: {e}", path.display())))?;
+        .map_err(|e| {
+            let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+            if pin.is_some() && link {
+                refuse(format!(
+                    "{} is not the file that was shown any more: nothing is sent",
+                    path.display()
+                ))
+            } else {
+                refuse(format!("{} cannot be read: {e}", path.display()))
+            }
+        })?;
     let before = file
         .metadata()
         .map_err(|e| refuse(format!("{}: {e}", path.display())))?;
@@ -396,6 +414,45 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("rm");
         let e = got.expect_err("refused");
         assert!(e.message.contains("not the file that was shown"), "{e:?}");
+    }
+
+    /// A link put where the pinned file was is refused at the open, even one to that very file (the pin alone would pass it); without a pin a
+    /// link is followed (`send-file NAME -- FILE`), and the send goes on to ssh.
+    #[test]
+    fn a_pinned_send_never_follows_a_link() {
+        let dir = std::env::temp_dir().join(format!("daneel-send-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let a = dir.join("a.txt");
+        std::fs::write(&a, b"shown").expect("write");
+        let pin = Pin::of(&std::fs::metadata(&a).expect("stat"));
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink(&a, &link).expect("symlink");
+        let conf = dir.join("config.toml");
+        std::fs::write(&conf, "[ssh]\nprogram = \"/nonexistent/ssh\"\n").expect("write");
+        let config = daneel_core::config::load_file(&conf).expect("config");
+        let host = Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+            sync: true,
+        };
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let pinned = send_file(&config, &host, &link, |_, _| {}, &stop, Some(pin));
+        let free = send_file(&config, &host, &link, |_, _| {}, &stop, None);
+        std::fs::remove_dir_all(&dir).expect("rm");
+        let e = pinned.expect_err("refused");
+        assert!(
+            e.code == Code::Usage && e.message.contains("not the file that was shown"),
+            "{e:?}"
+        );
+        let e = free.expect_err("no ssh here");
+        assert!(!e.message.contains("cannot be read"), "{e:?}");
     }
 
     #[test]

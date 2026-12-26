@@ -26,7 +26,7 @@ pub struct PollFd {
 }
 
 // Where Linux and macOS differ, the macOS values are those of the `libc` crate 0.2.185 (vendored in the rust-lib-src of the pinned nixpkgs), not
-// measured on a Mac. Linux values are the same on x86_64 and aarch64.
+// measured on a Mac. Linux values are the same on x86_64 and aarch64, but for OPEN_NOFOLLOW (its own cfgs).
 const POLLIN: c_short = 1;
 const F_GETFL: c_int = 3;
 const F_SETFL: c_int = 4;
@@ -36,6 +36,35 @@ const O_NONBLOCK: c_int = 0o4000;
 const O_NONBLOCK: c_int = 0x4;
 /// For `OpenOptionsExt::custom_flags`: an open that does not wait (a FIFO with no writer would hold `open` for ever).
 pub const OPEN_NONBLOCK: i32 = O_NONBLOCK;
+// O_NOFOLLOW differs between Linux architectures too (libc 0.2.185: 0x8000 on arm, aarch64, m68k, powerpc and powerpc64, 0x20000 on every
+// other one); macOS's is the BSDs' 0x100.
+#[cfg(all(
+    target_os = "linux",
+    any(
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "m68k",
+        target_arch = "powerpc",
+        target_arch = "powerpc64"
+    )
+))]
+const O_NOFOLLOW: c_int = 0x8000;
+#[cfg(all(
+    target_os = "linux",
+    not(any(
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "m68k",
+        target_arch = "powerpc",
+        target_arch = "powerpc64"
+    ))
+))]
+const O_NOFOLLOW: c_int = 0x20000;
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW: c_int = 0x100;
+/// For `OpenOptionsExt::custom_flags`: an open that refuses a symbolic link as the path's last part (ELOOP), so that a link put in place
+/// of a file after it was checked is not followed.
+pub const OPEN_NOFOLLOW: i32 = O_NOFOLLOW;
 #[cfg(target_os = "linux")]
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGKILL: c_int = 9;

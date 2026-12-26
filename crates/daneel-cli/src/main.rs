@@ -51,6 +51,10 @@ usage: daneel [--json] [--config FILE] COMMAND
                           --missed: open on the missed notifications
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START, PANE a number or tmux's %N;
                           --read-only: View only, what is typed in it reaches nothing there (i in it types into it)
+  paste NAME SERVER PANE  the text on stdin (at most 16 KiB) into the prompt of that pane, on this machine or another; never sent (no Enter)
+  send-file NAME SERVER PANE -- FILE  the file to that machine by its agent (here nothing is copied), then its path there pasted into
+                          that pane's prompt, never sent; --no-paste NAME -- FILE: only sent, its path printed;
+                          --popup NAME SERVER PANE, --popup @WINDOW: the popup that asks for the file, for that pane or what that tab shows
   window                  a terminal of Daneel's own (window.terminal, kitty) on window.session of tmux.socket's server, else the tmux it is typed in, else the default one, where Shift+click reaches tmux;
                           your own terminal settings stay; --json
   terminal check          Shift+click in a popup of this tmux client: whether it reaches tmux in this terminal; --timeout SECONDS (30), --json
@@ -3591,6 +3595,22 @@ mod tests {
         );
         let a = args(["ls", "--dry-run"].map(OsString::from).to_vec()).expect("parsed");
         assert_eq!(run(&a).err().map(|e| e.message), Some(dry_run_refused()));
+    }
+
+    /// HELP's usage block has paste and send-file with each of send-file's forms (the audit of the send-file popup found neither).
+    #[test]
+    fn help_names_paste_and_send_file() {
+        let usage = &HELP[..HELP
+            .find("\n\n--dry-run")
+            .expect("the usage block ends before it")];
+        for want in [
+            "\n  paste NAME SERVER PANE ",
+            "\n  send-file NAME SERVER PANE -- FILE ",
+            "--no-paste NAME -- FILE",
+            "--popup NAME SERVER PANE, --popup @WINDOW",
+        ] {
+            assert!(usage.contains(want), "{want:?} not in HELP");
+        }
     }
 
     /// HELP's --dry-run line names each command that takes it, and those only: each one it names is let through, and every other command

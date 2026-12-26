@@ -58,6 +58,42 @@ fn open_nonblock_opens_a_fifo_at_once() {
     assert!(opened.expect("open"), "not a FIFO");
 }
 
+/// OPEN_NOFOLLOW refuses a symbolic link put where a file was, and opens the file itself; a plain open follows the link (the negative).
+#[test]
+fn open_nofollow_refuses_a_link() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!("daneel-sys-nofollow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let (file, link) = (dir.join("file"), dir.join("link"));
+    std::fs::write(&file, b"x").expect("write");
+    std::os::unix::fs::symlink(&file, &link).expect("symlink");
+    let open = |p: &std::path::Path, flags: i32| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(flags)
+            .open(p)
+    };
+    let refused = open(&link, daneel_sys::OPEN_NOFOLLOW).map(|_| ());
+    let followed = open(&link, 0).is_ok();
+    let own = open(&file, daneel_sys::OPEN_NOFOLLOW).is_ok();
+    std::fs::remove_dir_all(&dir).expect("rm");
+    // ELOOP on both systems: "Filesystem loop" (Linux), "Too many levels of symbolic links" (macOS); its kind is not stable yet
+    let e = refused.expect_err("a link opened with OPEN_NOFOLLOW");
+    assert_eq!(e.raw_os_error(), Some(eloop()), "{e}");
+    assert!(followed, "a plain open follows the link");
+    assert!(own, "the file itself opens");
+}
+
+#[cfg(target_os = "linux")]
+fn eloop() -> i32 {
+    40
+}
+
+#[cfg(target_os = "macos")]
+fn eloop() -> i32 {
+    62
+}
+
 #[test]
 fn nonblocking_does_not_block() {
     let (mut from, _to) = std::io::pipe().expect("pipe");

@@ -341,7 +341,7 @@ impl Panel {
                         .saturating_sub(self.top)
             });
         // the selected row's lines under it (a queue row's second line, the detail line) are part of the row: the box goes below them
-        // (hand check D4: it covered it)
+        // (hand check D4: it covered it), except the last resort before Over, `MenuPlace::Low`, which covers them and never the row
         let n = self
             .rows
             .iter()
@@ -349,7 +349,6 @@ impl Panel {
             .take_while(|r| **r == Some(self.cur.at()))
             .count();
         let last = sel + n.saturating_sub(1);
-        let below = rows.saturating_sub(last + 1);
         // an item left out for this host (rowmenu `hidden`), by its place in ITEMS; a submenu leaves none out
         let gone = |i: usize| {
             m.sub.is_none()
@@ -362,33 +361,8 @@ impl Panel {
         let gone_n = (0..all.len()).filter(|&i| gone(i)).count();
         let full = all.len() - gone_n + 2;
         let compact = all.iter().flatten().count() - gone_n + 2;
-        // (with the lines between groups, where it goes, the items it has room for); over its row only where neither side has room (at
-        // 64×24 it once covered its row). Every item stays: a box too tall for the room below takes the footer's row as well, whose keys
-        // it hides while it is open, and then the row's detail line, never the row (Send a file… made the menu a row taller: at 80×24 under
-        // a banner it covered its row, and cutting an item instead hid Close view with no sign).
-        enum Place {
-            Below,
-            Above,
-            /// From this row down to the footer's.
-            Low(usize),
-            Over,
-        }
         let footer = usize::from(f.height() >= 2);
-        let (lines, place, room) = if full <= below {
-            (true, Place::Below, below - 2)
-        } else if full <= sel {
-            (true, Place::Above, sel - 2)
-        } else if compact <= below {
-            (false, Place::Below, below - 2)
-        } else if compact <= sel {
-            (false, Place::Above, sel - 2)
-        } else if compact <= below + footer {
-            (false, Place::Below, below + footer - 2)
-        } else if compact <= rows + footer - (sel + 1) {
-            (false, Place::Low(rows + footer - compact), compact - 2)
-        } else {
-            (false, Place::Over, rows.saturating_sub(2))
-        };
+        let (lines, place, room) = menu_place(full, compact, sel, last, rows, footer);
         let mut shown: Vec<usize> = (0..all.len())
             .filter(|&i| (lines || all[i].is_some()) && !gone(i))
             .collect();
@@ -442,10 +416,10 @@ impl Panel {
         let x0 = if w >= width + 4 { 2 } else { w - width };
         let height = shown.len() + 2;
         let y0 = match place {
-            Place::Below => last + 1,
-            Place::Above => sel - height,
-            Place::Low(y) => y,
-            Place::Over => rows.saturating_sub(height),
+            MenuPlace::Below => last + 1,
+            MenuPlace::Above => sel - height,
+            MenuPlace::Low(y) => y,
+            MenuPlace::Over => rows.saturating_sub(height),
         };
         let end = x0 + width - 1;
         self.menu_box = Some((y0, y0 + height - 1, x0, end));
@@ -2455,6 +2429,48 @@ impl Panel {
     }
 }
 
+/// Where the row menu's box goes, from the selected row's first line `sel` and its last `last`.
+#[derive(Debug, PartialEq, Eq)]
+enum MenuPlace {
+    Below,
+    Above,
+    /// From this row down to the footer's.
+    Low(usize),
+    Over,
+}
+
+/// The row menu's place: (with the lines between groups, where it goes, the items it has room for). `full` and `compact`: the box's
+/// height with and without those lines; `rows`: the rows over the footer; `footer`: 1 where there is one. Over its row only where neither
+/// side has room (at 64×24 it once covered its row). Every item stays: a box too tall for the room below takes the footer's row as well,
+/// whose keys it hides while it is open, and then the row's detail line (`Low`), never the row (Send a file… made the menu a row taller:
+/// at 80×24 under a banner it covered its row, and cutting an item instead hid Close view with no sign). `sel` may lie past `rows` (where
+/// the row was not drawn it is computed from the list's offset): nothing here may wrap below zero.
+fn menu_place(
+    full: usize,
+    compact: usize,
+    sel: usize,
+    last: usize,
+    rows: usize,
+    footer: usize,
+) -> (bool, MenuPlace, usize) {
+    let below = rows.saturating_sub(last + 1);
+    if full <= below {
+        (true, MenuPlace::Below, below - 2)
+    } else if full <= sel {
+        (true, MenuPlace::Above, sel - 2)
+    } else if compact <= below {
+        (false, MenuPlace::Below, below - 2)
+    } else if compact <= sel {
+        (false, MenuPlace::Above, sel - 2)
+    } else if compact <= below + footer {
+        (false, MenuPlace::Below, below + footer - 2)
+    } else if compact <= (rows + footer).saturating_sub(sel + 1) {
+        (false, MenuPlace::Low(rows + footer - compact), compact - 2)
+    } else {
+        (false, MenuPlace::Over, rows.saturating_sub(2))
+    }
+}
+
 /// Board 44: under 24×6 a popup draws only why (panel, palette, what to do; the rename editor is one line by design).
 pub(crate) const MIN: (usize, usize) = (24, 6);
 
@@ -2805,6 +2821,7 @@ fn tail(s: &str, max: usize) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use super::{MenuPlace, menu_place};
     use crate::model::{Own, Panel};
     use daneel_client::panel::from_wire;
     use daneel_core::keymap::Keymap;
@@ -3106,6 +3123,41 @@ mod tests {
             "{t}"
         );
         assert!(matches!(p.looking(), Some(Err(_))));
+    }
+
+    /// The row menu's place: a selected row reckoned past the last row (not drawn) lies Over, it does not wrap below zero (audit of the
+    /// send-file popup: an unguarded subtraction); Low covers the detail line and never the row.
+    #[test]
+    fn the_row_menu_finds_a_place_at_any_size() {
+        assert_eq!(menu_place(10, 8, 6, 6, 5, 1), (false, MenuPlace::Over, 3));
+        assert_eq!(menu_place(10, 8, 7, 7, 5, 0), (false, MenuPlace::Over, 3));
+        let (_, place, room) = menu_place(16, 13, 10, 11, 23, 1);
+        assert_eq!((place, room), (MenuPlace::Low(11), 11));
+        // at the smallest sizes drawn, with the menu open on the first and the last row: the box stays in the frame
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[pane(1, 1, r#""working""#), pane(2, 2, r#""done""#)]
+            )
+        );
+        for (w, h) in [(24, 6), (25, 7), (30, 8), (56, 9), (24, 12)] {
+            for down in [false, true] {
+                let mut p = with(&answer);
+                if down {
+                    p.key(daneel_term::Key::Down);
+                }
+                p.key(daneel_term::Key::Char('.'));
+                let f = p.render(w, h);
+                let (top, bottom, left, right) = p.menu_box.expect("the menu is drawn");
+                assert!(
+                    top <= bottom && bottom < h && left <= right && right < w,
+                    "{w}×{h}: box {top}..{bottom}, {left}..{right}"
+                );
+                drop(f);
+            }
+        }
     }
 
     /// Board 44: under 24×6 a popup says only that, in what room there is; at 24×6 it draws.

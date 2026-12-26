@@ -996,14 +996,26 @@ mod tests {
         let dir = daneel_lab::LabRoot::new("inbox-rid-bytes");
         std::fs::create_dir_all(dir.path()).expect("the lab root");
         let path = dir.path().join("rids");
-        let good = format!("conv-a\t5\t{}\n", "a".repeat(26));
-        let mut bytes = good.clone().into_bytes();
+        let (a, b, c, d) = (
+            spell(&[0; 16]),
+            spell(&[1; 16]),
+            spell(&[2; 16]),
+            spell(&[3; 16]),
+        );
+        // the broken lines are well formed but for their bytes; one ends in a cut lead byte just before its LF, which must not take the LF
+        let mut bytes = format!("conv-a\t5\t{a}\n").into_bytes();
         bytes.extend_from_slice(b"conv-\xff\t6\t");
-        bytes.extend_from_slice("b".repeat(26).as_bytes());
-        bytes.push(b'\n');
+        bytes.extend_from_slice(b.as_bytes());
+        bytes.extend_from_slice(b"\nconv-b\t6\t");
+        bytes.extend_from_slice(c.as_bytes());
+        bytes.extend_from_slice(b"\xe2\x82\n");
+        bytes.extend_from_slice(format!("conv-c\t7\t{d}\n").as_bytes());
         std::fs::write(&path, &bytes).expect("write");
         let text = read_rids(&path).expect("read");
-        assert_eq!(rid_pairs(&text), [("conv-a", "a".repeat(26).as_str())]);
+        assert_eq!(
+            rid_pairs(&text),
+            [("conv-a", a.as_str()), ("conv-c", d.as_str())]
+        );
     }
 
     #[test]

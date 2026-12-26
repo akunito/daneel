@@ -201,6 +201,13 @@ pub(crate) fn size_words(n: u64) -> String {
     }
 }
 
+/// A send that failed after Esc: whether it may have arrived all the same (its last byte read by ssh), so that it is said and the popup
+/// is not closed on it. A file of 0 bytes is all read as soon as ssh runs: there only the stop's or the answer's wait says so (send.rs's
+/// "not confirmed"); a refusal before ssh ran sent nothing (audit: it closed without a word).
+fn maybe_there(size: u64, read: u64, code: Code) -> bool {
+    read >= size && (size > 0 || matches!(code, Code::NotPasted | Code::HostTimeout))
+}
+
 /// Where the popup is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Stage {
@@ -433,7 +440,7 @@ pub fn popup(config: &Config, host: &Host, server: &str, pane: u32) -> Result<()
                 }
                 (Outcome::Sent(Err(e)), _) => {
                     let size = shared.size.load(Relaxed);
-                    if closing && size > 0 && shared.read.load(Relaxed) >= size {
+                    if closing && maybe_there(size, shared.read.load(Relaxed), e.code) {
                         // stopped after ssh had read its last byte: whether it arrived is not known, and it is said so, not closed on
                         stage = Stage::Typing {
                             said: Some(t::NOT_CONFIRMED.get().to_owned()),
@@ -738,6 +745,19 @@ mod tests {
         );
         assert!(check(&d, false).unwrap_err().contains("is not a file"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// After Esc: a file whose last byte ssh read may be there, and is said so; one of 0 bytes too when ssh ran (it closed without a word),
+    /// not when it was refused before.
+    #[test]
+    fn a_stop_after_the_last_byte_is_said() {
+        assert!(maybe_there(5, 5, Code::NotPasted));
+        assert!(maybe_there(5, 5, Code::HostTimeout));
+        assert!(!maybe_there(5, 4, Code::NotPasted));
+        assert!(maybe_there(0, 0, Code::NotPasted));
+        assert!(maybe_there(0, 0, Code::HostTimeout));
+        assert!(!maybe_there(0, 0, Code::Usage));
+        assert!(!maybe_there(0, 0, Code::Spawn));
     }
 
     #[test]
