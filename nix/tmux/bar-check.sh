@@ -442,6 +442,12 @@ for t in $TMUXES; do
     got=$(look "$style")
     { grep -qF "$mark" <<<"$got" && grep -qF "$end" <<<"$got"; } || { echo "$t: a done tab of a group, pill style $style: $got" >&2; exit 1; }
   done
+  # bare draws no ends (U+E0B6, U+E0B4), and still the state's mark: the same tab in neutral has both ends, so the check can fail
+  lc=$(printf '\356\202\266'); rc=$(printf '\356\202\264')
+  got=$(look neutral)
+  { grep -qF "$lc" <<<"$got" && grep -qF "$rc" <<<"$got"; } || { echo "$t: a neutral pill has not its two ends: $got" >&2; exit 1; }
+  got=$(look bare)
+  if grep -qF "$lc" <<<"$got" || grep -qF "$rc" <<<"$got" || ! grep -qF '✓' <<<"$got"; then echo "$t: a bare pill draws an end, or not its mark: $got" >&2; exit 1; fi
   tm set-environment -gh DANEEL_GROUP_BG 0
   got=$(look neutral)
   grep -qF '#[fg=#262c37]' <<<"$got" || { echo "$t: a tab of a group with no tint has not the pill's colour: $got" >&2; exit 1; }

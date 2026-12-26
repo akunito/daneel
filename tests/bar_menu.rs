@@ -3,6 +3,7 @@
 #![allow(
     clippy::expect_used,
     clippy::panic,
+    clippy::disallowed_methods,
     reason = "test code: a panic is the test failing, and the test runner has the deadline"
 )]
 
@@ -1009,6 +1010,7 @@ fn the_question_does_not_open_under_the_pointer_that_asked_for_it() {
     let Some(d) = tabs("menuunder") else {
         return;
     };
+    named(&d);
     d.size(120, 13);
     d.out.wait(&SEE, |t| t.contains("▾ web"));
     choose(&d, &["echo", "foxtrot"]);
@@ -1033,7 +1035,9 @@ fn the_question_does_not_open_under_the_pointer_that_asked_for_it() {
     d.out.press_when("lab:0", "Close…", &["-l", &button('M')]);
     std::thread::sleep(Duration::from_millis(80)); // sleep: a button is held for about that long
     d.out.press_when("lab:0", "Close…", &["-l", &button('m')]);
-    let seen = opened(&d, "close 2 tabs?");
+    // too short a room for the menu clear of the pointer's rows: the popup, over them, which only keys answer
+    let seen = d.out.popup("lab:0", "Keep them");
+    assert!(seen.contains("close 2 tabs?"), "{seen}");
     // the board: the screen right after the release, the pointer's cell marked
     let board: Vec<String> = seen
         .lines()
@@ -1049,26 +1053,26 @@ fn the_question_does_not_open_under_the_pointer_that_asked_for_it() {
         .collect();
     let board = board.join("\n");
     println!("{board}");
-    assert!(seen.contains("echo, foxtrot"), "{board}");
-    let under = seen.lines().nth(y - 1).expect("the pointer's row");
-    // the pointer's cell is outside every answer's line of the question
-    for line in ["Keep them", "Close 2 tabs"] {
-        let Some(at) = under.find(line) else { continue };
-        let start = under[..at].chars().count() - 2;
-        let end = start
-            + under
-                .chars()
-                .skip(start + 1)
-                .position(|c| c == '│')
-                .expect("an edge")
-            + 1;
-        assert!(!(start..=end).contains(&(x - 1)), "{line}:\n{board}");
+    let lines = popup_lines(&seen);
+    for name in ["host-a echo", "host-a foxtrot"] {
+        assert!(lines.iter().any(|l| l == name), "{name}:\n{board}");
     }
-    d.out
-        .press_when("lab:0", "Keep them", &["-l", &button('M')]);
-    std::thread::sleep(Duration::from_millis(80)); // sleep: a button is held for about that long
-    d.out.press_when("lab:0", READY, &["-l", &button('m')]);
+    // the hand's second click, with the left button, past the 300 ms in which no press counts: at the pointer, then on the yes's own line.
+    // Neither answers: over these rows only keys do
+    std::thread::sleep(Duration::from_millis(350)); // sleep: past question.rs SECOND_CLICK, so that the time rule is not what keeps it
+    let (yx, yy) = d.at("Close 2 tabs");
+    for (cx, cy) in [(x, y), (yx + 2, yy)] {
+        let left = |end| format!("\x1b[<0;{cx};{cy}{end}");
+        d.out.press_when("lab:0", "Keep them", &["-l", &left('M')]);
+        std::thread::sleep(Duration::from_millis(80)); // sleep: a button is held for about that long
+        d.out.press_when("lab:0", "Keep them", &["-l", &left('m')]);
+    }
     std::thread::sleep(Duration::from_millis(1500)); // sleep: whatever it chose has run by now
+    let after = d.out.ok(&SEE);
+    assert!(
+        after.contains("Keep them"),
+        "a click answered it:\n{board}\n{after}"
+    );
     assert_eq!(names(&d), NAMES, "{board}");
 }
 
@@ -1107,6 +1111,7 @@ fn the_question_colours_its_lines_and_names_the_tabs_it_warns_of() {
     let Some(d) = tabs("menuinks") else {
         return;
     };
+    named(&d);
     d.here
         .ok(&["set-option", "-p", "-t", ":1", "@claude", "working"]);
     d.here
@@ -1117,8 +1122,8 @@ fn the_question_colours_its_lines_and_names_the_tabs_it_warns_of() {
         .ok(&["link-window", "-d", "-s", "lab:2", "-t", "other:"]);
     let seen = question(&d, &["alpha", "bravo"], "X", "close 2 tabs?");
     for line in [
-        "⧗ alpha",
-        "! bravo",
+        "⧗ host-a alpha",
+        "! host-a bravo",
         "1 working: alpha",
         "1 asking: bravo",
         "bravo is in another session too",
@@ -1648,6 +1653,15 @@ fn a_short_room_takes_the_rules_then_what_is_elsewhere_and_keeps_close_and_the_b
                 "Restart…",
                 "Close…",
             ][..],
+            // whole: six items in six rows
+            &[
+                "Swap the two",
+                "Put in group ▸",
+                "Export as ▸",
+                "Restart…",
+                "Close…",
+                "End the selection",
+            ][..],
         ),
         (
             "7 rows",
@@ -1658,9 +1672,17 @@ fn a_short_room_takes_the_rules_then_what_is_elsewhere_and_keeps_close_and_the_b
                 "Take out of the group",
                 "Close…",
             ][..],
+            // Export as ▸ goes before Restart… and End the selection
+            &[
+                "Swap the two",
+                "Put in group ▸",
+                "Restart…",
+                "Close…",
+                "End the selection",
+            ][..],
         ),
     ];
-    for (n, (room, group)) in both.into_iter().enumerate() {
+    for (n, (room, group, selection)) in both.into_iter().enumerate() {
         if n == 1 {
             grow(&d, 15, 17, "13");
         }
@@ -1673,17 +1695,7 @@ fn a_short_room_takes_the_rules_then_what_is_elsewhere_and_keeps_close_and_the_b
         right_click(&d, "echo");
         let (items, whole) = menu_rows::rows(&opened(&d, "2 tabs"), "2 tabs");
         assert!(whole, "{room}: no bottom border: {items:?}");
-        assert_eq!(
-            items,
-            [
-                "Swap the two",
-                "Put in group ▸",
-                "Restart…",
-                "Close…",
-                "End the selection"
-            ],
-            "{room}"
-        );
+        assert_eq!(items, selection, "{room}");
         key(&d, "Close…", "Escape");
         d.out.wait(&SEE, |t| !t.contains("Close…"));
     }
@@ -1824,4 +1836,721 @@ fn put_in_group_lists_the_groups_by_their_names() {
             }
         },
     );
+}
+
+/// The configuration of `tabs`, with this machine named (a tab's export and snooze name its host) and its exports in a folder of the lab.
+fn named(d: &Desk) -> std::path::PathBuf {
+    let exports = d.here.root().join("exports");
+    let config = format!(
+        r#"{{"self":{{"name":"host-a"}},"tmux":{{"socket":"{}"}},"export":{{"dir":"{}"}},"poll":{{"interval_ms":500,"timeout_ms":2000}}}}"#,
+        d.here.sock(),
+        exports.display()
+    );
+    let dir = d.here.root().join("home/.config/daneel");
+    std::fs::write(dir.join("config.json"), config).expect("write");
+    exports
+}
+
+/// Export as ▸ over two chosen tabs: a file of the format for each of them, with what each pane shows, and no file for a tab not chosen.
+#[test]
+fn export_over_a_selection_writes_a_file_for_each_tab() {
+    let Some(d) = tabs("menuexport") else {
+        return;
+    };
+    let exports = named(&d);
+    for (window, mark) in [
+        (":1", "MARK-alpha"),
+        (":5", "MARK-echo"),
+        (":3", "MARK-charlie"),
+    ] {
+        let run = format!("printf '%s\\n' {mark}; exec sleep 1000");
+        d.here
+            .ok(&["respawn-pane", "-k", "-t", window, "sh", "-c", &run]);
+        d.here
+            .wait(&["capture-pane", "-p", "-t", window], |t| t.contains(mark));
+    }
+    choose(&d, &["alpha", "echo"]);
+    right_click(&d, "alpha");
+    opened(&d, "2 tabs");
+    key(&d, "Export as ▸", "e");
+    let seen = opened(&d, "export 2 tabs as");
+    assert!(seen.contains("Markdown transcript"), "{seen}");
+    assert!(!seen.contains("Copy"), "{seen}");
+    key(&d, "export 2 tabs as", "1");
+    let files = daneel_lab::until(
+        "two files",
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || {
+            let mut all: Vec<String> = std::fs::read_dir(&exports)
+                .map(|r| {
+                    r.filter_map(Result::ok)
+                        .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+                        .collect()
+                })
+                .unwrap_or_default();
+            all.sort();
+            match all.len() {
+                2 => Ok(all),
+                _ => Err(format!("{all:?}")),
+            }
+        },
+    );
+    let text = files.join("\n");
+    assert!(
+        files.iter().any(|f| f.contains("MARK-alpha"))
+            && files.iter().any(|f| f.contains("MARK-echo"))
+            && !text.contains("MARK-charlie"),
+        "{files:?}"
+    );
+    d.out.wait(&SEE, |t| t.contains("2 exported"));
+}
+
+/// The service of the lab's desk, ended with the test.
+struct Service(std::process::Child);
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn daneel_in(d: &Desk, args: &[&str]) -> std::process::Command {
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_daneel"));
+    daneel_lab::lab_env(&mut c, d.here.root()).args(args);
+    c
+}
+
+/// The panes the service holds snoozed: their window names.
+fn snoozed(d: &Desk) -> Result<Vec<String>, String> {
+    let o = daneel_in(d, &["--json", "ls"]).output().expect("spawn");
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    let v = daneel_json::parse(text.trim_end()).map_err(|_| text.clone())?;
+    let hosts = v
+        .get("data")
+        .and_then(|d| d.get("hosts"))
+        .and_then(|h| h.as_array());
+    let mut out = Vec::new();
+    for h in hosts.into_iter().flatten() {
+        let panes = h.get("panes").and_then(|p| p.as_array());
+        for p in panes.into_iter().flatten() {
+            if p.get("snoozed").and_then(|z| z.as_i64()).unwrap_or(0) > 0 {
+                let name = p.get("window_name").and_then(|n| n.as_str()).unwrap_or("");
+                out.push(name.to_owned());
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Snooze over a selection of three, two of which ask: the item says so, and the service holds those two off the queue and no other.
+#[test]
+fn snooze_over_a_selection_snoozes_the_ones_that_ask() {
+    let Some(d) = tabs("menusnooze") else {
+        return;
+    };
+    named(&d);
+    for w in [":1", ":5", ":3"] {
+        d.here.ok(&["set-option", "-p", "-t", w, "@claude", "ask"]);
+    }
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    let log = std::fs::File::create(d.here.root().join("service.log")).expect("create");
+    let _service = Service(
+        daneel_in(&d, &["client", "run"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(log)
+            .spawn()
+            .expect("spawn"),
+    );
+    // the service sees the three ask before anything is snoozed
+    daneel_lab::until(
+        "the service answers",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let o = daneel_in(&d, &["--json", "ls"]).output().expect("spawn");
+            let t = String::from_utf8_lossy(&o.stdout).into_owned();
+            let served = t.contains("\"source\":\"service\"");
+            match served
+                && t.matches("\"blocked\"").count() >= 3
+                && snoozed(&d).is_ok_and(|s| s.is_empty())
+            {
+                true => Ok(()),
+                false => Err(t),
+            }
+        },
+    );
+    choose(&d, &["alpha", "bravo", "echo"]);
+    right_click(&d, "alpha");
+    let seen = opened(&d, "3 tabs");
+    assert!(seen.contains("Snooze 15 m  2 of 3"), "{seen}");
+    key(&d, "Snooze 15 m", "z");
+    daneel_lab::until(
+        "alpha and echo snoozed, no other",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || match snoozed(&d) {
+            Ok(s) if s == ["alpha", "echo"] => Ok(()),
+            got => Err(format!("{got:?}")),
+        },
+    );
+    d.out.wait(&SEE, |t| t.contains("2 snoozed 15 m"));
+}
+
+/// The lines of the popup on the screen: what stands between its side borders.
+fn popup_lines(screen: &str) -> Vec<String> {
+    screen
+        .lines()
+        .filter_map(|l| {
+            let a = l.find('│')?;
+            let b = l.rfind('│')?;
+            (b > a).then(|| l[a + '│'.len_utf8()..b].trim().to_owned())
+        })
+        .collect()
+}
+
+/// A selection of more tabs than the client holds: Close…'s question is a popup that lists every tab, its machine first, and scrolls by keys
+/// and the wheel; Enter keeps them all; `y` closes exactly them.
+#[test]
+fn a_question_longer_than_the_client_lists_every_tab_and_scrolls() {
+    let Some(d) = tabs("menulong") else {
+        return;
+    };
+    named(&d);
+    let many: Vec<String> = (1..=14).map(|n| format!("m{n:02}")).collect();
+    for name in &many {
+        let made = d.here.ok(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-n",
+            name,
+            "exec sleep 1000",
+        ]);
+        d.here
+            .ok(&["set-option", "-w", "-t", &made, "@daneel_group", "many"]);
+    }
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_ROWS_MAX", "12"]);
+    d.size(120, 24);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.out.wait(&SEE, |t| {
+        t.contains("m14") && t.contains("▾ many") && t.contains(READY)
+    });
+    let before = names(&d);
+    // a Ctrl+click on the group's name chooses its tabs
+    let (x, y) = d.at("▾ many");
+    let keys = format!("\x1b[<{CTRL};{x};{y}M\x1b[<{CTRL};{x};{y}m");
+    d.out.press_when("lab:0", READY, &["-l", &keys]);
+    d.out.wait(&SEE, |t| t.contains("14 selected"));
+    let ask = |d: &Desk| {
+        right_click(d, "m01");
+        opened(d, "14 tabs");
+        key(d, "Close…", "X");
+        let seen = d.out.popup("lab:0", "Keep them");
+        assert!(seen.contains("close 14 tabs?"), "{seen}");
+        seen
+    };
+    let first = ask(&d);
+    let shown = |screen: &str| -> Vec<String> {
+        popup_lines(screen)
+            .into_iter()
+            .filter_map(|l| l.strip_prefix("host-a ").map(str::to_owned))
+            .collect()
+    };
+    let at_first = shown(&first);
+    assert!(
+        at_first.first().map(String::as_str) == Some("m01")
+            && !at_first.contains(&"m14".to_owned()),
+        "the list should open at its top, longer than the popup:\n{first}"
+    );
+    assert!(
+        first.contains("Keep them") && first.contains("Close 14 tabs"),
+        "{first}"
+    );
+    let mut seen: Vec<String> = at_first;
+    // the wheel, a line a notch, then the keys to the end
+    let (x, y) = d.at("host-a m01");
+    d.out
+        .press_when("lab:0", "Keep them", &["-l", &format!("\x1b[<65;{x};{y}M")]);
+    let wheeled = d.out.wait(&SEE, |t| t.contains("↑↓ 2-"));
+    seen.extend(shown(&wheeled));
+    for top in 3..=16 {
+        d.out.press_when("lab:0", "Keep them", &["Down"]);
+        let after = format!("↑↓ {top}-");
+        let screen = d.out.wait(&SEE, |t| {
+            t.contains(&after) || t.contains("/ 16 ") && shown(t).contains(&"m14".to_owned())
+        });
+        seen.extend(shown(&screen));
+        if shown(&screen).contains(&"m14".to_owned()) {
+            break;
+        }
+    }
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen, many, "every tab is reached by scrolling");
+    // Enter keeps: the question goes and no tab with it
+    d.out.press_when("lab:0", "Keep them", &["Enter"]);
+    d.out.wait(&SEE, |t| !t.contains("Keep them"));
+    nothing_closed_here(&d, &before);
+    ask(&d);
+    d.out.press_when("lab:0", "Keep them", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("Keep them"));
+    nothing_closed_here(&d, &before);
+    // the mouse form: a left click on the yes, past its first 300 ms, closes exactly the fourteen
+    ask(&d);
+    std::thread::sleep(Duration::from_millis(350)); // sleep: past question.rs SECOND_CLICK, in which no press counts
+    let (x, y) = d.at("Close 14 tabs");
+    d.out
+        .press_when("lab:0", "Close 14 tabs", &["-l", &click_keys(x + 2, y)]);
+    wait_names(&d, NAMES);
+}
+
+/// Another menu is up and every tab is still there: a yes would have closed some by then.
+fn nothing_closed_here(d: &Desk, before: &str) {
+    right_click(d, "▾ web");
+    opened(d, "web group · 2 tabs");
+    key(d, "web group", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("web group ·"));
+    assert_eq!(names(d), before);
+}
+
+/// `daneel --json …` as a program outside tmux runs it (an assistant): no client of its own. Its output's `data`, or the whole error.
+fn door(d: &Desk, args: &[&str]) -> Result<daneel_json::Value, daneel_json::Value> {
+    door_from(d, args, None)
+}
+
+/// The same from a tmux client: `client`, as the bar's menus are run with DANEEL_CLIENT, inside that server.
+fn door_from(
+    d: &Desk,
+    args: &[&str],
+    client: Option<&str>,
+) -> Result<daneel_json::Value, daneel_json::Value> {
+    let mut c = daneel_in(d, &["--json"]);
+    c.args(args);
+    if let Some(client) = client {
+        let pid = d.here.ok(&["display-message", "-p", "#{pid}"]);
+        c.env("TMUX", format!("{},{pid},0", d.here.sock()))
+            .env("DANEEL_CLIENT", client);
+    }
+    let o = c.output().expect("spawn");
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    let v = daneel_json::parse(text.trim_end()).expect("JSON");
+    match (o.status.success(), v.get("data")) {
+        (true, Some(data)) => Ok(data.clone()),
+        _ => Err(v),
+    }
+}
+
+fn text_of<'a>(v: &'a daneel_json::Value, k: &str) -> &'a str {
+    v.get(k).and_then(daneel_json::Value::as_str).unwrap_or("")
+}
+
+fn int_of(v: &daneel_json::Value, k: &str) -> i64 {
+    v.get(k).and_then(daneel_json::Value::as_i64).unwrap_or(-1)
+}
+
+/// `name:done` of each tab of a door's answer, `name:left` for one it holds not for.
+fn tabs_said(v: &daneel_json::Value) -> Vec<String> {
+    let tabs = v
+        .get("tabs")
+        .and_then(daneel_json::Value::as_array)
+        .expect("tabs");
+    tabs.iter()
+        .map(|t| {
+            let how = match (
+                t.get("done").and_then(daneel_json::Value::as_bool),
+                t.get("left"),
+            ) {
+                (Some(true), _) => "done",
+                (_, Some(_)) => "left",
+                _ => "not",
+            };
+            assert_eq!(text_of(t, "machine"), "host-a", "{t}");
+            assert!(text_of(t, "session").starts_with('$'), "{t}");
+            assert!(int_of(t, "window_id") >= 0, "{t}");
+            format!("{}:{how}", text_of(t, "name"))
+        })
+        .collect()
+}
+
+/// `group seen NAME`: the group's done tab seen, the other said as left, by the menus' rule; the JSON says each.
+#[test]
+fn the_door_marks_a_groups_done_tabs_seen() {
+    let Some(d) = tabs("doorseen") else {
+        return;
+    };
+    named(&d);
+    done(&d, &[":1"]);
+    let v = door(&d, &["group", "seen", "api"]).expect("seen");
+    assert_eq!(
+        (text_of(&v, "verb"), text_of(&v, "group")),
+        ("seen", "api"),
+        "{v}"
+    );
+    assert_eq!(
+        (int_of(&v, "done"), int_of(&v, "not"), int_of(&v, "left")),
+        (1, 0, 1),
+        "{v}"
+    );
+    assert_eq!(tabs_said(&v), ["alpha:done", "bravo:left"], "{v}");
+    d.here
+        .wait(&["show-options", "-pv", "-t", ":1", "@claude"], |t| {
+            t.trim() == "idle"
+        });
+    // the text names each tab by its machine first, then its session, number and name
+    let o = daneel_in(&d, &["group", "seen", "api"])
+        .output()
+        .expect("spawn");
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    let session = d.here.ok(&["display-message", "-p", "#{session_id}"]);
+    for line in [
+        format!("host-a {session}:1 alpha  left: nothing done to mark seen"),
+        format!("host-a {session}:2 bravo  left: nothing done to mark seen"),
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}:\n{text}");
+    }
+    // a group there is not
+    let e = door(&d, &["group", "seen", "nowhere"]).expect_err("refused");
+    assert!(e.to_string().contains("no tab is in a group"), "{e}");
+}
+
+/// Export and snooze over a selection of two, from the client that chose them: a file each, and the one that asks snoozed.
+#[test]
+fn the_door_exports_and_snoozes_a_selection_of_two() {
+    let Some(d) = tabs("doorselect") else {
+        return;
+    };
+    let exports = named(&d);
+    for w in [":1", ":5"] {
+        d.here.ok(&["set-option", "-p", "-t", w, "@claude", "ask"]);
+    }
+    d.here
+        .ok(&["set-option", "-p", "-t", ":3", "@claude", "ask"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    let log = std::fs::File::create(d.here.root().join("service.log")).expect("create");
+    let _service = Service(
+        daneel_in(&d, &["client", "run"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(log)
+            .spawn()
+            .expect("spawn"),
+    );
+    choose(&d, &["alpha", "echo"]);
+    let client = client(&d);
+    // --select is a client's: without one it is refused
+    let e = door(&d, &["group", "export", "--select"]).expect_err("refused");
+    assert!(e.to_string().contains("run it from tmux"), "{e}");
+    let v = door_from(
+        &d,
+        &["group", "export", "--select", "--format", "md"],
+        Some(&client),
+    )
+    .expect("export");
+    assert_eq!(
+        (text_of(&v, "verb"), int_of(&v, "done")),
+        ("export", 2),
+        "{v}"
+    );
+    assert!(
+        v.get("group")
+            .is_some_and(|g| *g == daneel_json::Value::Null),
+        "{v}"
+    );
+    // in the bar's order: echo, of no group, before api's alpha
+    assert_eq!(tabs_said(&v), ["echo:done", "alpha:done"], "{v}");
+    let paths: Vec<&str> = v
+        .get("tabs")
+        .and_then(daneel_json::Value::as_array)
+        .expect("tabs")
+        .iter()
+        .map(|t| text_of(t, "path"))
+        .collect();
+    let files = std::fs::read_dir(&exports).expect("exports").count();
+    assert!(
+        paths
+            .iter()
+            .all(|p| p.ends_with(".md") && std::path::Path::new(p).is_file())
+            && files == 2,
+        "{paths:?}"
+    );
+    daneel_lab::until(
+        "the service answers",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let o = daneel_in(&d, &["--json", "ls"]).output().expect("spawn");
+            let t = String::from_utf8_lossy(&o.stdout).into_owned();
+            match t.contains("\"source\":\"service\"") && t.matches("\"blocked\"").count() >= 3 {
+                true => Ok(()),
+                false => Err(t),
+            }
+        },
+    );
+    // ls --json: each pane of this machine with its tab's group
+    let o = daneel_in(&d, &["--json", "ls"]).output().expect("spawn");
+    let v = daneel_json::parse(String::from_utf8_lossy(&o.stdout).trim_end()).expect("JSON");
+    let hosts = v
+        .get("data")
+        .and_then(|d| d.get("hosts"))
+        .and_then(daneel_json::Value::as_array)
+        .expect("hosts");
+    let mut grouped: Vec<String> = hosts
+        .iter()
+        .flat_map(|h| {
+            h.get("panes")
+                .and_then(daneel_json::Value::as_array)
+                .unwrap_or(&[])
+                .iter()
+        })
+        .map(|p| {
+            let g = match p.get("group") {
+                Some(daneel_json::Value::Null) => "-",
+                Some(g) => g.as_str().unwrap_or("?"),
+                None => "absent",
+            };
+            format!("{}={g}", text_of(p, "window_name"))
+        })
+        .collect();
+    grouped.sort();
+    assert_eq!(
+        grouped,
+        [
+            "alpha=api",
+            "bravo=api",
+            "charlie=web",
+            "delta=web",
+            "echo=-",
+            "foxtrot=-",
+            "zulu=-"
+        ],
+        "{v}"
+    );
+    // group ls --json: each group's machines and counts, each tab's machine and state
+    let v = door(&d, &["group", "ls"]).expect("ls");
+    let groups = v
+        .get("groups")
+        .and_then(daneel_json::Value::as_array)
+        .expect("groups");
+    let web = groups
+        .iter()
+        .find(|g| text_of(g, "name") == "web")
+        .expect("web");
+    let machines = web
+        .get("machines")
+        .and_then(daneel_json::Value::as_array)
+        .expect("machines");
+    assert_eq!(
+        machines
+            .iter()
+            .filter_map(daneel_json::Value::as_str)
+            .collect::<Vec<_>>(),
+        ["host-a"],
+        "{v}"
+    );
+    let counts = web.get("counts").expect("counts");
+    assert_eq!(
+        (
+            int_of(counts, "ask"),
+            int_of(counts, "done"),
+            int_of(counts, "busy")
+        ),
+        (1, 0, 0),
+        "{v}"
+    );
+    let tabs = web
+        .get("windows")
+        .and_then(daneel_json::Value::as_array)
+        .expect("windows");
+    assert_eq!(text_of(&tabs[0], "state"), "ask", "{v}");
+    assert_eq!(text_of(&tabs[0], "machine"), "host-a", "{v}");
+    let v = door_from(&d, &["group", "snooze", "--select"], Some(&client)).expect("snooze");
+    assert_eq!((int_of(&v, "done"), int_of(&v, "left")), (2, 0), "{v}");
+    daneel_lab::until(
+        "alpha and echo snoozed, charlie not",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || match snoozed(&d) {
+            Ok(s) if s == ["alpha", "echo"] => Ok(()),
+            got => Err(format!("{got:?}")),
+        },
+    );
+}
+
+/// The question a command opened, drawn whole: its frame, its keep line and its title, which says a command asked.
+fn door_question(d: &Desk, title: &str) -> String {
+    let seen = d.out.popup("lab:0", "esc: Keep them");
+    assert!(
+        seen.contains(&format!("asked by a command: {title}")),
+        "{seen}"
+    );
+    seen
+}
+
+/// Past the question's first second, in which it takes no key.
+fn after_its_quiet_second() {
+    std::thread::sleep(Duration::from_millis(1200)); // sleep: the command's question takes nothing for 1 s after it opens (question.rs QUIET)
+}
+
+/// `group close NAME` from no client (an assistant): the question opens on the session's latest client as the popup in its command's form.
+/// What a person was typing as it came, `y`, Up Enter, Left Enter, Tab Enter, closes nothing, nor does `y` Enter later; the word `yes` and
+/// Enter closes exactly the group's tabs. `group restart` asks the same way.
+#[test]
+fn the_door_asks_before_it_closes_or_restarts() {
+    let Some(d) = tabs("doorclose") else {
+        return;
+    };
+    named(&d);
+    let client = client(&d);
+    for typed in [
+        &["y"][..],
+        &["Up", "Enter"],
+        &["Left", "Enter"],
+        &["Tab", "Enter"],
+    ] {
+        let v = door(&d, &["group", "close", "web"]).expect("asked");
+        let asked = v
+            .get("asked")
+            .and_then(daneel_json::Value::as_array)
+            .expect("asked");
+        assert_eq!(asked.len(), 1, "{v}");
+        assert_eq!(
+            (text_of(&asked[0], "client"), int_of(&asked[0], "tabs")),
+            (client.as_str(), 2),
+            "{v}"
+        );
+        let seen = door_question(&d, "close 2 tabs of web?");
+        assert!(
+            seen.contains("host-a charlie") && seen.contains("host-a delta"),
+            "{seen}"
+        );
+        // at once, as the keys of somebody typing in a pane would come
+        d.out.press_when("lab:0", "esc: Keep them", typed);
+        after_its_quiet_second();
+        // taken in its first second, they went nowhere and it is still there; on a slow machine taken later, Enter kept. A key alone is no
+        // yes either: `y` Enter after the second keeps
+        if d.out.ok(&SEE).contains("esc: Keep them") {
+            d.out.press_when("lab:0", "esc: Keep them", &["y"]);
+            d.out.press_when("lab:0", "esc: Keep them", &["Enter"]);
+            d.out.wait(&SEE, |t| !t.contains("esc: Keep them"));
+        }
+        assert_eq!(names(&d), NAMES, "{typed:?}");
+    }
+    let pids = |d: &Desk| {
+        d.here
+            .ok(&["list-windows", "-F", "#{window_name}:#{pane_pid}"])
+    };
+    let before = pids(&d);
+    door(&d, &["group", "restart", "api"]).expect("asked");
+    door_question(&d, "restart 2 tabs of api?");
+    after_its_quiet_second();
+    d.out.press_when("lab:0", "esc: Keep them", &["-l", "yes"]);
+    d.out.press_when("lab:0", " yes ", &["Enter"]);
+    daneel_lab::until(
+        "alpha and bravo started again, no other",
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || {
+            let now = pids(&d);
+            let changed: Vec<&str> = before
+                .lines()
+                .zip(now.lines())
+                .filter(|(a, b)| a != b)
+                .filter_map(|(a, _)| a.split(':').next())
+                .collect();
+            match changed == ["alpha", "bravo"] {
+                true => Ok(()),
+                false => Err(format!("{changed:?}")),
+            }
+        },
+    );
+    door(&d, &["group", "close", "web"]).expect("asked");
+    door_question(&d, "close 2 tabs of web?");
+    after_its_quiet_second();
+    d.out.press_when("lab:0", "esc: Keep them", &["-l", "yes"]);
+    d.out.press_when("lab:0", " yes ", &["Enter"]);
+    wait_names(&d, "zulu alpha bravo echo foxtrot");
+}
+
+/// A popup already on the client (the panel, Peek, any other): the door asks nothing, says why, and leaves that popup as it was.
+#[test]
+fn the_door_refuses_to_ask_over_an_open_popup() {
+    let Some(d) = tabs("doorpopup") else {
+        return;
+    };
+    named(&d);
+    let client = client(&d);
+    // display-popup from outside the server waits until its popup closes: it is left running, and ended by its pid
+    let mut other = d
+        .here
+        .command()
+        .args([
+            "display-popup",
+            "-c",
+            &client,
+            "-T",
+            " mine ",
+            "-E",
+            "printf OTHER-POPUP; exec sleep 30",
+        ])
+        .spawn()
+        .expect("spawn");
+    d.out.popup("lab:0", "OTHER-POPUP");
+    for verb in ["close", "restart"] {
+        let e = door(&d, &["group", verb, "web"]).expect_err("refused");
+        let err = e.get("error").expect("an error");
+        assert_eq!(text_of(err, "code"), "no_terminal", "{e}");
+        assert!(
+            text_of(err, "message").contains("a popup is open on"),
+            "{e}"
+        );
+    }
+    // that popup stays, with what it shows; tmux took its title (measured on 3.8a, close.rs open_long), and no question is there
+    let seen = d.out.ok(&SEE);
+    assert!(
+        seen.contains("OTHER-POPUP") && !seen.contains("asked by a command"),
+        "{seen}"
+    );
+    assert_eq!(names(&d), NAMES);
+    let _ = other.kill();
+    let _ = other.wait();
+}
+
+/// A group on a session with no client: close and restart refuse, say why, and leave every tab.
+#[test]
+fn the_door_refuses_to_close_with_nobody_to_ask() {
+    let Some(d) = tabs("doornobody") else {
+        return;
+    };
+    named(&d);
+    d.here.ok(&[
+        "new-session",
+        "-d",
+        "-s",
+        "solo",
+        "-n",
+        "s1",
+        "exec sleep 1000",
+    ]);
+    d.here
+        .ok(&["set-option", "-w", "-t", "solo:s1", "@daneel_group", "lone"]);
+    let all = |d: &Desk| d.here.ok(&["list-windows", "-a", "-F", "#{window_id}"]);
+    let before = all(&d);
+    for verb in ["close", "restart"] {
+        let e = door(&d, &["group", verb, "lone"]).expect_err("refused");
+        let err = e.get("error").expect("an error");
+        assert_eq!(text_of(err, "code"), "no_terminal", "{e}");
+        assert!(
+            text_of(err, "message").contains("no tmux client is on session"),
+            "{e}"
+        );
+    }
+    std::thread::sleep(Duration::from_millis(500)); // sleep: what a question's yes would have closed is gone by now
+    assert_eq!(all(&d), before);
 }

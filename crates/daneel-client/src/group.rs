@@ -19,6 +19,10 @@ const SLOTS: u8 = 8;
 /// Read at most of the state file.
 const MOST: u64 = 64 * 1024;
 const DEADLINE: Duration = Duration::from_secs(3);
+/// ls's group of each pane: what ls answers waits for it, so a server that froze since the report holds it up this long at most. 500 ms was
+/// too long: tests/bar.rs a_frozen_tmux_server_holds_up_nothing measured a first change of 1.03 s frozen against 0.50 s free (bound twice
+/// free). A list-windows that answers later only leaves the groups null, which ls --json says is unknown.
+const TAG_DEADLINE: Duration = Duration::from_millis(200);
 /// One window a line, the name last: tmux 3.8a refuses a window name with a control character ("invalid window name"), so it holds no tab or newline.
 const WINDOWS: &str =
     "#{session_id}\t#{window_id}\t#{window_index}\t#{window_active}\t#{window_name}";
@@ -1009,9 +1013,37 @@ pub struct Listing {
     pub notice: Option<String>,
 }
 
+/// What `group ls` says of each tab beyond its name: its machine (a view's, else this one's) and its state as its pill says it.
+const TAB_FACTS: &str = "#{window_id}\t#{@daneel_host}\t#{E:@daneel_tab_state}";
+
+/// The states a group's counts are of, in the bar's order.
+const COUNTED: [&str; 5] = ["ask", "error", "done", "busy", "idle"];
+
 /// The groups of this server in the order of their first tabs (sessions by name, tabs by index); a linked window once.
 pub fn list(config: &Config) -> Result<Listing, Error> {
     let (listed, values) = read(config)?;
+    let facts = tmux(
+        config,
+        &["list-windows", "-a", "-f", NOT_A_VIEW, "-F", TAB_FACTS],
+    )?;
+    let here = config
+        .self_name
+        .clone()
+        .unwrap_or_else(daneel_sys::hostname);
+    // the bar writes the states; without it every tab would say none, and the counts would be zeros that mean nothing
+    let known = crate::bar_menu::door::states_known(config);
+    let by_id: BTreeMap<&str, (&str, &str)> = facts
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(3, '\t');
+            Some((f.next()?, (f.next().unwrap_or(""), f.next().unwrap_or(""))))
+        })
+        .collect();
+    let fact = |id: &str| -> (String, String) {
+        let (host, state) = by_id.get(id).copied().unwrap_or(("", ""));
+        let host = if host.is_empty() { here.as_str() } else { host };
+        (host.to_owned(), state.to_owned())
+    };
     let mut groups: Vec<(&str, Vec<Row>)> = Vec::new();
     for r in rows(&listed, &values) {
         let name = r.window.group;
@@ -1059,29 +1091,158 @@ pub fn list(config: &Config) -> Result<Listing, Error> {
         let look = looks.of(name);
         let folded = if look.folded { "  folded" } else { "" };
         let _ = writeln!(text, "{name}  colour {slot}{folded}");
+        let mut machines: Vec<String> = Vec::new();
+        let mut counts = [0i64; COUNTED.len()];
         let windows = windows
             .iter()
             .map(|w| {
+                let (machine, state) = fact(w.window.id);
                 let _ = writeln!(text, "  {}  {}  {}", w.window.id, w.index, w.name);
-                Value::object([
+                if let Some(at) = COUNTED.iter().position(|s| *s == state) {
+                    counts[at] += 1;
+                }
+                let o = Value::object([
                     ("id", Value::from(w.window.id)),
                     ("index", Value::from(w.index)),
                     ("name", Value::from(w.name)),
-                ])
+                    ("machine", Value::from(machine.as_str())),
+                    ("state", Value::from(state.as_str())),
+                ]);
+                if !machines.contains(&machine) {
+                    machines.push(machine);
+                }
+                o
             })
             .collect::<Vec<_>>();
+        let counts = Value::Object(
+            COUNTED
+                .iter()
+                .zip(counts)
+                .map(|(s, n)| ((*s).to_owned(), Value::Int(n)))
+                .collect(),
+        );
         data.push(Value::object([
             ("name", Value::from(*name)),
             ("slot", Value::from(i64::from(slot))),
             ("folded", Value::from(look.folded)),
             ("windows", Value::from(windows)),
+            (
+                "machines",
+                Value::Array(machines.into_iter().map(Value::from).collect()),
+            ),
+            ("counts", counts),
         ]));
     }
     Ok(Listing {
         text,
-        data: Value::object([("groups", Value::from(data))]),
+        data: Value::object([
+            ("states_known", Value::Bool(known)),
+            ("groups", Value::from(data)),
+        ]),
         notice,
     })
+}
+
+/// `ls --json`: each pane of this machine's tmux gets the group of its tab (`group`, null in none); another machine's pane the group of a view
+/// tab here that shows it, the one place this machine knows a group of another's pane. Two calls of tmux; null everywhere when tmux does not answer.
+pub fn tag_panes(config: &Config, json: &mut Value) {
+    let local = config
+        .enabled_hosts()
+        .find(|h| h.local)
+        .map(|h| h.name.clone());
+    // ls is never held up by a frozen server (tests/bar.rs a_frozen_tmux_server_holds_up_nothing): this machine's server the report found
+    // down is not asked, and one that froze since gets a short deadline. tmux that does not answer: every pane says null, as one of no group
+    let down = local.as_deref().is_some_and(|n| {
+        json.get("data")
+            .and_then(|d| d.get("hosts"))
+            .and_then(Value::as_array)
+            .and_then(|hs| {
+                hs.iter()
+                    .find(|h| h.get("host").and_then(Value::as_str) == Some(n))
+            })
+            .and_then(|h| h.get("ok"))
+            .and_then(Value::as_bool)
+            == Some(false)
+    });
+    let listed = if down {
+        String::new()
+    } else {
+        local_tmux_bytes(
+            config,
+            &[
+                "list-windows",
+                "-a",
+                "-F",
+                "#{window_id}\t#{@daneel_target}",
+            ],
+            TAG_DEADLINE,
+            4 << 20,
+        )
+        .map(|o| String::from_utf8_lossy(&o).into_owned())
+        .unwrap_or_default()
+    };
+    let ids: Vec<&str> = listed
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .collect();
+    let groups = own_groups(config, &ids).unwrap_or_default();
+    let mut own: BTreeMap<u32, &str> = BTreeMap::new();
+    let mut shown: BTreeMap<&str, &str> = BTreeMap::new();
+    for l in listed.lines() {
+        let (id, target) = l.split_once('\t').unwrap_or((l, ""));
+        let Some(g) = groups.get(id) else { continue };
+        if target.is_empty() {
+            if let Some(n) = id.strip_prefix('@').and_then(|n| n.parse().ok()) {
+                own.insert(n, g.as_str());
+            }
+        } else {
+            shown.insert(target, g.as_str());
+        }
+    }
+    let Value::Object(top) = json else { return };
+    let Some((_, Value::Object(data))) = top.iter_mut().find(|(k, _)| k == "data") else {
+        return;
+    };
+    let Some((_, Value::Array(hosts))) = data.iter_mut().find(|(k, _)| k == "hosts") else {
+        return;
+    };
+    for h in hosts {
+        let Value::Object(h) = h else { continue };
+        let name = h
+            .iter()
+            .find(|(k, _)| k == "host")
+            .and_then(|(_, v)| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+        let server = h.iter().find(|(k, _)| k == "server").and_then(|(_, s)| {
+            Some(format!(
+                "{}-{}",
+                s.get("pid")?.as_i64()?,
+                s.get("start_time")?.as_i64()?
+            ))
+        });
+        let mine = local.as_deref() == Some(name.as_str());
+        let Some((_, Value::Array(panes))) = h.iter_mut().find(|(k, _)| k == "panes") else {
+            continue;
+        };
+        for p in panes {
+            let Value::Object(p) = p else { continue };
+            let int = |k: &str| p.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.as_i64());
+            let group = if mine {
+                int("window_id")
+                    .and_then(|w| u32::try_from(w).ok())
+                    .and_then(|w| own.get(&w).copied())
+            } else {
+                match (&server, int("pane_id")) {
+                    (Some(s), Some(pane)) => {
+                        shown.get(format!("{name}/{s}/{pane}").as_str()).copied()
+                    }
+                    _ => None,
+                }
+            };
+            p.push(("group".to_owned(), group.map_or(Value::Null, Value::from)));
+        }
+    }
 }
 
 #[cfg(test)]

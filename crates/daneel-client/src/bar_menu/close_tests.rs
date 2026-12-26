@@ -6,6 +6,7 @@ const REACH: Reach = Reach {
     program: "daneel",
     session: "$0",
     x: "7",
+    snooze: 15,
 };
 
 fn tab(id: u32, name: &str, state: &str, machine: &str) -> Tab {
@@ -33,6 +34,7 @@ fn asked(act: Act, group: Option<&str>, tabs: &[Tab], panes: &[Pane], rows: usiz
         server: SERVER_THEN,
         rows,
         width: 80,
+        here: "host-a",
     };
     question(&ask, &REACH).expect("a question")
 }
@@ -81,9 +83,9 @@ fn the_question_names_the_tabs_and_who_is_busy_and_answers_no_first() {
     assert_eq!(
         lines(&m),
         [
-            "⧗ alpha",
-            "! bravo",
-            "charlie",
+            "⧗ host-a alpha",
+            "! host-a bravo",
+            "host-a charlie",
             "---",
             "1 working: alpha",
             "1 asking: bravo",
@@ -101,34 +103,60 @@ fn the_question_names_the_tabs_and_who_is_busy_and_answers_no_first() {
     assert!(!run.as_str().contains("@9"), "{}", run.as_str());
 }
 
+/// Every tab has its line, however many: where tmux's menu cannot hold them clear of the pointer's rows, the question is a popup that scrolls.
 #[test]
-fn eight_names_and_then_how_many_more_and_fewer_on_a_short_screen() {
+fn every_name_is_listed_and_a_question_too_tall_for_the_menu_is_not_one() {
     let tabs: Vec<Tab> = (1..=11).map(|i| tab(i, &format!("t{i}"), "", "")).collect();
     let panes: Vec<Pane> = (1..=11).map(|i| at(i, i, "")).collect();
-    let m = asked(Act::Close, Some("web"), &tabs, &panes, 40);
+    let mut m = asked(Act::Close, Some("web"), &tabs, &panes, 40);
     assert_eq!(m.title, "close 11 tabs of web?");
     let all = lines(&m);
+    let names: Vec<String> = (1..=11).map(|i| format!("host-a t{i}")).collect();
+    assert_eq!(all[..11], names[..]);
     assert_eq!(
-        all[7..12],
+        all[11..14],
         [
-            "t8",
-            "and 3 more",
             "---",
             "none working or asking",
             "the session ends with them"
         ]
     );
-    // ten rows: the menu with its border fits them
-    let m = asked(Act::Close, None, &tabs, &panes, 10);
-    assert!(m.entries.len() + 2 <= 10, "{:?}", lines(&m));
+    assert!(!all.iter().any(|l| l.contains("more")), "{all:?}");
+    // 11 names, 2 facts, 2 rules, 2 answers and the border: 19 rows, clear of the 4 under them in 23
+    assert!(fit_menu(&mut m, 23));
+    assert_eq!(m.entries.len(), 17);
+    // without its rules in 21
+    let mut m = asked(Act::Close, Some("web"), &tabs, &panes, 21);
+    assert!(fit_menu(&mut m, 21));
+    assert_eq!(lines(&m)[11], "none working or asking");
+    // and not in 20: the popup, with every name
+    let mut m = asked(Act::Close, Some("web"), &tabs, &panes, 20);
+    assert!(!fit_menu(&mut m, 20));
+    assert_eq!(lines(&m)[..11], names[..]);
+    // thirty: no cut at any count
+    let tabs: Vec<Tab> = (1..=30).map(|i| tab(i, &format!("t{i}"), "", "")).collect();
+    let panes: Vec<Pane> = (1..=30).map(|i| at(i, i, "")).collect();
+    let m = asked(Act::Restart, None, &tabs, &panes, 10);
     assert_eq!(
-        lines(&m)[..3],
-        [
-            "t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11",
-            "none working or asking",
-            "the session ends with them"
-        ]
+        lines(&m)
+            .iter()
+            .filter(|l| l.starts_with("host-a t"))
+            .count(),
+        30
     );
+    let Some(Entry::Item { run, .. }) = m.entries.last() else {
+        panic!("no yes");
+    };
+    assert!(run.as_str().contains("@30/30"), "{}", run.as_str());
+}
+
+/// A view's line names its machine, the others this one.
+#[test]
+fn each_line_names_its_machine_first() {
+    let tabs = [tab(1, "alpha", "", ""), tab(2, "there", "ask", "host-b")];
+    let panes = [at(1, 1, ""), at(2, 2, "")];
+    let m = asked(Act::Close, None, &tabs, &panes, 40);
+    assert_eq!(lines(&m)[..2], ["host-a alpha", "! host-b there"]);
 }
 
 #[test]
@@ -149,7 +177,7 @@ fn restart_leaves_views_out_and_says_so() {
     assert_eq!(
         lines(&m),
         [
-            "alpha",
+            "host-a alpha",
             "---",
             "none working or asking",
             "-1 view of another machine is not restarted",
@@ -172,6 +200,7 @@ fn restart_leaves_views_out_and_says_so() {
         server: SERVER_THEN,
         rows: 40,
         width: 80,
+        here: "host-a",
     };
     assert!(question(&ask, &REACH).is_none());
 }
@@ -223,6 +252,7 @@ fn the_question_says_what_else_goes() {
         server: SERVER_THEN,
         rows: 40,
         width: 80,
+        here: "host-a",
     };
     let said = |a: &Ask| lines(&question(a, &REACH).expect("a question"));
     assert_eq!(
@@ -274,6 +304,7 @@ fn the_yes_carries_the_server_and_each_tabs_other_sessions() {
         server: SERVER_THEN,
         rows: 40,
         width: 80,
+        here: "host-a",
     };
     let m = question(&ask, &REACH).expect("a question");
     let Some(Entry::Item { run, .. }) = m.entries.last() else {
@@ -299,7 +330,7 @@ fn a_question_over_one_tab_names_its_panes() {
     let m = asked(Act::Restart, None, &tabs, &panes, 40);
     assert_eq!(
         lines(&m)[..3],
-        ["⧗ alpha", "  stays · agent works", "  closes · cat"]
+        ["⧗ host-a alpha", "  stays · agent works", "  closes · cat"]
     );
     let m = asked(Act::Close, None, &tabs, &panes, 40);
     assert_eq!(
@@ -319,4 +350,35 @@ fn the_question_stays_off_the_rows_where_the_pointer_is() {
     assert_eq!(place(9, 60, true), "C");
     // under a top status line a tab's menu reaches row 22: centred from row 19 would lie on it
     assert_eq!(place(9, 50, true), "50");
+}
+
+/// tmux ends a menu's item longer, in bytes with its styles, than the client's width less 4 with a `>`: a line leaves it two columns, so that
+/// the menu is no wider than its title.
+#[test]
+fn a_line_leaves_room_for_tmuxs_mark_of_a_cut_item() {
+    let tabs = [tab(
+        1,
+        "a rather long name of a tab that goes on",
+        "busy",
+        "",
+    )];
+    let panes = [at(1, 1, "working")];
+    let targets: Vec<&Tab> = tabs.iter().collect();
+    let ask = Ask {
+        act: Act::Close,
+        group: None,
+        targets: &targets,
+        panes: &panes,
+        elsewhere: &[],
+        server: SERVER_THEN,
+        rows: 40,
+        width: 50,
+        here: "a-machine-name",
+    };
+    let m = question(&ask, &REACH).expect("a question");
+    let first = &lines(&m)[0];
+    // the sign and its blank, then 40 columns of the 44 the title has
+    assert_eq!(daneel_term::columns(first), 42, "{first}");
+    assert!(first.ends_with('…'), "{first}");
+    assert_eq!(daneel_term::columns(&m.title), 44, "{}", m.title);
 }

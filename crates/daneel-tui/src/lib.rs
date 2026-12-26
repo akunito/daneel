@@ -21,6 +21,7 @@ mod palette;
 mod peek;
 #[cfg(test)]
 mod props;
+pub mod question;
 mod recent;
 mod rename;
 mod rowmenu;

@@ -18,8 +18,13 @@ fn tabs() -> Vec<Tab> {
         group: (!group.is_empty()).then(|| group.to_owned()),
         name: name.to_owned(),
         machine: machine.to_owned(),
-        // bravo and docs-site
-        state: if id == 2 || id == 5 { "done" } else { "" }.to_owned(),
+        // bravo and docs-site; charlie asks
+        state: match id {
+            2 | 5 => "done",
+            3 => "ask",
+            _ => "",
+        }
+        .to_owned(),
     })
     .collect()
 }
@@ -82,6 +87,7 @@ const REACH: Reach = Reach {
     program: "daneel",
     session: "$0",
     x: "7",
+    snooze: 15,
 };
 
 fn shown_with(chosen: &[u32], clicked: Clicked, looks: &Looks) -> Vec<String> {
@@ -99,7 +105,14 @@ fn shown(chosen: &[u32], clicked: Clicked) -> Vec<String> {
 fn an_item_shows_where_it_holds_and_says_for_how_many() {
     assert_eq!(
         shown(&[], Clicked::Tab(5)),
-        ["Put in group ▸", "Mark seen", "-", "Restart…", "Close…"]
+        [
+            "Put in group ▸",
+            "Mark seen",
+            "Export as ▸",
+            "-",
+            "Restart…",
+            "Close…"
+        ]
     );
     assert_eq!(
         shown(&[5, 1, 3], Clicked::Tab(5)),
@@ -107,6 +120,8 @@ fn an_item_shows_where_it_holds_and_says_for_how_many() {
             "Put in group ▸",
             "Take out of the group  2 of 3",
             "Mark seen  1 of 3",
+            "Snooze 15 m  1 of 3",
+            "Export as ▸",
             "-",
             "Restart…",
             "Close…",
@@ -136,6 +151,7 @@ fn a_groups_menu_has_its_own_items() {
             "Put in group ▸",
             "Take out of the group",
             "Mark seen  1 of 2",
+            "Export as ▸",
             "-",
             "Restart…",
             "Close…"
@@ -355,12 +371,53 @@ fn an_item_carries_only_the_tabs_it_holds_for() {
     assert_eq!(carried(&m, "Join"), [1, 2, 3, 4]);
     assert_eq!(carried(&m, "Take out"), [1, 2, 3, 4]);
     assert_eq!(carried(&m, "Mark seen"), [5, 2]);
+    // Snooze the one that asks; Export as ▸ every one
+    assert_eq!(carried(&m, "Snooze"), [3]);
+    assert_eq!(carried(&m, "Export as"), [5, 1, 2, 3, 4]);
     // one window of each open group
     assert_eq!(carried(&m, "Fold the groups"), [1, 3]);
     let (targets, _) = of(&[5, 1]);
     let add = add_menu(&tabs, &targets, 9, &REACH);
     assert_eq!(carried(&add, "api"), [5]);
     assert_eq!(carried(&add, "web"), [5, 1]);
+}
+
+/// Export as ▸ over several: a format each, a file each, the tabs by their ids; no copy, as a clipboard holds one text.
+#[test]
+fn export_over_several_offers_the_formats_and_carries_ids() {
+    let mut tabs = tabs();
+    tabs[1].name = "';kill-server;'".to_owned();
+    let targets: Vec<&Tab> = tabs.iter().filter(|t| [5, 1].contains(&t.id)).collect();
+    let m = export_menu(&targets, "~/x", &REACH);
+    assert_eq!(m.title, "export 2 tabs as");
+    assert_eq!(
+        labels(&m),
+        [
+            "Plain text · the pane",
+            "Markdown transcript",
+            "Rebuilt screen · its colours",
+            "-",
+            "saved to ~/x"
+        ]
+    );
+    for (label, format) in [("Plain", "txt"), ("Markdown", "md"), ("Rebuilt", "ansi")] {
+        assert_eq!(carried(&m, label), [5, 1]);
+        let run = m
+            .entries
+            .iter()
+            .find_map(|e| match e {
+                Entry::Item { label: l, run, .. } if l.starts_with(label) => Some(run.as_str()),
+                _ => None,
+            })
+            .expect("an item");
+        assert!(
+            run.contains(&format!("bar-menu export {format} '\\$0:@5' '\\$0:@1'")),
+            "{run}"
+        );
+        assert!(!run.contains("kill-server"), "{run}");
+    }
+    let one = export_menu(&targets[..1], "~/x", &REACH);
+    assert_eq!(one.title, "export docs-site as");
 }
 
 /// An item is taken as the button comes up, so that a menu it opens does not get that release.
@@ -393,10 +450,10 @@ fn fitted(chosen: &[u32], clicked: Clicked, rows: usize, elsewhere: &[&str]) -> 
 #[test]
 fn a_short_room_takes_the_rules_then_what_is_elsewhere_then_the_bottom_never_close() {
     let whole = fitted(&[5], Clicked::Group(0), 99, &ELSEWHERE);
-    assert_eq!(whole.len(), 13, "{whole:?}");
-    assert_eq!(fitted(&[5], Clicked::Group(0), 13, &ELSEWHERE), whole);
+    assert_eq!(whole.len(), 14, "{whole:?}");
+    assert_eq!(fitted(&[5], Clicked::Group(0), 14, &ELSEWHERE), whole);
     assert_eq!(
-        fitted(&[5], Clicked::Group(0), 12, &ELSEWHERE),
+        fitted(&[5], Clicked::Group(0), 13, &ELSEWHERE),
         [
             "Select its tabs",
             "Fold",
@@ -406,19 +463,36 @@ fn a_short_room_takes_the_rules_then_what_is_elsewhere_then_the_bottom_never_clo
             "Put in group ▸",
             "Take out of the group",
             "Mark seen  1 of 2",
+            "Export as ▸",
             "Restart…",
             "Close…",
             "End the selection"
         ]
     );
     // Fold goes first, then Select its tabs, then Colour ▸
-    let one = fitted(&[5], Clicked::Group(0), 10, &ELSEWHERE);
+    let one = fitted(&[5], Clicked::Group(0), 11, &ELSEWHERE);
     assert_eq!(one[..2], ["Select its tabs", "Rename…"], "{one:?}");
-    let two = fitted(&[5], Clicked::Group(0), 9, &ELSEWHERE);
+    let two = fitted(&[5], Clicked::Group(0), 10, &ELSEWHERE);
     assert_eq!(two[..2], ["Rename…", "Colour ▸"], "{two:?}");
-    let three = fitted(&[5], Clicked::Group(0), 8, &ELSEWHERE);
+    let three = fitted(&[5], Clicked::Group(0), 9, &ELSEWHERE);
     assert_eq!(
         three,
+        [
+            "Rename…",
+            "Swap the two",
+            "Put in group ▸",
+            "Take out of the group",
+            "Mark seen  1 of 2",
+            "Export as ▸",
+            "Restart…",
+            "Close…",
+            "End the selection"
+        ]
+    );
+    // then Export as ▸, which stands above Restart…
+    let four = fitted(&[5], Clicked::Group(0), 8, &ELSEWHERE);
+    assert_eq!(
+        four,
         [
             "Rename…",
             "Swap the two",

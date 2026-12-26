@@ -119,6 +119,18 @@ crate::texts! {
     SEEN_SOME = "Marked seen {0} · {1} not: {2}";
     /// the same for Fold the groups
     FOLD_SOME = "Folded {0} · {1} not: {2}";
+    /// the menus' item over several tabs: the ones that ask, off the queue for a while; {0}: snooze.minutes
+    SNOOZE_TABS = "Snooze {0} m";
+    /// Snooze over several, some of which failed; {0}: how many were snoozed, {1}: how many not, {2}: why the first of those
+    SNOOZED_SOME = "Snoozed {0} · {1} not: {2}";
+    /// what is said when they are snoozed; {0}: how many, {1}: the minutes
+    SNOOZED_TABS = "{0} snoozed {1} m · off the queue, still shown";
+    /// the Export as ▸ submenu's title over several tabs; {0}: what is exported, as the first menu's title says it
+    EXPORT_TABS_TITLE = "export {0} as";
+    /// Export over several, some of which failed
+    EXPORTED_SOME = "Exported {0} · {1} not: {2}";
+    /// what is said when they are exported, a file each; {0}: how many, {1}: the folder
+    EXPORTED_TABS = "{0} exported · {1}";
 
     /// the item that asks, then closes the tabs
     CLOSE_TABS = "Close…";
@@ -132,12 +144,18 @@ crate::texts! {
     RESTART_ASK = "restart {0}?";
     /// the same from a group's menu
     RESTART_GROUP_ASK = "restart {0} of {1}?";
-    /// after the names that the question lists, where there are more
-    AND_MORE = "and {0} more";
     /// the same where neither
     NONE_BUSY = "none working or asking";
     /// the question's line where its tabs are all that the session has
     SESSION_ENDS = "the session ends with them";
+    /// the title of a question that a command opened (`daneel group close|restart`); {0}: the question
+    ASKED_BY_COMMAND = "asked by a command: {0}";
+    /// that question's first answer; {0}: Keep them or Keep it
+    DOOR_KEEP = "⏎ or esc: {0}";
+    /// that question's yes: the word to type, then Enter; {0}: the word, {1}: Close 3 tabs or Restart 3 tabs
+    DOOR_YES = "type {0} ⏎: {1}";
+    /// why a yes to a group's question did nothing: its tabs are not those it listed any more
+    GROUP_CHANGED = "the group changed since the question: nothing was done";
     /// the question's first item, the one Enter may take
     KEEP_THEM = "Keep them";
     /// the same where the question is of one tab

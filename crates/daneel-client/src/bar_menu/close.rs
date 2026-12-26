@@ -17,9 +17,6 @@ use daneel_core::{Code, Error};
 use daneel_i18n::menus as text;
 use std::fmt::Write as _;
 
-/// How many names, and panes of one tab, a question lists before "and N more".
-const NAMES: usize = 8;
-
 /// The rows above a bottom status line where the pointer may be as the question opens: the parent menu's Restart… and Close… are its last
 /// lines, or one or two above them. The question ends above these rows, where it can, so that a second press finds no line of it.
 const PARENT_ROWS: u32 = 4;
@@ -200,6 +197,8 @@ pub struct Ask<'a> {
     /// The client's: rows a menu may use, and columns.
     pub rows: usize,
     pub width: usize,
+    /// This machine's name: a line names each tab's machine first, a view's the other's.
+    pub here: &'a str,
 }
 
 /// The tabs' names, as a warning names them.
@@ -219,16 +218,30 @@ fn said(mark: Option<(char, u32)>, text: String, ink: Option<u32>) -> Entry {
     Entry::Said { mark, text, ink }
 }
 
-/// The question; `None` where it would be over no tab.
-pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
+/// The tabs the question counts: a Restart is what Respawn did, which a view's tab does not have.
+fn counted<'a>(a: &Ask<'a>) -> Vec<&'a Tab> {
     let view = |t: &Tab| a.panes.iter().any(|p| p.window == t.id && p.view);
-    // Restart is what Respawn did, which a view's tab does not have
-    let counted: Vec<&Tab> = a
-        .targets
+    a.targets
         .iter()
         .copied()
         .filter(|t| a.act == Act::Close || !view(t))
-        .collect();
+        .collect()
+}
+
+/// What the question's yes runs after `bar-menu`: the act, the session, the server and a token a counted tab.
+fn yes_words(a: &Ask, r: &Reach, counted: &[&Tab]) -> Vec<String> {
+    [a.act.word(), r.session, a.server]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(counted.iter().map(|t| token(t.id, a.panes, a.elsewhere)))
+        .collect()
+}
+
+/// The question; `None` where it would be over no tab. Every tab it counts has its line, its machine first, and over one tab every pane:
+/// `fit_menu` says whether tmux's menu holds them all, else the question is a popup whose list scrolls (`open_long`).
+pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
+    let view = |t: &Tab| a.panes.iter().any(|p| p.window == t.id && p.view);
+    let counted = counted(a);
     let first = *counted.first()?;
     // a tab menu's, or one chosen tab: a selection that leaves one view out keeps the selection's form
     let one = a.targets.len() == 1 && a.group.is_none();
@@ -351,71 +364,35 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
     } else {
         Vec::new()
     };
-    // a menu taller than its client is not drawn, and one that reaches the parent's rows lies under the pointer that asked for it (`place`):
-    // the names and then the panes give way (the title has the number), and the two rules before the last of them
-    let limit = a.rows.saturating_sub(PARENT_ROWS as usize);
-    // borders, two rules, two answers
-    let with_rules = limit.saturating_sub(facts.len() + 6);
-    let rules = with_rules > 0;
-    let free = if rules {
-        with_rules
-    } else {
-        // one line of names all the same: the question lists them
-        limit.saturating_sub(facts.len() + 4).max(1)
-    };
-    let fit = |all: usize, free: usize| {
-        let shown = all.min(NAMES).min(free);
-        // "and N more" takes a row too
-        if shown < all && shown == free {
-            shown.saturating_sub(1)
+    let mut entries = Vec::with_capacity(counted.len() + panes.len() + facts.len() + 4);
+    for t in &counted {
+        let machine = if t.machine.is_empty() {
+            a.here
         } else {
-            shown
-        }
-    };
-    let names = fit(counted.len(), free);
-    let shown_panes = fit(panes.len(), free.saturating_sub(names));
-    let mut entries = Vec::with_capacity(names + shown_panes + facts.len() + 6);
-    for t in &counted[..names] {
-        entries.push(said(mark(t), t.name.clone(), text_ink));
+            &t.machine
+        };
+        entries.push(said(mark(t), format!("{machine} {}", t.name), text_ink));
     }
-    let more = |all: usize, shown: usize| {
-        (shown > 0 && shown < all).then(|| {
-            let line = text::AND_MORE.fill(&[&(all - shown)]).to_string();
-            said(None, line, text_ink)
-        })
-    };
-    entries.extend(more(counted.len(), names));
-    // one line left: the names together, as far as they fit
-    if names == 0 && free > 0 {
-        entries.push(said(None, named(&counted), text_ink));
-    }
-    let all_panes = panes.len();
-    for line in panes.into_iter().take(shown_panes) {
+    for line in panes {
         entries.push(said(None, format!("  {line}"), text_ink));
     }
-    entries.extend(more(all_panes, shown_panes));
     entries.push(Entry::Line);
     entries.extend(facts);
     entries.push(Entry::Line);
-    if !rules {
-        entries.retain(|e| !matches!(e, Entry::Line));
-    }
+    // tmux 3.8a measures a menu's item by its BYTES, its styles and each UTF-8 byte included, against the client's width less 4, and ends one
+    // longer with a `>` (menu.c menu_add_item, `slen = strlen(s)`; seen at 50 columns: a name of 44 columns drew as `…>`, wider than the
+    // title, whose border lost its `…─╮`). Every styled line here is past that measure on a narrow client, so a line keeps two columns
+    // for the `>` and its blank
     for e in &mut entries {
         if let Entry::Said { mark, text, .. } = e {
-            let room = room - if mark.is_some() { 2 } else { 0 };
+            let room = room.saturating_sub(2) - if mark.is_some() { 2 } else { 0 };
             if daneel_term::columns(text) > room {
                 *text = cut(text, room);
             }
         }
     }
-    let tokens: Vec<String> = counted
-        .iter()
-        .map(|t| token(t.id, a.panes, a.elsewhere))
-        .collect();
-    let words: Vec<&str> = [a.act.word(), r.session, a.server]
-        .into_iter()
-        .chain(tokens.iter().map(String::as_str))
-        .collect();
+    let words = yes_words(a, r, &counted);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     // first of what can be chosen
     let keep = if counted.len() == 1 {
         &text::KEEP_ONE
@@ -495,44 +472,73 @@ pub enum Of<'a> {
     Group(&'a str),
     /// This window: a tab menu's.
     Tab(&'a str),
+    /// The group of this name, on the session's bar (a command's question: `daneel group close NAME`).
+    Named(&'a str),
 }
 
-/// Opens the question of Close… (`what` = `close`) or Restart…. The tabs are read here, and the question's count is of these: its answer
-/// touches no other.
-pub fn open_ask(
+/// What a question is read from, as it was when it opened.
+struct Read {
+    act: Act,
+    server: String,
+    tabs: Vec<Tab>,
+    group: Option<String>,
+    /// The targets, in the bar's order.
+    ids: Vec<u32>,
+    panes: Vec<Pane>,
+    elsewhere: Vec<(u32, u32)>,
+    here: String,
+}
+
+impl Read {
+    fn targets(&self) -> Vec<&Tab> {
+        self.tabs
+            .iter()
+            .filter(|t| self.ids.contains(&t.id))
+            .collect()
+    }
+}
+
+/// The tabs, panes and server a question is over, read now; its count is of these and its answer touches no other.
+fn read_ask(
     config: &Config,
     client_name: &str,
     what: &str,
     session: &str,
-    x: &str,
     of: Of<'_>,
-    program: &str,
-) -> Result<(), Error> {
+) -> Result<Read, Error> {
     let act =
         Act::of(what).ok_or_else(|| Error::new(Code::Usage, "bar-menu ask close|restart …"))?;
-    let c = client(config, client_name)?;
     // first: were the server to start anew while the rest is read, the answer is refused
     let server = server(config)?;
     let tabs = read(config, session)?;
     let window = match of {
-        Of::Chosen => None,
+        Of::Chosen | Of::Named(_) => None,
         Of::Group(w) | Of::Tab(w) => super::number(w),
     };
     let group = match of {
         Of::Group(_) => tabs
             .iter()
             .find(|t| Some(t.id) == window)
-            .and_then(|t| t.group.as_deref()),
+            .and_then(|t| t.group.clone()),
+        Of::Named(name) => tabs
+            .iter()
+            .find(|t| t.group.as_deref() == Some(name))
+            .and_then(|t| t.group.clone()),
         Of::Chosen | Of::Tab(_) => None,
     };
-    let targets: Vec<&Tab> = match of {
+    let ids: Vec<u32> = match of {
         // the group went since its menu: nothing
-        Of::Group(_) => tabs
+        Of::Group(_) | Of::Named(_) => tabs
             .iter()
-            .filter(|t| group.is_some() && t.group.as_deref() == group)
+            .filter(|t| group.is_some() && t.group == group)
+            .map(|t| t.id)
             .collect(),
         Of::Tab(_) => {
-            let own: Vec<&Tab> = tabs.iter().filter(|t| Some(t.id) == window).collect();
+            let own: Vec<u32> = tabs
+                .iter()
+                .filter(|t| Some(t.id) == window)
+                .map(|t| t.id)
+                .collect();
             // it left the session while its menu was open
             if own.is_empty() {
                 return Err(skipped(&text::HAD_CLOSED));
@@ -544,37 +550,330 @@ pub fn open_ask(
                 .iter()
                 .filter_map(|w| super::number(w))
                 .collect();
-            tabs.iter().filter(|t| chosen.contains(&t.id)).collect()
+            tabs.iter()
+                .filter(|t| chosen.contains(&t.id))
+                .map(|t| t.id)
+                .collect()
         }
     };
     let panes = panes(config, session)?;
+    let elsewhere = elsewhere(config, session)?;
+    let here = config
+        .self_name
+        .clone()
+        .unwrap_or_else(daneel_sys::hostname);
+    Ok(Read {
+        act,
+        server,
+        tabs,
+        group,
+        ids,
+        panes,
+        elsewhere,
+        here,
+    })
+}
+
+/// Opens the question of Close… (`what` = `close`) or Restart…: tmux's menu where it holds every line (`fit_menu`), else a popup whose list
+/// scrolls (`open_long`).
+pub fn open_ask(
+    config: &Config,
+    client_name: &str,
+    what: &str,
+    session: &str,
+    x: &str,
+    of: Of<'_>,
+    program: &str,
+) -> Result<(), Error> {
+    let c = client(config, client_name)?;
+    let got = read_ask(config, client_name, what, session, of)?;
     let r = Reach {
         program,
         session,
         x,
+        snooze: config.snooze_minutes,
     };
-    let elsewhere = elsewhere(config, session)?;
+    let targets = got.targets();
     let ask = Ask {
-        act,
-        group,
+        act: got.act,
+        group: got.group.as_deref(),
         targets: &targets,
-        panes: &panes,
-        elsewhere: &elsewhere,
-        server: &server,
+        panes: &got.panes,
+        elsewhere: &got.elsewhere,
+        server: &got.server,
         rows: c.height as usize,
         width: c.width,
+        here: &got.here,
     };
     let Some(mut m) = question(&ask, &r) else {
         return Ok(());
     };
-    // a menu taller than its client is not drawn: its rules go first
-    if m.entries.len() + 2 > c.height as usize {
-        m.entries.retain(|e| !matches!(e, Entry::Line));
+    if !fit_menu(&mut m, c.height as usize) {
+        return open_long(config, &c, &m, (what, session, of), program, false)
+            .map(drop)
+            .map_err(|e| {
+                Error::new(
+                    Code::Unknown,
+                    format!("tmux did not open the question: {e}"),
+                )
+            });
     }
     let mut argv = m.argv_for(c.name, "C", &c.pane, c.height);
     let h = u32::try_from(m.entries.len() + 2).unwrap_or(u32::MAX);
     centred(&mut argv, place(h, c.height, c.top_bar));
     run(config, argv)
+}
+
+/// Whether tmux's menu holds the whole question in `rows` (a client's room) clear of the rows where the pointer may be (`PARENT_ROWS`), its
+/// rules left out where only that makes it fit. tmux's menu does not scroll, and one taller than its client is not drawn (3.8a).
+pub fn fit_menu(m: &mut Menu, rows: usize) -> bool {
+    let limit = rows.saturating_sub(PARENT_ROWS as usize);
+    if m.entries.len() + 2 <= limit {
+        return true;
+    }
+    let rules = m
+        .entries
+        .iter()
+        .filter(|e| matches!(e, Entry::Line))
+        .count();
+    if m.entries.len() - rules + 2 <= limit {
+        m.entries.retain(|e| !matches!(e, Entry::Line));
+        return true;
+    }
+    false
+}
+
+/// The words after `bar-menu` that open the long question of `of` in a popup; `mode`: `mouse` (a click answers it), `keys` or `door` (a
+/// command asked for it: daneel-tui's question.rs `Mode::Door`).
+fn long_words<'a>(what: &'a str, session: &'a str, mode: &'a str, of: Of<'a>) -> Vec<&'a str> {
+    let mut w = vec!["ask-long", what, session, mode];
+    match of {
+        Of::Chosen => {}
+        Of::Group(m) => w.extend(["group", m]),
+        Of::Tab(m) => w.extend(["tab", m]),
+        Of::Named(n) => w.extend(["name", n]),
+    }
+    w
+}
+
+/// The question in a popup of its own (`daneel bar-menu ask-long`, daneel-tui's question): as tall as its lines, its rule and its answers and
+/// as the room clear of the pointer's rows lets it be, placed as the menu would be (`place`). Where that room holds fewer than four lines of
+/// the list it takes the window's height, over the rows where the pointer may be, and only keys answer it: a click there may be the second
+/// of the hand that asked. The popup reads the question again: what it shows is what its yes acts on.
+fn open_long(
+    config: &Config,
+    c: &super::Client,
+    m: &Menu,
+    (what, session, of): (&str, &str, Of<'_>),
+    program: &str,
+    door: bool,
+) -> Result<Option<std::process::Child>, String> {
+    let title = if door {
+        text::ASKED_BY_COMMAND.fill(&[&m.title]).to_string()
+    } else {
+        m.title.clone()
+    };
+    let widest = m
+        .entries
+        .iter()
+        .map(|e| match e {
+            Entry::Said { mark, text, .. } => {
+                daneel_term::columns(text) + if mark.is_some() { 2 } else { 0 }
+            }
+            Entry::Item { label, .. } => daneel_term::columns(label) + 4,
+            Entry::Line => 0,
+        })
+        .chain([daneel_term::columns(&title) + 2])
+        .max()
+        .unwrap_or(0);
+    // the border's two columns, a blank at each side
+    let w = (widest + 4).clamp(24, c.width.max(24)).min(c.width);
+    // the border, the said lines (their last rule is the frame's own, question.rs), a rule and the two answers
+    let said = m.entries.len().saturating_sub(3);
+    let clear = (c.height as usize).saturating_sub(PARENT_ROWS as usize);
+    // a command's question draws its own title, on its first row
+    let need = said + 5 + usize::from(door);
+    let h = if need <= clear || clear >= 9 {
+        need.min(clear)
+    } else {
+        need.min(c.height as usize)
+    };
+    let mouse = h <= clear;
+    let y = if mouse {
+        place(u32::try_from(h).unwrap_or(u32::MAX), c.height, c.top_bar)
+    } else {
+        "C".to_owned()
+    };
+    let mode = match (door, mouse) {
+        (true, _) => "door",
+        (false, true) => "mouse",
+        (false, false) => "keys",
+    };
+    let mut words = vec![program, "bar-menu"];
+    words.extend(long_words(what, session, mode, of));
+    let line = crate::line::ShellLine::new(words).into_arg();
+    let (w, h) = (w.to_string(), h.to_string());
+    let env = format!("DANEEL_CLIENT={}", c.name);
+    let mut argv: Vec<&str> = vec!["display-popup", "-c", c.name, "-e", &env];
+    let title = format!(" {} ", crate::line::drawn(&title, 1));
+    let style = format!("bg=#{:06x},fg=#{:06x}", theme::panel(), theme::text());
+    // A command's question has no title, border, style or -E of tmux's: on a client that has a popup open, tmux 3.8a's display-popup opens
+    // nothing and gives that popup the new one's title (always, "" without -T), style, border and close flags (cmd-display-menu.c,
+    // popup_modify), and returns at once, where an opened one is waited for. So that popup keeps all but its title, and the question is
+    // known not to be there. It draws its title itself, and closes itself (`close_door`).
+    if !door {
+        argv.extend(["-E", "-b", "rounded", "-T", &title, "-s", &style]);
+    }
+    argv.extend(["-x", "C", "-y", &y, "-w", &w, "-h", &h, &line]);
+    daneel_transport::local_tmux_opened_child(config, &argv, std::time::Duration::from_millis(200))
+}
+
+/// A command's question's popup, closed by its own program, which tmux does not close (it has no -E): display-popup -C takes away the
+/// client's popup, which is this one, and so ends this program too.
+pub fn close_door(config: &Config, client_name: &str) {
+    let _ = tmux(config, &["display-popup", "-C", "-c", client_name]);
+}
+
+/// A question that a command asked for (`daneel group close|restart`), on that client: always the popup, in its `Mode::Door` (no key for its
+/// first second, the word `yes` and Enter for its yes), its first line saying that a command asked. Refused where a popup is open on the
+/// client (`open_long`: tmux returns at once and opens nothing). The number of tabs it counts; `None`: no tab to ask about.
+pub fn open_door(
+    config: &Config,
+    client_name: &str,
+    what: &str,
+    session: &str,
+    of: Of<'_>,
+    program: &str,
+) -> Result<Option<usize>, Error> {
+    let c = client(config, client_name)?;
+    let got = read_ask(config, client_name, what, session, of)?;
+    let r = Reach {
+        program,
+        session,
+        x: "C",
+        snooze: config.snooze_minutes,
+    };
+    let targets = got.targets();
+    let ask = Ask {
+        act: got.act,
+        group: got.group.as_deref(),
+        targets: &targets,
+        panes: &got.panes,
+        elsewhere: &got.elsewhere,
+        server: &got.server,
+        rows: c.height as usize,
+        width: c.width,
+        here: &got.here,
+    };
+    let Some(m) = question(&ask, &r) else {
+        return Ok(None);
+    };
+    let n = counted(&ask).len();
+    match open_long(config, &c, &m, (what, session, of), program, true) {
+        Ok(Some(_open)) => Ok(Some(n)),
+        Ok(None) => Err(Error::new(
+            Code::NoTerminal,
+            format!(
+                "a popup is open on {client_name} (the panel or another): nothing was asked there, and tmux cleared that popup's title; run it again once it is closed"
+            ),
+        )),
+        Err(e) => Err(Error::new(
+            Code::Unknown,
+            format!("tmux did not open the question: {e}"),
+        )),
+    }
+}
+
+/// At a yes to a group's question: the tabs of that group on the session's bar are still the ones it listed (`listed`), else nothing is done.
+pub fn still_group(
+    config: &Config,
+    session: &str,
+    name: &str,
+    listed: &[u32],
+) -> Result<(), Error> {
+    let mut now: Vec<u32> = read(config, session)?
+        .into_iter()
+        .filter(|t| t.group.as_deref() == Some(name))
+        .map(|t| t.id)
+        .collect();
+    let mut was = listed.to_vec();
+    now.sort_unstable();
+    was.sort_unstable();
+    if now == was {
+        Ok(())
+    } else {
+        Err(Error::new(
+            Code::PaneGone,
+            text::GROUP_CHANGED.get().to_owned(),
+        ))
+    }
+}
+
+/// The long question as the popup shows it: its lines, what its yes runs after `bar-menu`, and the tabs it lists.
+pub struct Long {
+    pub menu: Menu,
+    pub words: Vec<String>,
+    pub listed: Vec<u32>,
+}
+
+/// The long question as the popup shows it, read anew, and what its yes runs: the menu's lines and the words after `bar-menu`.
+pub fn long(
+    config: &Config,
+    client_name: &str,
+    what: &str,
+    session: &str,
+    of: Of<'_>,
+    program: &str,
+) -> Result<Option<Long>, Error> {
+    let c = client(config, client_name)?;
+    let got = read_ask(config, client_name, what, session, of)?;
+    let r = Reach {
+        program,
+        session,
+        x: "C",
+        snooze: config.snooze_minutes,
+    };
+    let targets = got.targets();
+    let ask = Ask {
+        act: got.act,
+        group: got.group.as_deref(),
+        targets: &targets,
+        panes: &got.panes,
+        elsewhere: &got.elsewhere,
+        server: &got.server,
+        rows: c.height as usize,
+        width: c.width,
+        here: &got.here,
+    };
+    let Some(m) = question(&ask, &r) else {
+        return Ok(None);
+    };
+    let words = yes_words(&ask, &r, &counted(&ask));
+    Ok(Some(Long {
+        menu: m,
+        words,
+        listed: got.ids.clone(),
+    }))
+}
+
+/// The long question's yes: what the menu's yes runs (`bar-menu close|restart …`), in tmux's background for that client, so that it goes on
+/// when the popup closes.
+pub fn answer_yes(
+    config: &Config,
+    client_name: &str,
+    program: &str,
+    words: &[String],
+) -> Result<(), Error> {
+    let line = crate::line::ShellLine::new(
+        [program, "bar-menu"]
+            .into_iter()
+            .chain(words.iter().map(String::as_str)),
+    );
+    let arg = crate::line::background_arg(
+        &[("DANEEL_CLIENT", crate::line::Value::Text(client_name))],
+        &line,
+    );
+    tmux(config, &["run-shell", "-b", &arg]).map(drop)
 }
 
 /// The question's order (the bar's), the tab the client is on last: closing it first would move the client under the person's eyes.

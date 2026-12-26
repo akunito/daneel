@@ -260,6 +260,12 @@ fn quiet(env: &[(&str, Value)], line: &ShellLine, n: u32) -> String {
     s
 }
 
+/// `line` in the background from an argv's `run-shell -b`, which expands its command once: what a menu's item of `TmuxLine::background`
+/// runs, for a program that is not a menu (the long question's popup).
+pub(crate) fn background_arg(env: &[(&str, Value)], line: &ShellLine) -> String {
+    quiet(env, line, 1)
+}
+
 /// What the panel's popup command of the bar can be given.
 #[derive(Clone, Copy)]
 pub(crate) enum PanelArgs {

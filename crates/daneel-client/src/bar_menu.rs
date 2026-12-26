@@ -12,10 +12,14 @@
 //! Opening one takes four calls of tmux before display-menu (the client; the tabs; their groups, one more for each 100 tabs; the selection), as
 //! do Put in group ▸'s three and Colour ▸'s four: processes a click, none a frame. Not timed.
 //!
-//! Still to come, of what the owner asked for: Send a message…, Snooze, Export as ▸, Show side by side in one tab, the same menus by keyboard and in the panel, and a drop of a chosen tab moving the whole selection: a drop (nix/tmux/drag.nix) moves
+//! Snooze takes the tabs that ask off the queue and Export as ▸ makes a file of each tab, as a tab's own items do (`snooze_each`,
+//! `export_each`: the one implementation, which `daneel group` calls too).
+//!
+//! Still to come, of what the owner asked for: Send a message…, Show side by side in one tab, the same menus by keyboard and in the panel, and a drop of a chosen tab moving the whole selection: a drop (nix/tmux/drag.nix) moves
 //! and joins the dragged tab alone.
 
 pub mod close;
+pub mod door;
 
 use crate::group::Looks;
 use crate::line::{ShellLine, TmuxLine, Value};
@@ -161,6 +165,8 @@ pub struct Reach<'a> {
     pub session: &'a str,
     /// The pointer's column, or `W`: for the submenu to open where this one did.
     pub x: &'a str,
+    /// snooze.minutes, which Snooze's label says.
+    pub snooze: i64,
 }
 
 impl Reach<'_> {
@@ -188,6 +194,24 @@ fn item(label: String, key: &'static str, run: TmuxLine) -> Entry {
         run,
         grey: false,
         unbuilt: false,
+    }
+}
+
+/// What an item over several tabs does to each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
+    Seen,
+    Snooze,
+    Export,
+}
+
+/// Whether an item holds for that tab: Mark seen for a done one, Snooze for one that asks (a tab's own Snooze is greyed where it does not),
+/// Export as ▸ for every one. The menus and `daneel group` take their tabs by this.
+pub fn holds(verb: Verb, t: &Tab) -> bool {
+    match verb {
+        Verb::Seen => t.state == "done",
+        Verb::Snooze => t.state == "ask",
+        Verb::Export => true,
     }
 }
 
@@ -349,7 +373,7 @@ pub fn menu(
     }
     let done: Vec<u32> = targets
         .iter()
-        .filter(|t| t.state == "done")
+        .filter(|t| holds(Verb::Seen, t))
         .map(|t| t.id)
         .collect();
     if !done.is_empty() {
@@ -359,6 +383,25 @@ pub fn menu(
             r.run(&["seen"], &done),
         ));
     }
+    // as a tab's Snooze, which is greyed where it does not ask
+    let asking: Vec<u32> = targets
+        .iter()
+        .filter(|t| holds(Verb::Snooze, t))
+        .map(|t| t.id)
+        .collect();
+    if !asking.is_empty() {
+        let label = text::SNOOZE_TABS.fill(&[&r.snooze]).to_string();
+        entries.push(item(
+            counted(&label, asking.len(), ids.len()),
+            "z",
+            r.run(&["snooze"], &asking),
+        ));
+    }
+    entries.push(item(
+        daneel_i18n::rowmenu::EXPORT_AS.get().to_owned(),
+        "e",
+        r.run(&["export-menu", r.session, r.x], &ids),
+    ));
     // a view's tab has no Respawn
     let local = targets.iter().filter(|t| t.machine.is_empty()).count();
     // no ids on these two: the question reads them anew and counts what it finds, and tmux's one command list is what bounds the menu
@@ -436,6 +479,46 @@ pub fn add_menu(tabs: &[Tab], targets: &[&Tab], rows: usize, r: &Reach) -> Menu 
     ));
     Menu {
         title: text::PUT_TITLE.fill(&[&what]).to_string(),
+        entries,
+    }
+}
+
+/// Export as ▸ over several tabs: a format, a file of it for each in `export.dir` (`dir`, as shown), as a tab's own Export as ▸ makes one.
+/// No Copy as Markdown: a clipboard holds one text.
+pub fn export_menu(targets: &[&Tab], dir: &str, r: &Reach) -> Menu {
+    let what = match targets {
+        [one] => one.name.clone(),
+        _ => {
+            let n = targets.len() as u64;
+            text::TABS_PIECE.fill(n, &[&n]).to_string()
+        }
+    };
+    let ids: Vec<u32> = targets.iter().map(|t| t.id).collect();
+    use daneel_i18n::rowmenu as row;
+    let mut entries: Vec<Entry> = [
+        (&row::PLAIN_TEXT, "1", "txt"),
+        (&row::MARKDOWN_TRANSCRIPT, "2", "md"),
+        (&row::REBUILT_SCREEN, "3", "ansi"),
+    ]
+    .into_iter()
+    .map(|(label, key, format)| {
+        item(
+            label.get().to_owned(),
+            key,
+            r.run(&["export", format], &ids),
+        )
+    })
+    .collect();
+    entries.push(Entry::Line);
+    entries.push(Entry::Item {
+        label: format!("{}{dir}", row::SAVED_TO.get()),
+        key: "",
+        run: TmuxLine::default(),
+        grey: true,
+        unbuilt: false,
+    });
+    Menu {
+        title: text::EXPORT_TABS_TITLE.fill(&[&what]).to_string(),
         entries,
     }
 }
@@ -608,8 +691,11 @@ fn client<'a>(config: &Config, name: &'a str) -> Result<Client<'a>, Error> {
 const ELSEWHERE: [&str; 3] = ["f", "s", "c"];
 /// Close…'s key: the one item that a short room never takes.
 const CLOSE_KEY: &str = "X";
+/// Export as ▸ and Snooze, which a short room takes after `elsewhere` and before the bottom: they stand above Restart… and End the selection,
+/// which keep their places in a short room as they did before these two came.
+const SHORT_FIRST: [&str; 2] = ["e", "z"];
 
-/// The entries as `rows` rows of room hold them: the rules go first, then the `elsewhere` items one by one, then what tmux's own cut would take,
+/// The entries as `rows` rows of room hold them: the rules go first, then the `elsewhere` items one by one, then `SHORT_FIRST`'s, then what tmux's own cut would take,
 /// from the bottom up, Close… excepted. A menu taller than its room is drawn over the bar, cut and without its bottom border, and one taller than
 /// its client not at all (measured on 3.8a at 80x20 with 12 status lines: room 8, 6 items whole, 7 cut).
 fn fit(entries: &mut Vec<Entry>, rows: usize, elsewhere: &[&str]) {
@@ -617,7 +703,7 @@ fn fit(entries: &mut Vec<Entry>, rows: usize, elsewhere: &[&str]) {
         return;
     }
     entries.retain(|e| !matches!(e, Entry::Line));
-    for k in elsewhere {
+    for k in elsewhere.iter().chain(&SHORT_FIRST) {
         if entries.len() <= rows {
             return;
         }
@@ -731,6 +817,7 @@ pub fn open(
         program,
         session,
         x,
+        snooze: config.snooze_minutes,
     };
     let m = menu(
         &tabs,
@@ -766,6 +853,7 @@ pub fn open_add(
         program,
         session,
         x,
+        snooze: config.snooze_minutes,
     };
     // its border takes two rows
     let rows = c.height.saturating_sub(2) as usize;
@@ -778,6 +866,34 @@ pub fn open_add(
         targets.len(),
         false,
     )
+}
+
+/// The Export as ▸ submenu over those windows.
+pub fn open_export(
+    config: &Config,
+    client_name: &str,
+    session: &str,
+    x: &str,
+    windows: &[&str],
+    program: &str,
+) -> Result<(), Error> {
+    let c = client(config, client_name)?;
+    let tabs = read(config, session)?;
+    let ids: Vec<u32> = windows.iter().filter_map(|w| number(w)).collect();
+    let targets: Vec<&Tab> = tabs.iter().filter(|t| ids.contains(&t.id)).collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let dir = crate::export::place_shown(config.open.export_dir.as_deref())
+        .ok_or_else(|| Error::new(Code::Unknown, "HOME is not set"))?;
+    let r = Reach {
+        program,
+        session,
+        x,
+        snooze: config.snooze_minutes,
+    };
+    let m = export_menu(&targets, &dir, &r);
+    show(config, m, &c, x, &[], targets.len(), false)
 }
 
 /// A group's Rename… on a client of `EDITOR_COLUMNS` and more: the line editor of a tab's (`daneel bar-menu rename-group`) in a popup of one
@@ -903,6 +1019,7 @@ pub fn open_colours(
         program,
         session,
         x,
+        snooze: config.snooze_minutes,
     };
     let rows = c.height.saturating_sub(2) as usize;
     let mut argv = colour_menu(name, id, rows, &r).argv_for(c.name, x, &c.pane, c.height);
@@ -917,24 +1034,97 @@ fn each(
     counted: &daneel_i18n::T,
     mut act: impl FnMut(&str) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let (mut done, mut not, mut first) = (0u32, 0u32, None);
-    for w in windows {
-        match act(w.rsplit(':').next().unwrap_or(w)) {
-            Ok(()) => done += 1,
-            Err(e) => {
-                not += 1;
-                first.get_or_insert(e);
-            }
-        }
-    }
-    match first {
-        None => Ok(()),
-        Some(e) if windows.len() == 1 => Err(e),
+    let got: Vec<Result<String, Error>> = windows
+        .iter()
+        .map(|w| act(bare(w)).map(|()| String::new()))
+        .collect();
+    summed(&got, counted).map(drop)
+}
+
+/// `@N` out of `$S:@N`.
+fn bare(window: &str) -> &str {
+    window.rsplit(':').next().unwrap_or(window)
+}
+
+/// How many of those came to something; where some did not, how many and why the first of those was not (one alone: its own error).
+pub fn summed(got: &[Result<String, Error>], counted: &daneel_i18n::T) -> Result<usize, Error> {
+    let done = got.iter().filter(|r| r.is_ok()).count();
+    match got.iter().find_map(|r| r.as_ref().err()) {
+        None => Ok(done),
+        Some(e) if got.len() == 1 => Err(e.clone()),
         Some(e) => Err(Error::new(
             e.code,
-            counted.fill(&[&done, &not, &e.message]).to_string(),
+            counted
+                .fill(&[&done, &(got.len() - done), &e.message])
+                .to_string(),
         )),
     }
+}
+
+/// Each of those tabs' asks off the queue for snooze.minutes, as a tab's Snooze does (`daneel snooze @N`): what came of each, in their order.
+pub fn snooze_each(
+    config: &Config,
+    runtime: &std::path::Path,
+    windows: &[&str],
+) -> Vec<Result<String, Error>> {
+    windows
+        .iter()
+        .map(|w| {
+            let (name, server, pane) =
+                crate::own::tab_pane(config, bare(w)).map_err(|m| Error::new(Code::PaneGone, m))?;
+            crate::snooze(config, runtime, &name, &server, pane, config.snooze_minutes)
+                .map(|()| String::new())
+        })
+        .collect()
+}
+
+/// Each of those tabs into a file of `format` in export.dir, as a tab's own Export as ▸ does (`daneel export @N`, export.redact as
+/// configured): the file of each, or why not, in their order.
+pub fn export_each(
+    config: &Config,
+    windows: &[&str],
+    format: crate::export::Format,
+) -> Vec<Result<String, Error>> {
+    windows
+        .iter()
+        .map(|w| {
+            let (name, server, pane) =
+                crate::own::tab_pane(config, bare(w)).map_err(|m| Error::new(Code::PaneGone, m))?;
+            let host = config
+                .enabled_hosts()
+                .find(|h| h.name == name)
+                .ok_or_else(|| {
+                    Error::new(
+                        Code::Usage,
+                        format!("no host {name:?} in the configuration"),
+                    )
+                })?;
+            let redact = config.open.redact_export;
+            crate::export::save(config, host, &server, pane, format, redact)
+                .map(|(path, _)| path.display().to_string())
+        })
+        .collect()
+}
+
+/// The menus' Snooze: what is said of it.
+pub fn snooze(
+    config: &Config,
+    runtime: &std::path::Path,
+    windows: &[&str],
+) -> Result<String, Error> {
+    let n = summed(&snooze_each(config, runtime, windows), &text::SNOOZED_SOME)?;
+    Ok(text::SNOOZED_TABS
+        .fill(&[&n, &config.snooze_minutes])
+        .to_string())
+}
+
+/// The menus' Export as ▸: what is said of it.
+pub fn export(config: &Config, format: &str, windows: &[&str]) -> Result<String, Error> {
+    let format = crate::export::Format::parse(format)
+        .ok_or_else(|| Error::new(Code::Usage, "bar-menu export txt|md|ansi WINDOW…"))?;
+    let n = summed(&export_each(config, windows, format), &text::EXPORTED_SOME)?;
+    let dir = crate::export::place_shown(config.open.export_dir.as_deref()).unwrap_or_default();
+    Ok(text::EXPORTED_TABS.fill(&[&n, &dir]).to_string())
 }
 
 pub fn fold(config: &Config, members: &[&str], folded: bool) -> Result<(), Error> {
@@ -972,11 +1162,17 @@ pub fn colour(config: &Config, member: &str, slot: &str) -> Result<(), Error> {
     group::colour(config, &group::name_of(config, member)?, slot)
 }
 
+/// Each of those tabs, done ones, seen, as a tab's own Mark seen: its name, or why not, in their order.
+pub fn seen_each(config: &Config, windows: &[&str]) -> Vec<Result<String, Error>> {
+    windows
+        .iter()
+        .map(|w| crate::own::seen_tab(config, bare(w)))
+        .collect()
+}
+
 /// Those tabs, done ones, seen.
 pub fn seen(config: &Config, windows: &[&str]) -> Result<(), Error> {
-    each(windows, &text::SEEN_SOME, |id| {
-        crate::own::seen_tab(config, id).map(drop)
-    })
+    summed(&seen_each(config, windows), &text::SEEN_SOME).map(drop)
 }
 
 /// Into the group that `member` is in, read here.

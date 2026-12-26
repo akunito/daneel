@@ -35,6 +35,11 @@ usage: daneel [--json] [--config FILE] COMMAND
                           select send CLIENT SESSION --dry-run: the same for the tabs that client has chosen
   group colour NAME SLOT  the group's colour on this desktop: 1 to 8, or 0 automatic
   group fold NAME         fold the group on this desktop; group unfold NAME
+  group close|restart NAME  ask, on a client of the group's session (this one, else the last active), whether to close or restart its tabs,
+                          as the bar's menu does; nothing is done without a person's yes there, and with no client it refuses (--json too)
+  group seen|snooze NAME  mark its done tabs seen, take the ones that ask off the queue for snooze.minutes (--json too)
+  group export NAME [--format txt|md|ansi]  a file of each of its tabs in export.dir, as a tab's Export as ▸ (--json too)
+  group VERB --select     the same verbs over the tabs this client has chosen on the bar, in place of a group
   select ls CLIENT SESSION  the tabs that client has chosen on the bar in that session (--json too); select clear CLIENT ends the selection
   status                  one line for the tmux status bar, from the running service
   next                    the client goes to the next pane that waits for somebody, on any host
@@ -145,6 +150,8 @@ struct Args {
     section: Option<String>,
     /// `config list --changed`: only what a file sets.
     changed: bool,
+    /// `group close|restart|seen|snooze|export --select`: over the caller's client's selection, in place of a group.
+    select: bool,
     /// `config list --all`: also the keys with neither a value nor a default. `seen --all`, `snooze --all`, `unsnooze --all`: every one.
     all: bool,
     /// `panel --keys`: it opens on its keys (help).
@@ -275,6 +282,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         section: None,
         changed: false,
         all: false,
+        select: false,
         keys: false,
         missed: false,
         read_only: false,
@@ -327,6 +335,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             }
         } else if arg == "--popup" {
             a.popup = true;
+        } else if arg == "--select" {
+            a.select = true;
         } else if arg == "--from" {
             let v = word(
                 it.next()
@@ -456,14 +466,28 @@ fn run(a: &Args) -> Result<Output, Error> {
         return Err(usage("--host goes with panel and doctor"));
     }
     let exporting = words.first() == Some(&"export");
+    #[cfg(feature = "client")]
+    let group_export = matches!(words.as_slice(), ["group", "export", ..]);
+    if a.select
+        && !matches!(
+            words.as_slice(),
+            ["group", "close" | "restart" | "seen" | "snooze" | "export"]
+        )
+    {
+        return Err(usage(
+            "--select goes with group close, restart, seen, snooze and export, without a NAME",
+        ));
+    }
     match a.format.as_deref() {
         None => {}
         Some("fzf") if !a.json && words == ["ls"] => {}
         Some("fzf") => return Err(usage("--format fzf goes with ls, without --json")),
         #[cfg(feature = "client")]
-        Some(f) if exporting && daneel_client::export::Format::parse(f).is_some() => {}
+        Some(f)
+            if (exporting || group_export) && daneel_client::export::Format::parse(f).is_some() => {
+        }
         #[cfg(feature = "client")]
-        Some(_) if exporting => {
+        Some(_) if exporting || group_export => {
             return Err(usage(format!(
                 "--format takes: {}",
                 daneel_client::export::Format::NAMES
@@ -1537,7 +1561,7 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
     use daneel_client::bar_menu as menus;
     // a tab's Close… and Restart… are tmux's own Kill and Respawn made careful: they work with no configuration, or a broken one
     let c = match words.first() {
-        Some(&("ask-tab" | "close" | "restart")) => loaded(a).or_else(|_| bare())?,
+        Some(&("ask-tab" | "ask-long" | "close" | "restart")) => loaded(a).or_else(|_| bare())?,
         _ => load(a)?,
     };
     daneel_client::install_bar_theme(&c);
@@ -1579,6 +1603,23 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["rename-group", member] => daneel_tui::rename_group(&c, member),
         ["swap", one, other] => daneel_client::group::swap(&c, one, other),
         ["seen", ref windows @ ..] => menus::seen(&c, windows),
+        // what came of it is said to the client, as a tab's Snooze and Export say theirs
+        [verb @ ("snooze" | "export"), ref rest @ ..] => {
+            let said = match (verb, rest) {
+                ("snooze", windows) => runtime()
+                    .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))
+                    .and_then(|r| menus::snooze(&c, &r, windows)),
+                (_, [format, windows @ ..]) => menus::export(&c, format, windows),
+                _ => Err(usage("bar-menu export txt|md|ansi WINDOW…")),
+            };
+            said.map(|said| {
+                let kind = daneel_client::toast::Kind::Result;
+                daneel_client::own::tell(&c, &client, kind, verb, &said);
+            })
+        }
+        ["export-menu", session, x, ref windows @ ..] => {
+            menus::open_export(&c, &client, session, x, windows, &program()?)
+        }
         ["ask", what, session, x] => {
             let of = menus::close::Of::Chosen;
             menus::close::open_ask(&c, &client, what, session, x, of, &program()?)
@@ -1590,6 +1631,71 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["ask-tab", what, session, window] => {
             let of = menus::close::Of::Tab(window);
             menus::close::open_ask(&c, &client, what, session, "C", of, &program()?)
+        }
+        // the question too long for tmux's menu, in the popup that `ask` opens: its yes runs what the menu's yes would
+        [
+            "ask-long",
+            what,
+            session,
+            mode @ ("mouse" | "keys" | "door"),
+            ref of @ ..,
+        ] => {
+            use daneel_tui::question::{Answer, Mode};
+            let of = match of {
+                [] => menus::close::Of::Chosen,
+                ["group", member] => menus::close::Of::Group(member),
+                ["tab", window] => menus::close::Of::Tab(window),
+                ["name", name] => menus::close::Of::Named(name),
+                _ => {
+                    return Err(usage(
+                        "bar-menu ask-long WHAT SESSION mouse|keys|door [group|tab @WINDOW|name NAME]",
+                    ));
+                }
+            };
+            let mode = match mode {
+                "door" => Mode::Door,
+                m => Mode::Menu {
+                    clicks: m == "mouse",
+                },
+            };
+            let program = program()?;
+            let got = menus::close::long(&c, &client, what, session, of, &program);
+            // the door's popup has no -E and is closed only by close_door: with nothing to ask (the group emptied meanwhile, tmux not
+            // answering) it would stay dead until a key, which it would eat (audit)
+            if matches!(mode, Mode::Door) && !matches!(got, Ok(Some(_))) {
+                menus::close::close_door(&c, &client);
+            }
+            match got? {
+                None => Ok(()),
+                Some(long) => {
+                    let answered = daneel_tui::question::ask(&long.menu, mode);
+                    let done = match answered {
+                        Ok(Answer::Yes) => {
+                            // a group's question is over the tabs it listed, the group being what its name says now
+                            match of {
+                                menus::close::Of::Named(name) => {
+                                    menus::close::still_group(&c, session, name, &long.listed)
+                                }
+                                _ => Ok(()),
+                            }
+                            .and_then(|()| {
+                                menus::close::answer_yes(&c, &client, &program, &long.words)
+                            })
+                        }
+                        Ok(Answer::Keep) => Ok(()),
+                        Err(e) => Err(e),
+                    };
+                    // its popup has no -E: taking it away ends this program, so it comes last, after the failure is said
+                    if mode == Mode::Door {
+                        if let Err(e) = &done {
+                            let kind = daneel_client::toast::Kind::Failure;
+                            daneel_client::own::tell(&c, &client, kind, "group", &e.message);
+                        }
+                        menus::close::close_door(&c, &client);
+                    }
+                    done
+                }
+            }
         }
         [what @ ("close" | "restart"), session, server, ref tabs @ ..] => {
             menus::close::act(&c, &client, what, session, server, tabs)
@@ -1627,6 +1733,34 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
         }
         ["drop", window, session, target] => {
             group::drop_at(&load(a)?, window, session, target).map(|()| done())
+        }
+        [
+            verb @ ("close" | "restart" | "seen" | "snooze" | "export"),
+            ref name @ ..,
+        ] => {
+            use daneel_client::bar_menu::door;
+            let c = load(a)?;
+            let format = a
+                .format
+                .as_deref()
+                .or(Some(c.open.export_format.as_str()))
+                .and_then(daneel_client::export::Format::parse)
+                .unwrap_or(daneel_client::export::Format::Txt);
+            let act = door::Act::of(verb, format).ok_or_else(|| usage("not a verb"))?;
+            let over = match (name, a.select) {
+                ([name], false) => door::Over::Group(name),
+                ([], true) => door::Over::Chosen,
+                _ => {
+                    return Err(usage(format!(
+                        "group {verb} NAME, or group {verb} --select"
+                    )));
+                }
+            };
+            let program = std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .map_err(|e| Error::new(Code::Unknown, e.to_string()))?;
+            let d = door::run(&c, runtime().as_deref(), act, over, &program)?;
+            Ok(Output::ok(d.text, d.data))
         }
         ["ls"] => {
             let l = group::list(&load(a)?)?;
@@ -3138,6 +3272,10 @@ fn list(a: &Args) -> Result<Output, Error> {
         Some(r) => r,
         None => daneel_client::list(&config, runtime.as_deref())?,
     };
+    let mut report = report;
+    if a.json {
+        daneel_client::group::tag_panes(&config, &mut report.json);
+    }
     let picker = (a.format.as_deref() == Some("fzf")).then(|| daneel_client::picker(&report.json));
     let mut out = Output::from(report);
     if let Some(p) = picker {
