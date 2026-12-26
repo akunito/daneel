@@ -1,0 +1,93 @@
+ daneel  1 needs you · 3 hosts · 2 online                                                      you are on host-a ◆  esc |
+ /  filter by host, project, state or group:NAME                                                           all  ! ✗ ✓ ⧗ |
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
+ NEED YOU · asks, errors, done · oldest first in each · snoozed last                                                    |
+◆ ✓ host-a 1 api     done · claude                                                                          ▸infra  now |
+       host-a · /srv/example/api · claude · last output now                                                             |
+                                                                                                                        |
+ ▾ infra · host-a, host-b, host-c not reached · 1 in NEED YOU                                                     ✓1 ⧗2 |
+  ⧗ host-a 2 deploy  /srv/example/deploy  claude                                                                    now |
+  ⧗ host-b 3 db      /srv/example/db      claude                                                                    now |
+  ⧗ host-c 7 cache   /srv/example/cache   claude                                                            not reached |
+ ▾ ml · host-b                                                                                                       ⧗1 |
+  ⧗ host-b 4 train   /srv/example/train   claude                                                                    now |
+ ▾ host-b ● · in no group                                                                                            ⧗1 |
+  ⧗ 5 logs    /srv/example/logs    claude                                                                           now |
+ ▾ host-c · off, seen 15m ago · the host did not answer within 5 seconds                                                |
+  ! 8 old     /srv/example/old     claude                                                                   not reached |
+ host-a ● here · in no group                                                                                         ⧗1 |
+  ⧗ 6 notes   /srv/example/notes   claude                                                                           now |
+                                                                                                                        |
+                                                                                                                        |
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
+ preview · host-a 1 api · last 6 lines                                                                                  |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+ ⏎ open   x seen   z snooze   / filter   ! state   ? keys   ←→ hosts                                                    |
+
+abbbbbbaaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccddddddeeaaaaaa|
+fgfhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhfjjjjjfkflfmfnf|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+fppppppppqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffff|
+rstsuuuuuusuuuuussssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssvvvvvvsswwws|
+fffffffqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+fxfyyyyyqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffmmfnnf|
+ffnfqqqqqqfffffffffffqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffnfqqqqqqfffffffffffqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffnfqqqqqqfqqqqqqqfffqqqqqqqqqqqqqqqqqqfffqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqqqqqqqqqf|
+fzfAAqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffnnf|
+ffnfqqqqqqfffffffffffqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+fBfBBBBBBfmfqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffnnf|
+ffnfffffffffffqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+fBfBBBBBBfqfnnnnnnnnnnnnnnnnnqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffff|
+ffkfqqqqqfffffqqqqqqqqqqqqqqqqfffffqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqqqqqqqqqf|
+fBBBBBBfmfqqqqfqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffnnf|
+ffnfffffffffffqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+CDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+hEhiiiihhhEhiiiihhhEhiiiiiihhhEhiiiiiihhhEhiiiiihhhEhiiiihhhEEhiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#211b30 bold
+e: fg=#c49bff bg=#211b30
+f: fg=#c9d1dc bg=#171b23
+g: fg=#c49bff bg=#171b23 bold
+h: fg=#c9d1dc bg=#1b2029
+i: fg=#949dad bg=#1b2029
+j: fg=#14181f bg=#82aaff bold
+k: fg=#14181f bg=#ff9e64 bold
+l: fg=#f27a80 bg=#171b23
+m: fg=#8fd18b bg=#171b23
+n: fg=#e6c07b bg=#171b23
+o: fg=#2f3644 bg=#171b23
+p: fg=#c49bff bg=#171b23
+q: fg=#949dad bg=#171b23
+r: fg=#c49bff bg=#2a3242
+s: fg=#c9d1dc bg=#2a3242
+t: fg=#8fd18b bg=#2a3242
+u: fg=#c9d1dc bg=#2a3242 bold
+v: fg=#7fd4d9 bg=#2a3242
+w: fg=#949dad bg=#2a3242
+x: fg=#7fd4d9 bg=#171b23
+y: fg=#7fd4d9 bg=#171b23 bold
+z: fg=#ff9ec4 bg=#171b23
+A: fg=#ff9ec4 bg=#171b23 bold
+B: fg=#c9d1dc bg=#171b23 bold
+C: fg=#c9d1dc bg=#12151c
+D: fg=#949dad bg=#12151c
+E: fg=#c9d1dc bg=#1b2029 bold
