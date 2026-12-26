@@ -874,6 +874,15 @@ pub const ALL: &[Key] = &[
         &daneel_i18n::keys::BAR_KEY_STRIP,
     ),
     key(
+        "bar.hover",
+        Bool,
+        Some("true"),
+        None,
+        Machine,
+        Reload,
+        &daneel_i18n::keys::BAR_HOVER,
+    ),
+    key(
         "bar.clock",
         Bool,
         Some("true"),

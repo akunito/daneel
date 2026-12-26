@@ -166,7 +166,7 @@ A click on a pill selects it. Dragging a pill shows where it will land; dropped 
 | In the panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filter / by state / menu of the row / every key; <kbd>v</kbd> view only: another machine's pane in a tab whose keys reach nothing there, <kbd>i</kbd> in it types into it; <kbd>Space</kbd> peek: the pane in a popup, live and read-only, <kbd>Esc</kbd> closes it, <kbd>Enter</kbd> opens it, <kbd>v</kbd> view only, <kbd>E</kbd> the sessions that ended (what is not built yet is dim: <kbd>m</kbd> move, <kbd>f</kbd> fork) |
 | On the phone: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | next that needs you / panel / back (planned) |
 
-Daneel binds no mouse movement, so there is no hover: a stock tmux cannot bind it, and our [patch 0002](nix/tmux-patches/README.md) can, but Daneel does not use it yet. The planned previews open on <kbd>Alt</kbd>+click or with <kbd>o</kbd> in copy mode. The interface is in English.
+On our tmux ([patch 0002](nix/tmux-patches/README.md)), resting the pointer on a pill or a group's name that is cut to fit shows it whole, over the pills beside it, and nothing else moves; moving onto another part of the bar or onto a pane hides it (a pointer that leaves the terminal from the bar leaves it shown until the next move). Each move over the bar then costs tmux a redraw of that bar, about 5 ms with 30 tabs; `bar.hover = false` binds no move at all. A stock tmux cannot bind a mouse move: there the bar binds none and shows the names cut. The planned previews open on <kbd>Alt</kbd>+click or with <kbd>o</kbd> in copy mode. The interface is in English.
 
 ## Workflows
 

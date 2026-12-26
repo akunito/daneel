@@ -559,6 +559,10 @@ impl Small {
     }
 }
 
+const HOVER_STALE: &str = "#{&&:#{@daneel_hv_bind},#{!=:#{DANEEL_HOVER},#{DANEEL_HV_ON}}}";
+const HOVER_RUN: &str =
+    "run-shell -C \"#{?#{DANEEL_HOVER},#{@daneel_hv_bind},#{@daneel_hv_unbind}}\"";
+
 fn flag(on: bool) -> &'static str {
     if on { "1" } else { "0" }
 }
@@ -637,6 +641,16 @@ fn words<'a>(
             flag(config.bar.key_strip),
             ";",
         ],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_HOVER",
+            flag(config.bar.hover),
+            ";",
+        ],
+        // bar.hover changed: the hover's binds or their undo (nix/tmux/hover.nix, which keeps DANEEL_HV_ON). A configuration without them runs
+        // nothing; run-shell -C only where they differ.
+        &["if-shell", "-F", HOVER_STALE, HOVER_RUN, ";"],
         &["set-environment", "-gh", "DANEEL_DRAG_CELLS", &s.cells, ";"],
         &["set-environment", "-gh", "DANEEL_DRAG_EDGE", &s.edge, ";"],
         &["set-environment", "-gh", "DANEEL_DRAG_DWELL", &s.dwell, ";"],

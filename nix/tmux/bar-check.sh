@@ -1581,8 +1581,10 @@ for t in $TMUXES; do
   # keys' records of a command (@daneel_key_<action>_cmd, _ours, _was): commands and list-keys' print of them, which `daneel keys apply`
   # reads as values (`#{@…}` inserts a value unexpanded) and binds through source-file, never drawn (the tab menu's is about 18 KB; prefix u
   # opens it below). The key itself (_at) is drawn by the hint and the strip, and is measured.
+  # Nor the hover's two command lists (@daneel_hv_bind, _unbind, about 12 KB): run by run-shell -C "#{@…}", which inserts the value
+  # unexpanded and runs it, never drawn; the desk tests bind through them.
   longs() {
-    { tq show -g | sed -n 's/^\(@daneel_[a-z0-9_]*\|status-format\[[0-9]*\]\) .*/\1/p' | grep -vE '^@daneel_key_[a-z_]+_(cmd|ours|was)$' | while read -r o; do echo "$(tq show -gv "$o" | wc -c) $o"; done
+    { tq show -g | sed -n 's/^\(@daneel_[a-z0-9_]*\|status-format\[[0-9]*\]\) .*/\1/p' | grep -vE '^@daneel_(key_[a-z_]+_(cmd|ours|was)|hv_(bind|unbind))$' | while read -r o; do echo "$(tq show -gv "$o" | wc -c) $o"; done
       tq show -gw | sed -n 's/^\(@daneel_[a-z0-9_]*\|window-status[a-z-]*format\) .*/\1/p' | while read -r o; do echo "$(tq show -gwv "$o" | wc -c) $o"; done
     } | awk '$1 >= 8192'
   }
@@ -1595,6 +1597,11 @@ for t in $TMUXES; do
   tq set -g @daneel_key_next_at "$(head -c 8200 /dev/zero | tr '\0' x)"
   longs | grep -q ' @daneel_key_next_at$' || { echo "$t: the guard of 8192 bytes misses a drawn prefix key of 8200" >&2; exit 1; }
   tq set -g @daneel_key_next_at "$nextAt"
+  # and the hover's exception is its two lists alone: a hover format that is drawn, as long, is seen
+  hvTab=$(tq show -gv @daneel_hv_tab)
+  tq set -g @daneel_hv_tab "$(head -c 8200 /dev/zero | tr '\0' x)"
+  longs | grep -q ' @daneel_hv_tab$' || { echo "$t: the guard of 8192 bytes misses a drawn hover format of 8200" >&2; exit 1; }
+  tq set -g @daneel_hv_tab "$hvTab"
   ! tab "$w2" | grep -qF '#4d3421' || { echo "$t: another tab is on the asks tint" >&2; exit 1; }
   tq set-environment -gh DANEEL_PULSE ""
   ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: an empty DANEEL_PULSE tints a tab" >&2; exit 1; }
@@ -1870,11 +1877,18 @@ BEGIN {
   ALLOW["DANEEL_SWAP"] = "a pane id: the pane menu's Swap with… sets it (pane.nix)"
   ALLOW["DPD_*"] = "the pane drag's: pane ids, client names, zones (drag.nix)"
   ALLOW["@daneel_drag_finish"] = "Daneel's own commands, run by run-shell -C at a drop's end: walked as an option"
+  ALLOW["@daneel_tab_hidden"] = ALLOW["@daneel_ghead"] = "this configuration's own formats (bar.nix), copied as they are into DANEEL_HV_TABH and DANEEL_HV_HEAD, which draw them (hover.nix)"
+  # (a name's wildcard is cut at its first _: DANEEL_HV_C is looked up as DANEEL_*, so the hover's are named one by one)
+  ALLOW["DANEEL_HV_C"] = "a client name: the hover sets it from #{client_name} (hover.nix)"
   PROG["@daneel_rows"] = PROG["@daneel_select_cmd"] = PROG["@daneel_group_cmd"] = PROG["@daneel_barmenu_cmd"] = 1
   for (k in PROG) ALLOW[k] = "Daneel's program and its words, set by this configuration (checked: a path and words, nothing that sh reads)"
   PROG["@daneel_save"] = 1
   # options that hold commands: run by run-shell -C, or put in a menu by `daneel menu` (expanded, then parsed)
   CMDOPT["@daneel_drag_finish"] = CMDOPT["@daneel_esc_on"] = CMDOPT["@daneel_panel_cmd"] = CMDOPT["@daneel_palette_cmd"] = 1
+  # options run only as run-shell -C "#{@name}" alone: the value goes in unexpanded and is parsed (format.c format_replace expands a value
+  # only under E:; measured on 3.8a: @x = 'set-environment -g Z "#{@y}" ; set-environment -gF ZF "#{@y}"' run so gave Z=#{@y}, ZF=hello),
+  # so walked as a command list, as a key's block is
+  RUNOPT["@daneel_hv_bind"] = RUNOPT["@daneel_hv_unbind"] = 1
   split("D pane_id F window_flags H host h host_short I window_index P pane_index S session_name T pane_title W window_name", s, " ")
   for (k = 1; k < length(s); k += 2) SHORT[s[k]] = s[k + 1]
   # options expanded again where they are drawn: tmux's own drawn formats, in case a configuration sets one to plain text; the rest is read
@@ -1925,6 +1939,7 @@ END {
   for (k = 1; k <= NOPT; k++) {
     o = ORD[k]
     if (o in CMDOPT) tmuxPlace(OPT[o], "", "option " o)
+    if (o in RUNOPT) { NT++; walkList(OPT[o], "", "option " o) }
     if (o ~ /^command-alias\[/) { x = OPT[o]; sub(/^[^=]*=/, "", x); walkList(x, "", "option " o) }
     jobs(OPT[o], "option " o)
     if (o in PROG && OPT[o] ~ /[^A-Za-z0-9 _\/.,:=@%+-]/) problem("option " o, "a program's option holds more than a path and words: " OPT[o])
@@ -2426,12 +2441,17 @@ set-hook -g -B "@fgmon:%0:#{pane_title}" "display-message '#{pane_title}'"
 set-hook -t main client-attached "run-shell 'echo #{pane_title}'"
 set -g @fgrange "#{mouse_status_range}"
 set -g @daneel_select_cmd "/bin/true;x"
+set -g @daneel_hv_bind 'run-shell -C "display-message #{pane_title}"'
+set -g @daneel_hv_unbind 'set-environment -g FGZ "#{pane_title}"'
 NEG
   fn=$TMPDIR/fn; "$t" -S "$fn" -f /dev/null new-session -d -s main /bin/sh; "$t" -S "$fn" set -g default-shell /bin/sh
   nstock=$("$t" -S "$fn" list-keys); "$t" -S "$fn" source-file "$TMPDIR/foreign-neg.conf"
   if foreignGuard "$fn" "$nstock" 0 0 >"$TMPDIR/foreign-neg"; then echo "$t: the guard passed its bad commands" >&2; exit 1; fi
   found=$({ grep '^UNSAFE' "$TMPDIR/foreign-neg" || :; } | cut -f2 | awk '$1 == "key" { print $3 }' | LC_ALL=C sort -u | tr -d '\n')
   grep -qF 'option @daneel_select_cmd	a program' "$TMPDIR/foreign-neg" || { echo "$t: the guard let a program's option with a ; through" >&2; exit 1; }
+  # the hover's lists are parsed as they are: a title that one of their commands expands is seen, and one that only goes in as text is not
+  grep -qF 'UNSAFE	option @daneel_hv_bind	' "$TMPDIR/foreign-neg" || { echo "$t: the guard let a hover list that runs a title through" >&2; exit 1; }
+  ! grep -qF 'option @daneel_hv_unbind' "$TMPDIR/foreign-neg" || { echo "$t: the guard expanded a hover list before parsing it" >&2; exit 1; }
   grep -qF 'UNSAFE	hook @fgmon (a monitor hook)	' "$TMPDIR/foreign-neg" || { echo "$t: the guard let a monitor hook that expands a title through" >&2; exit 1; }
   grep -qE '^UNSAFE	hook \(\$[0-9]+\) client-attached' "$TMPDIR/foreign-neg" || { echo "$t: the guard did not read a session's own hook" >&2; exit 1; }
   [ "$found" = 345ABCDEFGHIJKLMQRSTUVWXYZabcdefghijklmuvwxyz ] || { echo "$t: the guard found [$found] of its bad (a to m, u to z, 3 to 5, A to M, Q to Z) and good (n to t, 0 to 2, 6, N to P) commands:" >&2; cat "$TMPDIR/foreign-neg" >&2; exit 1; }
@@ -2690,6 +2710,43 @@ NEG
       fi
       "$u" -S "$ro" kill-server; tr_ kill-server; rm -f "$ri" "$ro"
     done
+  fi
+  # The hover (hover.nix): our tmux binds its three keys and sets its seven hooks; with bar.hover false (DANEEL_HOVER 0) it binds and sets none,
+  # and a stock tmux none either; the bar's lines load without a word on each. Negatives: lines whose hover runs whatever bar.hover says bind
+  # on ours with it false (the count sees it), and the hover's binds without the unbind before them fail on a stock tmux and say so (what
+  # the guard keeps from a person's screen and a deploy's exit code).
+  if [ "$t" = "$SUPPORTED_TMUX" ]; then
+    hk=$TMPDIR/hk
+    hoverKeys() { "$1" -S "$hk" list-keys -T root | grep -cE '^bind-key +-T root +(MouseMoveStatus|MouseMoveStatusDefault|MouseLeaveStatus) .*DANEEL_HV_' || true; }
+    hoverHooks() { "$1" -S "$hk" show-hooks -g | grep -c '\[17\]' || true; }
+    # the rename's own detach hook (bar.nix renameGone) beside the hover's: the two once shared client-detached[16] and the later took it
+    renameHook() { "$1" -S "$hk" show-hooks -g client-detached | grep -c '^client-detached\[16\].*DANEEL_RENAMES' || true; }
+    # loadOn TMUX CONF HOVER: a fresh server with DANEEL_HOVER (- unset) and CONF; what loading it said is in $said
+    loadOn() {
+      "$1" -S "$hk" -f /dev/null new-session -d -s main /bin/sh
+      [ "$3" = - ] || "$1" -S "$hk" set-environment -gh DANEEL_HOVER "$3"
+      said=$("$1" -S "$hk" source-file "$2" 2>&1) || said="failed: $said"
+    }
+    for w in "$SUPPORTED_TMUX - 3 7" "$SUPPORTED_TMUX 0 0 0" "$SUPPORTED_TMUX 1 3 7" "$STOCK_TMUX - 0 0"; do
+      read -r u hover keys hooks <<<"$w"
+      loadOn "$u" "$BAR_ON" "$hover"
+      [ -z "$said" ] || { echo "$t: the bar's lines on $u (bar.hover $hover) said: $said" >&2; exit 1; }
+      eq "$keys" hoverKeys "$u" || { echo "$t: $was hover keys on $u with bar.hover $hover, not $keys" >&2; exit 1; }
+      eq "$hooks" hoverHooks "$u" || { echo "$t: $was hover hooks on $u with bar.hover $hover, not $hooks" >&2; exit 1; }
+      eq 1 renameHook "$u" || { echo "$t: the rename's detach hook is gone on $u with bar.hover $hover ($was)" >&2; exit 1; }
+      "$u" -S "$hk" kill-server; rm -f "$hk"
+    done
+    guard=' { run-shell -C "#{@daneel_hv_bind}" } { set-environment -gh DANEEL_HV_ON 0 }'
+    grep -cF "$guard" "$BAR_ON" | grep -qx 1 || { echo "$t: the hover's guarded run is not in the bar's lines once" >&2; exit 1; }
+    awk -v g="$guard" 'index($0, g) == length($0) - length(g) + 1 { print "run-shell -C \"#{@daneel_hv_bind}\""; next } { print }' "$BAR_ON" >"$TMPDIR/hover-always.conf"
+    loadOn "$SUPPORTED_TMUX" "$TMPDIR/hover-always.conf" 0
+    eq 3 hoverKeys "$SUPPORTED_TMUX" || { echo "$t: lines that bind the hover whatever bar.hover says bind $was keys with it false: the check above sees nothing" >&2; exit 1; }
+    "$SUPPORTED_TMUX" -S "$hk" kill-server; rm -f "$hk"
+    sed 's/^\(set -g @daneel_hv_bind { set-environment -gh DANEEL_HV_ON 1 ; \)unbind -q -n MouseLeaveStatus ; /\1/' "$BAR_ON" >"$TMPDIR/unguarded.conf"
+    ! cmp -s "$BAR_ON" "$TMPDIR/unguarded.conf" || { echo "$t: the hover's guard is not where this check takes it out" >&2; exit 1; }
+    loadOn "$STOCK_TMUX" "$TMPDIR/unguarded.conf" -
+    case $said in *"unknown key: MouseMoveStatus"*) ;; *) echo "$t: the hover's binds without their guard loaded on a stock tmux as: $said" >&2; exit 1 ;; esac
+    "$STOCK_TMUX" -S "$hk" kill-server; rm -f "$hk"
   fi
   # A layout held between its read and its write while Daneel goes off writes nothing after it (bar_layout.rs `lists`): the status it wrote
   # resized the windows, under hooks of the pane titles that were not all gone. Its tmux waits, for a write, while `hold` is there.

@@ -2075,3 +2075,245 @@ fn the_clock_is_whole_beside_the_marks() {
     d.out.wait(&SEE, |t| t.contains('▲') && t.contains("bbbb"));
     clock("c.");
 }
+
+// ---- the hover (nix/tmux/hover.nix): a cut name shown whole where the pointer rests, on our tmux (patch 0002) ----
+
+/// A grid for the hover where the tmux on PATH binds a mouse move (our patch 0002, as the flake says in DANEEL_TMUX_PATCHES). Where it does
+/// not (test-tmux-next), the bar binds none: that is asserted, and there is nothing more to test.
+fn hover_grid(name: &str, tabs: &[(&str, &str)]) -> Option<Desk> {
+    let patched = match std::env::var("DANEEL_TMUX_PATCHES") {
+        Ok(v) => v.split(' ').any(|p| p == "0002-mouse-move-status"),
+        Err(_) => {
+            assert!(
+                std::env::var_os("DANEEL_REQUIRE_TMUX").is_none(),
+                "DANEEL_TMUX_PATCHES unset"
+            );
+            eprintln!("skipped: DANEEL_TMUX_PATCHES is not set");
+            return None;
+        }
+    };
+    let d = grid(name, tabs)?;
+    if !patched {
+        let keys = d.here.ok(&["list-keys", "-T", "root"]);
+        assert!(!keys.contains("MouseMoveStatus"), "{keys}");
+        assert!(!keys.contains("MouseLeaveStatus"), "{keys}");
+        eprintln!("no hover: this tmux has no patch 0002, and the bar binds no move");
+        return None;
+    }
+    Some(d)
+}
+
+/// The pointer there with no button down, once the screen shows `seen`.
+fn rest(d: &Desk, (x, y): (usize, usize), seen: &str) {
+    d.out
+        .press_when("lab:0", seen, &["-l", &format!("\x1b[<35;{x};{y}M")]);
+}
+
+/// One of the hover's variables (hidden, global): empty where unset.
+fn hover_var(d: &Desk, name: &str) -> String {
+    d.here
+        .ok(&["display-message", "-p", &format!("#{{DANEEL_HV_{name}}}")])
+}
+
+/// The move onto that tab has reached the server (where the pointer is: DANEEL_HV_AT).
+fn reached(d: &Desk, tab: &str) {
+    let at = format!(":window:{}", id(d, tab));
+    d.here
+        .wait(&["display-message", "-p", "#{DANEEL_HV_AT}"], |v| {
+            v.trim().ends_with(&at)
+        });
+}
+
+/// The screen without the hosts line, whose clock may turn meanwhile.
+fn tab_lines(seen: &str) -> String {
+    seen.lines()
+        .filter(|l| !l.contains(READY))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The column where `text` begins on the line that has it.
+fn column_of(seen: &str, text: &str) -> usize {
+    seen.lines()
+        .find_map(|l| l.find(text).map(|b| l[..b].chars().count()))
+        .unwrap_or_else(|| panic!("{text:?} is not on the screen:\n{seen}"))
+}
+
+const LONG: &str = "a-name-that-is-far-longer-than-any-cell-of-this-bar";
+
+/// At 120 columns, cells of 26: the long name covers bravo's and charlie's, dave stays.
+const HOVER_TABS: [(&str, &str); 6] = [
+    (LONG, "api"),
+    ("bravo", "api"),
+    ("charlie", "api"),
+    ("dave", "api"),
+    ("delta", ""),
+    ("infrastructure-tab", "infrastructure-deploys"),
+];
+
+/// Resting on a cut pill shows its whole name over the next pills, and the pill after those stays where it was; on a cut side name the same;
+/// on an uncut pill nothing; off the bar, as before. In copy mode too, a click on the part of the name past its cut takes that tab, and a
+/// folded entry's cut name is shown whole as well.
+#[test]
+fn a_cut_name_is_shown_whole_where_the_pointer_rests() {
+    let Some(d) = hover_grid("gridhover", &HOVER_TABS) else {
+        return;
+    };
+    d.at_settled("▾ infrast…");
+    let before = d.out.ok(&SEE);
+    let dave = column_of(&before, "4 dave");
+    let bravo = column_of(&before, "2 bravo");
+    let (x, y) = d.at("a-name-that");
+    rest(&d, (x + 3, y), "a-name-that");
+    let shown = d.out.wait(&SEE, |t| t.contains(LONG));
+    assert!(
+        !shown.contains("bravo") && !shown.contains("charlie"),
+        "the next pills are under it:\n{shown}"
+    );
+    assert_eq!(column_of(&shown, "4 dave"), dave, "{shown}");
+    // a pane: as it was
+    rest(&d, (5, 5), LONG);
+    d.out.wait(&SEE, |t| tab_lines(t) == tab_lines(&before));
+    // an uncut pill: nothing, once the move has reached the server
+    let (x, y) = d.at("5 delta");
+    rest(&d, (x + 3, y), "5 delta");
+    reached(&d, "delta");
+    assert_eq!(hover_var(&d, "T"), "");
+    assert_eq!(tab_lines(&d.out.ok(&SEE)), tab_lines(&before));
+    // the side name, cut at 8
+    let (x, y) = d.at("▾ infrast…");
+    rest(&d, (x + 2, y), "▾ infrast…");
+    let side = d.out.wait(&SEE, |t| t.contains("▾ infrastructure-deploys"));
+    assert!(
+        !side.contains("infrastructure-tab"),
+        "its first pill is under it:\n{side}"
+    );
+    rest(&d, (5, 5), "▾ infrastructure-deploys");
+    d.out.wait(&SEE, |t| tab_lines(t) == tab_lines(&before));
+    // copy mode: the move reaches the bar's binding all the same
+    d.here.ok(&["copy-mode", "-t", "lab:0"]);
+    let (x, y) = d.at("a-name-that");
+    rest(&d, (x + 3, y), "a-name-that");
+    d.out.wait(&SEE, |t| t.contains(LONG));
+    d.here.ok(&["copy-mode", "-q", "-t", "lab:0"]);
+    // a click where bravo's cell is, under the whole name, takes the long name's tab
+    d.click_at(bravo + 3, y, 0, LONG);
+    current(&d, LONG);
+    // a folded entry, its name cut in its cell
+    d.here.ok(&[
+        "run-shell",
+        "#{@daneel_group_cmd} fold infrastructure-deploys",
+    ]);
+    let cut = |t: &str| t.contains("▸ infrastructure-") && !t.contains("infrastructure-deploys");
+    d.out.wait(&SEE, cut);
+    let (x, y) = d.at("▸ infrastructure-");
+    rest(&d, (x + 3, y), "▸ infrastructure-");
+    d.out
+        .wait(&SEE, |t| t.contains("▸ infrastructure-deploys 1"));
+    rest(&d, (5, 5), "▸ infrastructure-deploys 1");
+    d.out.wait(&SEE, cut);
+}
+
+/// A double click on the part of a shown name past its cut renames that tab, not the one under it: tmux takes the tab under the pointer 300 ms
+/// after the second press, on the bar as it is then (bar.nix doubleClick), and the first press makes the long tab current, which keeps the
+/// hover (hover.nix hooks). The checks' daneel is a stub that says what it was run for where DANEEL_STUB_LOG names a file (bar_words.rs).
+#[test]
+fn a_double_click_past_the_cut_renames_the_tab_shown_whole() {
+    let Some(d) = hover_grid("gridhoverdouble", &HOVER_TABS) else {
+        return;
+    };
+    let log = d.here.root().join("stub.log");
+    let _ = std::fs::remove_file(&log);
+    d.here.ok(&[
+        "set-environment",
+        "-g",
+        "DANEEL_STUB_LOG",
+        log.to_str().expect("UTF-8"),
+    ]);
+    d.at_settled("▾ infrast…");
+    let before = d.out.ok(&SEE);
+    let bravo = column_of(&before, "2 bravo");
+    let (x, y) = d.at("a-name-that");
+    rest(&d, (x + 3, y), "a-name-that");
+    d.out.wait(&SEE, |t| t.contains(LONG));
+    d.double_click(bravo + 3, y);
+    let (long, other) = (id(&d, LONG), id(&d, "bravo"));
+    let renamed = |w: &str| {
+        let renaming = format!("DANEEL_RENAMING={w}");
+        let ran = format!("rename {w}");
+        let env = d.here.ok(&["show-environment", "-gh"]);
+        env.lines().any(|l| l == renaming)
+            || std::fs::read_to_string(&log).is_ok_and(|l| l.lines().any(|l| l == ran))
+    };
+    d.here.wait(&["show-environment", "-gh"], |_| {
+        renamed(&long) || renamed(&other)
+    });
+    assert!(renamed(&long) && !renamed(&other), "it renamed bravo");
+}
+
+/// The bytes the hovering client's terminal gets once they stop coming: the outer pane's output through pipe-pane, stable for 200 ms.
+fn settled_bytes(path: &std::path::Path) -> u64 {
+    let from = std::time::Instant::now();
+    let size = || std::fs::metadata(path).map_or(0, |m| m.len());
+    let mut last = size();
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(200)); // sleep: what tmux writes for one event comes within this; a size that holds this long is all of it
+        let now = size();
+        if now == last {
+            return now;
+        }
+        assert!(
+            from.elapsed() < std::time::Duration::from_secs(10),
+            "the bytes never stopped"
+        );
+        last = now;
+    }
+}
+
+/// A move from one uncut pill to the next repaints no screen: in tmux 3.8a any set-option redraws every client whole (hover.nix, why the state
+/// is in the environment), and with the hover's state in options each such move was a whole screen to every client. Its negative: one set
+/// -g of an option is a whole screen here, so the count would see one.
+#[test]
+fn a_move_from_pill_to_pill_repaints_no_screen() {
+    let Some(d) = hover_grid("gridhoverbytes", &HOVER_TABS) else {
+        return;
+    };
+    // a pane with something in it, which a whole repaint draws again; its tab keeps its name (automatic-rename off)
+    d.here.ok(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        "lab:0",
+        "seq 1 30 | sed 's/^/a row of the pane that a whole repaint draws again /'; exec sleep 1000",
+    ]);
+    d.out
+        .wait(&SEE, |t| t.contains("a whole repaint draws again 30"));
+    d.at_settled("▾ infrast…");
+    let path = d.out.root().join("bytes");
+    d.out.ok(&[
+        "pipe-pane",
+        "-o",
+        "-t",
+        "lab:0",
+        &format!("cat >> '{}'", path.display()),
+    ]);
+    let (x, y) = d.at("2 bravo");
+    rest(&d, (x + 3, y), "2 bravo");
+    reached(&d, "bravo");
+    let at_bravo = settled_bytes(&path);
+    let (x, y) = d.at("3 charlie");
+    rest(&d, (x + 3, y), "3 charlie");
+    reached(&d, "charlie");
+    let moved = settled_bytes(&path) - at_bravo;
+    d.here.ok(&["set-option", "-g", "@daneel_repaint", "1"]);
+    let repaint = settled_bytes(&path) - at_bravo - moved;
+    d.here.ok(&["set-option", "-gu", "@daneel_repaint"]);
+    assert!(
+        repaint > 1500,
+        "a set-option drew {repaint} bytes: this test sees no repaint"
+    );
+    assert!(
+        moved < 200,
+        "a move from pill to pill drew {moved} bytes (a whole repaint here: {repaint})"
+    );
+}

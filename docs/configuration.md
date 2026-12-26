@@ -116,6 +116,7 @@ The same in JSON:
 | `bar.group.border` | true | A contour around each group where the bar has pictures; the text bar draws the same either way. This machine's |
 | `bar.counts_fixed` | `true` | the counts take their 15 columns always, so that nothing after them moves; `false`: as wide as their text, and the tabs follow them (the lines are still laid out for 15, so what an agent does never changes how many there are) |
 | `bar.key_strip` | `true` | after the prefix key, until the next one, the bar's hosts line says what comes next (not while a press on a tab is held) |
+| `bar.hover` | `true` | the pointer resting on a tab, a group's side name or a folded group whose name is cut to fit shows it whole, over the pills beside it, on our tmux only (a stock tmux cannot bind a mouse move, and then nothing is bound). Each move of the pointer over the bar makes tmux draw that client's bar again, about 5 ms of CPU with 30 tabs (measured on tmux 3.8a); `false` binds no move at all and costs nothing. This machine's |
 | `bar.clock` | `true` | the hosts line ends with this machine's name and the time; `false`: the name only |
 | `bar.ctx.show` | `true` | whether the current tab shows how much context its agent has used |
 | `bar.ctx.warn_pct` | `85` | from this many percent that is shown in yellow (50 to 99) |

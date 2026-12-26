@@ -27,18 +27,18 @@ rec {
     # a script of the undo's own, by its name
     ++ map (f: "script:" + f) (grab "if-shell \"sh /[^ ]*/[a-z0-9]+-([a-z-]+[.]sh) " 0 line);
   defined =
-    words "key:* table:* hook:* window-style window-active-style DND_* DPD_* @daneel_drag_*"
+    words "key:* table:* hook:* window-style window-active-style DND_* DPD_* @daneel_drag_* @daneel_hv*"
     # The prefix keys (keys-undo.sh): the bindings and @daneel_key_*_cmd are a generation's, and so are _at, _ours and _was, which say only
     # what those bindings are. The script gives each key what was there before (the person's own, with its note and -r) where the binding is
     # still Daneel's, before it drops their record, so nothing a person set is lost, and the next load records it again; records kept past a
     # give-back would describe bindings no longer there (a rollback to a bar that binds g by hand, and the next load would keep Daneel's
     # binding as the person's).
     ++ [ "script:keys-undo.sh" ]
-    ++ each "DANEEL_" "PRESSED RENAMES RENAMING RENAMER SEL ESC TAB SWAP RDOWN MINE"
+    ++ each "DANEEL_" "PRESSED RENAMES RENAMING RENAMER SEL ESC TAB SWAP RDOWN MINE HV_*"
     ++ each "@daneel_" "rows panes arrow_l arrow_r gname gshown_r gshown_c gslow_r gslow_c dpaper tab_filled tab_grouped tab_tinted tab_picked tab_picked_current gcolour gbg gpre ghead gmarks gtight gleft gasked gpbg group_cmd barmenu_cmd khint kstrip kstrip_cols theme save tab_state tab_hidden state panel_cmd palette_cmd paper rpaper rpaper_tinted tab_pulsed tab pic lcap rcap esc_on chosen select_cmd";
   kept =
     # pushed by the service, or set by it and the CLI for a client
-    each "DANEEL_" "ALIASES AWAY_ON AWAY_S BAR_GROUPS CELL_MIN PILL_STYLE GROUP_BG GROUP_BORDER CLOCK COUNTS COUNTS_CLICK CTX_SHOW CTX_WARN DOUBLE_CLICK DRAG_CELLS DRAG_DWELL DRAG_EDGE DRAG_ON DROP_FLASH FRAME HIDDEN HOSTS KEY_STRIP LANG MOTION PANEL_H PANEL_W PULSE RIGHT_MENU ROWS_MAX SELECT_ONE SELF SNOOZED SNOOZE_M STATUS TOAST UNTIL NEXT_ BACK_ ALIAS_IN_ MNAME_"
+    each "DANEEL_" "ALIASES AWAY_ON AWAY_S BAR_GROUPS CELL_MIN PILL_STYLE GROUP_BG GROUP_BORDER CLOCK COUNTS COUNTS_CLICK CTX_SHOW CTX_WARN DOUBLE_CLICK DRAG_CELLS DRAG_DWELL DRAG_EDGE DRAG_ON DROP_FLASH FRAME HIDDEN HOSTS HOVER KEY_STRIP LANG MOTION PANEL_H PANEL_W PULSE RIGHT_MENU ROWS_MAX SELECT_ONE SELF SNOOZED SNOOZE_M STATUS TOAST UNTIL NEXT_ BACK_ ALIAS_IN_ MNAME_"
     # the layout's (its grid, which lines and folds are shown, the room for status lines, the groups' colours, the picture and its record)
     ++ grid
     ++ words "@daneel_rows_at @daneel_status_room @daneel_gauto @daneel_pics picture"

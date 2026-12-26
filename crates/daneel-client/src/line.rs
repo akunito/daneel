@@ -484,6 +484,8 @@ mod tests {
                 r##""run-shell -b \"#{@daneel_save}\"","##,
                 r##"const LAYOUT: &str = "run-shell -b \"#{@daneel_rows}\"";"##,
                 r#""set-environment -gu DANEEL_FRAME","#,
+                // bar.rs, HOVER_RUN: runs the hover's bind or unbind list from its option by name, a constant
+                r##""run-shell -C \"#{?#{DANEEL_HOVER},#{@daneel_hv_bind},#{@daneel_hv_unbind}}\"";"##,
                 // select.rs, the value of its if-shell: a constant
                 r#""set-environment -gu DANEEL_SEL","#,
                 // bar_menu.rs, open_rename's if-shell: a constant

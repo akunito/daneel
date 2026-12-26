@@ -35,6 +35,7 @@
   "bar.group.border": true,
   "bar.counts_fixed": true,
   "bar.key_strip": true,
+  "bar.hover": true,
   "bar.clock": true,
   "bar.ctx.show": true,
   "bar.ctx.warn_pct": 85,

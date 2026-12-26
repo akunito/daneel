@@ -231,6 +231,8 @@ pub struct BarSettings {
     pub clock: bool,
     /// `bar.key_strip`: while prefix is held the first line says what comes next.
     pub key_strip: bool,
+    /// `bar.hover`: a cut name shown whole where the pointer rests (nix/tmux/hover.nix); false binds no move.
+    pub hover: bool,
     /// `mouse.drag.threshold_cells`: how far a press moves before it is a drag.
     pub drag_cells: u8,
     /// `mouse.drag.edge_pct`: the outer share of a pane that is a split at that edge.
@@ -695,6 +697,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         away_show: aw.int("show_s", 2, 60)?.unwrap_or(8) as u8,
         clock: bt.bool("clock")?.unwrap_or(true),
         key_strip: bt.bool("key_strip")?.unwrap_or(true),
+        hover: bt.bool("hover")?.unwrap_or(true),
         drag_cells: md.int("threshold_cells", 1, 4)?.unwrap_or(2) as u8,
         drag_edge: md.int("edge_pct", 10, 40)?.unwrap_or(25) as u8,
         drag_dwell: md.int("dwell_ms", 150, 1000)?.unwrap_or(350) as u16,

@@ -205,9 +205,11 @@ let
 
   select = import ./select.nix { inherit lib program pushed dim bright undoKeys; };
 
+  hover = import ./hover.nix { inherit lib text panel onGround wholeLine groupRange sideBlank slowName currentRoom; };
+
   drag = import ./drag.nix {
     inherit lib pkgs save tmux undoKeys;
-    bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed item pre; inherit (palette) rgb; name = nameRest; inherit (formats) hosts; };
+    bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed item pre; inherit (palette) rgb; name = nameRest; inherit (formats) hosts; hoverReset = hover.reset; };
   };
 
   countsCols = daneel.bar.countsWidth + 3; # and " │ "
@@ -259,13 +261,18 @@ let
   # on 3.7b and 3600 on 3.8a; written out in each line's formats 8200-8800 and 3800-4000; so 7900 and 3800). A tab of this machine never
   # reaches the glob.
   hiddenTab = "#{?#{@daneel_host},#{?window_active,0,#{?#{m:*␞#{client_pid}.#{client_created} #{@daneel_host}␞*,#{DANEEL_HIDDEN}},1,0}},0}";
-  hidden = "#{E:@daneel_tab_hidden}";
+  hidden = hover.tabHidden;
   # The grid. A status line shows the layout line in @daneel_l<k> (the layout's and the wheel's): a tab's pill where @daneel_gline is that, its
   # group's header or folded entry (@daneel_ghead, on the group's first tab) where @daneel_ghl is. Each thing drawn has one blank before it, and
   # the leftmost of a line the side column after that blank.
   lineOf = k: "#{@daneel_l${toString k}}";
-  headOf = k: "#{?#{@daneel_gct},#{?#{==:#{@daneel_ghl},${lineOf k}},#{E:@daneel_ghead},},}";
-  pillOf = k: body: "#{?#{==:#{@daneel_gline},${lineOf k}},#{?#{@daneel_gfold},,#{?${hidden},,${body}}},}";
+  headOf = k: "#{?#{@daneel_gct},#{?#{==:#{@daneel_ghl},${lineOf k}},${hover.headOf},},}";
+  # A pill's hidden test is read through DANEEL_HV_TABH, which holds @daneel_tab_hidden while no hover is on and 1 while one is (hover.nix):
+  # every pill then takes the hidden branch, where hover.nix draws it or leaves it out. Bytes here cost: each status line's text is scanned
+  # once for every window that is not on it, and a conditional around the body made a redraw 1.8 % dearer, one in the hidden option 1.1 %
+  # (checks.tmux-bar on 3.8a: 8.416 and 8.369 times tmux's own against main's 8.265). So nothing is asked while no hover is on, and here is
+  # only the option's name.
+  pillOf = k: body: "#{?#{==:#{@daneel_gline},${lineOf k}},#{?#{@daneel_gfold},,#{?${hidden},#{E:@daneel_hv},${body}}},}";
   item = k: body: headOf k + pillOf k body;
   # the colours of the tab's group, and the ground of its line (bar.group.background)
   bySlot = colours: "#{s/${lib.concatStringsSep ";s/" (lib.imap1 (i: c: "^${toString i}$/${c}/") colours)}:@daneel_gslot}";
@@ -395,7 +402,7 @@ let
   '';
   # The wheel on the bar, one line a notch, while lines are hidden; else what tmux does with it (list-keys of a fresh 3.8a: previous-window and
   # next-window on the Status keys, nothing on the StatusDefault ones, which a cell with no range fires). No program runs for a notch.
-  scrolled = to: lib.concatStringsSep " ; " ([ ''set -F @daneel_bar_top "${to}"'' ''set -F @daneel_l0 "#{@daneel_bar_top}"'' ]
+  scrolled = to: lib.concatStringsSep " ; " ([ hover.reset ''set -F @daneel_bar_top "${to}"'' ''set -F @daneel_l0 "#{@daneel_bar_top}"'' ]
     ++ map (k: ''set -F @daneel_l${toString k} "#{e|+|:#{@daneel_bar_top},${toString k}}"'') (lib.range 1 (tabLines - 1))
     ++ map (k: ''set -F @daneel_gh${toString k} "#{m:* #{@daneel_l${toString k}} *,#{@daneel_gheads}}"'') (lib.range 0 (tabLines - 1))
     # the picture moves with the lines: drawn by the layout, so a program runs for a notch only where there is a picture
@@ -689,7 +696,7 @@ let
   optionsOf = scope: map (lib.removePrefix "${scope} ") (lib.filter (lib.hasPrefix "${scope} ") layoutOptions);
   gridWindow = optionsOf "window";
   gridSession = optionsOf "session";
-  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RDOWN" "RIGHT_MENU" "ROWS_MAX" "SEL" "ESC" "SELECT_ONE" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
+  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "HOVER" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RDOWN" "RIGHT_MENU" "ROWS_MAX" "SEL" "ESC" "SELECT_ONE" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; set-environment -ghu DANEEL_MNAME_#{client_pid} ; }"''
       # the count of status lines that the layout gave the session (it has @daneel_glines there), before the next line takes the sign out
@@ -795,6 +802,7 @@ let
     ''set -g @daneel_gcolour "${groupColour}"''
     ''set -g @daneel_gbg "${groupGround}"''
     ''set -g @daneel_gpre "${pre " "}"''
+    # drawn through DANEEL_HV_HEAD (hover.nix), as @daneel_tab_hidden through DANEEL_HV_TABH
     ''set -g @daneel_ghead "${head}"''
     ''set -g @daneel_gmarks "${marks}"''
     ''set -g @daneel_gtight "${tight}"''
@@ -820,7 +828,7 @@ let
     # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
     ''setw -g window-status-format "#{?#{E:@daneel_chosen},#{E:@daneel_tab_picked},#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},${restingEither}},${restingEither}}}"''
     ''setw -g window-status-current-format "#{?#{&&:#{E:@daneel_chosen},#{!:${pic}}},#{E:@daneel_tab_picked_current},${tab current}}"''
-  ] ++ select.lines ++ [ renameGone ] ++ wheel ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
+  ] ++ select.lines ++ [ renameGone ] ++ wheel ++ hover.lines (enabled "HOVER" "bar.hover") ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
   # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
@@ -840,7 +848,8 @@ let
   # mouse.counts_click (panel, or off: nothing) and mouse.drag.enabled (off: tmux's own press, switch-client -t =, and no drag)
   # a click on a toast opens the panel (board 23: what it is about)
   # every press takes DANEEL_PRESSED first, whichever branch it runs (the toast's and the counts' too: pane.nix)
-  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; ${select.plain} ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m/r:^h[0-9]+$,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m/r:^g[0-9]+$,#{mouse_status_range}}\" { ${foldClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } }");
+  # a press on a tab keeps a hover (hover.nix hooks: the double click's rename finds the whole name); a drag's lift takes it (drag.nix)
+  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; if -F \"#{!=:#{mouse_status_range},window}\" { ${hover.reset} } ; ${select.plain} ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m/r:^h[0-9]+$,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m/r:^g[0-9]+$,#{mouse_status_range}}\" { ${foldClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } }");
   # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
   awayLines = [
     "set-hook -g 'client-focus-out[11]' \"run-shell -b '${away} out #{s/[$]//:session_id}'\""
@@ -854,6 +863,7 @@ let
   # traces' `run-shell -C` lines let another client's commands in between (measured on 3.8a: 9 among 2000, none among 2000 `set` lines)
   undrag = [ "set -gu @daneel_rows" "set -gu @daneel_panes" select.first undoKeys.ask ] ++ drag.undo ++ select.undo
     ++ undoKeys.undoOf stockKeys (wheel ++ [ whole.menu whole.doubleClick ])
+    ++ map (k: undoKeys.back { } "root:${k}") hover.moveKeys ++ hover.undo
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
     ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]

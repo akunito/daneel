@@ -248,6 +248,8 @@ let
   far = "#{||:#{!=:#{mouse_status_line},${var "Y"}},${less (diff (times cells cells) "1") (times dx dx)}}";
   gaps = "#{!=:${diff "#{W:#{?window_end_flag,#{window_index},}}" "#{W:#{?window_start_flag,#{window_index},}}"},${diff "#{session_windows}" "1"}}";
   lift = lib.concatStringsSep " ; " [
+    # a hover's own drawing has none of the drag's places (hover.nix)
+    bar.hoverReset
     ''if -F "${gaps}" { move-window -r }''
     (set "I" "#{W:#{?${isSource},#{window_index},}}") (set "P" (var "I")) (set "L" "1")
     # the picture draws the empty slot
