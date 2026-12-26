@@ -308,6 +308,79 @@ fn a_filled_tab_shows_its_pulse() {
     );
 }
 
+/// The ink of a captured cell drawn in `colour`.
+fn ink_of(colour: u32) -> u32 {
+    let (r, g, b) = (colour >> 16, (colour >> 8) & 0xff, colour & 0xff);
+    daneel_lab::parse_capture(&format!("\x1b[38;2;{r};{g};{b}mx"), 1, 1)[0][0]
+        .style
+        .fg
+}
+
+/// A pane in doubt (DANEEL_DOUBT names it, as the service will once a quiet rule is measured) has its tab's mark in the dim ink. The
+/// negatives: the same tab before it is named and after the list is empty again, and a tab in the same state that the list does not name,
+/// keep the state's colour.
+#[test]
+fn a_pane_in_doubt_has_its_mark_dim() {
+    let Some(d) = grid("griddoubt", &TABS) else {
+        return;
+    };
+    let (echo, foxtrot) = (id(&d, "echo"), id(&d, "foxtrot"));
+    for w in [&echo, &foxtrot] {
+        d.here
+            .ok(&["set-option", "-p", "-t", w, "@claude", "error"]);
+    }
+    let pane = d
+        .here
+        .ok(&["display-message", "-p", "-t", &echo, "#{pane_id}"]);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_UNTIL", "9999999999"]);
+    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    // the ink of the first ✗ after a tab's name
+    let mark = |seen: &str, name: &str| {
+        let rows = daneel_lab::parse_capture(seen, 120, 40);
+        rows.iter().rev().find_map(|row| {
+            let text: Vec<char> = row.iter().map(|c| c.ch).collect();
+            let at = text
+                .windows(name.len())
+                .position(|w| w.iter().copied().eq(name.chars()))?;
+            let x = (at..text.len()).find(|&i| text[i] == '✗')?;
+            Some(row[x].style.fg)
+        })
+    };
+    let (error, dim) = (
+        ink_of(daneel_core::theme::ERROR),
+        ink_of(daneel_core::theme::DIM),
+    );
+    let shows = |what: &str, want: (u32, u32)| {
+        // a variable alone redraws nothing
+        d.here.ok(&["refresh-client", "-S", "-t", &client]);
+        daneel_lab::until(
+            what,
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(100),
+            || {
+                let seen = d.out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+                let got = (mark(&seen, "echo"), mark(&seen, "foxtrot"));
+                if got == (Some(want.0), Some(want.1)) {
+                    Ok(())
+                } else {
+                    Err(format!("echo, foxtrot {got:?}, want {want:?}"))
+                }
+            },
+        );
+    };
+    shows("both marks in the error colour", (error, error));
+    d.here.ok(&[
+        "set-environment",
+        "-gh",
+        "DANEEL_DOUBT",
+        &format!(" {pane} "),
+    ]);
+    shows("echo's mark dim, foxtrot's not", (dim, error));
+    d.here.ok(&["set-environment", "-gh", "DANEEL_DOUBT", ""]);
+    shows("echo's back", (error, error));
+}
+
 /// A message of tmux's clears its whole line: the pills of that line did not go on beside it.
 #[test]
 fn a_message_covers_its_whole_line() {

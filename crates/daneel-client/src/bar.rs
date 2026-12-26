@@ -368,7 +368,7 @@ fn clients_of(listed: &str) -> Vec<Client> {
 pub(crate) fn toast(config: &Config, toasts: &str) -> Option<(Vec<Client>, bool)> {
     let fits = toasts_in(toasts, TOAST_ROOM);
     let cut = matches!(fits, std::borrow::Cow::Owned(_));
-    Some((frame(config, "DANEEL_TOAST", &fits, true)?, cut))
+    Some((frame(config, "DANEEL_TOAST", &fits, true, true)?, cut))
 }
 
 /// What `frame`'s other words leave of ARGV_MAX for the toasts (a test holds it to them).
@@ -412,11 +412,18 @@ fn toasts_in(toasts: &str, max: usize) -> std::borrow::Cow<'_, str> {
 
 /// Board 24's pulse (pulse.rs): the tabs it tints, every client redrawn.
 pub(crate) fn pulse(config: &Config, pulses: &str) -> Option<Vec<Client>> {
-    frame(config, "DANEEL_PULSE", pulses, false)
+    frame(config, "DANEEL_PULSE", pulses, false, true)
 }
 
-/// One variable set and the clients redrawn, those with a hosts line only (`toasts`) or all.
-fn frame(config: &Config, var: &str, value: &str, toasts: bool) -> Option<Vec<Client>> {
+/// The panes whose state is in doubt (bar.nix `doubted`: their marks dim), every client redrawn, and the layout run by that redraw: it
+/// leaves a doubted ask out of the plates the picture draws (@daneel_gasked). Alone in its list, outside `room`'s: empty while no rule fills
+/// it; the rule that does bounds it to ARGV_MAX, as `toast` does its own.
+pub(crate) fn doubt(config: &Config, doubted: &str) -> Option<Vec<Client>> {
+    frame(config, "DANEEL_DOUBT", doubted, false, false)
+}
+
+/// One variable set and the clients redrawn, those with a hosts line only (`toasts`) or all; `gate`: without the layout's run (DANEEL_FRAME).
+fn frame(config: &Config, var: &str, value: &str, toasts: bool, gate: bool) -> Option<Vec<Client>> {
     let args = [
         "set-environment",
         "-gh",
@@ -433,26 +440,35 @@ fn frame(config: &Config, var: &str, value: &str, toasts: bool) -> Option<Vec<Cl
     // the redraw and unset by a timer after it: run-shell without -b holds the queue until its timer, and the redraw comes first. Measured
     // on 3.7b and 3.8a with a client attached, 10 frames each: unset in the same list 10 runs, by `run-shell -d 0 -C` after the refreshes 0,
     // the timer before them 10. A refresh that fails (a client that left) skips the timer: unset at once then.
-    let mut redraw = vec!["set-environment", "-gh", "DANEEL_FRAME", "1", ";"];
-    for c in &shown {
-        redraw.extend(["refresh-client", "-S", "-t", c.name.as_str(), ";"]);
-    }
-    redraw.extend([
-        "run-shell",
-        "-d",
-        "0",
-        "-C",
-        "set-environment -gu DANEEL_FRAME",
-    ]);
     if shown.is_empty() {
         return Some(clients);
     }
+    let mut redraw = Vec::with_capacity(5 * shown.len() + 10);
+    if gate {
+        redraw.extend(["set-environment", "-gh", "DANEEL_FRAME", "1", ";"]);
+    }
+    for c in &shown {
+        redraw.extend(["refresh-client", "-S", "-t", c.name.as_str(), ";"]);
+    }
+    if gate {
+        redraw.extend([
+            "run-shell",
+            "-d",
+            "0",
+            "-C",
+            "set-environment -gu DANEEL_FRAME",
+        ]);
+    } else {
+        redraw.pop();
+    }
     if local_tmux(config, &redraw, DEADLINE).is_none() {
-        let _ = local_tmux(
-            config,
-            &["set-environment", "-gu", "DANEEL_FRAME"],
-            DEADLINE,
-        );
+        if gate {
+            let _ = local_tmux(
+                config,
+                &["set-environment", "-gu", "DANEEL_FRAME"],
+                DEADLINE,
+            );
+        }
         return None;
     }
     Some(clients)

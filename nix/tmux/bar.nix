@@ -92,8 +92,9 @@ let
   # machine's title says (a test sends #[bg=red]): the first rule turns anything that begins with a blank or # into x, the last takes away
   # anything that is not one of the marks (all of which begin with a blank), so only the marks come out. Each rule is anchored on a z written after the state: an empty one is then two blanks too, with no condition to read the state once more.
   # two columns whatever the state, so that a pill keeps its width; s/// leaves an empty text empty (measured on 3.8a)
-  marked = mark: plate: markChain mark plate;
-  markChain = mark: plate: "#{s/^[ #].*z$/x/;s/^askz$/ ${askMark (mark dim) plate}/;s/^errorz$/ #[fg=${mark error}]✗/;s/^donez$/ #[fg=${mark done}]✓/;s/^busyz$/ #[fg=${mark working}]⧗/;s/^runsz$/ #[fg=${mark dim}]▸/;s/^offz$/ ◐/;s/^[^ ].*$/  /:${state}z}";
+  # `dm`: the look's marks, by its options (markLooks)
+  marked = dm: assert lib.assertMsg (dm != null) "a tab with marks names its look's (dm)"; "#{?#{DANEEL_DOUBT},#{E:@daneel_dm_${dm}},#{E:@daneel_m_${dm}}}";
+  markChain = k: mark: plate: "#{s/^[ #].*z$/x/;s/^askz$/ ${askMark k plate}/;s/^errorz$/ #[fg=${mark error}]✗/;s/^donez$/ #[fg=${mark done}]✓/;s/^busyz$/ #[fg=${mark working}]⧗/;s/^runsz$/ #[fg=${mark dim}]▸/;s/^offz$/ ◐/;s/^[^ ].*$/  /:${state}z}";
   # off: the name dim; done: bold where asked (a resting tab); the rest keep the ink set before it. Only @claude says either of a tab of
   # this machine, so it is read alone there: the whole state once more was ≈ 90 µs a tab (measured at 30 tabs, 3.8a).
   prefixChain = mark: doneBold: let chain = of: "#{s/^#.*$/x/;s/^off$/#[fg=${mark dim}]/;${lib.optionalString doneBold "s/^done$/#[bold]/;"}s/^[^#].*$//:${of}}"; in
@@ -103,15 +104,47 @@ let
   # `snz` for menus; on the bar only while Daneel's line is in date, as the counts are.
   snz = "#{||:#{m:* #{pane_id} *,#{DANEEL_SNOOZED}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_SNOOZED}}}}";
   snoozed = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},${snz}}";
-  # with nothing snoozed (most of the time) none of that is looked at: a chain's replacements are all expanded, whichever matches
-  askMark = quietly: plate: "#{?#{DANEEL_SNOOZED},#{?${snoozed},#[fg=${quietly}]◷,#[fg=${ground}]#[bg=${plate}]#[bold]!},#[fg=${ground}]#[bg=${plate}]#[bold]!}";
+  # with nothing snoozed (most of the time: the service pushes it empty then) none of that is looked at: a chain's replacements are all
+  # expanded, whichever matches. The snoozed branch by its option (@daneel_s_<look>): a #{?} scans the branch it does not take, which cost
+  # as much as the test of DANEEL_DOUBT (checks.tmux-bar's count, 3.8a, 2026-12-26).
+  askMark = k: plate: "#{?#{DANEEL_SNOOZED},#{E:@daneel_s_${k}},#[fg=${ground}]#[bg=${plate}]#[bold]!}";
+  askSnoozed = mark: plate: "#{?${snoozed},#[fg=${mark dim}]◷,#[fg=${ground}]#[bg=${plate}]#[bold]!}";
+  # A pane in doubt (DANEEL_DOUBT, pushed by the service in DANEEL_SNOOZED's form: this machine's by pane id, another machine's as its tab's
+  # @daneel_target): its state's mark in the look's dim ink, an ask without its plate. No rule puts one there yet: the list stays empty
+  # until a quiet rule is measured (docs/configuration.md). Only while Daneel's line is in date, as the snoozes.
+  doubted = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},#{||:#{m:* #{pane_id} *,#{DANEEL_DOUBT}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_DOUBT}}}}}";
+  # the marks without colours, after the look's dim ink
+  dimChain = "#{s/^[ #].*z$/x/;s/^askz$/ !/;s/^errorz$/ ✗/;s/^donez$/ ✓/;s/^busyz$/ ⧗/;s/^runsz$/ ▸/;s/^offz$/ ◐/;s/^[^ ].*$/  /:${state}z}";
+  # Each look's marks in an option, read with E:, and the same tested against the list in another: a tab pays one test of DANEEL_DOUBT,
+  # and the pane is looked for only while the list names some pane. Both branches are options' names: a #{?} scans the text of its branches,
+  # and the chain written out in the other one made the worst form at 60 tabs 1 % dearer, the test alone 0.5 % (checks.tmux-bar's count
+  # of instructions, 3.8a, 2026-12-26, a laptop: the chain in the tab and no test 104.8 to 105.1 million, read by option the same, the test
+  # around it by option 105.4 to 105.6, with the chain written out in its branch 106.3; with askMark's snoozed branch by option too, below,
+  # 104.6 and 104.8; tmux's own 16.6). Out of the tabs' text the chain costs its bytes nowhere else (@daneel_tab_pulsed was 8142 bytes of
+  # the 8192 that strftime leaves it, 6032 so). The looks name theirs by `dm` (r: a resting tab's, g: in ground ink, ga: the same on the
+  # asks plate, p: chosen, d: the drag's resting tab).
+  markLooks = {
+    r = { mark = c: c; plate = platePill; };
+    g = { mark = _: ground; plate = platePill; };
+    ga = { mark = _: ground; plate = asks; };
+    p = { mark = c: "#{?${pic},${c},${ground}}"; plate = platePill; };
+    d = { mark = c: "#{?${dragFill},${ground},${c}}"; plate = platePill; };
+  };
+  looksOf = dm: markLooks.${dm} // { inherit dm; };
+  markLines = lib.concatLists (lib.mapAttrsToList (k: l: [
+    ''set -g @daneel_m_${k} "${markChain k l.mark l.plate}"''
+    ''set -g @daneel_dm_${k} "#{?${doubted},#[fg=${l.mark dim}]${dimChain},#{E:@daneel_m_${k}}}"''
+    ''set -g @daneel_s_${k} "${askSnoozed l.mark l.plate}"''
+  ]) markLooks);
+  markNames = lib.concatMap (k: [ "m_${k}" "dm_${k}" "s_${k}" ]) (lib.attrNames markLooks);
   # A pill's plate is a full cell and would cover its group's contour: where the picture has drawn it inside the pill (@daneel_gplate, the
   # layout's) the cell has no ground of its own. Until then, and for every other place of the mark, the cell's.
   # By its option: written out in every look of a tab, the filled one passed the 8191 bytes past which its line is blank.
   platePill = "#{E:@daneel_gpbg}";
   plateGround = "#{?#{@daneel_gplate},#{?#{client_picture},default,${asks}},${asks}}";
   # which tabs' plates the picture draws: asking and not snoozed; not the current one while its ctx chip stands after the mark
-  asked = "#{?#{&&:#{==:#{E:@daneel_tab_state},ask},#{!:${snoozed}}},#{?#{&&:#{window_active},${ctxDraws}},,1},}";
+  # nor in doubt: its mark is dim, without a plate (read by the layout, not at each frame)
+  asked = "#{?#{&&:#{==:#{E:@daneel_tab_state},ask},#{&&:#{!:${snoozed}},#{!:#{?#{DANEEL_DOUBT},${doubted},0}}}},#{?#{&&:#{window_active},${ctxDraws}},,1},}";
   # Ask is a filled plate: it differs in shape and lightness from the rest, not in hue alone.
   # bar.pill.style: the group's colour on a tab of a group (neutral: not at all), or no ends at all (bare)
   styleIs = w: "#{==:${pushed "PILL_STYLE" "bar.pill.style"},${w}}";
@@ -134,9 +167,9 @@ let
   # states on three in four 6800; the bar before the grid 5000 and 5400; tmux's own 1900. 60 tabs: 8900 (before the grid 9900, tmux 3900);
   # eight groups, states and filled pills 9200. What it costs over the bar before at 30: each line loops over every window, and the grid
   # takes more lines than the packed bar did.
-  tab = { paper, ink, mark, bold ? "", doneBold ? false, caps ? paper, name ? null, after ? "", marks ? true, shown ? nameRest, plate ? asks }:
+  tab = { paper, ink, mark, bold ? "", doneBold ? false, caps ? paper, name ? null, after ? "", marks ? true, shown ? nameRest, plate ? asks, dm ? null }:
     "#[fg=${caps}]#[bg=default]${lcap}#[bg=${paper}]${lib.optionalString (name == null) (machine paper)}#[fg=${ink}]${lib.optionalString (mark dim != ink || doneBold) (prefixChain mark doneBold)}${bold}${if name != null then name else shown}"
-    + lib.optionalString marks (marked mark plate)
+    + lib.optionalString marks (marked dm)
     + "${after}#[nobold]#[fg=${caps}]#[bg=default]${rcap}";
   # the tab being renamed has purple ends (board Rename): while any client's rename line is open on it (renames, below). The glob only while
   # some line is open: the grid's worst at 60 tabs was 6.451 times tmux's own with it at rest, 6.439 so, 6.438 with the one id compared of
@@ -151,10 +184,10 @@ let
   tinted = "#{!=:${pushed "GROUP_BG" "bar.group.background"},0}";
   # A resting tab on the bar is one of: of no group (asked nothing of the pill style), of a group (border: the group's colour on its ends) or
   # filled with its group's colour (name and marks in `ground`: a state's colour cannot be read on a group's). Which, is asked once a tab.
-  look = paper: { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = text; mark = c: c; doneBold = true; plate = platePill; };
+  look = paper: looksOf "r" // { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = text; doneBold = true; };
   bordered = paper: look paper // { caps = "#{?${renaming},${ui},#{?${chosen "border"},#{E:@daneel_gcolour},${paper}}}"; };
   groupPaper = "#{E:@daneel_gcolour}";
-  filledLook = look (picPaper groupPaper) // { ink = ground; mark = _: ground; };
+  filledLook = look (picPaper groupPaper) // looksOf "g" // { ink = ground; };
   groupedAs = filled: plain: of: onTint: "#{?#{@daneel_gslot},#{?${chosen "fill"},${filled},#{?${tinted},${onTint},${of}}},${plain}}";
   grouped = groupedAs "#{E:@daneel_tab_filled}";
   # the drag's own resting tab, all four in one: it is drawn only while a tab is held
@@ -164,15 +197,15 @@ let
   # in an option, as @daneel_rpaper: written out at each of its places @daneel_drag_tab was 72 bytes under the 8191 it is blank past
   dragPaper = "#{E:@daneel_dpaper}";
   dragCaps = "#{?${renaming},${ui},#{?#{@daneel_gslot},#{?#{||:${styleIs "fill"},${styleIs "border"}},#{E:@daneel_gcolour},${dragPill}},${pill}}}";
-  resting = { plate = platePill; paper = dragPaper; caps = dragCaps; ink = "#{?#{@daneel_gslot},#{?${styleIs "fill"},${ground},${text}},${text}}"; mark = c: "#{?${dragFill},${ground},${c}}"; doneBold = true; };
+  resting = looksOf "d" // { paper = dragPaper; caps = dragCaps; ink = "#{?#{@daneel_gslot},#{?${styleIs "fill"},${ground},${text}},${text}}"; doneBold = true; };
   # for a moment after it was dropped: in the colour that it was dragged in
   # in an option, as the state: it is written five times in the current tab
   paperText = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${picPaper active}}";
-  current = let paper = "#{E:@daneel_paper}"; in { plate = platePill; inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; shown = nameCurrent; };
+  current = let paper = "#{E:@daneel_paper}"; in looksOf "g" // { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; bold = "#[bold]"; after = ctx paper; shown = nameCurrent; };
   # A chosen tab (select.nix), the mock-up's white ring. In cells: a white pill. Where the picture is, it draws the ring itself (picture.rs),
   # so the cells leave it their ground and are bright on the resting paper; the current one is then drawn as any current tab.
-  picked = { plate = platePill; paper = picPaper bright; caps = "#{?${renaming},${ui},${picPaper bright}}"; ink = "#{?${pic},${bright},${ground}}"; mark = c: "#{?${pic},${c},${ground}}"; };
-  pickedCurrent = { paper = bright; caps = "#{?${renaming},${ui},#{E:@daneel_paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx bright; shown = nameCurrent; };
+  picked = looksOf "p" // { paper = picPaper bright; caps = "#{?${renaming},${ui},${picPaper bright}}"; ink = "#{?${pic},${bright},${ground}}"; };
+  pickedCurrent = looksOf "ga" // { paper = bright; caps = "#{?${renaming},${ui},#{E:@daneel_paper}}"; ink = ground; bold = "#[bold]"; after = ctx bright; shown = nameCurrent; };
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
   # bar.ctx.show and bar.ctx.warn_pct (85: board Legend; it was 80).
@@ -697,7 +730,7 @@ let
   optionsOf = scope: map (lib.removePrefix "${scope} ") (lib.filter (lib.hasPrefix "${scope} ") layoutOptions);
   gridWindow = optionsOf "window";
   gridSession = optionsOf "session";
-  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "HOVER" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RDOWN" "RIGHT_MENU" "ROWS_MAX" "SEL" "ESC" "SELECT_ONE" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
+  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "HOVER" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RDOWN" "RIGHT_MENU" "ROWS_MAX" "SEL" "ESC" "SELECT_ONE" "SELF" "SNOOZED" "DOUBT" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; set-environment -ghu DANEEL_MNAME_#{client_pid} ; }"''
       # the count of status lines that the layout gave the session (it has @daneel_glines there), before the next line takes the sign out
@@ -793,6 +826,7 @@ let
     ''set -g @daneel_rpaper "${restingPaperOf (picPaper pill)}"''
     ''set -g @daneel_dpaper "${dragPaperText}"''
     ''set -g @daneel_rpaper_tinted "${restingPaperOf (picPaper ground)}"''
+  ] ++ markLines ++ [
     ''set -g @daneel_tab_pulsed "${pulsed}"''
     ''set -g @daneel_tab_filled "${tab filledLook}"''
     ''set -g @daneel_gname "${named}"''
@@ -867,7 +901,7 @@ let
     ++ map (k: undoKeys.back { } "root:${k}") hover.moveKeys ++ hover.undo
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
-    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of

@@ -1154,6 +1154,53 @@ fn an_ask_of_this_machine_is_snoozed_too() {
     }
 }
 
+/// DANEEL_DOUBT, the panes whose state is in doubt (no rule names one yet): the service pushes it empty once at its start, as a service of
+/// before may have left a list, and not again while it does not change. Counted by what a push would do: a list set by hand afterwards stays
+/// through frames that the service draws for new states. And with nothing snoozed DANEEL_SNOOZED is empty, not a blank (the bar tests it).
+#[test]
+fn the_doubt_list_is_pushed_empty_once() {
+    let Some(l) = Lab::with(
+        "doubt",
+        r#"{"interval_ms":500,"timeout_ms":600}"#,
+        &["here"],
+        |h| {
+            format!(
+                r#","self":{{"name":"here"}},"tmux":{{"socket":"{}","push":true}}"#,
+                h.path("here/tmux").display()
+            )
+        },
+    ) else {
+        return;
+    };
+    let env = |v: &str| l.h.tmux("here", &["show-environment", "-gh", v]);
+    l.h.tmux(
+        "here",
+        &["set-environment", "-gh", "DANEEL_DOUBT", " %999 "],
+    );
+    assert_eq!(env("DANEEL_DOUBT"), "DANEEL_DOUBT= %999 ");
+    let _service = l.service();
+    let ms = Duration::from_millis;
+    daneel_lab::until("pushed empty", Duration::from_secs(15), ms(20), || {
+        let e = env("DANEEL_DOUBT");
+        if e == "DANEEL_DOUBT=" { Ok(()) } else { Err(e) }
+    });
+    assert_eq!(env("DANEEL_SNOOZED"), "DANEEL_SNOOZED=");
+    l.h.tmux("here", &["set-environment", "-gh", "DANEEL_DOUBT", " %7 "]);
+    // two frames of the bar for two new states: its loop went round, past the push
+    for (state, mark) in [("ask", "!1"), ("done", "✓1")] {
+        l.set_state("here", state);
+        daneel_lab::until(state, Duration::from_secs(15), ms(20), || {
+            let e = env("DANEEL_STATUS");
+            if e.contains(mark) { Ok(()) } else { Err(e) }
+        });
+    }
+    assert_eq!(
+        env("DANEEL_DOUBT"),
+        "DANEEL_DOUBT= %7 ",
+        "pushed again with nothing changed"
+    );
+}
+
 /// `config diff` (board 41): what the files say against what the running service runs; keys a popup reads when it opens are not the service's.
 #[test]
 fn diff_says_what_the_service_does_not_run_yet() {

@@ -106,7 +106,7 @@ pub(crate) struct Bar {
     pub counts: String,
     pub hosts: String,
     /// The asks that are snoozed, for the tabs to show ◷: ` %5 host-b/PID-START/7 `, this machine's by pane id, another's as a tab's
-    /// `@daneel_target` names it; blanks around each, for `#{m:* KEY *,…}`.
+    /// `@daneel_target` names it; blanks around each, for `#{m:* KEY *,…}`; empty when there is none (the bar tests it first).
     pub snoozed: String,
     /// What the counts are: asks, errors, done, working (the order they are drawn in), for what has gone up (board 24).
     pub total: [usize; 4],

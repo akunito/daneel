@@ -543,11 +543,11 @@ for t in $TMUXES; do
   tm set -uw -t main:0 pane-border-status
   # nothing in the hidden environment, nor of the layout on a session (what a service pushed, and the rename marks, the old ones of the
   # whole server too: set here by hand)
-  for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE ESC RENAMES RENAMER RENAMING; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
+  for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE ESC RENAMES RENAMER RENAMING DOUBT; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
   tm set -w -t main:0 @daneel_gline 1; tm set -w -t main:0 @daneel_gct 1
   traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; tm show -w -t main:0 | grep -E '^@daneel_g' || true; }
-  # 10 variables, 12 options of the session and 2 of the window, the three rename marks among them
-  [ "$(traces | wc -l)" -ge 24 ] && [ "$(traces | grep -cE '^DANEEL_RENAM(ES|ER|ING)=')" = 3 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
+  # 11 variables, 12 options of the session and 2 of the window, the three rename marks among them
+  [ "$(traces | wc -l)" -ge 25 ] && [ "$(traces | grep -cE '^DANEEL_RENAM(ES|ER|ING)=')" = 3 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
   tm source-file "$BAR_OFF"; [ -z "$(traces)" ] || { echo "$t: the undo left:" >&2; traces >&2; exit 1; }
   [ "$(tm show -qv -t main @hint)" = mine ] || { echo "$t: the undo took a person's own @hint" >&2; exit 1; }
   [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
@@ -1605,6 +1605,23 @@ for t in $TMUXES; do
   ! tab "$w2" | grep -qF '#4d3421' || { echo "$t: another tab is on the asks tint" >&2; exit 1; }
   tq set-environment -gh DANEEL_PULSE ""
   ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: an empty DANEEL_PULSE tints a tab" >&2; exit 1; }
+  # A pane in doubt (DANEEL_DOUBT, the service's list in DANEEL_SNOOZED's form): its mark in the dim ink, and an ask is left out of the
+  # plates the picture draws (@daneel_gasked, which the layout reads). A tab the list does not name, an empty list and a dead service's
+  # list change nothing.
+  p1=$(tq display -p -t "$w1" '#{pane_id}') p2=$(tq display -p -t "$w2" '#{pane_id}')
+  tq set -p -t "$w1" @claude error; tq set -p -t "$w2" @claude ask
+  dimmed() { tab "$1" | grep -qF '#[fg=#949dad] ✗'; }
+  plated() { [ "$(tq display -p -t "$1" '#{E:@daneel_gasked}')" = 1 ]; }
+  { tab "$w1" | grep -qF '#[fg=#f27a80]✗' && ! dimmed "$w1" && plated "$w2"; } || { echo "$t: without a list, not the state's mark: $(tab "$w1")" >&2; exit 1; }
+  tq set-environment -gh DANEEL_DOUBT " $p1 $p2 "
+  { dimmed "$w1" && ! tab "$w1" | grep -qF '#f27a80'; } || { echo "$t: the mark of a pane in doubt is not dim: $(tab "$w1")" >&2; exit 1; }
+  ! plated "$w2" || { echo "$t: an ask in doubt is among the plates the picture draws" >&2; exit 1; }
+  tq set-environment -gh DANEEL_DOUBT " $p2 "
+  ! dimmed "$w1" || { echo "$t: a pane the list does not name has its mark dim" >&2; exit 1; }
+  tq set-environment -gh DANEEL_DOUBT " $p1 $p2 "; tq set-environment -gh DANEEL_UNTIL 1
+  { ! dimmed "$w1" && plated "$w2"; } || { echo "$t: a dead service's list dims a mark" >&2; exit 1; }
+  tq set-environment -gh DANEEL_UNTIL 99999999999; tq set-environment -gh DANEEL_DOUBT ""
+  { ! dimmed "$w1" && plated "$w2"; } || { echo "$t: an empty DANEEL_DOUBT dims a mark" >&2; exit 1; }
   tq kill-server; rm -f "$pa"
   # What the bar draws is readable in both palettes (theme.rs's dark and light, board 39): every run of text with a letter or digit
   # in it is at least 4.5:1 on its ground (WCAG 2 AA), as the tmux client draws it (capture-pane -e of a client with RGB, so the

@@ -93,7 +93,7 @@ let
   # the hosts line, with the tab under the pointer over it
   zoneMark = "#{?${same (var "Z") "left"},◧,#{?${same (var "Z") "right"},◨,#{?${same (var "Z") "above"},⬒,#{?${same (var "Z") "below"},⬓,⇄}}}}";
   zoneSays = "#{?${same (var "Z") "swap"},swap,split ${var "Z"}}";
-  heldPill = bar.tab { paper = ui; ink = ground; mark = _: ground; bold = "#[bold]"; after = "#{?${var "Z"}, ${zoneMark} ${zoneSays},}"; };
+  heldPill = bar.tab { paper = ui; ink = ground; mark = _: ground; dm = "ga"; bold = "#[bold]"; after = "#{?${var "Z"}, ${zoneMark} ${zoneSays},}"; };
   ghost = let g = "#{E:@daneel_drag_held}"; in "#{W:#{?${isSource},${g},},#{?${isSource},${g},}}";
   ghostW = sum (var "W") "#{?${var "Z"},#{w: ${zoneMark} ${zoneSays}},0}";
   most = diff "#{client_width}" ghostW;

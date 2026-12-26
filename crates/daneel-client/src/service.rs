@@ -1016,6 +1016,8 @@ fn keep_bar(
     // left one
     let mut pulses = crate::pulse::Pulses::default();
     let mut pulsed: Option<String> = None;
+    // what DANEEL_DOUBT has (`doubted_now`): pushed when it changes, and once at the start, empty, as a service before may have left one
+    let mut doubted: Option<String> = None;
     // the theme the bar is in (lib.rs install_bar_theme), which a bar loaded again may change: `show` says it each time
     let mut theme = bar::theme(config);
     crate::install_theme(&config.theme.preset(theme));
@@ -1180,6 +1182,14 @@ fn keep_bar(
         {
             lock(&toasting.queue).1 = c;
             pulsed = Some(p);
+        }
+        let d = doubted_now();
+        if shown.is_some()
+            && doubted.as_deref() != Some(d.as_str())
+            && let Some(c) = bar::doubt(config, &d)
+        {
+            lock(&toasting.queue).1 = c;
+            doubted = Some(d);
         }
         let mut wait = bar::RENEW.saturating_sub(renewed.elapsed());
         if let Some(d) = pulses.deadline() {
@@ -2248,7 +2258,20 @@ fn status_now(
             status::lean(&rows, own, orders, max)
         });
     }
+    // none (or none left by the cut): empty, not a blank, so that the bar's test of the variable (bar.nix askMark) fails and no tab looks
+    // for its pane (until 2026-12-26 it was a blank, which tmux takes for true: every tab looked)
+    if bar.snoozed == " " {
+        bar.snoozed.clear();
+    }
     (line, bar)
+}
+
+/// The panes whose state is in doubt, for DANEEL_DOUBT in DANEEL_SNOOZED's form (` %5 host-b/PID-START/7 `, `status_now`), or empty. No rule
+/// puts a pane there yet: the quiet rule (an ask or a working pane that has printed nothing for a while) waits for a measured day, and its
+/// tests for daneel-lab's printing fakes (`redraws_then_quiet`, `spins_then_stops`). Empty, not a blank: the bar tests the variable before
+/// it looks for a pane.
+fn doubted_now() -> String {
+    String::new()
 }
 
 fn socket_path(runtime: &Path) -> PathBuf {
