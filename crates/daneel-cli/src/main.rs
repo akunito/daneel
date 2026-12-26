@@ -71,6 +71,9 @@ usage: daneel [--json] [--config FILE] COMMAND
   wait [asks]             wait until there is an open ask, not a stale or doubted one, and print it as asks does (--json: one object); --new: one that opened
                           after the wait began; --timeout SECONDS (1 to 86400; none: no end), then exit 124. It only watches:
                           nothing is ever answered, typed or pasted into a pane
+  private HOST SERVER PANE on|off  that pane's asks private, or not: the reviewer (asks.reviewer), and a caller outside tmux, get only
+                          how many there are, in asks and never in wait; by its conversation, else by its window until that tmux server
+                          ends. private @WINDOW: the tab menu's toggle for that tab's active pane. asks.private_groups: by group
   review HOST PANE TEXT   a note on that open ask (PANE as asks says it), shown beside it in asks and the panel, from the pane of the
                           conversation asks.reviewer names only; at most 200 characters, no control or invisible one; it ends with its ask.
                           Never an answer: it goes to no pane. Exit 5 not the reviewer, 6 no such open ask
@@ -672,6 +675,32 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["review", host, pane, text] => review(a, host, pane, text),
         #[cfg(feature = "client")]
         ["wait"] | ["wait", "asks"] => wait(a),
+        #[cfg(feature = "client")]
+        ["private", host, server, pane, how @ ("on" | "off")] => {
+            let c = load(a)?;
+            if !c.enabled_hosts().any(|h| h.name == *host) {
+                return Err(usage(format!("no host {host:?} in the configuration")));
+            }
+            server_id(server)?;
+            let pane = pane_number(pane)?;
+            private(&c, host, server, pane, how).map(|(out, _)| out)
+        }
+        // The tab menu's "Private: not for the reviewer": that tab's active pane, toggled; said as a toast to the client that chose it.
+        #[cfg(feature = "client")]
+        ["private", window] => {
+            let c = load(a)?;
+            let (name, server, pane) = daneel_client::own::tab_pane(&c, window).map_err(usage)?;
+            let done = private(&c, &name, &server, pane, "toggle");
+            if let Some(client) = daneel_client::own::whose(&c) {
+                use daneel_client::toast::Kind;
+                let (kind, said) = match &done {
+                    Ok((_, said)) => (Kind::Result, (*said).to_owned()),
+                    Err(e) => (Kind::Failure, e.message.clone()),
+                };
+                daneel_client::own::tell(&c, &client, kind, "private", &said);
+            }
+            done.map(|(out, _)| out)
+        }
         #[cfg(feature = "client")]
         ["client", "reload"] => client_reload(a),
         #[cfg(feature = "client")]
@@ -2716,6 +2745,7 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::PrefixKey => "a key or none · ".to_owned(),
         Kind::Names => "a list of hosts.<name>, each once · ".to_owned(),
         Kind::Conversation => "a conversation id or none · ".to_owned(),
+        Kind::Groups => "a list of group names, each once · ".to_owned(),
         _ => String::new(),
     }
 }
@@ -3577,13 +3607,23 @@ fn asks(a: &Args) -> Result<Output, Error> {
     let config = load(a)?;
     let runtime =
         runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
-    let (list, _) = daneel_client::asks_now(&config, &runtime)?;
+    let var = |k: &str| std::env::var(k).ok();
+    let caller =
+        daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
+    let got = daneel_client::asks_now(&config, &runtime, caller)?;
     let now = unix_now();
-    let text: String = list.iter().map(|l| l.line(now)).collect();
-    let json: Vec<Value> = list.iter().map(|l| l.json(now)).collect();
+    let mut text: String = got.asks.iter().map(|l| l.line(now)).collect();
+    // the private ones the service left out for this caller: how many, nothing else of them
+    if got.private > 0 {
+        text.push_str(&format!("{} private\n", got.private));
+    }
+    let json: Vec<Value> = got.asks.iter().map(|l| l.json(now)).collect();
     Ok(Output::ok(
         text,
-        Value::object([("asks", Value::from(json))]),
+        Value::object([
+            ("asks", Value::from(json)),
+            ("private", Value::Int(got.private as i64)),
+        ]),
     ))
 }
 
@@ -3620,6 +3660,41 @@ fn review(a: &Args, host: &str, pane: &str, text: &str) -> Result<Output, Error>
     ))
 }
 
+/// `daneel private HOST SERVER PANE on|off` (and the tab menu's toggle): the running service marks that pane private, or takes its marks
+/// off; what it is then, as a line and as the toast's words. Only the service's inbox and its file change; nothing reaches the pane.
+#[cfg(feature = "client")]
+fn private(
+    c: &config::Config,
+    host: &str,
+    server: &str,
+    pane: u32,
+    how: &str,
+) -> Result<(Output, &'static str), Error> {
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let now = daneel_client::private_now(c, &runtime, host, server, pane, how)?;
+    let (word, said) = match now {
+        daneel_client::Private::On => ("on", "private · the reviewer does not see its asks"),
+        daneel_client::Private::Off => ("off", "not private · the reviewer sees its asks"),
+        daneel_client::Private::Group => (
+            "group",
+            "still private · its group is one of asks.private_groups",
+        ),
+    };
+    Ok((
+        Output::ok(
+            format!("{host} {server} {pane} {said}\n"),
+            Value::object([
+                ("host", Value::from(host)),
+                ("server", Value::from(server)),
+                ("pane", Value::Int(i64::from(pane))),
+                ("private", Value::from(word)),
+            ]),
+        ),
+        said,
+    ))
+}
+
 /// `daneel wait [asks]`: the door other waits come in by later (`wait done PANE`…): 0 with what came, 124 when the time is up, 1 when no
 /// service answers. It never runs tmux, and sends nothing to any pane.
 #[cfg(feature = "client")]
@@ -3627,8 +3702,12 @@ fn wait(a: &Args) -> Result<Output, Error> {
     let config = load(a)?;
     let runtime =
         runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let var = |k: &str| std::env::var(k).ok();
+    let caller =
+        daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
+    // a private ask never comes to a caller the service withholds it from: it is not in what the service gives
     let got = daneel_client::asks::wait(
-        || daneel_client::asks_now(&config, &runtime),
+        || daneel_client::asks_now(&config, &runtime, caller).map(|l| (l.asks, l.next)),
         a.new,
         a.timeout.map(std::time::Duration::from_secs),
     )?;

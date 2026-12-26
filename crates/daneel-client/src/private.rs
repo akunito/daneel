@@ -1,0 +1,516 @@
+//! Private asks: a pane whose asks the reviewer (`asks.reviewer`) does not see, nor a caller that cannot say which pane it is. A pane is private
+//! by its window's group (`asks.private_groups`) or by a mark the person set on its tab (`daneel private`, the tab menu). The marks are kept by
+//! the client service in the state folder (`private`), a line each: `c:ID` or `o:ID`, the pane's Claude Code or OpenCode conversation (so the
+//! mark follows it to any machine and through a restart of its terminal server), or `w:HOST SERVER WINDOW` for a pane without one, which ends
+//! with that terminal server (a host's answer with another server drops it).
+//!
+//! It only decides what `daneel asks` and `daneel wait` leave out: it reads the polls' answers and writes its own file. Nothing here answers or
+//! types into any pane, nor starts a program (tests/guards.rs `the_ask_inbox_only_watches` holds this file to it).
+
+use daneel_proto::Pane;
+use std::path::PathBuf;
+
+/// The file's name in the state folder.
+pub(crate) const FILE: &str = "private";
+const HEADER: &str = "daneel-private 1";
+/// Marks kept at most: a mark past them is refused, never one dropped to make room.
+pub(crate) const MOST: usize = 512;
+/// More than MOST lines of the longest mark (`w:`, a host of 32 bytes, a server of 31, a window of 10): a larger file is not read.
+const BYTES_MOST: u64 = 64 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Mark {
+    /// `c:ID` (`claude`) or `o:ID`.
+    Conversation { claude: bool, id: String },
+    /// `w:HOST SERVER WINDOW`: a window of that terminal server; it ends with the server.
+    Window {
+        host: String,
+        server: (u32, u64),
+        window: u32,
+    },
+}
+
+/// What a pane is after a mark was set or taken off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Now {
+    On,
+    Off,
+    /// No mark covers it, and its group is one of asks.private_groups: still private.
+    Group,
+}
+
+/// The mark asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum How {
+    On,
+    Off,
+    Toggle,
+}
+
+impl How {
+    pub(crate) fn word(w: &str) -> Option<Self> {
+        match w {
+            "on" => Some(How::On),
+            "off" => Some(How::Off),
+            "toggle" => Some(How::Toggle),
+            _ => None,
+        }
+    }
+}
+
+/// MOST marks already: the new one is refused.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Full;
+
+/// A conversation id as the agent keeps one (agent/daneel-agent `conv`, group_follow.rs): 1 to 64 of A-Z a-z 0-9 _ -, the first a letter or a
+/// digit.
+pub(crate) fn id_ok(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.as_bytes()[0].is_ascii_alphanumeric()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+impl Mark {
+    fn parse(line: &str) -> Option<Self> {
+        let (kind, rest) = line.split_at_checked(2)?;
+        match kind {
+            "c:" | "o:" => id_ok(rest).then(|| Mark::Conversation {
+                claude: kind == "c:",
+                id: rest.to_owned(),
+            }),
+            "w:" => {
+                let mut f = rest.split(' ');
+                let (Some(host), Some(server), Some(window), None) =
+                    (f.next(), f.next(), f.next(), f.next())
+                else {
+                    return None;
+                };
+                let digits = |s: &str| {
+                    !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())
+                };
+                let server = server.split_once('-').and_then(|(p, t)| {
+                    (digits(p) && digits(t)).then_some(())?;
+                    Some((p.parse::<u32>().ok()?, t.parse::<u64>().ok()?))
+                })?;
+                if !daneel_core::config::valid_name(host) || !digits(window) {
+                    return None;
+                }
+                Some(Mark::Window {
+                    host: host.to_owned(),
+                    server,
+                    window: window.parse().ok()?,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn line(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        let _ = match self {
+            Mark::Conversation { claude, id } => {
+                writeln!(out, "{}:{id}", if *claude { 'c' } else { 'o' })
+            }
+            Mark::Window {
+                host,
+                server,
+                window,
+            } => writeln!(out, "w:{host} {}-{} {window}", server.0, server.1),
+        };
+    }
+
+    /// The mark a pane of `host`'s server takes: its conversation as an ask names it (OpenCode's wins), else its window.
+    pub(crate) fn of(host: &str, server: (u32, u64), p: &Pane) -> Self {
+        let (claude, id) = if !p.opencode_session.is_empty() {
+            (false, p.opencode_session.as_str())
+        } else {
+            (true, p.claude_session.as_str())
+        };
+        if id_ok(id) {
+            Mark::Conversation {
+                claude,
+                id: id.to_owned(),
+            }
+        } else {
+            Mark::Window {
+                host: host.to_owned(),
+                server,
+                window: p.window_id,
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Marks {
+    list: Vec<Mark>,
+    file: Option<PathBuf>,
+    /// One more at each change that is to be written (asks.rs `Written` skips an older one).
+    generation: u64,
+    /// Changed since the last `take_write`.
+    dirty: bool,
+}
+
+impl Marks {
+    /// The marks of the file; an unreadable or foreign one is none.
+    pub(crate) fn load(file: Option<PathBuf>) -> Self {
+        let mut m = Marks {
+            file,
+            ..Marks::default()
+        };
+        let text = m.file.as_deref().and_then(|f| {
+            let meta = std::fs::metadata(f).ok()?;
+            if !meta.is_file() || meta.len() > BYTES_MOST {
+                return None;
+            }
+            std::fs::read_to_string(f).ok()
+        });
+        if let Some(text) = text {
+            m.parse(&text);
+        }
+        m
+    }
+
+    fn parse(&mut self, text: &str) {
+        let mut lines = text.lines();
+        if lines.next() != Some(HEADER) {
+            return;
+        }
+        for l in lines {
+            if self.list.len() >= MOST {
+                break;
+            }
+            if let Some(mark) = Mark::parse(l)
+                && !self.list.contains(&mark)
+            {
+                self.list.push(mark);
+            }
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut s = String::with_capacity(HEADER.len() + 1 + self.list.len() * 40);
+        s.push_str(HEADER);
+        s.push('\n');
+        for m in &self.list {
+            m.line(&mut s);
+        }
+        s
+    }
+
+    #[cfg(test)]
+    pub(crate) fn list(&self) -> &[Mark] {
+        &self.list
+    }
+
+    /// Whether a mark names this conversation (`agent` as an ask has it: `claude`, `opencode` or empty).
+    pub(crate) fn has_conversation(&self, agent: &str, id: &str) -> bool {
+        let claude = match agent {
+            "claude" => true,
+            "opencode" => false,
+            _ => return false,
+        };
+        !id.is_empty()
+            && self.list.iter().any(
+                |m| matches!(m, Mark::Conversation { claude: c, id: i } if *c == claude && i == id),
+            )
+    }
+
+    /// Whether a mark names that window; `None` (not known yet): whether any window of the host is marked.
+    pub(crate) fn has_window(&self, host: &str, server: (u32, u64), window: Option<u32>) -> bool {
+        self.list.iter().any(|m| match m {
+            Mark::Window {
+                host: h,
+                server: s,
+                window: w,
+            } => h == host && (window.is_none() || (*s == server && Some(*w) == window)),
+            Mark::Conversation { .. } => false,
+        })
+    }
+
+    /// Whether a mark covers that pane: its conversation (either agent's) or its window.
+    fn covers(&self, host: &str, server: (u32, u64), p: &Pane) -> bool {
+        self.list.iter().any(|m| covers(m, host, server, p))
+    }
+
+    /// The mark asked for on a pane of `host`'s `server`; `group`: whether its group keeps it private whatever the marks say. On adds the pane's
+    /// mark unless one covers it already; off takes off every mark that covers it; toggle does off when the pane is private now, else on.
+    pub(crate) fn set(
+        &mut self,
+        host: &str,
+        server: (u32, u64),
+        p: &Pane,
+        group: bool,
+        how: How,
+    ) -> Result<Now, Full> {
+        let covered = self.covers(host, server, p);
+        let on = match how {
+            How::On => true,
+            How::Off => false,
+            How::Toggle => !(covered || group),
+        };
+        if on {
+            if !covered {
+                if self.list.len() >= MOST {
+                    return Err(Full);
+                }
+                self.list.push(Mark::of(host, server, p));
+                self.changed();
+            }
+            return Ok(Now::On);
+        }
+        if covered {
+            self.list.retain(|m| !covers(m, host, server, p));
+            self.changed();
+        }
+        Ok(if group { Now::Group } else { Now::Off })
+    }
+
+    /// A host answered with this terminal server (none: no server runs there): its window marks of any other server end.
+    pub(crate) fn server_seen(&mut self, host: &str, server: Option<(u32, u64)>) {
+        let before = self.list.len();
+        self.list.retain(
+            |m| !matches!(m, Mark::Window { host: h, server: s, .. } if h == host && Some(*s) != server),
+        );
+        if self.list.len() != before {
+            self.changed();
+        }
+    }
+
+    fn changed(&mut self) {
+        self.generation += 1;
+        self.dirty = true;
+    }
+
+    /// What to write when something changed since the last call: its generation, the text and the file (none without a state folder).
+    pub(crate) fn take_write(&mut self) -> Option<(u64, String, PathBuf)> {
+        if !std::mem::take(&mut self.dirty) {
+            return None;
+        }
+        Some((self.generation, self.text(), self.file.clone()?))
+    }
+}
+
+fn covers(m: &Mark, host: &str, server: (u32, u64), p: &Pane) -> bool {
+    match m {
+        Mark::Conversation { claude: true, id } => *id == p.claude_session,
+        Mark::Conversation { claude: false, id } => *id == p.opencode_session,
+        Mark::Window {
+            host: h,
+            server: s,
+            window,
+        } => h == host && *s == server && *window == p.window_id,
+    }
+}
+
+/// Whether a group keeps a pane private: one of `groups`; a group not known (an agent that does not say it, an ask not polled yet since the
+/// file brought it back) is private as soon as there are private groups at all.
+pub(crate) fn group_private(groups: &[String], group: Option<&str>) -> bool {
+    match group {
+        Some(g) => !g.is_empty() && groups.iter().any(|x| x == g),
+        None => !groups.is_empty(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(crate) fn pane(window: u32, pane_id: u32, claude: &str, opencode: &str) -> Pane {
+        Pane {
+            session: "s".into(),
+            window_index: window,
+            window_id: window,
+            pane_id,
+            window_name: "NAME-CANARY".into(),
+            command: "claude".into(),
+            state: "ask".into(),
+            claude_session: claude.into(),
+            opencode_session: opencode.into(),
+            window_active: false,
+            pane_active: true,
+            attached: 0,
+            activity: 0,
+            path: "/".into(),
+            title: String::new(),
+            dead: false,
+            agent_start: None,
+            front_alone: None,
+            group: None,
+        }
+    }
+
+    const S: (u32, u64) = (7, 9);
+
+    #[test]
+    fn a_pane_is_marked_by_its_conversation_else_its_window() {
+        let mut m = Marks::load(None);
+        let a = pane(1, 1, "c-one", "");
+        assert_eq!(m.set("host-a", S, &a, false, How::Toggle), Ok(Now::On));
+        // OpenCode's wins, as an ask names it
+        let b = pane(2, 2, "c-two", "o_two");
+        assert_eq!(m.set("host-a", S, &b, false, How::On), Ok(Now::On));
+        // none, or one the agent would not keep: the window
+        let c = pane(3, 3, "", "");
+        let d = pane(4, 4, "bad $(x)", "");
+        m.set("host-a", S, &c, false, How::On).expect("room");
+        m.set("host-b", S, &d, false, How::On).expect("room");
+        assert_eq!(
+            m.list(),
+            [
+                Mark::Conversation {
+                    claude: true,
+                    id: "c-one".into()
+                },
+                Mark::Conversation {
+                    claude: false,
+                    id: "o_two".into()
+                },
+                Mark::Window {
+                    host: "host-a".into(),
+                    server: S,
+                    window: 3
+                },
+                Mark::Window {
+                    host: "host-b".into(),
+                    server: S,
+                    window: 4
+                },
+            ]
+        );
+        assert!(m.has_conversation("claude", "c-one"));
+        assert!(!m.has_conversation("opencode", "c-one"));
+        assert!(!m.has_conversation("", ""));
+        assert!(m.has_window("host-a", S, Some(3)));
+        assert!(!m.has_window("host-a", (8, 9), Some(3)));
+        assert!(!m.has_window("host-a", S, Some(4)));
+        // not known yet: any window of the host
+        assert!(m.has_window("host-b", S, None));
+        assert!(!m.has_window("host-c", S, None));
+        // on again changes nothing; toggle takes it off; off of an unmarked pane changes nothing
+        let g = m.generation;
+        assert_eq!(m.set("host-a", S, &a, false, How::On), Ok(Now::On));
+        assert_eq!(m.generation, g);
+        assert_eq!(m.set("host-a", S, &a, false, How::Toggle), Ok(Now::Off));
+        assert!(!m.has_conversation("claude", "c-one"));
+        assert_eq!(m.set("host-a", S, &a, false, How::Off), Ok(Now::Off));
+        // a pane private by its group: toggle takes its marks off and says the group keeps it
+        assert_eq!(m.set("host-a", S, &c, true, How::Toggle), Ok(Now::Group));
+        assert!(!m.has_window("host-a", S, Some(3)));
+        assert_eq!(m.set("host-a", S, &c, true, How::Toggle), Ok(Now::Group));
+    }
+
+    /// Off takes every mark that covers the pane: one made while it had no conversation too.
+    #[test]
+    fn off_takes_every_mark_of_the_pane() {
+        let mut m = Marks::load(None);
+        let bare = pane(3, 3, "", "");
+        m.set("host-a", S, &bare, false, How::On).expect("room");
+        let later = pane(3, 3, "c-one", "");
+        assert_eq!(m.set("host-a", S, &later, false, How::On), Ok(Now::On));
+        assert_eq!(m.list().len(), 1, "covered by its window already");
+        m.list.push(Mark::Conversation {
+            claude: true,
+            id: "c-one".into(),
+        });
+        assert_eq!(m.set("host-a", S, &later, false, How::Off), Ok(Now::Off));
+        assert!(m.list().is_empty(), "{:?}", m.list());
+    }
+
+    #[test]
+    fn the_marks_are_bounded() {
+        let mut m = Marks::load(None);
+        for i in 0..MOST {
+            let p = pane(1, 1, &format!("c{i}"), "");
+            m.set("host-a", S, &p, false, How::On).expect("room");
+        }
+        let one_more = pane(1, 1, "c-past", "");
+        assert_eq!(m.set("host-a", S, &one_more, false, How::On), Err(Full));
+        assert_eq!(m.list().len(), MOST);
+        // a file of more is read up to the bound
+        let mut text = format!("{HEADER}\n");
+        for i in 0..MOST + 5 {
+            text.push_str(&format!("c:x{i}\n"));
+        }
+        let mut back = Marks::default();
+        back.parse(&text);
+        assert_eq!(back.list().len(), MOST);
+    }
+
+    #[test]
+    fn a_window_mark_ends_with_its_server() {
+        let mut m = Marks::load(None);
+        m.set("host-a", S, &pane(3, 3, "", ""), false, How::On)
+            .expect("room");
+        m.set("host-b", S, &pane(3, 3, "", ""), false, How::On)
+            .expect("room");
+        m.set("host-a", S, &pane(1, 1, "c-one", ""), false, How::On)
+            .expect("room");
+        let _ = m.take_write();
+        m.server_seen("host-a", Some(S));
+        assert!(m.take_write().is_none(), "nothing changed");
+        m.server_seen("host-a", Some((8, 1)));
+        assert!(!m.has_window("host-a", S, None));
+        assert!(m.has_window("host-b", S, Some(3)));
+        assert!(
+            m.has_conversation("claude", "c-one"),
+            "a conversation stays"
+        );
+        m.server_seen("host-b", None);
+        assert!(!m.has_window("host-b", S, None));
+    }
+
+    #[test]
+    fn the_file_brings_them_back_and_refuses_what_is_not_its_own() {
+        let dir = std::env::temp_dir().join(format!("daneel-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("daneel").join(FILE);
+        let mut m = Marks::load(Some(file.clone()));
+        m.set("host-a", S, &pane(1, 1, "c-one", ""), false, How::On)
+            .expect("room");
+        m.set("host-a", S, &pane(2, 2, "", "o_two"), false, How::On)
+            .expect("room");
+        m.set("host-b", (12, 345), &pane(3, 3, "", ""), false, How::On)
+            .expect("room");
+        let w = m.take_write().expect("a change");
+        assert!(m.take_write().is_none(), "written once");
+        crate::asks::Written::default().write(w).expect("write");
+        let text = std::fs::read_to_string(&file).expect("read");
+        assert_eq!(
+            text,
+            "daneel-private 1\nc:c-one\no:o_two\nw:host-b 12-345 3\n"
+        );
+        assert!(!text.contains("NAME-CANARY"));
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).expect("file").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let back = Marks::load(Some(file.clone()));
+        assert_eq!(back.list(), m.list());
+        // foreign lines are left out, a foreign header is no file of ours
+        let mut odd = Marks::default();
+        odd.parse("daneel-private 1\nc:\nc:-lead\nx:abc\nw:Host 1-2 3\nw:host-a 1-2\nw:host-a 1-2 3 4\nw:host-a 1 3\nc:ok\nc:ok\n");
+        assert_eq!(
+            odd.list(),
+            [Mark::Conversation {
+                claude: true,
+                id: "ok".into()
+            }]
+        );
+        let mut other = Marks::default();
+        other.parse("daneel-private 2\nc:ok\n");
+        assert!(other.list().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_group_keeps_a_pane_private_when_it_is_one_of_the_settings() {
+        let groups = vec!["secret".to_owned()];
+        assert!(group_private(&groups, Some("secret")));
+        assert!(!group_private(&groups, Some("api")));
+        assert!(!group_private(&groups, Some("")));
+        assert!(group_private(&groups, None), "not known: private");
+        assert!(!group_private(&[], None));
+        assert!(!group_private(&[], Some("secret")));
+    }
+}

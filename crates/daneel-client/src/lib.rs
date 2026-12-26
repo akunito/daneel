@@ -43,6 +43,7 @@ pub mod own;
 pub mod panel;
 pub mod picture;
 pub mod prefix_keys;
+mod private;
 mod pulse;
 pub mod remote;
 pub mod select;
@@ -70,9 +71,9 @@ pub use inbox_view::{InboxReader, Material, Waiting};
 pub use line::TmuxLine;
 pub use list::{list, picker};
 pub use service::{
-    Running, Unsnoozed, alias_now, asks_now, cached, connect_now, dismiss_toast, missed_clear,
-    panel_now, remote_now, review_now, running, serve, snooze, snooze_why, status_line,
-    toast as send_toast,
+    Private, Running, Unsnoozed, alias_now, asks_now, cached, connect_now, dismiss_toast,
+    missed_clear, panel_now, private_now, remote_now, review_now, running, serve, snooze,
+    snooze_why, status_line, toast as send_toast,
 };
 pub use start::{no_service, no_service_in, start};
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};

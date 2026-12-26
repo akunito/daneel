@@ -5,7 +5,9 @@
 //! It only reads the polls' answers. Nothing here answers or types into any pane, nor starts a program: an ask is answered by the person,
 //! or later by a rule the person wrote (tests/guards.rs `the_ask_inbox_only_watches` holds this file to it). A review (`daneel review`, from
 //! the pane of the conversation `asks.reviewer` names) is a note kept on an open ask, in this inbox's memory and file, and shown beside it:
-//! it goes to no pane, and ends with its ask.
+//! it goes to no pane, and ends with its ask. A private ask (private.rs: its pane's group is one of asks.private_groups, or a mark covers it) is
+//! left out of what the reviewer, or a caller that cannot say which pane it is, gets: only how many; it takes no review, and the log never
+//! names its host or pane.
 
 use daneel_core::state::{AgentState, Block, believe};
 use daneel_json::Value;
@@ -61,25 +63,31 @@ pub(crate) struct Ask {
     /// The reviewer's note on it (`review_refused` passed it), empty for none; the last one kept wins. In the file with the ask, so a restart
     /// keeps it; never in the log.
     pub(crate) review: String,
+    /// The pane's window and its group (`@daneel_group`, empty for none) as the last poll had them; `None`: not known (the file brought it back
+    /// and its host has not answered since, or an agent that does not say the group). Not kept in the file: what is not known is private when
+    /// it could be (private.rs `group_private`, `Marks::has_window`).
+    pub(crate) window: Option<u32>,
+    pub(crate) group: Option<String>,
 }
 
 /// What a poll changed, for the log: no name of anything in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
+    /// `private`: the log then names neither host nor pane.
     Opened {
         pane: u32,
         kind: &'static str,
+        private: bool,
     },
     /// `why`: `left` (the pane is there and no longer asks), `gone` (no such pane), `server` (another terminal server, or none).
     Closed {
         pane: u32,
         why: &'static str,
         open_s: i64,
+        private: bool,
     },
     /// The reviewer kept a review on it: the log says host and pane, never the text.
-    Reviewed {
-        pane: u32,
-    },
+    Reviewed { pane: u32 },
 }
 
 #[derive(Debug, Default)]
@@ -93,6 +101,16 @@ pub(crate) struct Inbox {
     answered: Vec<(String, Duration)>,
     /// One more at each change that is to be written: a write of an older one, which lost the race for the writer, is skipped.
     generation: u64,
+    /// asks.private_groups, and the person's marks (private.rs), which this inbox keeps under its lock and writes to their own file.
+    groups: Vec<String>,
+    pub(crate) marks: crate::private::Marks,
+}
+
+/// Whether an ask is private: a mark names its conversation or its window, or its group is one of `groups`.
+fn is_private(groups: &[String], marks: &crate::private::Marks, a: &Ask) -> bool {
+    marks.has_conversation(a.agent, &a.conversation)
+        || crate::private::group_private(groups, a.group.as_deref())
+        || marks.has_window(&a.host, a.server, a.window)
 }
 
 fn kind_of(b: Block) -> &'static str {
@@ -263,11 +281,33 @@ impl Inbox {
             file,
             generation: 0,
             answered: Vec::new(),
+            groups: Vec::new(),
+            marks: crate::private::Marks::default(),
         };
         if let Some(text) = inbox.file.as_deref().and_then(read_small) {
             inbox.parse(&text, hosts);
         }
         inbox
+    }
+
+    /// With asks.private_groups and the marks' file.
+    pub(crate) fn with_private(mut self, groups: Vec<String>, marks: Option<PathBuf>) -> Self {
+        self.groups = groups;
+        self.marks = crate::private::Marks::load(marks);
+        self
+    }
+
+    /// Whether the open ask of `host` on `pane` is private.
+    #[cfg(test)]
+    pub(crate) fn private_on(&self, host: &str, pane: u32) -> bool {
+        self.open
+            .iter()
+            .any(|a| a.host == host && a.pane == pane && is_private(&self.groups, &self.marks, a))
+    }
+
+    /// Whether a pane of `host` with that group is private by asks.private_groups.
+    pub(crate) fn group_private(&self, group: Option<&str>) -> bool {
+        crate::private::group_private(&self.groups, group)
     }
 
     fn parse(&mut self, text: &str, hosts: &[&str]) {
@@ -344,6 +384,8 @@ impl Inbox {
                 } else {
                     String::new()
                 },
+                window: None,
+                group: None,
             });
         }
         self.open.sort_by_key(|a| (a.since, a.id));
@@ -457,10 +499,21 @@ impl Inbox {
             Some((_, at)) => *at = boot,
             None => self.answered.push((host.to_owned(), boot)),
         }
+        // a partial answer names its server too: the window marks of another one have ended
+        self.marks.server_seen(host, server);
         let mut events = Vec::new();
         let mut changed = false;
-        // (pane, kind, agent, conversation, shown): a window linked into two sessions lists its panes twice
-        let mut asking: Vec<(u32, &'static str, &'static str, &str, bool)> = Vec::new();
+        // (pane, kind, agent, conversation, shown, window, group): a window linked into two sessions lists its panes twice
+        #[allow(clippy::type_complexity, reason = "one poll's list, read below")]
+        let mut asking: Vec<(
+            u32,
+            &'static str,
+            &'static str,
+            &str,
+            bool,
+            u32,
+            Option<&str>,
+        )> = Vec::new();
         if server.is_some() {
             for p in panes {
                 let Some(AgentState::Blocked(b)) = believe(p).state else {
@@ -484,18 +537,26 @@ impl Inbox {
                     agent,
                     clean_conversation(conversation),
                     shown,
+                    p.window_id,
+                    p.group.as_deref(),
                 ));
             }
         }
+        let (groups, marks) = (&self.groups, &self.marks);
         self.open.retain_mut(|a| {
             if a.host != host {
                 return true;
             }
             let why = if Some(a.server) != server {
                 "server"
-            } else if let Some(&(_, kind, agent, conversation, shown)) =
+            } else if let Some(&(_, kind, agent, conversation, shown, window, group)) =
                 asking.iter().find(|x| x.0 == a.pane)
             {
+                // what decides whether it is private, as this poll has it: not in the file, so no change to write
+                a.window = Some(window);
+                if a.group.as_deref() != group {
+                    a.group = group.map(str::to_owned);
+                }
                 // a review is for the prompt it was written on: another agent, conversation or kind (but `other` named better) is another
                 // prompt. RACE, known and said in the docs: when the person answers prompt A and prompt B of the same kind appears within one
                 // poll, they are one ask, and B shows A's review until the ask closes. Neither the window's activity nor the output count can
@@ -532,12 +593,13 @@ impl Inbox {
                 pane: a.pane,
                 why,
                 open_s: now.saturating_sub(a.since).max(0),
+                private: is_private(groups, marks, a),
             });
             changed = true;
             false
         });
         if let Some(server) = server {
-            for (pane, kind, agent, conversation, shown) in asking {
+            for (pane, kind, agent, conversation, shown, window, group) in asking {
                 if self
                     .open
                     .iter()
@@ -557,9 +619,19 @@ impl Inbox {
                     seen: shown,
                     out: None,
                     review: String::new(),
+                    window: Some(window),
+                    group: group.map(str::to_owned),
                 });
                 self.next += 1;
-                events.push(Event::Opened { pane, kind });
+                let private = self
+                    .open
+                    .last()
+                    .is_some_and(|a| is_private(&self.groups, &self.marks, a));
+                events.push(Event::Opened {
+                    pane,
+                    kind,
+                    private,
+                });
                 changed = true;
             }
         }
@@ -567,13 +639,15 @@ impl Inbox {
     }
 
     /// The reviewer's review of `host`'s open ask on `pane` (the newest, should a file have brought two), checked by `review_refused` before:
-    /// kept on it, the last one wins. `None`: no such open ask.
+    /// kept on it, the last one wins. `None`: no such open ask, or a private one (refused as none, so that the refusal says nothing).
     pub(crate) fn review(&mut self, host: &str, pane: u32, text: &str) -> Option<Event> {
+        let (groups, marks) = (&self.groups, &self.marks);
         let a = self
             .open
             .iter_mut()
             .filter(|a| a.host == host && a.pane == pane)
-            .max_by_key(|a| a.id)?;
+            .max_by_key(|a| a.id)
+            .filter(|a| !is_private(groups, marks, a))?;
         a.review = text.to_owned();
         Some(Event::Reviewed { pane })
     }
@@ -587,12 +661,19 @@ impl Inbox {
             .collect()
     }
 
-    /// The socket's answer: `{"asks":[…],"next":N}`, oldest first. An ask is stale when its host has not answered since this service started,
-    /// or not within `stale_after` by the boot clock (`boot`: `since_boot()` now, which counts a suspend).
-    pub(crate) fn wire(&self, stale_after: Duration, boot: Duration) -> String {
+    /// The socket's answer: `{"asks":[…],"next":N,"private":N}`, oldest first. An ask is stale when its host has not answered since this service
+    /// started, or not within `stale_after` by the boot clock (`boot`: `since_boot()` now, which counts a suspend). `withhold`: the private
+    /// asks are left out, and `private` counts them; else it is 0.
+    pub(crate) fn wire(&self, stale_after: Duration, boot: Duration, withhold: bool) -> String {
+        let mut private = 0;
         let asks: Vec<Value> = self
             .open
             .iter()
+            .filter(|a| {
+                let out = withhold && is_private(&self.groups, &self.marks, a);
+                private += i64::from(out);
+                !out
+            })
             .map(|a| {
                 let since = self
                     .answered
@@ -608,6 +689,7 @@ impl Inbox {
         let mut s = Value::object([
             ("asks", Value::from(asks)),
             ("next", Value::Int(self.next as i64)),
+            ("private", Value::Int(private)),
         ])
         .to_string();
         s.push('\n');
@@ -739,6 +821,22 @@ fn age(s: i64) -> String {
     }
 }
 
+/// What the service gave `daneel asks`: the open asks it shows, the id its next one gets, and how many private ones it left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    pub asks: Vec<Listed>,
+    pub next: u64,
+    pub private: u64,
+}
+
+/// How many private asks the service's answer left out (0 from a service that does not say).
+pub(crate) fn private_of(v: &Value) -> u64 {
+    v.get("private")
+        .and_then(Value::as_i64)
+        .and_then(|n| u64::try_from(n).ok())
+        .unwrap_or(0)
+}
+
 /// The service's answer: the open asks, oldest first, and the id the next one gets. `None`: not such an answer.
 pub(crate) fn from_wire(v: &Value) -> Option<(Vec<Listed>, u64)> {
     let next = u64::try_from(v.get("next")?.as_i64()?).ok()?;
@@ -857,7 +955,12 @@ fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let temp = dir.join(format!(".{FILE}.{}", std::process::id()));
+    // by the file's own name: the inbox and the marks (private.rs) may be written at once
+    let name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+    let temp = dir.join(format!(".{name}.{}", std::process::id()));
     let _ = std::fs::remove_file(&temp);
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -921,6 +1024,17 @@ mod tests {
         }
     }
 
+    /// The asks as the file keeps them: the window and group a poll gave are not in it.
+    fn kept(open: &[Ask]) -> Vec<Ask> {
+        open.iter()
+            .map(|a| Ask {
+                window: None,
+                group: None,
+                ..a.clone()
+            })
+            .collect()
+    }
+
     fn panes(i: &Inbox) -> Vec<(&str, u32, &str)> {
         i.open()
             .iter()
@@ -941,7 +1055,8 @@ mod tests {
             ev,
             [Event::Opened {
                 pane: 1,
-                kind: "other"
+                kind: "other",
+                private: false
             }]
         );
         assert_eq!(panes(&i), [("host-a", 1, "other")]);
@@ -968,7 +1083,8 @@ mod tests {
             [Event::Closed {
                 pane: 1,
                 why: "left",
-                open_s: 10
+                open_s: 10,
+                private: false
             }]
         );
         assert!(i.open().is_empty());
@@ -987,7 +1103,8 @@ mod tests {
             [Event::Closed {
                 pane: 1,
                 why: "gone",
-                open_s: 1
+                open_s: 1,
+                private: false
             }]
         );
         // a server started again: pane 2 there is another pane, a new ask
@@ -998,11 +1115,13 @@ mod tests {
                 Event::Closed {
                     pane: 2,
                     why: "server",
-                    open_s: 2
+                    open_s: 2,
+                    private: false
                 },
                 Event::Opened {
                     pane: 2,
-                    kind: "other"
+                    kind: "other",
+                    private: false
                 }
             ]
         );
@@ -1024,7 +1143,8 @@ mod tests {
             [Event::Closed {
                 pane: 2,
                 why: "left",
-                open_s: 1
+                open_s: 1,
+                private: false
             }]
         );
         assert_eq!(panes(&i), [("host-a", 1, "other")]);
@@ -1090,7 +1210,7 @@ mod tests {
         let text = std::fs::read_to_string(&file).expect("read");
         assert!(!text.contains("NAME-CANARY"), "{text}");
         let back = Inbox::load(Some(file.clone()), &["host-a", "host-b"]);
-        assert_eq!(back.open(), i.open());
+        assert_eq!(back.open(), kept(i.open()));
         assert_eq!(back.next, 4);
         // a conversation with a tab was not kept: the file's lines stay whole
         assert_eq!(back.open()[0].conversation, "");
@@ -1171,7 +1291,7 @@ mod tests {
         i.save().expect("save");
         let back = Inbox::load(Some(file.clone()), &["host-a"]);
         let stale = |i: &Inbox, limit: Duration, boot: u64| {
-            let v = daneel_json::parse(i.wire(limit, Duration::from_secs(boot)).trim_end())
+            let v = daneel_json::parse(i.wire(limit, Duration::from_secs(boot), false).trim_end())
                 .expect("JSON");
             let (l, _) = from_wire(&v).expect("asks");
             (l[0].stale, l[0].answered_s)
@@ -1196,7 +1316,7 @@ mod tests {
         i.see("host-b", &reply(7, vec![pane(1, "ask")]), 100);
         let doubted = |i: &Inbox, boot: u64| -> Vec<(String, bool)> {
             let v = daneel_json::parse(
-                i.wire(Duration::from_secs(86400), Duration::from_secs(boot))
+                i.wire(Duration::from_secs(86400), Duration::from_secs(boot), false)
                     .trim_end(),
             )
             .expect("JSON");
@@ -1253,7 +1373,7 @@ mod tests {
         i.see("host-a", &reply(7, vec![pane(1, "ask")]), 100);
         let doubted = |i: &Inbox, boot: u64| {
             let v = daneel_json::parse(
-                i.wire(Duration::from_secs(86400), Duration::from_secs(boot))
+                i.wire(Duration::from_secs(86400), Duration::from_secs(boot), false)
                     .trim_end(),
             )
             .expect("JSON");
@@ -1275,7 +1395,7 @@ mod tests {
         let mut i = Inbox::load(None, &[]);
         i.see("host-a", &reply(7, vec![pane(1, "ask")]), 100);
         let v = daneel_json::parse(
-            i.wire(Duration::from_secs(60), Duration::from_secs(100))
+            i.wire(Duration::from_secs(60), Duration::from_secs(100), false)
                 .trim_end(),
         )
         .expect("JSON");
@@ -1571,7 +1691,7 @@ mod tests {
         i.see("host-a", &reply(7, vec![pane(1, "ask")]), 103);
         assert_eq!(i.open()[0].review, "");
         let v = daneel_json::parse(
-            i.wire(Duration::from_secs(60), Duration::from_secs(103))
+            i.wire(Duration::from_secs(60), Duration::from_secs(103), false)
                 .trim_end(),
         )
         .expect("JSON");
@@ -1603,10 +1723,10 @@ mod tests {
         assert_eq!(fields[0], 9, "{written:?}");
         assert!(fields[1] > 9, "{written:?}");
         let back = Inbox::load(Some(file.clone()), &["host-a"]);
-        assert_eq!(back.open(), i.open());
+        assert_eq!(back.open(), kept(i.open()));
         assert_eq!(back.open()[1].review, "only reads: fine \u{2764}\u{fe0f}");
         let v = daneel_json::parse(
-            back.wire(Duration::from_secs(60), Duration::from_secs(50))
+            back.wire(Duration::from_secs(60), Duration::from_secs(50), false)
                 .trim_end(),
         )
         .expect("JSON");
@@ -1735,5 +1855,124 @@ mod tests {
         )
         .expect_err("no service");
         assert_eq!(e.code, daneel_core::Code::NoService);
+    }
+
+    fn grouped(id: u32, group: &str) -> Pane {
+        let mut p = pane(id, "blocked:permission");
+        p.group = Some(group.into());
+        p
+    }
+
+    /// What the reviewer gets: the private asks left out, only their count; anybody else gets every ask. Private by the group (asks.private_groups)
+    /// or by a mark, of its conversation or of its window. The negative: with nothing private, the withheld answer is the whole one.
+    #[test]
+    fn a_private_ask_is_withheld_and_only_counted() {
+        let day = Duration::from_secs(86400);
+        let listed = |i: &Inbox, withhold: bool| {
+            let v = daneel_json::parse(i.wire(day, Duration::from_secs(9), withhold).trim_end())
+                .expect("JSON");
+            let panes: Vec<u32> = from_wire(&v)
+                .expect("asks")
+                .0
+                .iter()
+                .map(|l| l.pane)
+                .collect();
+            (panes, private_of(&v))
+        };
+        let panes = vec![
+            grouped(1, "secret"),
+            grouped(2, "api"),
+            grouped(3, ""),
+            grouped(4, ""),
+        ];
+        // nothing private: the same for everybody
+        let mut i = Inbox::load(None, &[]);
+        i.see("host-a", &reply(7, panes.clone()), 1);
+        assert_eq!(listed(&i, true), (vec![1, 2, 3, 4], 0));
+        // by its group
+        let mut i = Inbox::load(None, &[]).with_private(vec!["secret".into()], None);
+        let (ev, _) = i.see("host-a", &reply(7, panes.clone()), 1);
+        assert_eq!(
+            ev.iter()
+                .map(|e| match e {
+                    Event::Opened { pane, private, .. } => (*pane, *private),
+                    _ => (0, false),
+                })
+                .collect::<Vec<_>>(),
+            [(1, true), (2, false), (3, false), (4, false)]
+        );
+        assert_eq!(listed(&i, true), (vec![2, 3, 4], 1));
+        assert_eq!(listed(&i, false), (vec![1, 2, 3, 4], 0));
+        // by a mark: pane 3's conversation, pane 4's window (no conversation)
+        let mut bare = grouped(4, "");
+        bare.claude_session.clear();
+        i.see(
+            "host-a",
+            &reply(
+                7,
+                vec![
+                    grouped(1, "secret"),
+                    grouped(2, "api"),
+                    grouped(3, ""),
+                    bare.clone(),
+                ],
+            ),
+            2,
+        );
+        use crate::private::{How, Now};
+        assert_eq!(
+            i.marks
+                .set("host-a", (7, 9), &grouped(3, ""), false, How::On),
+            Ok(Now::On)
+        );
+        assert_eq!(
+            i.marks.set("host-a", (7, 9), &bare, false, How::On),
+            Ok(Now::On)
+        );
+        assert_eq!(listed(&i, true), (vec![2], 3));
+        assert!(i.private_on("host-a", 4) && !i.private_on("host-a", 2));
+        // the same conversation asking on another machine is private there too
+        let mut there = pane(9, "ask");
+        there.claude_session = "c3".into();
+        there.group = Some(String::new());
+        i.see("host-b", &reply(5, vec![there]), 3);
+        assert!(i.private_on("host-b", 9));
+        // a private ask takes no review: refused as no ask
+        assert_eq!(i.review("host-a", 1, "fine"), None);
+        assert_eq!(i.review("host-b", 9, "fine"), None);
+        assert!(i.review("host-a", 2, "fine").is_some());
+        // it closes unnamed in the log
+        let (ev, _) = i.see("host-a", &reply(7, vec![grouped(2, "api")]), 4);
+        let closed: Vec<(u32, bool)> = ev
+            .iter()
+            .filter_map(|e| match e {
+                Event::Closed { pane, private, .. } => Some((*pane, *private)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, [(1, true), (3, true), (4, true)]);
+    }
+
+    /// An ask the file brought back is not polled yet: its window and group are not known, and it is withheld when it could be private (there
+    /// are private groups, or window marks of its host), until its host answers. A conversation mark is known from the file.
+    #[test]
+    fn an_ask_from_the_file_is_private_until_its_poll_says_otherwise() {
+        let dir = std::env::temp_dir().join(format!("daneel-asks-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("daneel").join(FILE);
+        let mut i = Inbox::load(Some(file.clone()), &["host-a"]);
+        i.see("host-a", &reply(7, vec![grouped(2, "api")]), 1);
+        i.save().expect("save");
+        let back = Inbox::load(Some(file.clone()), &["host-a"]);
+        assert!(
+            !back.private_on("host-a", 2),
+            "nothing could make it private"
+        );
+        let mut back =
+            Inbox::load(Some(file.clone()), &["host-a"]).with_private(vec!["secret".into()], None);
+        assert!(back.private_on("host-a", 2), "its group is not known yet");
+        back.see("host-a", &reply(7, vec![grouped(2, "api")]), 2);
+        assert!(!back.private_on("host-a", 2), "polled: not a private group");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

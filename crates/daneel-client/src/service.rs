@@ -75,6 +75,8 @@ struct Toasting {
     asks: Mutex<crate::asks::Inbox>,
     /// Who writes the inbox's file now, and the generation on disk. A leaf lock, taken without `asks`.
     asks_written: Mutex<crate::asks::Written>,
+    /// The same for the private marks' file (private.rs; the marks live in the inbox). A leaf lock, taken without `asks`.
+    private_written: Mutex<crate::asks::Written>,
     /// bar.remote.show and bar.remote.hosts as a remote pill's menu changed them (`daneel bar remote`, which writes the file too), over the
     /// configuration's until a restart reads the file. Taken before a host's state (remote_sessions), never under one.
     remote: Mutex<Option<RemoteShown>>,
@@ -929,11 +931,18 @@ pub fn serve(
         cut: Mutex::default(),
         next_at: Mutex::new(String::new()),
         usage: Mutex::default(),
-        asks: Mutex::new(crate::asks::Inbox::load(
-            crate::terminal::state_path(crate::asks::FILE),
-            &hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
-        )),
+        asks: Mutex::new(
+            crate::asks::Inbox::load(
+                crate::terminal::state_path(crate::asks::FILE),
+                &hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+            )
+            .with_private(
+                config.asks_private_groups.clone(),
+                crate::terminal::state_path(crate::private::FILE),
+            ),
+        ),
         asks_written: Mutex::default(),
+        private_written: Mutex::default(),
         remote: Mutex::new(None),
     };
     let restored = lock(&toasting.asks).open().len();
@@ -2206,7 +2215,7 @@ fn keep_asks(
     host: &str,
     f: impl FnOnce(&mut crate::asks::Inbox) -> (Vec<crate::asks::Event>, bool),
 ) {
-    let write = {
+    let (write, marks) = {
         let mut inbox = lock(&toasting.asks);
         let (events, changed) = f(&mut inbox);
         // under the inbox's lock (log after it, never the other way): the line is in the log before `daneel asks` can show the change, as
@@ -2215,7 +2224,31 @@ fn keep_asks(
             let mut log = lock(log);
             for e in events {
                 match e {
-                    crate::asks::Event::Opened { pane, kind } => log.event(
+                    // a private ask's host and pane are never in the log
+                    crate::asks::Event::Opened {
+                        kind,
+                        private: true,
+                        ..
+                    } => log.event(
+                        Level::Info,
+                        "ask.open",
+                        &[("kind", Value::from(kind)), ("private", Value::Bool(true))],
+                    ),
+                    crate::asks::Event::Closed {
+                        why,
+                        open_s,
+                        private: true,
+                        ..
+                    } => log.event(
+                        Level::Info,
+                        "ask.close",
+                        &[
+                            ("why", Value::from(why)),
+                            ("open_s", Value::Int(open_s)),
+                            ("private", Value::Bool(true)),
+                        ],
+                    ),
+                    crate::asks::Event::Opened { pane, kind, .. } => log.event(
                         Level::Info,
                         "ask.open",
                         &[
@@ -2224,7 +2257,9 @@ fn keep_asks(
                             ("kind", Value::from(kind)),
                         ],
                     ),
-                    crate::asks::Event::Closed { pane, why, open_s } => log.event(
+                    crate::asks::Event::Closed {
+                        pane, why, open_s, ..
+                    } => log.event(
                         Level::Info,
                         "ask.close",
                         &[
@@ -2246,7 +2281,9 @@ fn keep_asks(
                 }
             }
         }
-        if changed { inbox.take_write() } else { None }
+        let write = if changed { inbox.take_write() } else { None };
+        // a window mark of a server that has ended (private.rs `server_seen`)
+        (write, inbox.marks.take_write())
     };
     // outside the inbox's lock: the fsync would hold up the socket's `asks`
     if let Some(Err(e)) = write.map(|w| lock(&toasting.asks_written).write(w)) {
@@ -2256,6 +2293,117 @@ fn keep_asks(
             &[("error", Value::Str(format!("{:?}", e.kind())))],
         );
     }
+    save_marks(toasting, log, marks);
+}
+
+/// The private marks' file written again (outside the inbox's lock), when they changed.
+fn save_marks(toasting: &Toasting, log: &Log, marks: Option<(u64, String, PathBuf)>) {
+    if let Some(Err(e)) = marks.map(|w| lock(&toasting.private_written).write(w)) {
+        lock(log).event(
+            Level::Warn,
+            "private.save_failed",
+            &[("error", Value::Str(format!("{:?}", e.kind())))],
+        );
+    }
+}
+
+/// The caller of a request, `PID PANE` from its `$TMUX` and `$TMUX_PANE` (`-` for not known): `None` when either is not a number.
+fn caller_in(pid: &str, pane: &str) -> Option<(u32, u32)> {
+    pid.parse::<u32>().ok().zip(pane.parse::<u32>().ok())
+}
+
+/// Whether a caller gets the private asks withheld: `asks.reviewer` is set and the caller is the reviewer's pane, or the service cannot place it
+/// (no caller, no answer of this machine yet, another terminal server, a pane not in that answer): it might be the reviewer. A label, as the
+/// reviewer check (`not_reviewer`): it trusts `$TMUX` and `$TMUX_PANE`.
+fn withheld(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    caller: Option<(u32, u32)>,
+) -> bool {
+    let here = hosts.iter().position(|h| h.local).map(|i| lock(&states[i]));
+    matches!(
+        crate::asks::not_reviewer(
+            config.asks_reviewer.as_deref(),
+            here.as_ref().and_then(|s| s.last.as_ref()).map(|(r, _)| r),
+            caller,
+        ),
+        None | Some("unknown")
+    )
+}
+
+/// `daneel asks` and `daneel wait`'s request after its header: `PID PANE`, the caller (`-` for not known), or nothing (a CLI of before, which
+/// says no caller). The inbox's answer, the private asks withheld from a caller that `withheld` says.
+fn asks_in(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    toasting: &Toasting,
+    args: &str,
+) -> String {
+    let mut f = args.split(' ');
+    let caller = match (f.next(), f.next(), f.next()) {
+        (Some(pid), Some(pane), None) => caller_in(pid, pane),
+        _ => None,
+    };
+    // this machine's latest answer under its state's lock alone (withheld): the inbox's is taken after it is let go
+    let withhold = withheld(config, hosts, states, caller);
+    // three polls missed, and never less than 5 s: a poll may take a few seconds on a busy machine
+    let stale_after = (3 * config.poll_interval).max(Duration::from_secs(5));
+    lock(&toasting.asks).wire(stale_after, since_boot(), withhold)
+}
+
+/// `daneel private`'s request after its header: `HOST SERVER PANE on|off|toggle`. The pane is read from the host's latest answer (its
+/// conversation, else its window, and its group); the mark is kept in the inbox's memory and its own file. Answers `ok on`, `ok off`, `ok group`
+/// (no mark, but its group is private), or `ERR usage`, `ERR no_host`, `ERR no_pane`, `ERR full`. Nothing else: no pane, no program, no log
+/// line (it would name the pane).
+fn private_in(
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    toasting: &Toasting,
+    log: &Log,
+    args: &str,
+) -> &'static str {
+    let mut f = args.split(' ');
+    let (Some(host), Some(server), Some(Ok(pane)), Some(Some(how)), None) = (
+        f.next(),
+        f.next(),
+        f.next().map(str::parse::<u32>),
+        f.next().map(crate::private::How::word),
+        f.next(),
+    ) else {
+        return "ERR usage\n";
+    };
+    let Some(server) = server
+        .split_once('-')
+        .and_then(|(p, t)| Some((p.parse::<u32>().ok()?, t.parse::<u64>().ok()?)))
+    else {
+        return "ERR usage\n";
+    };
+    let Some(i) = hosts.iter().position(|h| h.name == host) else {
+        return "ERR no_host\n";
+    };
+    // the host's latest answer under its state's lock alone: the inbox's is taken after it is let go
+    let found = lock(&states[i]).last.as_ref().and_then(|(r, _)| {
+        let on = r.server.as_ref().map(|s| (s.pid, s.start_time)) == Some(server);
+        r.panes.iter().find(|p| on && p.pane_id == pane).cloned()
+    });
+    let Some(p) = found else {
+        return "ERR no_pane\n";
+    };
+    let (said, marks) = {
+        let mut inbox = lock(&toasting.asks);
+        let group = inbox.group_private(p.group.as_deref());
+        let said = match inbox.marks.set(host, server, &p, group, how) {
+            Ok(crate::private::Now::On) => "ok on\n",
+            Ok(crate::private::Now::Off) => "ok off\n",
+            Ok(crate::private::Now::Group) => "ok group\n",
+            Err(crate::private::Full) => "ERR full\n",
+        };
+        (said, inbox.marks.take_write())
+    };
+    save_marks(toasting, log, marks);
+    said
 }
 
 /// `daneel review`'s request after its header: `HOST PANE CALLER_PID CALLER_PANE TEXT` (`-` for a caller not known; the text to the end of
@@ -2671,11 +2819,22 @@ fn answer(
             let text = panel_text(config, hosts, states, toasting);
             return peer.write_all(text.as_bytes());
         }
-        g if g == request("asks", config) => {
-            // three polls missed, and never less than 5 s: a poll may take a few seconds on a busy machine
-            let stale_after = (3 * config.poll_interval).max(Duration::from_secs(5));
-            let text = lock(&toasting.asks).wire(stale_after, since_boot());
+        // `daneel asks`, `daneel wait`: with the caller, or without from a CLI of before (asks_in)
+        g if g == request("asks", config)
+            || (g.ends_with('\n')
+                && g.starts_with(&format!("{} ", request("asks", config).trim_end()))) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            let text = asks_in(config, hosts, states, toasting, rest);
             return peer.write_all(text.as_bytes());
+        }
+        // `daneel private`: a mark kept in the ask inbox only (private_in)
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("private", config).trim_end())) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            let said = private_in(hosts, states, toasting, log, rest);
+            return peer.write_all(said.as_bytes());
         }
         g if g == request("budget", config) => {
             let cut = *lock(&toasting.cut);
@@ -3439,12 +3598,30 @@ pub fn cached(config: &Config, runtime: &Path) -> Option<Report> {
     Report::from_wire(parse_bytes(&ask("ls", config, runtime, PEER_TIMEOUT).ok()?).ok()?)
 }
 
-/// `daneel asks`: the open asks of the running service, oldest first, and the id its next one gets.
-pub fn asks_now(config: &Config, runtime: &Path) -> Result<(Vec<crate::asks::Listed>, u64), Error> {
-    match ask("asks", config, runtime, 4 * PEER_TIMEOUT) {
+/// `daneel asks`: the open asks of the running service, oldest first, the id its next one gets, and how many private ones it left out for
+/// `caller` (`asks::caller_from`; none: it might be the reviewer).
+pub fn asks_now(
+    config: &Config,
+    runtime: &Path,
+    caller: Option<(u32, u32)>,
+) -> Result<crate::asks::Listing, Error> {
+    let (pid, at) = caller.map_or_else(
+        || ("-".to_owned(), "-".to_owned()),
+        |(p, a)| (p.to_string(), a.to_string()),
+    );
+    let line = format!("{} {pid} {at}\n", request("asks", config).trim_end());
+    match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
         Ok(b) => parse_bytes(&b)
             .ok()
-            .and_then(|v| crate::asks::from_wire(&v))
+            .and_then(|v| {
+                let (asks, next) = crate::asks::from_wire(&v)?;
+                let private = crate::asks::private_of(&v);
+                Some(crate::asks::Listing {
+                    asks,
+                    next,
+                    private,
+                })
+            })
             .ok_or_else(|| {
                 Error::new(
                     Code::NoService,
@@ -3508,6 +3685,65 @@ pub fn review_now(
             format!("{host} has no open ask on pane {pane} (daneel asks lists them)"),
         )),
         b"ERR text\n" => Err(Error::new(Code::Usage, "the service refused the text")),
+        _ => Err(Error::new(
+            Code::NoService,
+            "the service does not take it: restart it (it is older, or its configuration changed)",
+        )),
+    }
+}
+
+/// What a pane is after `daneel private`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Private {
+    On,
+    Off,
+    /// No mark, but its group is one of asks.private_groups.
+    Group,
+}
+
+/// `daneel private`: the running service marks the pane of `host`'s `server` private (`on`), takes its marks off (`off`) or the one of the two
+/// that changes it (`toggle`). The mark is kept in the service's inbox and its file; it goes to no pane.
+pub fn private_now(
+    config: &Config,
+    runtime: &Path,
+    host: &str,
+    server: &str,
+    pane: u32,
+    how: &str,
+) -> Result<Private, Error> {
+    let line = format!(
+        "{} {host} {server} {pane} {how}\n",
+        request("private", config).trim_end()
+    );
+    let said = match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
+        Ok(b) => b,
+        Err(e) => {
+            return Err(Error::new(
+                Code::NoService,
+                format!("no service answers: {e}"),
+            ));
+        }
+    };
+    match said.as_slice() {
+        b"ok on\n" => Ok(Private::On),
+        b"ok off\n" => Ok(Private::Off),
+        b"ok group\n" => Ok(Private::Group),
+        b"ERR no_host\n" => Err(Error::new(
+            Code::Usage,
+            format!("no host {host} in the service's configuration"),
+        )),
+        b"ERR no_pane\n" => Err(Error::new(
+            Code::PaneGone,
+            format!("{host} has no pane {pane} on server {server} in the service's latest answer"),
+        )),
+        b"ERR full\n" => Err(Error::new(
+            Code::TooLarge,
+            format!(
+                "{} panes are marked private already: take a mark off first",
+                crate::private::MOST
+            ),
+        )),
+        b"ERR usage\n" => Err(Error::new(Code::Usage, "the service refused the request")),
         _ => Err(Error::new(
             Code::NoService,
             "the service does not take it: restart it (it is older, or its configuration changed)",
@@ -4969,6 +5205,7 @@ mod tests {
             usage: Mutex::default(),
             asks: Mutex::default(),
             asks_written: Mutex::default(),
+            private_written: Mutex::default(),
             remote: Mutex::new(None),
         };
         lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
@@ -5038,6 +5275,150 @@ mod tests {
         );
     }
 
+    /// The socket's asks withhold the private ones from the reviewer's pane and from a caller it cannot place (none, a CLI of before, another
+    /// server): the rest and how many; the person's pane gets all. `private` marks a pane of the latest answer (its window here, it has no
+    /// conversation), toggles and takes it off; a review of a private ask is refused as no ask. Negatives: with asks.reviewer unset, or nothing
+    /// private, nothing is withheld.
+    #[test]
+    fn the_socket_withholds_private_asks_from_the_reviewer() {
+        use std::os::unix::net::UnixStream;
+        const R: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let (_, host) = missed_config();
+        let with = |reviewer: &str| {
+            daneel_core::config::from_value(
+                daneel_json::parse(&format!(
+                    r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}}{reviewer}}}"#
+                ))
+                .expect("JSON"),
+            )
+            .expect("config")
+        };
+        // pane 5: the reviewer; pane 9: the person's (another conversation); 6 asks with no conversation, 8 asks with one
+        let line = |window: &str, pane: &str, state: &str, conversation: &str| {
+            let f = [
+                "s",
+                "3",
+                window,
+                pane,
+                "w",
+                "claude",
+                state,
+                conversation,
+                "",
+                "1",
+                "1",
+                "0",
+                "17",
+                "/tmp",
+                "t",
+            ];
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        };
+        let text = format!(
+            "DANEEL 1 0 hello UP 42 99 3.8a\n{}\n{}\n{}\n{}\nEND n\n",
+            line("@5", "%5", "idle", R),
+            line("@6", "%6", "blocked:permission", ""),
+            line("@8", "%8", "blocked:permission", "c-eight"),
+            line("@9", "%9", "idle", "c-nine")
+        );
+        let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let toasting = Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
+            usage: Mutex::default(),
+            asks: Mutex::default(),
+            asks_written: Mutex::default(),
+            private_written: Mutex::default(),
+            remote: Mutex::new(None),
+        };
+        lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
+        let states = [Mutex::new(State {
+            last: Some((r, since_boot())),
+            ..State::default()
+        })];
+        let changed = Changed::default();
+        let said = |config: &Config, verb: &str, rest: &str| {
+            let (a, b) = UnixStream::pair().expect("pair");
+            let head = request(verb, config);
+            let l = if rest.is_empty() {
+                head
+            } else {
+                format!("{} {rest}\n", head.trim_end())
+            };
+            (&a).write_all(l.as_bytes()).expect("write");
+            a.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            answer(
+                b,
+                config,
+                "",
+                &[&host],
+                &states,
+                &changed,
+                &toasting,
+                &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
+            )
+            .expect("answered");
+            let mut out = String::new();
+            let mut a = a;
+            let _ = a.read_to_string(&mut out);
+            out
+        };
+        let shown = |config: &Config, rest: &str| -> (Vec<u32>, u64) {
+            let out = said(config, "asks", rest);
+            let v = daneel_json::parse(out.trim_end()).expect("JSON");
+            let (l, _) = crate::asks::from_wire(&v).expect("asks");
+            (
+                l.iter().map(|a| a.pane).collect(),
+                crate::asks::private_of(&v),
+            )
+        };
+        let config = with(&format!(r#","asks":{{"reviewer":"{R}"}}"#));
+        // nothing private yet: the reviewer sees all
+        assert_eq!(shown(&config, "42 5"), (vec![6, 8], 0));
+        for (rest, want) in [
+            ("host-a 42-99 6 on", "ok on\n"),
+            ("host-a 42-99 6 toggle", "ok off\n"),
+            ("host-a 42-99 6 toggle", "ok on\n"),
+            ("host-a 42-99 6 on", "ok on\n"),
+            ("host-a 42-99 77 on", "ERR no_pane\n"),
+            ("host-a 41-99 6 on", "ERR no_pane\n"),
+            ("host-b 42-99 6 on", "ERR no_host\n"),
+            ("host-a 42-99 6 maybe", "ERR usage\n"),
+            ("host-a 42 6 on", "ERR usage\n"),
+            ("host-a 42-99 6", "ERR usage\n"),
+        ] {
+            assert_eq!(said(&config, "private", rest), want, "{rest:?}");
+        }
+        // the reviewer, no caller, a CLI of before (no caller field), another server: withheld; the person's pane: all
+        for rest in ["42 5", "- -", "", "43 9", "42 77"] {
+            let out = said(&config, "asks", rest);
+            assert!(!out.contains("\"pane\":6"), "{rest:?}: {out}");
+            assert_eq!(shown(&config, rest), (vec![8], 1), "{rest:?}");
+        }
+        assert_eq!(shown(&config, "42 9"), (vec![6, 8], 0));
+        // no reviewer: nothing withheld from anybody
+        assert_eq!(shown(&with(""), "- -"), (vec![6, 8], 0));
+        // a review of the private ask is refused as none; the other is kept
+        assert_eq!(
+            said(&config, "review", "host-a 6 42 5 fine"),
+            "ERR no_ask\n"
+        );
+        assert_eq!(said(&config, "review", "host-a 8 42 5 fine"), "ok\n");
+        // off: the reviewer sees it again
+        assert_eq!(said(&config, "private", "host-a 42-99 6 off"), "ok off\n");
+        assert_eq!(shown(&config, "42 5"), (vec![6, 8], 0));
+        // by its conversation
+        assert_eq!(said(&config, "private", "host-a 42-99 8 on"), "ok on\n");
+        assert_eq!(shown(&config, "42 5"), (vec![6], 1));
+    }
+
     /// A clear takes at most CLEAR_IDS ids, as the panel sends them: the request limit (1024 bytes since reviews) would admit about 500.
     #[test]
     fn a_clear_takes_at_most_clear_ids() {
@@ -5066,6 +5447,7 @@ mod tests {
             usage: Mutex::default(),
             asks: Mutex::default(),
             asks_written: Mutex::default(),
+            private_written: Mutex::default(),
             remote: Mutex::new(None),
         };
         let item = |pane: u32| daneel_infra::notify::Item {
@@ -5148,6 +5530,7 @@ mod tests {
             usage: Mutex::default(),
             asks: Mutex::default(),
             asks_written: Mutex::default(),
+            private_written: Mutex::default(),
             remote: Mutex::new(None),
         };
         let states = [Mutex::new(State {

@@ -1075,3 +1075,447 @@ fn a_review_outlives_a_pane_that_redraws() {
     l.h.tmux("host-c", &["set-option", "-p", "-t", &p, "@claude", "busy"]);
     wait_asks(&l, "closed", |v| mine(v).is_none());
 }
+
+/// `daneel --json ARGS` as run in `pane` of host-c (its `$TMUX` and `$TMUX_PANE`; none: outside tmux): exit code and envelope.
+fn from_pane(l: &Lab, pane: Option<&str>, args: &[&str]) -> (Option<i32>, Value) {
+    envelope(
+        &in_pane(l, pane, &[&["--json"], args].concat())
+            .output()
+            .expect("spawn"),
+    )
+}
+
+/// `daneel ARGS` with the environment of `pane` of host-c (none: outside tmux).
+fn in_pane(l: &Lab, pane: Option<&str>, args: &[&str]) -> std::process::Command {
+    let mut c = l.daneel(args);
+    if let Some(p) = pane {
+        let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
+        c.env(
+            "TMUX",
+            format!("{},{pid},0", l.h.path("host-c/tmux").display()),
+        )
+        .env("TMUX_PANE", p);
+    }
+    c
+}
+
+/// `daneel asks --json` from `pane`: the asks it lists and how many private ones it says.
+fn asks_from(l: &Lab, pane: Option<&str>) -> (Vec<Value>, i64) {
+    let (rc, v) = from_pane(l, pane, &["asks"]);
+    assert_eq!(rc, Some(0), "{v}");
+    let d = v.get("data").unwrap_or_else(|| panic!("{v}"));
+    let list = d
+        .get("asks")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("{v}"));
+    let private = d
+        .get("private")
+        .and_then(Value::as_i64)
+        .unwrap_or_else(|| panic!("{v}"));
+    (list.to_vec(), private)
+}
+
+fn hosts_of(list: &[Value]) -> Vec<String> {
+    list.iter()
+        .map(|a| field(a, "host").as_str().unwrap_or("").to_owned())
+        .collect()
+}
+
+/// `with_reviewer` with asks.private_groups too.
+fn with_private_groups(name: &str, groups: &str) -> Option<Lab> {
+    Lab::with(name, r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}},"asks":{{"reviewer":"{REVIEWER}","private_groups":{groups}}}"#,
+            h.path("host-c/tmux").display()
+        )
+    })
+}
+
+/// A private ask, by its window's group (asks.private_groups): the reviewer's `asks` lists the public one and says `1 private`, and nothing of
+/// the private one (its host, pane, window name); outside tmux the same; the person's pane gets both. `review` of it is refused exactly as a
+/// pane with no open ask is. The log names neither its host nor its pane. The negative first: before its group is set, the reviewer sees it.
+#[test]
+fn a_private_ask_is_withheld_from_the_reviewer() {
+    let Some(l) = with_private_groups("askprivgroup", r#"["secret work"]"#) else {
+        return;
+    };
+    let reviewer = conversation_pane(&l, REVIEWER);
+    let person = conversation_pane(&l, "2f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+    let canary = "PRIVNAME-3a";
+    // a pane number that host-b's asking pane (main:0) does not have too
+    l.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-t",
+            "main:7",
+            "-n",
+            canary,
+            "sleep 600",
+        ],
+    );
+    let a0 = pane_id(&l, "host-a", "main:7").to_string();
+    assert_ne!(a0, pane_id(&l, "host-b", "main:0").to_string());
+    let a_server = server(&l, "host-a");
+    let set = |state: &str| {
+        l.h.tmux(
+            "host-a",
+            &["set-option", "-p", "-t", "main:7", "@claude", state],
+        );
+    };
+    set("blocked:permission");
+    l.set_state("host-b", "ask");
+    let _service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    // nothing private yet: the reviewer sees both
+    let both = daneel_lab::until(
+        "both asks, for the reviewer",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let (list, private) = asks_from(&l, Some(&reviewer));
+            if list.len() == 2 && private == 0 {
+                Ok(list)
+            } else {
+                Err(format!("{list:?} {private}"))
+            }
+        },
+    );
+    let mut seen = hosts_of(&both);
+    seen.sort();
+    assert_eq!(seen, ["host-a", "host-b"]);
+    // host-a's tab joins a private group: withheld from the next poll on
+    l.h.tmux(
+        "host-a",
+        &[
+            "set-option",
+            "-w",
+            "-t",
+            "main:7",
+            "@daneel_group",
+            "secret work",
+        ],
+    );
+    let (list, _) = daneel_lab::until(
+        "host-a's ask withheld",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let (list, private) = asks_from(&l, Some(&reviewer));
+            if private == 1 {
+                Ok((list, private))
+            } else {
+                Err(format!("{list:?} {private}"))
+            }
+        },
+    );
+    assert_eq!(hosts_of(&list), ["host-b"]);
+    let text = String::from_utf8(
+        in_pane(&l, Some(&reviewer), &["asks"])
+            .output()
+            .expect("spawn")
+            .stdout,
+    )
+    .expect("utf-8");
+    assert_eq!(text.lines().count(), 2, "{text:?}");
+    assert!(
+        text.lines().next().unwrap_or("").starts_with("host-b "),
+        "{text:?}"
+    );
+    assert_eq!(text.lines().nth(1), Some("1 private"), "{text:?}");
+    for never in ["host-a", canary, &a_server, &format!(" {a0} ")] {
+        assert!(!text.contains(never), "{never} in {text:?}");
+    }
+    let (rc, v) = from_pane(&l, Some(&reviewer), &["asks"]);
+    assert_eq!(rc, Some(0));
+    let json = v.to_string();
+    assert!(!json.contains("host-a") && !json.contains(canary), "{json}");
+    // outside tmux: it might be the reviewer
+    let (list, private) = asks_from(&l, None);
+    assert_eq!((hosts_of(&list), private), (vec!["host-b".to_owned()], 1));
+    let plain =
+        String::from_utf8(l.daneel(&["asks"]).output().expect("spawn").stdout).expect("utf-8");
+    assert!(
+        plain.ends_with("\n1 private\n") && !plain.contains("host-a"),
+        "{plain:?}"
+    );
+    // the person's pane: both, nothing withheld
+    let (list, private) = asks_from(&l, Some(&person));
+    let mut seen = hosts_of(&list);
+    seen.sort();
+    assert_eq!(
+        (seen, private),
+        (vec!["host-a".to_owned(), "host-b".to_owned()], 0)
+    );
+    let theirs = String::from_utf8(
+        in_pane(&l, Some(&person), &["asks"])
+            .output()
+            .expect("spawn")
+            .stdout,
+    )
+    .expect("utf-8");
+    assert!(!theirs.contains("private"), "{theirs:?}");
+    // review of the private ask: what a pane with no open ask gets, word for word but its number
+    let (rc, v) = from_pane(&l, Some(&reviewer), &["review", "host-a", &a0, "fine"]);
+    assert_eq!((rc, code(&v)), (Some(6), Some("no_ask")), "{v}");
+    let (rc2, v2) = from_pane(&l, Some(&reviewer), &["review", "host-a", "999", "fine"]);
+    assert_eq!((rc2, code(&v2)), (Some(6), Some("no_ask")), "{v2}");
+    let message = |v: &Value| {
+        v.get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    assert_eq!(
+        message(&v).replace(&a0, "N"),
+        message(&v2).replace("999", "N")
+    );
+    // answered: it closes, unnamed in the log
+    set("busy");
+    daneel_lab::until(
+        "host-a answered",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let (list, private) = asks_from(&l, Some(&person));
+            if hosts_of(&list) == ["host-b"] && private == 0 {
+                Ok(())
+            } else {
+                Err(format!("{list:?}"))
+            }
+        },
+    );
+    let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+    assert!(!log.contains(canary), "{log}");
+    let closed: Vec<Value> = log_events(&log, "ask.close")
+        .into_iter()
+        .filter(|v| v.get("k").and_then(|k| k.get("private")).is_some())
+        .collect();
+    assert_eq!(closed.len(), 1, "{log}");
+    let k = closed[0].get("k").expect("fields");
+    assert!(k.get("host").is_none() && k.get("pane").is_none(), "{k}");
+}
+
+/// `wait` from the reviewer does not return when only a private ask opens (by a mark of its conversation, set by `daneel private`), and does
+/// for a public one; the person's pane sees the private one meanwhile.
+#[test]
+fn wait_never_returns_a_private_ask_to_the_reviewer() {
+    let Some(l) = with_private_groups("askprivwait", "[]") else {
+        return;
+    };
+    let reviewer = conversation_pane(&l, REVIEWER);
+    let person = conversation_pane(&l, "2f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+    l.h.tmux(
+        "host-a",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            "main:0",
+            "@claude_session",
+            "c-priv-wait",
+        ],
+    );
+    let a0 = pane_id(&l, "host-a", "main:0").to_string();
+    let _service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    let (rc, v) = run(&l, &["private", "host-a", &server(&l, "host-a"), &a0, "on"]);
+    assert_eq!(rc, Some(0), "{v}");
+    assert_eq!(
+        v.get("data")
+            .and_then(|d| d.get("private"))
+            .and_then(Value::as_str),
+        Some("on"),
+        "{v}"
+    );
+    let waiting = in_pane(&l, Some(&reviewer), &["--json", "wait", "--timeout", "30"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn");
+    let mut waiting = waiting;
+    l.set_state("host-a", "blocked:permission");
+    daneel_lab::until(
+        "the private ask, for the person",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let (list, _) = asks_from(&l, Some(&person));
+            if hosts_of(&list) == ["host-a"] {
+                Ok(())
+            } else {
+                Err(format!("{list:?}"))
+            }
+        },
+    );
+    std::thread::sleep(Duration::from_millis(1500)); // sleep: that the reviewer's wait goes on through the open private ask is what is tested
+    assert!(
+        waiting.try_wait().expect("wait").is_none(),
+        "the reviewer's wait took the private ask"
+    );
+    assert_eq!(asks_from(&l, Some(&reviewer)), (Vec::new(), 1));
+    l.set_state("host-b", "ask");
+    let (rc, v) = envelope(&ended(waiting, Duration::from_secs(15)));
+    assert_eq!(rc, Some(0), "{v}");
+    let got = v.get("data").and_then(|d| d.get("ask")).expect("ask");
+    assert_eq!(field(got, "host").as_str(), Some("host-b"), "{v}");
+}
+
+/// A mark survives a restart of the service (its file), and is taken off again; the tab menu's toggle (`daneel private @WINDOW`) marks a tab of
+/// this machine by its active pane (here one with no conversation: by its window) and unmarks it.
+#[test]
+fn a_mark_survives_a_service_restart() {
+    let Some(l) = with_private_groups("askprivmark", "[]") else {
+        return;
+    };
+    let reviewer = conversation_pane(&l, REVIEWER);
+    l.h.tmux(
+        "host-a",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            "main:0",
+            "@claude_session",
+            "c-priv-mark",
+        ],
+    );
+    let a0 = pane_id(&l, "host-a", "main:0").to_string();
+    let a_server = server(&l, "host-a");
+    l.set_state("host-a", "blocked:permission");
+    let mut service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    let out = l
+        .daneel(&["private", "host-a", &a_server, &a0, "on"])
+        .output()
+        .expect("spawn");
+    let said = String::from_utf8(out.stdout).expect("utf-8");
+    assert!(out.status.success() && said.contains("private"), "{said:?}");
+    let file = l.h.path("state/daneel/private");
+    let text = std::fs::read_to_string(&file).expect("the marks' file");
+    assert_eq!(text, "daneel-private 1\nc:c-priv-mark\n");
+    daneel_lab::until(
+        "host-a's ask withheld",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let r = asks_from(&l, Some(&reviewer));
+            if r == (Vec::new(), 1) {
+                Ok(())
+            } else {
+                Err(format!("{r:?}"))
+            }
+        },
+    );
+    drop(service);
+    service = l.service();
+    // from the file at once: the conversation is known before host-a answers again
+    daneel_lab::until(
+        "withheld after the restart",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || match from_pane(&l, Some(&reviewer), &["asks"]) {
+            (Some(0), v) => {
+                let d = v.get("data").expect("data");
+                let n = d
+                    .get("asks")
+                    .and_then(Value::as_array)
+                    .map_or(9, <[Value]>::len);
+                let p = d.get("private").and_then(Value::as_i64);
+                if n == 0 && p == Some(1) {
+                    Ok(())
+                } else {
+                    Err(v.to_string())
+                }
+            }
+            (_, v) => Err(v.to_string()),
+        },
+    );
+    // a mark is set on what the service's latest answer shows: host-a's, after the restart
+    l.wait("every host after the restart", |v| {
+        served(v) && ok(v, "host-c")
+    });
+    let (rc, v) = run(&l, &["private", "host-a", &a_server, &a0, "off"]);
+    assert_eq!(rc, Some(0), "{v}");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("file"),
+        "daneel-private 1\n"
+    );
+    let (list, private) = asks_from(&l, Some(&reviewer));
+    assert_eq!((hosts_of(&list), private), (vec!["host-a".to_owned()], 0));
+
+    // the tab menu's toggle, on a tab of this machine whose pane has no conversation
+    let w = l.h.tmux(
+        "host-c",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-t",
+            "main:",
+            "sleep 600",
+        ],
+    );
+    let p =
+        l.h.tmux("host-c", &["display-message", "-p", "-t", &w, "#{pane_id}"]);
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            &p,
+            "@claude",
+            "blocked:permission",
+        ],
+    );
+    let n = p.trim_start_matches('%').to_owned();
+    daneel_lab::until(
+        "host-c's ask",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let (list, _) = asks_from(&l, Some(&reviewer));
+            if list
+                .iter()
+                .any(|a| field(a, "pane").as_i64().map(|x| x.to_string()) == Some(n.clone()))
+            {
+                Ok(())
+            } else {
+                Err(format!("{list:?}"))
+            }
+        },
+    );
+    let (rc, v) = run(&l, &["private", &w]);
+    assert_eq!(rc, Some(0), "{v}");
+    assert_eq!(
+        v.get("data")
+            .and_then(|d| d.get("private"))
+            .and_then(Value::as_str),
+        Some("on"),
+        "{v}"
+    );
+    let text = std::fs::read_to_string(&file).expect("file");
+    assert!(
+        text.starts_with("daneel-private 1\nw:host-c ")
+            && text.ends_with(&format!(" {}\n", w.trim_start_matches('@'))),
+        "{text:?}"
+    );
+    assert_eq!(asks_from(&l, Some(&reviewer)).1, 1);
+    let (rc, v) = run(&l, &["private", &w]);
+    assert_eq!(rc, Some(0), "{v}");
+    assert_eq!(
+        v.get("data")
+            .and_then(|d| d.get("private"))
+            .and_then(Value::as_str),
+        Some("off"),
+        "{v}"
+    );
+    assert_eq!(asks_from(&l, Some(&reviewer)).1, 0);
+    drop(service);
+}

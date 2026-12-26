@@ -1573,7 +1573,9 @@ fn reads_only(body: &str) -> Result<(), String> {
 /// that would act on a pane, and neither do the service's `keep_asks` nor the CLI's `asks` and `wait`; nor the review's path: the service's
 /// `review_in` and `review_now`, the CLI's `review` (a review is kept in the inbox's memory and file, and reaches no pane). Negative: each
 /// word is found, the short names and a call by another name too; a word that only looks alike is not; a function's body ends at its own
-/// brace; a review body that acts on a pane is found.
+/// brace; a review body that acts on a pane is found. The private asks' path too: private.rs whole, the service's `asks_in`, `withheld`,
+/// `private_in`, `save_marks` and `private_now`, the CLI's `private` (a mark is kept in the inbox's memory and its own file); a mark body that
+/// acts on a pane is found.
 #[test]
 fn the_ask_inbox_only_watches() {
     let repo = PathBuf::from(REPO);
@@ -1582,7 +1584,16 @@ fn the_ask_inbox_only_watches() {
     assert!(inbox.contains("pub fn wait("), "not the inbox's file");
     let service = read("crates/daneel-client/src/service.rs");
     let cli = read("crates/daneel-cli/src/main.rs");
-    let mut scanned = vec![("asks.rs", inbox.as_str())];
+    // the private asks' marks (private.rs), whole
+    let private = read("crates/daneel-client/src/private.rs");
+    assert!(
+        private.contains("pub(crate) fn set("),
+        "not the marks' file"
+    );
+    let mut scanned = vec![
+        ("asks.rs", inbox.as_str()),
+        ("private.rs", private.as_str()),
+    ];
     for (file, text, name) in [
         ("service.rs", &service, "keep_asks"),
         ("service.rs", &service, "asks_now"),
@@ -1591,6 +1602,12 @@ fn the_ask_inbox_only_watches() {
         ("service.rs", &service, "review_in"),
         ("service.rs", &service, "review_now"),
         ("main.rs", &cli, "review"),
+        ("service.rs", &service, "asks_in"),
+        ("service.rs", &service, "withheld"),
+        ("service.rs", &service, "private_in"),
+        ("service.rs", &service, "save_marks"),
+        ("service.rs", &service, "private_now"),
+        ("main.rs", &cli, "private"),
     ] {
         let body = fn_body(text, name);
         assert!(body.lines().count() > 5, "{file}: no fn {name}: {body:?}");
@@ -1642,6 +1659,14 @@ fn the_ask_inbox_only_watches() {
     );
     let body = fn_body(&review, "review_in");
     assert!(next_is_an_item(&review, body));
+    assert_eq!(pane_writes(body).len(), 1, "{body}");
+    // and a mark's path that would type into the marked pane
+    let mark = format!(
+        "fn private_in(\n    x,\n) {{\n    run(&[\"{}\", p, \"y\"]);\n    \"ok on\"\n}}\n\nfn after() {{}}\n",
+        ["sen", "d-keys"].concat()
+    );
+    let body = fn_body(&mark, "private_in");
+    assert!(next_is_an_item(&mark, body));
     assert_eq!(pane_writes(body).len(), 1, "{body}");
     for fine in [
         "let sent = 3;",
