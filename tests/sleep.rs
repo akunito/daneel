@@ -51,11 +51,12 @@ fn lab(test: &str, set: Set, more: &str) -> Option<Lab> {
         &l.h.path("ts"),
         &format!("#!/bin/sh\necho \"$*\" >>'{root}/ts.log'\ncat '{root}/ts.json'\n"),
     );
-    // `-G` is ssh's own answer about a name, not a call to the host: not counted and not failed
+    // `-G` is ssh's own answer about a name, not a call to the host: not counted and not failed; an ask of `usage` is written as
+    // `<host> usage`, which `calls` does not count (support/mod.rs)
     write_program(
         &l.h.path("ssh"),
         &format!(
-            "#!/bin/sh\nfor a; do [ \"$a\" = -G ] && exec ssh \"$@\"; done\nfor a; do case $a in host-?) echo \"$a\" >>'{root}/calls'\nif [ -f '{root}/down-'\"$a\" ]; then echo \"ssh: connect to host $a port 22: Connection timed out\" >&2; exit 255; fi ;; esac; done\nexec ssh \"$@\"\n"
+            "#!/bin/sh\nfor a; do [ \"$a\" = -G ] && exec ssh \"$@\"; done\n{USAGE_MARK}for a; do case $a in host-?) echo \"$a$u\" >>'{root}/calls'\nif [ -f '{root}/down-'\"$a\" ]; then echo \"ssh: connect to host $a port 22: Connection timed out\" >&2; exit 255; fi ;; esac; done\nexec ssh \"$@\"\n"
         ),
     );
     for (name, body) in [

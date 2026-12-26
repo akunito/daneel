@@ -11,7 +11,7 @@ pub struct Lab {
 }
 
 /// The wrappers' `$u`: ` usage` when the remote command is the agent's `usage` verb (`daneel-agent usage NONCE`, one argument).
-const USAGE_MARK: &str = "u=; for a; do case $a in *' usage '*) u=' usage' ;; esac; done\n";
+pub const USAGE_MARK: &str = "u=; for a; do case $a in *' usage '*) u=' usage' ;; esac; done\n";
 
 impl Lab {
     pub fn new(test: &str, poll: &str) -> Option<Self> {
