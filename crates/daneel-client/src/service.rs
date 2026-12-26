@@ -2629,6 +2629,10 @@ fn answer(
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
             let said = review_in(config, hosts, states, toasting, log, rest);
+            // kept: the panel's next answer and the bar show it at once
+            if said == "ok\n" {
+                changed.notify();
+            }
             return peer.write_all(said.as_bytes());
         }
         g if g.ends_with('\n')
@@ -4797,6 +4801,7 @@ mod tests {
             last: Some((r, since_boot())),
             ..State::default()
         })];
+        let changed = Changed::default();
         let said = |config: &Config, rest: &str| {
             let (a, b) = UnixStream::pair().expect("pair");
             let l = format!("{} {rest}\n", request("review", config).trim_end());
@@ -4808,7 +4813,7 @@ mod tests {
                 "",
                 &[&host],
                 &states,
-                &Changed::default(),
+                &changed,
                 &toasting,
                 &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
             )
@@ -4837,6 +4842,7 @@ mod tests {
         ] {
             assert_eq!(said(&config, rest), want, "{rest:?}");
             none(rest);
+            assert!(!*lock(&changed.0), "a refusal wakes nothing: {rest:?}");
         }
         assert_eq!(
             said(&with(""), "host-a 6 42 5 fine"),
@@ -4844,6 +4850,8 @@ mod tests {
         );
         none("unset");
         assert_eq!(said(&config, "host-a 6 42 5 looks fine to me"), "ok\n");
+        // a kept review wakes the service's threads at once: the bar and the panel's next answer show it
+        assert!(*lock(&changed.0), "not notified");
         assert_eq!(
             lock(&toasting.asks).reviews(),
             [(
