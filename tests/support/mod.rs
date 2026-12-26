@@ -10,6 +10,9 @@ pub struct Lab {
     pub h: Hosts,
 }
 
+/// The wrappers' `$u`: ` usage` when the remote command is the agent's `usage` verb (`daneel-agent usage NONCE`, one argument).
+const USAGE_MARK: &str = "u=; for a; do case $a in *' usage '*) u=' usage' ;; esac; done\n";
+
 impl Lab {
     pub fn new(test: &str, poll: &str) -> Option<Self> {
         Self::with(test, poll, &[], |_| String::new())
@@ -26,10 +29,11 @@ impl Lab {
             return None;
         };
         let h = Hosts::start(test, &sshd, &[&["host-a", "host-b"], more].concat());
-        // Every ssh the service starts leaves a line with its destination.
+        // Every ssh the service starts leaves a line with its destination; an ask of `usage` (usage.rs, once a minute) `<destination> usage`,
+        // which `calls` does not count: the polls are what those tests count.
         let ssh = h.path("ssh");
         let script = format!(
-            "#!/bin/sh\nfor a; do case $a in host-?) echo \"$a\" >>'{}' ;; esac; done\nexec ssh \"$@\"\n",
+            "#!/bin/sh\n{USAGE_MARK}for a; do case $a in host-?) echo \"$a$u\" >>'{}' ;; esac; done\nexec ssh \"$@\"\n",
             h.path("calls").display()
         );
         daneel_lab::write_program(&ssh, &script);
@@ -107,13 +111,21 @@ impl Lab {
         text.lines().filter(|l| *l == host).count()
     }
 
+    /// The service's asks of `usage` to `host`.
+    pub fn usage_calls(&self, host: &str) -> usize {
+        let text = std::fs::read_to_string(self.h.path("calls")).unwrap_or_default();
+        text.lines()
+            .filter(|l| l.strip_suffix(" usage") == Some(host))
+            .count()
+    }
+
     /// From now on each ssh also writes "<destination> end" once it has ended, before the service has its answer, for `polls_ended_since`.
     /// Only for a test of the service's polls: the wrapper then runs ssh rather than exec-ing it, and a poll past its time is killed with its
     /// whole group (run_with), but a view's ssh is killed alone, which left the real ssh running and the view's pane alive (tests/open.rs red,
     /// 2026-12-25).
     pub fn mark_poll_ends(&self) {
         let script = format!(
-            "#!/bin/sh\nfor a; do case $a in host-?) echo \"$a\" >>'{0}' ;; esac; done\nssh \"$@\"\nr=$?\nfor a; do case $a in host-?) echo \"$a end\" >>'{0}' ;; esac; done\nexit $r\n",
+            "#!/bin/sh\n{USAGE_MARK}for a; do case $a in host-?) echo \"$a$u\" >>'{0}' ;; esac; done\nssh \"$@\"\nr=$?\nfor a; do case $a in host-?) echo \"$a$u end\" >>'{0}' ;; esac; done\nexit $r\n",
             self.h.path("calls").display()
         );
         daneel_lab::write_program(&self.h.path("ssh"), &script);

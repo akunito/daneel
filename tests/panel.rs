@@ -2215,3 +2215,207 @@ fn another_machines_rows_stand_in_their_groups_folder() {
     assert!(a.is_some() && db < a && a < logs, "{t}");
     assert!(!row(&t, " 0 logs").contains("host-a"), "{t}");
 }
+
+/// The wish of 2026-12-26, across machines: host-c is this machine (one answer of session A in its transcripts), host-b another with its own
+/// Daneel service's state file (session C, three times A's sum) and host-a another with none. The service asks host-b's and host-a's agents
+/// `usage`, once each in the test's time (a minute apart at most), and the shares are over host-c and host-b: A 25 %, C 75 %, host-a's row
+/// `—`, the header `use: 2 of 3 machines`. Negatives, each with the service started again: host-b's use older than 24 h (its row `—`, A
+/// 100 %, `use: 1 of 3`); an agent that lists `usage` but refuses it (the same, said in the log, asked once); an agent of before, which does not list
+/// it (never asked).
+#[test]
+fn the_shares_are_over_every_machine_with_numbers() {
+    const A: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    const C: &str = "2f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    const AGENT: &str = include_str!("../agent/daneel-agent");
+    let Some(l) = support::Lab::with(
+        "usagefleet",
+        r#"{"interval_ms":500,"timeout_ms":3000}"#,
+        &["host-c"],
+        |h| {
+            format!(
+                r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}},"log":{{"level":"debug"}}"#,
+                h.path("host-c/tmux").display()
+            )
+        },
+    ) else {
+        return;
+    };
+    for (host, name) in [("host-a", "gamma"), ("host-b", "beta"), ("host-c", "alpha")] {
+        l.h.tmux(host, &["rename-window", "-t", "main:0", name]);
+    }
+    for (host, session) in [("host-c", A), ("host-b", C)] {
+        l.h.tmux(
+            host,
+            &[
+                "respawn-pane",
+                "-k",
+                "-t",
+                "main:0",
+                &format!(
+                    "exec {} -c 'sleep 600; exit 0'",
+                    l.h.fake_agent(host).display()
+                ),
+            ],
+        );
+        l.h.tmux(
+            host,
+            &[
+                "set-option",
+                "-p",
+                "-t",
+                "main:0",
+                "@claude_session",
+                session,
+            ],
+        );
+        l.set_state(host, "busy");
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs() as i64;
+    // one answer of 100 output tokens of Opus 5.5: 100 × 20 USD/MTok in the reader's units (µUSD ×10 per MTok)
+    let one: u64 = 100 * 200_000_000;
+    let project = l.h.path(".claude/projects/proj-x");
+    std::fs::create_dir_all(&project).expect("mkdir");
+    std::fs::write(
+        project.join(format!("{A}.jsonl")),
+        format!(
+            r#"{{"parentUuid":null,"message":{{"model":"claude-opus-5-5","id":"m1","role":"assistant","content":[],"usage":{{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100}}}},"type":"assistant","timestamp":"{}","sessionId":"{A}"}}"#,
+            iso(now - 60)
+        ) + "\n",
+    )
+    .expect("write");
+    // host-b's service's state file, where its agent reads it (the lab's forced command gives it the host's HOME alone)
+    let theirs = l.h.path("host-b/homedir/.local/state/daneel/usage");
+    std::fs::create_dir_all(theirs.parent().expect("folder")).expect("mkdir");
+    let state_saved = |minute: i64| {
+        std::fs::write(
+            &theirs,
+            format!("daneel-usage 1 {now}\ns {C} {minute}:{}\n", 3 * one),
+        )
+        .expect("write");
+    };
+    state_saved(now / 60 - 1);
+    let s = Server::start("usagefleetv");
+    s.ok(&["set-option", "-g", "status", "off"]);
+    s.ok(&["set-option", "-g", "window-style", "fg=white,bg=black"]);
+    resize(&s, 120, 24);
+    let svc = l.service();
+    run(&s, &l.h.path(""), &l.h.runtime());
+    let screen = |what: &str, pred: &dyn Fn(&str) -> bool| -> String {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(15),
+            Duration::from_millis(20),
+            || {
+                let t = s.ok(&["capture-pane", "-p", "-t", PANE]);
+                if pred(&t) { Ok(t) } else { Err(t) }
+            },
+        )
+    };
+    // each host's one row by its tab's name, not the preview's title
+    let row = |t: &str, host: &str| -> String {
+        let tab = match host {
+            "host-a" => " 0 gamma",
+            "host-b" => " 0 beta",
+            _ => " 0 alpha",
+        };
+        t.lines()
+            .find(|l| l.contains(tab) && !l.contains("preview"))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let seen = screen("the shares over host-c and host-b", &|t| {
+        row(t, "host-c").contains("3h  25%  24h  25%")
+            && row(t, "host-b").contains("3h  75%  24h  75%")
+    });
+    assert!(row(&seen, "host-a").contains("3h    —  24h    —"), "{seen}");
+    assert!(
+        seen.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("· use: 2 of 3 machines"),
+        "{seen}"
+    );
+    // asked once each in the test's seconds, though polled every 500 ms; this machine never over ssh
+    std::thread::sleep(Duration::from_secs(3)); // sleep: what is counted is that no second ask comes within these polls
+    assert_eq!(
+        (
+            l.usage_calls("host-b"),
+            l.usage_calls("host-a"),
+            l.calls("host-c")
+        ),
+        (1, 1, 0)
+    );
+    assert!(l.calls("host-b") >= 6, "{}", l.calls("host-b"));
+
+    // the negative: host-b's use is older than the 24 h window: no numbers from it, A is all of the use
+    drop(svc);
+    state_saved(now / 60 - 25 * 60);
+    let svc = l.service();
+    let seen = screen("the shares over host-c alone", &|t| {
+        row(t, "host-c").contains("3h 100%  24h 100%")
+            && row(t, "host-b").contains("3h    —  24h    —")
+    });
+    assert!(
+        seen.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("· use: 1 of 3 machines"),
+        "{seen}"
+    );
+
+    // the negative: an agent that lists usage but refuses it: no numbers, the refusal logged, asked once
+    drop(svc);
+    state_saved(now / 60 - 1);
+    l.h.install_agent("host-b", &AGENT.replacen("\tusage) usage_verb ;;\n", "", 1));
+    let before = l.usage_calls("host-b");
+    let svc = l.service();
+    daneel_lab::until(
+        "the refusal in the log",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let log = std::fs::read_to_string(l.h.path("service.log")).unwrap_or_default();
+            if log.contains("client.usage_asked")
+                && log.lines().any(|e| {
+                    e.contains(r#""host":"host-b""#) && e.contains(r#""error":"agent_error""#)
+                })
+            {
+                Ok(())
+            } else {
+                Err(log)
+            }
+        },
+    );
+    let seen = screen("host-b refused", &|t| {
+        row(t, "host-c").contains("3h 100%  24h 100%")
+            && row(t, "host-b").contains("3h    —  24h    —")
+    });
+    std::thread::sleep(Duration::from_secs(2)); // sleep: a refused verb is not asked again within these polls
+    assert_eq!(l.usage_calls("host-b") - before, 1, "{seen}");
+
+    // the negative: an agent of before, which does not list usage: never asked
+    drop(svc);
+    l.h.install_agent("host-b", &AGENT.replacen(",usage,", ",", 1));
+    let before = (l.usage_calls("host-b"), l.calls("host-b"));
+    let _svc = l.service();
+    screen("host-b without the verb", &|t| {
+        row(t, "host-c").contains("3h 100%  24h 100%")
+            && row(t, "host-b").contains("3h    —  24h    —")
+    });
+    daneel_lab::until(
+        "host-b polled",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            if l.calls("host-b") >= before.1 + 6 {
+                Ok(())
+            } else {
+                Err(l.calls("host-b").to_string())
+            }
+        },
+    );
+    assert_eq!(l.usage_calls("host-b"), before.0);
+}
