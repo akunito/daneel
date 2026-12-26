@@ -1321,11 +1321,17 @@ fn keep_notify(
             .map(|(h, _)| h.name.clone())
             .collect();
         // nothing waits, nothing is shown or remembered: tmux is not asked (audit: a list-clients each second for nothing)
-        if engine.at_rest(&unanswered) && !anything_waits(states) {
+        let waits = anything_waits(states);
+        if !waits && engine.at_rest(&unanswered) {
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
-        let clients = crate::bar::presence(config).unwrap_or_default();
+        // nothing waits (an ended agent's ask kept, or a notification to close): nothing can be sent, so who is there is not asked either
+        let clients = if waits {
+            crate::bar::presence(config).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         // ANSWER d5e-which-machine: a client attached, and its terminal not focused or used within notify.away_s
         let away = clients
             .iter()
@@ -1611,7 +1617,10 @@ fn waiting(
             })
             .collect();
         for p in &r.panes {
-            let kind = match daneel_core::state::believe(p).state {
+            // an ended agent by its last word (Ctrl-Z: a shell in front until fg), for the engine to keep what it told of it
+            let b = daneel_core::state::believe(p);
+            let ended = b.degree == daneel_core::state::Degree::Ended;
+            let kind = match if ended { b.last } else { b.state } {
                 Some(AgentState::Blocked(_)) => Kind::Asks,
                 Some(AgentState::Error) => Kind::Error,
                 Some(AgentState::Done) => Kind::Done,
@@ -1647,6 +1656,7 @@ fn waiting(
                     .snoozed
                     .iter()
                     .any(|z| z.pane == p.pane_id && holds(z, r, unix)),
+                ended,
             });
         }
     }
@@ -3844,6 +3854,70 @@ mod tests {
         assert!(!super::fresh_before(&parked, false, false), "parked");
     }
 
+    /// Ctrl-Z then fg for the desktop's notification: the stopped pane (a shell in front, measured with the lab's fake agent) is an ended
+    /// item by its last word, and the engine tells the ask once across the spell. Negatives: a stopped busy agent is no item; back as an
+    /// error it is told.
+    #[test]
+    fn a_desktop_notification_is_not_sent_again_after_fg() {
+        use daneel_infra::notify::{Action, Engine, Input, Kind, Settings};
+        let (config, host) = missed_config();
+        let stop = |mut r: Reply| {
+            for p in &mut r.panes {
+                p.command = "bash".into();
+                p.agent_start = Some(false);
+            }
+            r
+        };
+        let items = |r: &Reply| {
+            let states = [Mutex::new(State {
+                last: Some((r.clone(), since_boot())),
+                ..State::default()
+            })];
+            waiting(&config, &[&host], &states, 0, false).0
+        };
+        let stopped = items(&stop(reply(1, 2, "ask")));
+        assert_eq!(
+            stopped
+                .iter()
+                .map(|i| (i.kind, i.ended))
+                .collect::<Vec<_>>(),
+            [(Kind::Asks, true)]
+        );
+        assert!(items(&stop(reply(1, 2, "busy"))).is_empty());
+        let s = Settings {
+            on: vec![Kind::Asks, Kind::Error, Kind::Done],
+            delay_s: 10,
+            quiet: None,
+            quiet_allow: Vec::new(),
+            group_s: 30,
+            done_group_s: 300,
+        };
+        let sent = |e: &mut Engine, items: &[daneel_infra::notify::Item], now: i64| {
+            let input = Input {
+                items,
+                stale: &[],
+                unanswered: &[],
+                now,
+                minute: 720,
+                away: true,
+            };
+            let a = e.step(&input, &s);
+            if a.is_some() {
+                e.applied();
+            }
+            matches!(a, Some(Action::Show { .. }))
+        };
+        let (ask, error) = (items(&reply(1, 2, "ask")), items(&reply(1, 2, "error")));
+        for back in [&ask, &error] {
+            let mut e = Engine::default();
+            assert!(!sent(&mut e, &ask, 0));
+            assert!(sent(&mut e, &ask, 10));
+            sent(&mut e, &stopped, 11);
+            let told = (100..200).filter(|&now| sent(&mut e, back, now)).count();
+            assert_eq!(told, usize::from(back[0].kind == Kind::Error));
+        }
+    }
+
     /// ANSWER d5e (2): only what is new since the answer before, each pane once; none on a first answer or a new tmux server; asks then
     /// error is news again, asks then asks of another kind is not.
     #[test]
@@ -4231,6 +4305,7 @@ mod tests {
             kind: daneel_infra::notify::Kind::Asks,
             watched: false,
             snoozed: false,
+            ended: false,
         };
         for p in 1..=3 {
             lock(&toasting.missed).add_all(entry_of_item(&item(p), 1));
@@ -4311,6 +4386,7 @@ mod tests {
             kind: daneel_infra::notify::Kind::Asks,
             watched: false,
             snoozed: false,
+            ended: false,
         };
         let missed_of = |text: &str| {
             let v = daneel_json::parse(text).expect("JSON");

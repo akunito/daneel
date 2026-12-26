@@ -75,6 +75,9 @@ pub struct Item {
     /// in it. The service decides which.
     pub watched: bool,
     pub snoozed: bool,
+    /// Its agent reads as ended and this is its last word (Ctrl-Z: a shell in front until fg). Never sent, but what the person was told of
+    /// it is kept: back with the same word after fg it is the same ask, not told again (it was, once delay_s passed).
+    pub ended: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,7 +258,11 @@ impl Engine {
         self.pending = None;
         let quiet = s.quiet_at(input.minute);
         let eligible = |i: &Item| {
-            s.on.contains(&i.kind) && !i.snoozed && !i.watched && !input.stale.contains(&i.host)
+            s.on.contains(&i.kind)
+                && !i.ended
+                && !i.snoozed
+                && !i.watched
+                && !input.stale.contains(&i.host)
         };
         // after a restart: what is on the screen, as the kind it was told as (one that changed meanwhile is said again), and the done items
         // told. An ask or error the way out closed is not on the screen any more, so it is said again
@@ -317,13 +324,13 @@ impl Engine {
                 .and_modify(|e| e.1 = i.kind)
                 .or_insert((input.now, i.kind));
         }
-        // a done item a client shows, or of a host that is stale, is still the same finish
+        // a done item a client shows, or of a host that is stale, is still the same finish; so is anything while its agent reads as ended
+        // with the same word (the told kind is the word here: back with another kind, or after busy, it is told)
         let before = self.told.len();
         self.told.retain(|k, kind| {
-            input
-                .items
-                .iter()
-                .any(|i| i.key == *k && i.kind == *kind && (*kind == Kind::Done || eligible(i)))
+            input.items.iter().any(|i| {
+                i.key == *k && i.kind == *kind && (*kind == Kind::Done || i.ended || eligible(i))
+            })
         });
         self.told_moved |= self.told.len() != before;
         let since = &self.since;
@@ -697,6 +704,7 @@ mod tests {
             kind,
             watched: false,
             snoozed: false,
+            ended: false,
         }
     }
 
@@ -1578,6 +1586,85 @@ mod tests {
         assert_eq!(
             shown(go(&mut e, &at(&three, 4001), &s)).0,
             "server is back · 1 asks, 2 done"
+        );
+    }
+
+    /// Ctrl-Z then fg: a shell in front meanwhile (the item `ended`, its last word kept), then the agent again with the same word: the ask
+    /// told before it is not told again. Negatives: the same steps with the pane gone instead of ended (as before the fix) tell it again;
+    /// back with another kind, or busy in between, is told; one never told before the spell is told after it.
+    #[test]
+    fn an_ask_back_from_an_ended_spell_is_not_told_again() {
+        let s = settings();
+        let a = item("a", "laptop", 4, Kind::Asks);
+        let mut stopped = a.clone();
+        stopped.ended = true;
+        let told = |e: &mut Engine| {
+            go(e, &at(std::slice::from_ref(&a), 0), &s);
+            assert_eq!(
+                shown(go(e, &at(std::slice::from_ref(&a), 10), &s)).0,
+                "laptop · tab 4 mobile asks"
+            );
+        };
+        // the spell closes what it was told in (it reads as ended), and nothing is said after fg
+        let mut e = Engine::default();
+        told(&mut e);
+        assert_eq!(
+            go(&mut e, &at(std::slice::from_ref(&stopped), 11), &s),
+            Some(Action::Close)
+        );
+        for now in 12..300 {
+            assert_eq!(
+                go(&mut e, &at(std::slice::from_ref(&stopped), now), &s),
+                None,
+                "{now}"
+            );
+        }
+        assert!(!e.at_rest(&[]), "what was told is kept through the spell");
+        for now in 300..600 {
+            assert_eq!(
+                go(&mut e, &at(std::slice::from_ref(&a), now), &s),
+                None,
+                "{now}"
+            );
+        }
+        // negative: gone instead of ended forgets it, and the same ask is told again
+        let mut e = Engine::default();
+        told(&mut e);
+        go(&mut e, &at(&[], 11), &s);
+        go(&mut e, &at(std::slice::from_ref(&a), 300), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(std::slice::from_ref(&a), 310), &s)).0,
+            "laptop · tab 4 mobile asks"
+        );
+        // back as an error: told once it has waited
+        let mut e = Engine::default();
+        told(&mut e);
+        go(&mut e, &at(std::slice::from_ref(&stopped), 11), &s);
+        let x = item("a", "laptop", 4, Kind::Error);
+        assert_eq!(go(&mut e, &at(std::slice::from_ref(&x), 300), &s), None);
+        assert_eq!(
+            shown(go(&mut e, &at(std::slice::from_ref(&x), 310), &s)).0,
+            "laptop · tab 4 mobile error"
+        );
+        // busy after fg (answered), then an ask: a new one
+        let mut e = Engine::default();
+        told(&mut e);
+        go(&mut e, &at(std::slice::from_ref(&stopped), 11), &s);
+        go(&mut e, &at(&[], 300), &s);
+        assert!(e.at_rest(&[]));
+        go(&mut e, &at(std::slice::from_ref(&a), 301), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(std::slice::from_ref(&a), 311), &s)).0,
+            "laptop · tab 4 mobile asks"
+        );
+        // stopped inside the delay, never told: told after fg once it has waited
+        let mut e = Engine::default();
+        go(&mut e, &at(std::slice::from_ref(&a), 0), &s);
+        go(&mut e, &at(std::slice::from_ref(&stopped), 5), &s);
+        go(&mut e, &at(std::slice::from_ref(&a), 300), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(std::slice::from_ref(&a), 310), &s)).0,
+            "laptop · tab 4 mobile asks"
         );
     }
 }
