@@ -9,11 +9,11 @@
  esc       close, back · q, C-c              |
  /         filter                            |
  .         menu of this row                  |
+ o         fold or unfold a group            |
+ a         choose a row · the menu acts on … |
+ A         choose every row up to here       |
+ C-a       choose every row of the section   |
  :         command palette                   |
- 1-9       pick a host, pane, link…          |
- ?         this screen                       |
-                                             |
- find                                        |
  mouse click: counts → panel by state        |
  legend ! asks  ✗ error  ✓ done  ⧗ working  ◷|
         ● online  ◐ reconnecting  · off  ⚠ a…|
@@ -30,11 +30,11 @@ deddddddddddddddddddddddddddddddddddddddddddd|
 deeeddddddddddddddddddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddd|
-djdddddddddjjjjjjjjjjjjjjjddddddddddddddddddd|
-djjjdddddddjjjjjjjjjjjjjjjjjjjjjjjjdddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-diiiidddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddd|
+deeeddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjddddddddddddddddddd|
 diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddd|
 diiiiiiiedddddddeddddddddedddddddedddddddddde|
 ddddddddedddddddddedddddddddddddddeddddddeddd|

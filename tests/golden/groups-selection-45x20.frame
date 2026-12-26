@@ -1,0 +1,65 @@
+ daneel  2 selected · esc ends it         esc|
+─────────────────────────────────────────────|
+ NEED YOU · oldest first                     |
+ ▌! host-a 4 front                       now |
+    asks permission                          |
+◆▌✓ host-a 1 api                         now |
+    done                                     |
+  ✓ host-a 5 docs                        now |
+    done                                     |
+                                             |
+ ▾ infra · host-a, host-b · 1 in NEED YOU    |
+  ⧗ host-a 2 deploy                      now |
+  ⧗ host-b 3 db                          now |
+ ▾ web · host-a · 2 in NEED YOU        !1 ✓1 |
+ host-a ● here · in no group              ⧗1 |
+  ⧗ 6 notes                              now |
+ host-b ● · in no group                      |
+                                             |
+                                             |
+ ⏎ open · . menu · ? keys                    |
+
+abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccc|
+ddddddddddddddddddddddddddddddddddddddddddddd|
+effffffffgggggggggggggggeeeeeeeeeeeeeeeeeeeee|
+efheiiiiiieiiiiiiieeeeeeeeeeeeeeeeeeeeeeeggge|
+eeeegggggggggggggggeeeeeeeeeeeeeeeeeeeeeeeeee|
+jjklmmmmmmlmmmmmlllllllllllllllllllllllllnnnl|
+llllnnnnlllllllllllllllllllllllllllllllllllll|
+eeoeiiiiiieiiiiiieeeeeeeeeeeeeeeeeeeeeeeeggge|
+eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+epeqqqqqgggggggggggggggggggggggggggggggggeeee|
+eereggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+eereggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+esetttgggggggggggggggggggggggggeeeeeeeeheeooe|
+eiiiiiieoeggggegggggggggggggeeeeeeeeeeeeeerre|
+eereeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+eiiiiiieoegggggggggggggeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+uvuwwwwwwwvuwwwwwwwvuwwwwuuuuuuuuuuuuuuuuuuuu|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#2f3644 bg=#171b23
+e: fg=#c9d1dc bg=#171b23
+f: fg=#c49bff bg=#171b23
+g: fg=#949dad bg=#171b23
+h: fg=#14181f bg=#ff9e64 bold
+i: fg=#c9d1dc bg=#171b23 bold
+j: fg=#c49bff bg=#2a3242
+k: fg=#8fd18b bg=#2a3242
+l: fg=#c9d1dc bg=#2a3242
+m: fg=#c9d1dc bg=#2a3242 bold
+n: fg=#949dad bg=#2a3242
+o: fg=#8fd18b bg=#171b23
+p: fg=#7fd4d9 bg=#171b23
+q: fg=#7fd4d9 bg=#171b23 bold
+r: fg=#e6c07b bg=#171b23
+s: fg=#ff9ec4 bg=#171b23
+t: fg=#ff9ec4 bg=#171b23 bold
+u: fg=#c9d1dc bg=#1b2029
+v: fg=#c9d1dc bg=#1b2029 bold
+w: fg=#949dad bg=#1b2029

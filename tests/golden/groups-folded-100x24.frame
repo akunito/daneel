@@ -1,0 +1,81 @@
+ daneel  3 need you · 2 hosts                                              you are on host-a ◆  esc |
+ /  filter by host, project, state or group:NAME                                       all  ! ✗ ✓ ⧗ |
+────────────────────────────────────────────────────────────────────────────────────────────────────|
+ NEED YOU · asks, errors, done · oldest first in each · snoozed last                                |
+  ! host-a 4 front   asks permission · claude                                             ▸web  now |
+  ✓ host-a 1 api     done · claude                                                      ▸infra  now |
+  ✓ host-a 5 docs    done · claude                                                        ▸web  now |
+                                                                                                    |
+◆▸ infra · host-a, host-b · folded · 1 in NEED YOU                                            ✓1 ⧗2 |
+ ▾ web · host-a · 2 in NEED YOU                                                               !1 ✓1 |
+ host-a ● here · in no group                                                                     ⧗1 |
+  ⧗ 6 notes   /srv/example/notes  claude                                                        now |
+ host-b ● · in no group                                                                             |
+                                                                                                    |
+                                                                                                    |
+────────────────────────────────────────────────────────────────────────────────────────────────────|
+ preview                                                                                            |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+ ⏎ open   x seen   z snooze   / filter   ! state   ? keys   ←→ hosts                                |
+
+abbbbbbaaaaaaaaaaaaccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccddddddeeaaaaaa|
+fgfhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhfjjjjjfkflfmfnf|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+fppppppppqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffff|
+ffkfrrrrrrfrrrrrrrffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffssssffqqqf|
+ffmfrrrrrrfrrrrrffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffttttttffqqqf|
+ffmfrrrrrrfrrrrrrfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffssssffqqqf|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+uvwxxxxxyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyywwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwzzwAAw|
+fsfBBBqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffkffmmf|
+frrrrrrfmfqqqqfqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffnnf|
+ffnfffffffffffqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+frrrrrrfmfqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+CDDDDDDDCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+hEhiiiihhhEhiiiihhhEhiiiiiihhhEhiiiiiihhhEhiiiiihhhEhiiiihhhEEhiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#211b30 bold
+e: fg=#c49bff bg=#211b30
+f: fg=#c9d1dc bg=#171b23
+g: fg=#c49bff bg=#171b23 bold
+h: fg=#c9d1dc bg=#1b2029
+i: fg=#949dad bg=#1b2029
+j: fg=#14181f bg=#82aaff bold
+k: fg=#14181f bg=#ff9e64 bold
+l: fg=#f27a80 bg=#171b23
+m: fg=#8fd18b bg=#171b23
+n: fg=#e6c07b bg=#171b23
+o: fg=#2f3644 bg=#171b23
+p: fg=#c49bff bg=#171b23
+q: fg=#949dad bg=#171b23
+r: fg=#c9d1dc bg=#171b23 bold
+s: fg=#ff9ec4 bg=#171b23
+t: fg=#7fd4d9 bg=#171b23
+u: fg=#c49bff bg=#2a3242
+v: fg=#7fd4d9 bg=#2a3242
+w: fg=#c9d1dc bg=#2a3242
+x: fg=#7fd4d9 bg=#2a3242 bold
+y: fg=#949dad bg=#2a3242
+z: fg=#8fd18b bg=#2a3242
+A: fg=#e6c07b bg=#2a3242
+B: fg=#ff9ec4 bg=#171b23 bold
+C: fg=#c9d1dc bg=#12151c
+D: fg=#949dad bg=#12151c
+E: fg=#c9d1dc bg=#1b2029 bold

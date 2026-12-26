@@ -9,15 +9,15 @@
  esc       close, back · q, C-c                                 |
  /         filter                                               |
  .         menu of this row                                     |
+ o         fold or unfold a group                               |
+ a         choose a row · the menu acts on them                 |
+ A         choose every row up to here                          |
+ C-a       choose every row of the section                      |
  :         command palette                                      |
  1-9       pick a host, pane, link…                             |
  ?         this screen                                          |
                                                                 |
  find                                                           |
- !         asks → errors → done → working → all                 |
- a         next that needs you (prefix a)                       |
- b         back where it began (prefix b)                       |
- N         missed notifications                                 |
  mouse click: counts → panel by state · chip → panel by host    |
  legend ! asks  ✗ error  ✓ done  ⧗ working  ◷ snoozed           |
         ● online  ◐ reconnecting  · off  ⚠ a person must fix it |
@@ -34,15 +34,15 @@ dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 deeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddd|
 djjjdddddddjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 diiiiddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
-djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
-dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddd|
 diiiiiiiedddddddeddddddddedddddddeddddddddddeddddddddddddddddddd|
 ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddd|
