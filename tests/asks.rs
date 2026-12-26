@@ -1418,20 +1418,62 @@ fn a_mark_survives_a_service_restart() {
     assert!(out.status.success() && said.contains("private"), "{said:?}");
     let file = l.h.path("state/daneel/private");
     let text = std::fs::read_to_string(&file).expect("the marks' file");
-    assert_eq!(text, "daneel-private 1\nc:c-priv-mark\n");
+    let window = l.h.tmux(
+        "host-a",
+        &["display-message", "-p", "-t", "main:0", "#{window_id}"],
+    );
+    assert_eq!(
+        text,
+        format!(
+            "daneel-private 1\nc:c-priv-mark\nw:host-a {a_server} {}\n",
+            window.trim_start_matches('@')
+        )
+    );
+    let withheld = |what: &str| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(15),
+            Duration::from_millis(50),
+            || {
+                let r = asks_from(&l, Some(&reviewer));
+                if r == (Vec::new(), 1) {
+                    Ok(())
+                } else {
+                    Err(format!("{r:?}"))
+                }
+            },
+        );
+    };
+    withheld("host-a's ask withheld");
+    // a new conversation in the marked tab (/clear, another agent): still withheld, by the tab's mark; then the first again
+    let conversation = |id: &str| {
+        l.h.tmux(
+            "host-a",
+            &["set-option", "-p", "-t", "main:0", "@claude_session", id],
+        );
+    };
+    conversation("c-priv-mark-2");
+    let calls = l.calls("host-a");
     daneel_lab::until(
-        "host-a's ask withheld",
-        Duration::from_secs(15),
+        "two polls more",
+        Duration::from_secs(10),
         Duration::from_millis(50),
         || {
-            let r = asks_from(&l, Some(&reviewer));
-            if r == (Vec::new(), 1) {
+            if l.calls("host-a") >= calls + 2 {
                 Ok(())
             } else {
-                Err(format!("{r:?}"))
+                Err(String::new())
             }
         },
     );
+    let (list, _) = asks_from(&l, Some(&shell));
+    assert_eq!(
+        field(&list[0], "conversation").as_str(),
+        Some("c-priv-mark-2"),
+        "{list:?}"
+    );
+    assert_eq!(asks_from(&l, Some(&reviewer)), (Vec::new(), 1));
+    conversation("c-priv-mark");
     drop(service);
     service = l.service();
     // from the file at once: the conversation is known before host-a answers again

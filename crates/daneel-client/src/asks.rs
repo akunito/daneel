@@ -1975,4 +1975,33 @@ mod tests {
         assert!(!back.private_on("host-a", 2), "polled: not a private group");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Marked from its tab, a pane's tab is marked too: a new conversation there (/clear, another agent started) stays private while its terminal
+    /// server lives; off takes both marks.
+    #[test]
+    fn a_new_conversation_in_a_marked_tab_stays_private() {
+        use crate::private::{How, Now};
+        let mut i = Inbox::load(None, &[]);
+        let first = grouped(3, "");
+        i.see("host-a", &reply(7, vec![first.clone()]), 1);
+        assert_eq!(
+            i.marks.set("host-a", (7, 9), &first, false, How::On),
+            Ok(Now::On)
+        );
+        let mut next = grouped(3, "");
+        next.claude_session = "c-new".into();
+        i.see("host-a", &reply(7, vec![next.clone()]), 2);
+        assert_eq!(i.open()[0].conversation, "c-new");
+        assert!(
+            i.private_on("host-a", 3),
+            "a new conversation in the marked tab"
+        );
+        assert_eq!(
+            i.marks.set("host-a", (7, 9), &next, false, How::Off),
+            Ok(Now::Off)
+        );
+        assert!(!i.private_on("host-a", 3));
+        // the first conversation's mark stays, wherever it asks again (`daneel private off c:ID` takes it off)
+        assert!(i.marks.has_conversation("claude", "c3"));
+    }
 }

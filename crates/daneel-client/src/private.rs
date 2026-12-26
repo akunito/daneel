@@ -120,25 +120,25 @@ impl Mark {
         };
     }
 
-    /// The mark a pane of `host`'s server takes: its conversation as an ask names it (OpenCode's wins), else its window.
-    pub(crate) fn of(host: &str, server: (u32, u64), p: &Pane) -> Self {
+    /// The marks a pane of `host`'s server takes: its conversation as an ask names it (OpenCode's wins), when it has one the agent would
+    /// keep, and always its window, so that a new conversation in the same tab stays private while that terminal server lives.
+    pub(crate) fn of(host: &str, server: (u32, u64), p: &Pane) -> (Option<Self>, Self) {
         let (claude, id) = if !p.opencode_session.is_empty() {
             (false, p.opencode_session.as_str())
         } else {
             (true, p.claude_session.as_str())
         };
-        if id_ok(id) {
-            Mark::Conversation {
+        (
+            id_ok(id).then(|| Mark::Conversation {
                 claude,
                 id: id.to_owned(),
-            }
-        } else {
+            }),
             Mark::Window {
                 host: host.to_owned(),
                 server,
                 window: p.window_id,
-            }
-        }
+            },
+        )
     }
 }
 
@@ -235,7 +235,8 @@ impl Marks {
     }
 
     /// The mark asked for on a pane of `host`'s `server`; `group`: whether its group keeps it private whatever the marks say. On adds the pane's
-    /// mark unless one covers it already; off takes off every mark that covers it; toggle does off when the pane is private now, else on.
+    /// conversation mark and its window's, those not there yet; off takes off every mark that covers it (its conversation's, either agent's,
+    /// and its window's); toggle does off when the pane is private now, else on.
     pub(crate) fn set(
         &mut self,
         host: &str,
@@ -251,13 +252,16 @@ impl Marks {
             How::Toggle => !(covered || group),
         };
         if on {
-            // full is said whether the pane is covered or not: on answers the same whatever the pane was
-            if self.list.len() >= MOST {
+            // full is said whether the pane is covered or not, with room for both marks: on answers the same whatever the pane was
+            if self.list.len() + 2 > MOST {
                 return Err(Full);
             }
-            if !covered {
-                self.list.push(Mark::of(host, server, p));
-                self.changed();
+            let (conversation, window) = Mark::of(host, server, p);
+            for m in conversation.into_iter().chain([window]) {
+                if !self.list.contains(&m) {
+                    self.list.push(m);
+                    self.changed();
+                }
             }
             return Ok(Now::On);
         }
@@ -349,8 +353,24 @@ mod tests {
 
     const S: (u32, u64) = (7, 9);
 
+    fn w(host: &str, window: u32) -> Mark {
+        Mark::Window {
+            host: host.into(),
+            server: S,
+            window,
+        }
+    }
+
+    fn conv(id: &str) -> Mark {
+        Mark::Conversation {
+            claude: true,
+            id: id.into(),
+        }
+    }
+
+    /// On marks the pane's conversation and its window; a pane with no conversation (or one the agent would not keep) by its window alone.
     #[test]
-    fn a_pane_is_marked_by_its_conversation_else_its_window() {
+    fn a_pane_is_marked_by_its_conversation_and_its_window() {
         let mut m = Marks::load(None);
         let a = pane(1, 1, "c-one", "");
         assert_eq!(m.set("host-a", S, &a, false, How::Toggle), Ok(Now::On));
@@ -365,24 +385,15 @@ mod tests {
         assert_eq!(
             m.list(),
             [
-                Mark::Conversation {
-                    claude: true,
-                    id: "c-one".into()
-                },
+                conv("c-one"),
+                w("host-a", 1),
                 Mark::Conversation {
                     claude: false,
                     id: "o_two".into()
                 },
-                Mark::Window {
-                    host: "host-a".into(),
-                    server: S,
-                    window: 3
-                },
-                Mark::Window {
-                    host: "host-b".into(),
-                    server: S,
-                    window: 4
-                },
+                w("host-a", 2),
+                w("host-a", 3),
+                w("host-b", 4),
             ]
         );
         assert!(m.has_conversation("claude", "c-one"));
@@ -399,7 +410,7 @@ mod tests {
         assert_eq!(m.set("host-a", S, &a, false, How::On), Ok(Now::On));
         assert_eq!(m.generation, g);
         assert_eq!(m.set("host-a", S, &a, false, How::Toggle), Ok(Now::Off));
-        assert!(!m.has_conversation("claude", "c-one"));
+        assert!(!m.has_conversation("claude", "c-one") && !m.has_window("host-a", S, Some(1)));
         assert_eq!(m.set("host-a", S, &a, false, How::Off), Ok(Now::Off));
         // a pane private by its group: toggle takes its marks off and says the group keeps it
         assert_eq!(m.set("host-a", S, &c, true, How::Toggle), Ok(Now::Group));
@@ -407,7 +418,8 @@ mod tests {
         assert_eq!(m.set("host-a", S, &c, true, How::Toggle), Ok(Now::Group));
     }
 
-    /// Off takes every mark that covers the pane: one made while it had no conversation too.
+    /// Off takes every mark that covers the pane: its window's, made while it had no conversation, and its conversation's; on adds what is
+    /// missing of the two.
     #[test]
     fn off_takes_every_mark_of_the_pane() {
         let mut m = Marks::load(None);
@@ -415,11 +427,7 @@ mod tests {
         m.set("host-a", S, &bare, false, How::On).expect("room");
         let later = pane(3, 3, "c-one", "");
         assert_eq!(m.set("host-a", S, &later, false, How::On), Ok(Now::On));
-        assert_eq!(m.list().len(), 1, "covered by its window already");
-        m.list.push(Mark::Conversation {
-            claude: true,
-            id: "c-one".into(),
-        });
+        assert_eq!(m.list(), [w("host-a", 3), conv("c-one")]);
         assert_eq!(m.set("host-a", S, &later, false, How::Off), Ok(Now::Off));
         assert!(m.list().is_empty(), "{:?}", m.list());
     }
@@ -427,13 +435,21 @@ mod tests {
     #[test]
     fn the_marks_are_bounded() {
         let mut m = Marks::load(None);
-        for i in 0..MOST {
+        // one window mark (all in window 1) and a conversation each: two left
+        for i in 0..MOST - 3 {
             let p = pane(1, 1, &format!("c{i}"), "");
             m.set("host-a", S, &p, false, How::On).expect("room");
         }
+        assert_eq!(m.list().len(), MOST - 2);
+        // an on needs room for both its marks, and full is said marked or not
         let one_more = pane(1, 1, "c-past", "");
+        assert_eq!(m.set("host-a", S, &one_more, false, How::On), Ok(Now::On));
+        assert_eq!(m.list().len(), MOST - 1);
+        assert_eq!(
+            m.set("host-a", S, &pane(2, 2, "c-new", ""), false, How::On),
+            Err(Full)
+        );
         assert_eq!(m.set("host-a", S, &one_more, false, How::On), Err(Full));
-        assert_eq!(m.list().len(), MOST);
         // a file of more is read up to the bound
         let mut text = format!("{HEADER}\n");
         for i in 0..MOST + 5 {
@@ -457,6 +473,7 @@ mod tests {
         m.server_seen("host-a", Some(S));
         assert!(m.take_write().is_none(), "nothing changed");
         m.server_seen("host-a", Some((8, 1)));
+        assert_eq!(m.list(), [w("host-b", 3), conv("c-one")]);
         assert!(!m.has_window("host-a", S, None));
         assert!(m.has_window("host-b", S, Some(3)));
         assert!(
@@ -485,7 +502,7 @@ mod tests {
         let text = std::fs::read_to_string(&file).expect("read");
         assert_eq!(
             text,
-            "daneel-private 1\nc:c-one\no:o_two\nw:host-b 12-345 3\n"
+            "daneel-private 1\nc:c-one\nw:host-a 7-9 1\no:o_two\nw:host-a 7-9 2\nw:host-b 12-345 3\n"
         );
         assert!(!text.contains("NAME-CANARY"));
         use std::os::unix::fs::PermissionsExt;
