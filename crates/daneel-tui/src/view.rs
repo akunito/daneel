@@ -1636,13 +1636,19 @@ impl Panel {
                 what.push_str(pv::STALE_APPEND.get());
             }
             let after = f.put(x, y, &what, faint(style), end.saturating_sub(x));
-            // the reviewer's note (`daneel review`) after the words, labelled and in its own colour: never read as the agent's own; cut to
-            // what is left, through put's filter as any text here
-            if let Some(r) = &p.review
-                && after + 2 < end
-            {
+            // the reviewer's note (`daneel review`) after the words, labelled and in its own colour: never read as the agent's own. Whole or
+            // not at all: a cut can turn its meaning round ("fine to allow, unless…"), so where it does not fit a pointer to daneel asks
+            if let Some(r) = &p.review {
+                let room = end.saturating_sub(after + 2);
                 let said = pv::REVIEW_SAYS.fill(&[r]).to_string();
-                f.put(after + 2, y, &said, faint(own_style()), end - after - 2);
+                let said = if columns(&said) <= room {
+                    Cow::Owned(said)
+                } else {
+                    Cow::Borrowed(pv::REVIEW_SEE_ASKS.get())
+                };
+                if columns(&said) <= room {
+                    f.put(after + 2, y, &said, faint(own_style()), room);
+                }
             }
         }
         if let Some(t) = age.filter(|_| w > 30) {
@@ -4885,8 +4891,8 @@ mod tests {
         assert!(!text(&mut p, 50, 24).contains("last output"));
     }
 
-    /// The reviewer's note on an ask (`daneel review`) after the row's words, labelled `review:` in its own colour and cut to the width; a
-    /// row with none says nothing of it; a text the rule refuses never reaches the frame (from_wire drops it).
+    /// The reviewer's note on an ask (`daneel review`) after the row's words, labelled `review:` in its own colour, whole or not at all (a
+    /// pointer to `daneel asks`); a row with none says nothing of it; a text the rule refuses never reaches the frame (from_wire drops it).
     #[test]
     fn an_asking_row_shows_its_review_labelled() {
         let review = |r: &str| {
@@ -4941,13 +4947,45 @@ mod tests {
             .position(|w| w.iter().collect::<String>() == "asks")
             .expect("the words");
         assert_ne!(f.row(y)[at].style, f.row(y)[words].style, "{t}");
-        // cut to the width: the row ends in … and draws nothing past it
-        let t = text(&mut p, 100, 24);
-        assert!(
+        // never cut (a cut can turn its meaning round): whole where it fits, else a pointer to daneel asks; at every width, and at the boundary
+        const WHOLE: &str =
+            "review: REVIEWED only reads the log, fine to allow: it changes nothing anywhere";
+        const POINTER: &str = "review: (see daneel asks)";
+        let mut fitted = None;
+        for w in 80..=200 {
+            let t = text(&mut p, w, 24);
+            let r = row(&t, "w1")
+                .into_iter()
+                .find(|l| l.contains("asks"))
+                .expect("the row");
+            let whole = r.contains(WHOLE);
+            assert!(
+                whole || !r.contains("review: REV"),
+                "a cut review at {w}:\n{t}"
+            );
+            if whole && fitted.is_none() {
+                fitted = Some(w);
+            }
+            assert!(!whole || fitted.is_some());
+            if !whole && w > 100 {
+                assert!(fitted.is_none(), "whole at a narrower width only:\n{t}");
+            }
+            if w == 100 {
+                assert!(r.contains(POINTER) && !r.contains('…'), "{t}");
+            }
+        }
+        let w = fitted.expect("whole at some width");
+        let mut r = |w| {
+            let t = text(&mut p, w, 24);
             row(&t, "w1")
-                .iter()
-                .any(|l| l.contains("review: REV") && l.contains('…')),
-            "{t}"
+                .into_iter()
+                .find(|l| l.contains("asks"))
+                .expect("the row")
+        };
+        let (at, below) = (r(w), r(w - 1));
+        assert!(
+            at.contains(WHOLE) && below.contains(POINTER),
+            "{w}: {at}\n{below}"
         );
         // a hostile text never arrives
         let answer = format!(

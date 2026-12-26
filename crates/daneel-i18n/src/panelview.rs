@@ -144,6 +144,8 @@ crate::texts! {
     STALE_APPEND = " · stale", " · obsoleto", " · stare";
     /// an asking row: the reviewer's note on that ask (daneel review), after the row's words; {0}: the review
     REVIEW_SAYS = "review: {0}";
+    /// an asking row whose review does not fit whole: never cut, the review is read in daneel asks
+    REVIEW_SEE_ASKS = "review: (see daneel asks)";
     /// a row's age when its last output is under a minute
     AGE_NOW = "now", "ahora", "teraz";
     /// the detail line, when the last output is under a minute
