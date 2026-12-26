@@ -626,11 +626,11 @@ let
   # A tab's Restart… and Close…: at once where nothing is lost, else the question that a selection's and a group's ask (bar_menu/close.rs:
   # one kind of question, which reads the tab's panes as it opens and checks them again at the yes).
   sureTab = act: yes: ''if-shell "${aloneCommand} ${late (ofTab (aloneArgs "#{?#{==:#{window_panes},1},${alone},}"))}" { ${yes} } { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ask-tab ${act} '#{session_id}' '#{DANEEL_TAB}' >/dev/null 2>&1 || :" }'';
-  # 20 rows on either (14 items, 4 not built and 2 rules; Send a file… the 14th): a view's tab has Host ▸ instead of New tab after this and
+  # 21 rows on either (15 items, 4 not built and 2 rules; Send a file… the 14th, Private… the 15th): a view's tab has Host ▸ instead of New tab after this and
   # Respawn, and View only or Type into it, which a tab of this machine has not
   # a tab in a group has one row more (Take out of the group): each of these is one higher for it
   inGroup = need: "#{e|+|:${need},#{?#{!=:${ofTab "#{@daneel_group}"},},1,0}}";
-  tabNeed = inGroup "22";
+  tabNeed = inGroup "23";
   # Without them, 13 items and 2 rules on either: whole from 17 lines. At 16 Copy target id goes (copyLeast), under that the two swaps too, and
   # under 14 Put in group ▸ and Take out (groupLeast), with which the menu is whole down to 13 as before them. Measured before Put in group ▸: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
   # cut at 15). Under that its least used go too (Copy target id, Swap left, Swap right: Panel release check F4), whole down to 13; the rules
@@ -675,6 +675,10 @@ let
     # a greyed item says why, as the panel's do (b4e55fa), after " · " as "not built yet" (Panel release check F5); short: the menu fits 45
     # columns
     ''"${at 6 pView "#{?${ofTab (is "done")},,-}Mark seen#{?${ofTab (is "done")},, · it is not done}"}" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
+    # Private (asks.reviewer's view, docs/configuration.md): the tab's active pane private or not again, said by a toast. A plain toggle, its
+    # label without the state: a label from a window option needs the service to keep that option in every window of this machine as marks,
+    # groups and conversations change, a write per window for a word shown when the menu opens. Left out where the menu is short, as Peek.
+    ''"#{?${short tabNeed},,Private: not for the reviewer}" P { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} private #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
     ''"${at 7 pView "#{?${ofTab (is "ask")},,-}#{?${ofTab snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}#{?${ofTab (is "ask")},, · it does not ask}"}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${ofTab snz},unsnooze,snooze} #{DANEEL_TAB} >/dev/null 2>&1 || :" } ${rule}''
     # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), where this one was:
