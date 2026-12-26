@@ -16,6 +16,9 @@ pub struct Scene {
 pub const HOSTS: &str = include_str!("../fixtures/panel.json");
 /// Two groups over two machines: infra (api done, deploy working, db working on host-b), web (front asks, docs done), notes in none.
 pub const GROUPS: &str = include_str!("../fixtures/panel-groups.json");
+/// Other machines in the groups: infra over host-a (here), host-b and host-c (not reached), ml only on host-b, host-b's logs and host-c's old in
+/// no group, host-a's notes in none.
+pub const REMOTE: &str = include_str!("../fixtures/panel-remote.json");
 
 const fn grouped(name: &'static str, w: usize, h: usize, keys: &'static [&'static str]) -> Scene {
     Scene {
@@ -158,6 +161,21 @@ pub const SCENES: &[Scene] = &[
         &["a", "Down", "a", "Down", "Down", "Down", "Down", "a", "."],
     ),
     grouped("groups-selection-45x20", 45, 20, &["a", "Down", "a"]),
+    // another machine's rows in their groups' folders and in a folder of their machine's; a machine not reached keeps its rows, dim
+    Scene {
+        name: "remote-120x30",
+        w: 120,
+        h: 30,
+        answer: REMOTE,
+        keys: &[],
+    },
+    Scene {
+        name: "remote-45x20",
+        w: 45,
+        h: 20,
+        answer: REMOTE,
+        keys: &[],
+    },
     // last of the groups' scenes: in tmux the fold is kept in this desktop's looks, for the scenes after it too
     grouped(
         "groups-folded-100x24",

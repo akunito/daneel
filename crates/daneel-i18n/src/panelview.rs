@@ -32,6 +32,10 @@ crate::texts! {
     SELECTED_COUNT = "{0} selected · esc ends it", "{0} seleccionadas · esc termina", "zaznaczone: {0} · esc kończy";
     /// a group's folder row, after its machines: its rows are not shown under it
     FOLDED = "folded", "plegado", "zwinięty";
+    /// a row of another machine that does not answer, under a folder, where its age goes: its state is the last one seen
+    NOT_REACHED = "not reached", "sin respuesta", "brak odpowiedzi";
+    /// a group's folder row, a machine of it that does not answer; {0}: the machine
+    MACHINE_NOT_REACHED = "{0} not reached", "{0} sin respuesta", "{0} bez odpowiedzi";
     /// a group's folder row: how many of its rows are listed in NEED YOU instead; {0}: how many
     IN_NEED_YOU = "{0} in NEED YOU", "{0} en TE NECESITAN", "{0} w CZEKAJĄ";
     /// the fold key on a row of no group

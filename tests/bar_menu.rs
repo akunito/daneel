@@ -1104,8 +1104,14 @@ fn the_question_does_not_open_under_the_pointer_that_asked_for_it() {
     let board = board.join("\n");
     println!("{board}");
     let lines = popup_lines(&seen);
-    for name in ["host-a echo", "host-a foxtrot"] {
-        assert!(lines.iter().any(|l| l == name), "{name}:\n{board}");
+    // machine first, then session:index and name (no state: neither works nor asks)
+    for name in [" echo", " foxtrot"] {
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("host-a · lab:") && l.ends_with(name)),
+            "{name}:\n{board}"
+        );
     }
     // the hand's second click, with the left button, past the 300 ms in which no press counts: at the pointer, then on the yes's own line.
     // Neither answers: over these rows only keys do
@@ -1172,8 +1178,8 @@ fn the_question_colours_its_lines_and_names_the_tabs_it_warns_of() {
         .ok(&["link-window", "-d", "-s", "lab:2", "-t", "other:"]);
     let seen = question(&d, &["alpha", "bravo"], "X", "close 2 tabs?");
     for line in [
-        "⧗ host-a alpha",
-        "! host-a bravo",
+        "⧗ host-a · lab:1 alpha · working",
+        "! host-a · lab:2 bravo · asking",
         "1 working: alpha",
         "1 asking: bravo",
         "bravo is in another session too",
@@ -2110,7 +2116,11 @@ fn a_question_longer_than_the_client_lists_every_tab_and_scrolls() {
     let shown = |screen: &str| -> Vec<String> {
         popup_lines(screen)
             .into_iter()
-            .filter_map(|l| l.strip_prefix("host-a ").map(str::to_owned))
+            .filter_map(|l| {
+                l.strip_prefix("host-a · ")
+                    .and_then(|r| r.split_once(' '))
+                    .map(|(_, name)| name.to_owned())
+            })
             .collect()
     };
     let at_first = shown(&first);
@@ -2125,7 +2135,7 @@ fn a_question_longer_than_the_client_lists_every_tab_and_scrolls() {
     );
     let mut seen: Vec<String> = at_first;
     // the wheel, a line a notch, then the keys to the end
-    let (x, y) = d.at("host-a m01");
+    let (x, y) = d.at("· lab:7 m01");
     d.out
         .press_when("lab:0", "Keep them", &["-l", &format!("\x1b[<65;{x};{y}M")]);
     let wheeled = d.out.wait(&SEE, |t| t.contains("↑↓ 2-"));
@@ -2565,7 +2575,7 @@ fn the_door_asks_before_it_closes_or_restarts() {
         );
         let seen = door_question(&d, "close 2 tabs of web?");
         assert!(
-            seen.contains("host-a charlie") && seen.contains("host-a delta"),
+            seen.contains("host-a · lab:3 charlie") && seen.contains("host-a · lab:4 delta"),
             "{seen}"
         );
         // at once, as the keys of somebody typing in a pane would come
@@ -2785,7 +2795,7 @@ fn the_panels_selection_acts_through_the_door() {
     d.out.press_when("lab:0", "Put in group…", &["X"]);
     let seen = door_question(&d, "close 2 tabs?");
     assert!(
-        seen.contains("host-a alpha") && seen.contains("host-a bravo"),
+        seen.contains("host-a · lab:1 alpha") && seen.contains("host-a · lab:2 bravo"),
         "{seen}"
     );
     after_its_quiet_second();

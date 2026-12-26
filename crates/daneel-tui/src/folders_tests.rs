@@ -13,6 +13,45 @@ fn pane(id: u32, name: &str, state: &str, group: Option<&str>) -> String {
     )
 }
 
+/// A host that has not answered for 15 minutes (off: `stale.after` is 10), its last panes kept.
+fn away(name: &str, panes: &[String]) -> String {
+    format!(
+        r#"{{"host":"{name}","ok":false,"current":true,"error":{{"code":"host_timeout","message":"no answer"}},"age_ms":900000,"server":{{"pid":3,"start_time":4}},"panes":[{}]}}"#,
+        panes.join(",")
+    )
+}
+
+/// host-b: db working in infra, front working in web (a group only it has), logs working in none; host-a (here): api done and deploy working in
+/// infra, notes in none; host-c, not reached: cache working in infra, old asking in none.
+pub(crate) fn remote_answer() -> String {
+    format!(
+        r#"{{"hosts":[{},{},{}]}}"#,
+        host(
+            "host-b",
+            &[
+                pane(3, "db", r#""working""#, Some("infra")),
+                pane(4, "front", r#""working""#, Some("web")),
+                pane(5, "logs", r#""working""#, None),
+            ]
+        ),
+        host(
+            "host-a",
+            &[
+                pane(1, "api", r#""done""#, Some("infra")),
+                pane(2, "deploy", r#""working""#, Some("infra")),
+                pane(6, "notes", r#""working""#, None),
+            ]
+        ),
+        away(
+            "host-c",
+            &[
+                pane(7, "cache", r#""working""#, Some("infra")),
+                pane(8, "old", r#""blocked""#, None),
+            ]
+        ),
+    )
+}
+
 fn host(name: &str, panes: &[String]) -> String {
     format!(
         r#"{{"host":"{name}","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{}]}}"#,
@@ -62,6 +101,9 @@ pub(crate) fn shape(p: &Panel) -> Vec<String> {
     p.lines
         .iter()
         .map(|l| match *l {
+            Line::Folder(i) if p.folders[i].machine.is_some() => {
+                format!("[@{}]", p.folders[i].name)
+            }
             Line::Folder(i) => format!("[{}]", p.folders[i].name),
             Line::Pane { host, pane, .. } => p.hosts[host].panes[pane].window_name.clone(),
             Line::Host(h) => format!("<{}>", p.hosts[h].name),
@@ -334,4 +376,163 @@ fn with_groups_off_every_row_is_under_its_host() {
     // group:NAME still filters
     type_filter(&mut p, "group:web");
     assert_eq!(shape(&p), ["<host-b>", "front"]);
+}
+
+/// Another machine's rows stand in their group's folder beside this machine's, a group only another machine has comes after this machine's,
+/// and another machine's rows in no group stand in a folder of its own, after the groups; this machine's rows in no group stay under its
+/// heading. A machine not reached keeps its rows there, dim, "not reached" where the age goes, and they are not counted as live. Negative: the
+/// counts of infra would be ⧗3 with host-c's cache counted.
+#[test]
+fn another_machines_rows_stand_in_their_groups_and_its_own_folder() {
+    let mut p = panel(&remote_answer());
+    assert_eq!(
+        shape(&p),
+        [
+            "NEED",
+            "api",
+            "-",
+            "[infra]",
+            "deploy",
+            "db",
+            "cache",
+            "[web]",
+            "front",
+            "[@host-b]",
+            "logs",
+            "[@host-c]",
+            "old",
+            "<host-a>",
+            "notes"
+        ]
+    );
+    let t = text(&mut p, 120, 40);
+    let line = |what: &str| {
+        t.lines()
+            .find(|l| l.contains(what))
+            .unwrap_or_else(|| panic!("no {what}: {t}"))
+            .to_owned()
+    };
+    let infra = line("▾ infra");
+    assert!(
+        infra.contains("▾ infra · host-a, host-b, host-c not reached · 1 in NEED YOU"),
+        "{infra}"
+    );
+    // deploy and db work; host-c's cache is not counted
+    assert!(infra.trim_end().ends_with("✓1 ⧗2"), "{infra}");
+    // a machine's folder says what its heading says; its rows need not say their machine
+    assert!(line("▾ host-b").contains("▾ host-b ● · in no group"), "{t}");
+    assert!(line(" logs").contains("⧗ 5 logs"), "{t}");
+    assert!(line("▾ host-c").contains("off, seen 15m ago"), "{t}");
+    // host-c's rows: there, with their last state, and "not reached" where the age goes
+    for row in ["7 cache", "8 old"] {
+        let l = line(row);
+        assert!(l.trim_end().ends_with("not reached"), "{l}");
+    }
+    assert!(line(" cache").contains("host-c 7 cache"), "{t}");
+    assert!(!line(" db").contains("not reached"), "{t}");
+    // the selection reaches a machine's rows through its folder: chosen, dim, left out of the door
+    cursor_on(&mut p, "host-b");
+    p.key(Key::Char('a'));
+    assert_eq!(p.chosen.len(), 1);
+    assert_eq!(p.chosen_tabs().1, 1);
+}
+
+/// `o` on a machine's folder, or on a row of it, folds it here only (nothing for the bar); Enter on it unfolds it; the cursor stays on the
+/// folder; Tab goes to it as to any folder.
+#[test]
+fn a_machines_folder_folds_here() {
+    let mut p = panel(&remote_answer());
+    cursor_on(&mut p, "logs");
+    assert_eq!(p.key(Key::Char('o')), Then::Stay);
+    assert!(!shape(&p).contains(&"logs".to_owned()), "{:?}", shape(&p));
+    assert!(
+        matches!(p.lines[p.cur.at()], Line::Folder(i) if p.folders[i].name == "host-b"),
+        "{:?}",
+        shape(&p)
+    );
+    assert!(text(&mut p, 120, 40).contains("▸ host-b ●"));
+    // a news keeps it folded
+    p.news(
+        from_wire(&daneel_json::parse(&remote_answer()).expect("JSON")).expect("an answer"),
+        0,
+    );
+    assert!(!shape(&p).contains(&"logs".to_owned()));
+    assert_eq!(p.key(Key::Enter), Then::Stay);
+    assert!(shape(&p).contains(&"logs".to_owned()));
+    // a group named as a machine is its own folder
+    let mut q = panel(&remote_answer().replace(r#""group":"web""#, r#""group":"host-b""#));
+    assert_eq!(
+        shape(&q).iter().filter(|l| l.contains("host-b]")).count(),
+        2,
+        "{:?}",
+        shape(&q)
+    );
+    cursor_on(&mut q, "front");
+    assert!(matches!(q.key(Key::Char('o')), Then::Fold { .. }));
+    assert!(shape(&q).contains(&"logs".to_owned()), "{:?}", shape(&q));
+    // the machine's folder folded first: o on the group of its name still folds the group (audit: it asked to unfold it)
+    let mut q = panel(&remote_answer().replace(r#""group":"web""#, r#""group":"host-b""#));
+    cursor_on(&mut q, "logs");
+    assert_eq!(q.key(Key::Char('o')), Then::Stay);
+    let machine = q.cur.at();
+    assert!(matches!(q.lines[machine], Line::Folder(i) if q.folders[i].machine.is_some()));
+    // a news keeps the cursor on the machine's folder, not on the group's of the same name, listed first (the folder key)
+    q.news(
+        from_wire(
+            &daneel_json::parse(
+                &remote_answer().replace(r#""group":"web""#, r#""group":"host-b""#),
+            )
+            .expect("JSON"),
+        )
+        .expect("an answer"),
+        0,
+    );
+    assert!(
+        matches!(q.lines[q.cur.at()], Line::Folder(i) if q.folders[i].machine.is_some()),
+        "{:?}",
+        shape(&q)
+    );
+    cursor_on(&mut q, "front");
+    assert!(
+        matches!(q.key(Key::Char('o')), Then::Fold { folded: true, .. }),
+        "{:?}",
+        shape(&q)
+    );
+    // Tab: infra, web, host-b's, host-c's, then this machine's heading's row
+    cursor_on(&mut p, "api");
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        p.key(Key::Tab);
+        seen.push(match p.lines[p.cur.at()] {
+            Line::Folder(i) => p.folders[i].name.clone(),
+            Line::Pane { host, pane, .. } => p.hosts[host].panes[pane].window_name.clone(),
+            _ => "?".to_owned(),
+        });
+    }
+    assert_eq!(seen, ["infra", "web", "host-b", "host-c", "notes"]);
+}
+
+#[test]
+fn a_rows_group_is_never_a_machines_folder_of_its_name() {
+    let folder = |name: &str, machine: Option<usize>| crate::model::Folder {
+        name: name.to_owned(),
+        key: name.to_owned(),
+        machine,
+        slot: 0,
+        folded: false,
+        counts: Default::default(),
+        snoozed: 0,
+        idle: 0,
+        machines: Vec::new(),
+        waiting: 0,
+        rows: Vec::new(),
+    };
+    // a machine's folder listed before the group of its name (blocks lists groups first; this is the guard, not the order)
+    let folders = [folder("host-b", Some(1)), folder("host-b", None)];
+    assert_eq!(
+        crate::model::folder_of(&folders, 0, Some("host-b")),
+        Some(1)
+    );
+    assert_eq!(crate::model::folder_of(&folders, 1, None), Some(0));
+    assert_eq!(crate::model::folder_of(&folders, 2, None), None);
 }

@@ -283,9 +283,15 @@ pub(crate) enum Line {
     },
 }
 
-/// A group's folder as `arrange` made it.
+/// A folder as `arrange` made it: a group's, or another machine's for its rows in no group (daneel_client::blocks).
 pub(crate) struct Folder {
+    /// The group's name, or the machine's host name.
     pub(crate) name: String,
+    /// What the cursor knows it by: the group's name, or the machine's behind a control character no group name has (a group may be named as
+    /// a machine is).
+    pub(crate) key: String,
+    /// A machine's folder: its index in `hosts`.
+    pub(crate) machine: Option<usize>,
     pub(crate) slot: u8,
     pub(crate) folded: bool,
     /// Its rows' states, as a host's heading counts its panes': each state's, the snoozed ones, the ones with no state.
@@ -298,8 +304,16 @@ pub(crate) struct Folder {
     pub(crate) waiting: usize,
     /// Every row of it that is listed: under it (folded or not) and in NEED YOU.
     pub(crate) rows: Vec<(usize, usize)>,
-    /// Where its first row is: another machine's after this one's, then by host and the host's own order.
-    first: (bool, usize, usize),
+}
+
+/// The folder a row stands in: its group's, or for a row in no group its machine's, if that machine has one.
+pub(crate) fn folder_of(folders: &[Folder], host: usize, group: Option<&str>) -> Option<usize> {
+    match group {
+        Some(g) => folders
+            .iter()
+            .position(|f| f.machine.is_none() && f.name == g),
+        None => folders.iter().position(|f| f.machine == Some(host)),
+    }
 }
 
 /// How long the fold that `o` asked for is shown before the poll's looks say it (`group fold` writes them; a poll in flight has the old ones).
@@ -427,6 +441,8 @@ pub struct Panel {
     pub(crate) folders: Vec<Folder>,
     /// What `o` asked for and when: shown until the looks say the same, `FOLD_WAIT` at most.
     fold_wish: Vec<(String, bool, Instant)>,
+    /// The machines whose folders `o` folded: for as long as the panel is open (a machine has no look on the bar to keep it in).
+    machine_folds: Vec<String>,
     /// The rows chosen (`a`, `A`, C-a), by pane: the row menu acts on them while there are any.
     pub(crate) chosen: Vec<Id>,
     /// Where `A` takes its range from: the last row chosen by itself.
@@ -503,6 +519,7 @@ impl Panel {
             looks: Vec::new(),
             folders: Vec::new(),
             fold_wish: Vec::new(),
+            machine_folds: Vec::new(),
             chosen: Vec::new(),
             anchor: None,
             sel_menu: None,
@@ -818,6 +835,9 @@ impl Panel {
     /// folded away leaves the cursor on its folder.
     fn fold(&mut self) -> Then {
         let name = match self.lines.get(self.cur.at()) {
+            Some(Line::Folder(i)) if self.folders[*i].machine.is_some() => {
+                return self.fold_machine(*i);
+            }
             Some(Line::Folder(i)) => self.folders[*i].name.clone(),
             Some(Line::Pane { host, pane, .. }) => match &self.hosts[*host].panes[*pane].group {
                 Some(g) if self.groups_on => g.clone(),
@@ -826,6 +846,9 @@ impl Panel {
                     return Then::Stay;
                 }
                 None => {
+                    if let Some(i) = folder_of(&self.folders, *host, None) {
+                        return self.fold_machine(i);
+                    }
                     self.brief(daneel_i18n::panelview::NOT_IN_A_GROUP.get().to_owned());
                     return Then::Stay;
                 }
@@ -835,12 +858,27 @@ impl Panel {
                 return Then::Stay;
             }
         };
-        let folded = !self.folders.iter().any(|f| f.name == name && f.folded);
+        let folded = !self
+            .folders
+            .iter()
+            .any(|f| f.machine.is_none() && f.name == name && f.folded);
         self.fold_wish.retain(|w| w.0 != name);
         self.fold_wish.push((name.clone(), folded, Instant::now()));
         self.arrange();
         self.cur.meant();
         Then::Fold { name, folded }
+    }
+
+    /// A machine's folder folds or unfolds here only: the bar has no look of a machine to keep it in.
+    fn fold_machine(&mut self, i: usize) -> Then {
+        let name = &self.folders[i].name;
+        match self.machine_folds.iter().position(|m| m == name) {
+            Some(at) => drop(self.machine_folds.remove(at)),
+            None => self.machine_folds.push(name.clone()),
+        }
+        self.arrange();
+        self.cur.meant();
+        Then::Stay
     }
 
     /// A mouse button, where the panel was last drawn (`Terminal::mouse`). Board 29: a right click on a row opens its menu; a left one
@@ -1296,8 +1334,7 @@ impl Panel {
         let mut folders = folders;
         if !folders.is_empty() {
             let of = |&(h, p): &(usize, usize)| {
-                let g = hosts[h].panes[p].group.as_deref()?;
-                folders.iter().position(|f| f.name == g)
+                folder_of(&folders, h, hosts[h].panes[p].group.as_deref())
             };
             let mut under: Vec<Vec<(usize, usize)>> = vec![Vec::new(); folders.len()];
             others.retain(|r| match of(r) {
@@ -1376,7 +1413,9 @@ impl Panel {
         }
         for (h, host) in hosts.iter().enumerate() {
             let host_ok = self.only_host.as_ref().is_none_or(|n| *n == host.name);
-            if host_ok && (all || others.peek().is_some_and(|o| o.0 == h)) {
+            // a machine with a folder of its own: the folder says what its heading would
+            let foldered = folders.iter().any(|f| f.machine == Some(h));
+            if host_ok && !foldered && (all || others.peek().is_some_and(|o| o.0 == h)) {
                 lines.push(Line::Host(h));
             }
             while let Some(o) = others.next_if(|o| o.0 == h) {
@@ -1407,18 +1446,18 @@ impl Panel {
                             && h.name == s.host
                     }
                     Line::Order(i) => s.order.as_ref() == Some(&inbox[*i].id),
-                    Line::Folder(i) => s.folder.as_ref() == Some(&folders_now[*i].name),
+                    Line::Folder(i) => s.folder.as_ref() == Some(&folders_now[*i].key),
                     _ => false,
                 });
                 // a row folded away: its folder
                 at.or_else(|| {
                     let h = hosts
                         .iter()
-                        .find(|h| h.name == s.host && h.server == s.server)?;
-                    let g = h.panes.iter().find(|p| p.pane_id == s.pane)?.group.as_ref()?;
-                    lines.iter().position(|l| {
-                        matches!(l, Line::Folder(i) if folders_now[*i].folded && folders_now[*i].name == *g)
-                    })
+                        .position(|h| h.name == s.host && h.server == s.server)?;
+                    let r = hosts[h].panes.iter().find(|p| p.pane_id == s.pane)?;
+                    let i = folder_of(folders_now, h, r.group.as_deref())
+                        .filter(|&i| folders_now[i].folded)?;
+                    lines.iter().position(|l| *l == Line::Folder(i))
                 })
             },
             // Gone: whatever is there now, or the next, or the one before.
@@ -1442,45 +1481,73 @@ impl Panel {
 }
 
 impl Panel {
-    /// Each group of the rows there are (listed or not: a folder whose rows all wait still says so), with its colour, its fold and its counts;
-    /// none with panel.groups off.
+    /// Each group of the rows there are (listed or not: a folder whose rows all wait still says so), with its colour, its fold and its counts,
+    /// then a folder for each other machine with rows in no group, in daneel_client::blocks's order; none with panel.groups off, and none
+    /// where no row is in a group (the machines' headings then hold their rows, as ever). A machine not reached keeps its rows in its folders;
+    /// they are not counted as live (`HostPanes::counts`).
     fn make_folders(&self) -> Vec<Folder> {
-        let mut folders: Vec<Folder> = Vec::new();
+        use daneel_client::blocks::{Block, Held, blocks};
         if !self.groups_on {
-            return folders;
+            return Vec::new();
         }
         let own = self.own.name.as_deref();
-        for (h, host) in self.hosts.iter().enumerate() {
-            let mine = Some(host.name.as_str()) == own;
-            for (p, r) in host.panes.iter().enumerate() {
-                let Some(g) = r.group.as_deref() else {
-                    continue;
+        let listed = |r: &PaneRow| r.agent() || self.show_shells;
+        let held: Vec<Held> = self
+            .hosts
+            .iter()
+            .map(|h| Held {
+                host: &h.name,
+                groups: h
+                    .panes
+                    .iter()
+                    .filter(|r| listed(r))
+                    .map(|r| r.group.as_deref())
+                    .collect(),
+            })
+            .collect();
+        let order = blocks(own, &[], &held);
+        if !order.iter().any(|b| matches!(b, Block::Group(_))) {
+            return Vec::new();
+        }
+        let mut folders: Vec<Folder> = order
+            .iter()
+            .map(|b| {
+                let (name, machine) = match *b {
+                    Block::Group(g) => (g.to_owned(), None),
+                    Block::Machine(h) => (self.hosts[h].name.clone(), Some(h)),
                 };
-                if !r.agent() && !self.show_shells {
-                    continue;
+                let key = match machine {
+                    Some(_) => format!("\u{1}{name}"),
+                    None => name.clone(),
+                };
+                let folded = machine.is_some() && self.machine_folds.contains(&name);
+                Folder {
+                    name,
+                    key,
+                    machine,
+                    slot: 0,
+                    folded,
+                    counts: [0; STATES],
+                    snoozed: 0,
+                    idle: 0,
+                    machines: machine.into_iter().collect(),
+                    waiting: 0,
+                    rows: Vec::new(),
                 }
-                let at = match folders.iter().position(|f| f.name == g) {
-                    Some(i) => i,
-                    None => {
-                        folders.push(Folder {
-                            name: g.to_owned(),
-                            slot: 0,
-                            folded: false,
-                            counts: [0; STATES],
-                            snoozed: 0,
-                            idle: 0,
-                            machines: Vec::new(),
-                            waiting: 0,
-                            rows: Vec::new(),
-                            first: (!mine, h, p),
-                        });
-                        folders.len() - 1
-                    }
+            })
+            .collect();
+        for (h, host) in self.hosts.iter().enumerate() {
+            let live = host.counts();
+            for r in host.panes.iter().filter(|r| listed(r)) {
+                let Some(at) = folder_of(&folders, h, r.group.as_deref()) else {
+                    continue;
                 };
                 let f = &mut folders[at];
-                f.first = f.first.min((!mine, h, p));
                 if !f.machines.contains(&h) {
                     f.machines.push(h);
+                }
+                if !live {
+                    continue;
                 }
                 match rank(r.state) {
                     Some(0) if r.snoozed > 0 => f.snoozed += 1,
@@ -1490,20 +1557,24 @@ impl Panel {
                 }
             }
         }
-        folders.sort_by_key(|f| f.first);
         // this machine first among its machines
         for f in &mut folders {
             f.machines
                 .sort_by_key(|&h| (Some(self.hosts[h].name.as_str()) != own, h));
         }
         let mut auto: Option<Vec<u8>> = None;
-        for i in 0..folders.len() {
+        let groups = order
+            .iter()
+            .take_while(|b| matches!(b, Block::Group(_)))
+            .count();
+        for i in 0..groups {
             let look = self.looks.iter().find(|l| l.name == folders[i].name);
             folders[i].slot = match look {
                 Some(l) => l.slot,
                 // a group the poll has not given a look yet: the automatic colours, in this order
                 None => auto.get_or_insert_with(|| {
-                    let names: Vec<&str> = folders.iter().map(|f| f.name.as_str()).collect();
+                    let names: Vec<&str> =
+                        folders[..groups].iter().map(|f| f.name.as_str()).collect();
                     daneel_client::group::auto_looks(&names)
                 })[i],
             };
@@ -1761,7 +1832,7 @@ fn id_of(hosts: &[HostPanes], inbox: &[Waiting], folders: &[Folder], l: &Line) -
             server: None,
             pane: 0,
             order: None,
-            folder: Some(folders.get(*i)?.name.clone()),
+            folder: Some(folders.get(*i)?.key.clone()),
         }),
         Line::Order(i) => Some(Id {
             host: String::new(),

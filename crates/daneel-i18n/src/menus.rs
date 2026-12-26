@@ -178,6 +178,12 @@ crate::texts! {
     PANE_ERROR = "error";
     /// the same
     PANE_IDLE = "idle";
+    /// a question's line for one tab, after its machine, session, number and name: it asks
+    TAB_ASKING = "asking";
+    /// the same: it works
+    TAB_WORKING = "working";
+    /// the same: it is done
+    TAB_DONE = "done";
     /// the question's line for the tabs that work; {0}: how many, {1}: their names
     WORKING_TABS = "{0} working: {1}";
     /// the same for those that ask

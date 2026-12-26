@@ -1569,9 +1569,20 @@ impl Panel {
             f.put(x, y, self.label(&h.name), host, c.host);
             x += c.host + 1;
         }
-        let age = self.age(p);
+        // a machine not reached: its row stays under its folder with the last state seen, and says so where the age goes (a heading says it
+        // for the rows under it, NEED YOU's row its own way)
+        let away = !waiting && h.health != Health::Ok && self.in_folder(at.0, p);
+        let age = if away {
+            Some(pv::NOT_REACHED.get().to_owned())
+        } else {
+            self.age(p)
+        };
         // Its number last, where the line ends.
-        let mut end = if w > 30 { w - 6 } else { w };
+        let mut end = match &age {
+            Some(t) if away && w > 30 => w.saturating_sub(2 + columns(t)),
+            _ if w > 30 => w - 6,
+            _ => w,
+        };
         if c.usage {
             if p.agent() {
                 let style = match p.usage {
@@ -1616,7 +1627,10 @@ impl Panel {
             // NEED YOU's row says its group, at its end in the group's colour, where the words keep 20 columns
             if waiting
                 && let Some(g) = p.group.as_deref()
-                && let Some(f0) = self.folders.iter().find(|f0| f0.name == g)
+                && let Some(f0) = self
+                    .folders
+                    .iter()
+                    .find(|f0| f0.machine.is_none() && f0.name == g)
             {
                 let wide = 1 + columns(g);
                 if x + 20 + wide < end {
@@ -1634,7 +1648,14 @@ impl Panel {
             f.put(x, y, &what, faint(style), end.saturating_sub(x));
         }
         if let Some(t) = age.filter(|_| w > 30) {
-            f.put(w - 1 - columns(&t), y, &t, faint_style(), age_width());
+            let room = if away { columns(&t) } else { age_width() };
+            f.put(
+                w.saturating_sub(1 + columns(&t)),
+                y,
+                &t,
+                faint_style(),
+                room,
+            );
         }
     }
 
@@ -1760,6 +1781,11 @@ impl Panel {
         p.group.is_some() && !self.folders.is_empty()
     }
 
+    /// A row that stands under a folder: its group's, or its machine's.
+    fn in_folder(&self, host: usize, p: &PaneRow) -> bool {
+        self.foldered(p) || self.folders.iter().any(|f| f.machine == Some(host))
+    }
+
     /// A group's folder: `▾ name · its machines` in its colour (`▸`, `folded` and what of it is in NEED YOU when folded), its counts at the
     /// right as a host's heading has them.
     fn folder_row(&self, f: &mut Frame, y: usize, at: usize, selected: bool) {
@@ -1769,19 +1795,33 @@ impl Panel {
             f.paint(y, on(text_style(), theme::selected()));
             f.put(0, y, theme::glyph("◆"), own_style(), 1);
         }
-        let colour = ink(daneel_client::bar_menu::slot_colour(g.slot));
         let mark = if g.folded {
             theme::glyph("▸")
         } else {
             theme::glyph("▾")
         };
-        let mut x = f.put(1, y, mark, colour, w) + 1;
-        x = f.put(x, y, &g.name, bold(colour), w);
-        let mut first = true;
-        for &m in &g.machines {
-            x = f.put(x, y, if first { " · " } else { ", " }, faint_style(), w);
-            x = f.put(x, y, self.label(&self.hosts[m].name), faint_style(), w);
-            first = false;
+        let mut x;
+        if let Some(h) = g.machine {
+            // another machine's rows in no group: its heading, folded as a group's folder is
+            x = f.put(1, y, mark, head_style(), w) + 1;
+            x = self.host_said(f, y, x, &self.hosts[h]);
+        } else {
+            let colour = ink(daneel_client::bar_menu::slot_colour(g.slot));
+            x = f.put(1, y, mark, colour, w) + 1;
+            x = f.put(x, y, &g.name, bold(colour), w);
+            let mut first = true;
+            for &m in &g.machines {
+                x = f.put(x, y, if first { " · " } else { ", " }, faint_style(), w);
+                let host = &self.hosts[m];
+                let label = self.label(&host.name);
+                if host.health == Health::Ok {
+                    x = f.put(x, y, label, faint_style(), w);
+                } else {
+                    let said = pv::MACHINE_NOT_REACHED.fill(&[&label]).to_string();
+                    x = f.put(x, y, &said, faint_style(), w);
+                }
+                first = false;
+            }
         }
         if g.folded {
             x = f.put(x, y, " · ", faint_style(), w);
@@ -1793,31 +1833,20 @@ impl Panel {
             x = f.put(x, y, &said, faint_style(), w);
         }
         let idle = if w >= 80 { g.idle } else { 0 };
-        let some = g.counts.iter().copied().zip(marks()).chain([
-            (g.snoozed, (theme::glyph("◷"), faint_style())),
-            (idle, ("·", faint_style())),
-        ]);
-        let some: Vec<_> = some
-            .filter(|s| s.0 > 0)
-            .map(|(n, (m, style))| (m, style, n.to_string()))
-            .collect();
-        let wide: usize = some.iter().map(|s| 2 + s.2.len()).sum();
-        if x + 1 + wide > w {
-            return;
-        }
-        let mut x = w - wide;
-        for (i, (m, style, n)) in some.iter().enumerate() {
-            x = f.put(x, y, m, *style, 1);
-            let style = if style.bg == 0 { *style } else { text_style() };
-            x = f.put(x, y, n, style, w) + usize::from(i + 1 < some.len());
-        }
+        counts_right(f, y, x, &g.counts, g.snoozed, idle);
     }
 
     fn heading(&self, f: &mut Frame, y: usize, h: &HostPanes) {
+        let x = self.host_said(f, y, 1, h);
+        self.heading_counts(f, y, x, h);
+    }
+
+    /// A host's name and what is known of it, as its heading says them, from `x`; where it ended.
+    fn host_said(&self, f: &mut Frame, y: usize, x: usize, h: &HostPanes) -> usize {
         let w = f.width();
         let hidden = self.hides(&h.name);
         let mut x = f.put(
-            1,
+            x,
             y,
             self.label(&h.name),
             if hidden { faint_style() } else { head_style() },
@@ -1922,6 +1951,12 @@ impl Panel {
                 }
             }
         }
+        x
+    }
+
+    /// The right of a host's heading: its counts, or while calm what it has open.
+    fn heading_counts(&self, f: &mut Frame, y: usize, x: usize, h: &HostPanes) {
+        let w = f.width();
         // board 43 A: what it has open, in place of the counts
         if self.calm {
             let at = self.hosts.iter().position(|o| o.name == h.name);
@@ -1950,25 +1985,7 @@ impl Panel {
                 None => {}
             }
         }
-        let some = n.iter().copied().zip(marks()).chain([
-            (snoozed, (theme::glyph("◷"), faint_style())),
-            (idle, ("·", faint_style())),
-        ]);
-        let some: Vec<_> = some
-            .filter(|s| s.0 > 0)
-            .map(|(n, (m, style))| (m, style, n.to_string()))
-            .collect();
-        let wide: usize = some.iter().map(|s| 2 + s.2.len()).sum();
-        if x + 1 + wide > w {
-            return;
-        }
-        let mut x = w - wide;
-        for (i, (m, style, n)) in some.iter().enumerate() {
-            x = f.put(x, y, m, *style, 1);
-            // Only the mark is on a plate.
-            let style = if style.bg == 0 { *style } else { text_style() };
-            x = f.put(x, y, n, style, w) + usize::from(i + 1 < some.len());
-        }
+        counts_right(f, y, x, &n, snoozed, idle);
     }
 
     /// The last lines of the selected pane.
@@ -2716,6 +2733,37 @@ fn work(p: &PaneRow, waiting: bool, narrow: bool, now: i64, offset: i64) -> (Str
         format!("{} · {title}", p.command)
     };
     (t, text_style())
+}
+
+/// The counts at the right of a heading or a folder row, where they fit after `x`: each state's, the snoozed, the idle (none where 0).
+fn counts_right(
+    f: &mut Frame,
+    y: usize,
+    x: usize,
+    n: &[usize; STATES],
+    snoozed: usize,
+    idle: usize,
+) {
+    let w = f.width();
+    let some = n.iter().copied().zip(marks()).chain([
+        (snoozed, (theme::glyph("◷"), faint_style())),
+        (idle, ("·", faint_style())),
+    ]);
+    let some: Vec<_> = some
+        .filter(|s| s.0 > 0)
+        .map(|(n, (m, style))| (m, style, n.to_string()))
+        .collect();
+    let wide: usize = some.iter().map(|s| 2 + s.2.len()).sum();
+    if x + 1 + wide > w {
+        return;
+    }
+    let mut x = w - wide;
+    for (i, (m, style, n)) in some.iter().enumerate() {
+        x = f.put(x, y, m, *style, 1);
+        // Only the mark is on a plate.
+        let style = if style.bg == 0 { *style } else { text_style() };
+        x = f.put(x, y, n, style, w) + usize::from(i + 1 < some.len());
+    }
 }
 
 /// The age column at a row's end: four cells, or what `now` takes in the language drawn ("ahora", "teraz").

@@ -199,6 +199,8 @@ pub struct Ask<'a> {
     pub width: usize,
     /// This machine's name: a line names each tab's machine first, a view's the other's.
     pub here: &'a str,
+    /// The name of the session the tabs are in: a line says `machine · session:number name`.
+    pub session: &'a str,
 }
 
 /// The tabs' names, as a warning names them.
@@ -211,6 +213,21 @@ fn named(tabs: &[&Tab]) -> String {
         out.push_str(&t.name);
     }
     out
+}
+
+/// A tab's line in the question, its machine first: `host-a · main:3 db · working`. A view's tab is the other machine's session, whose
+/// session and number this machine does not know: `host-b · db · asking`.
+fn tab_line(a: &Ask, t: &Tab, does: Option<&daneel_i18n::T>) -> String {
+    let mut line = if t.machine.is_empty() {
+        format!("{} · {}:{} {}", a.here, a.session, t.index, t.name)
+    } else {
+        format!("{} · {}", t.machine, t.name)
+    };
+    if let Some(d) = does {
+        line.push_str(" · ");
+        line.push_str(d.get());
+    }
+    line
 }
 
 /// A line of the question that says something and cannot be chosen. `ink` none: dim, for what cannot be done.
@@ -366,12 +383,16 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
     };
     let mut entries = Vec::with_capacity(counted.len() + panes.len() + facts.len() + 4);
     for t in &counted {
-        let machine = if t.machine.is_empty() {
-            a.here
+        let does = if asks(t) {
+            Some(&text::TAB_ASKING)
+        } else if works(t) {
+            Some(&text::TAB_WORKING)
+        } else if t.state == "done" || has(t, |p| p.done) {
+            Some(&text::TAB_DONE)
         } else {
-            &t.machine
+            None
         };
-        entries.push(said(mark(t), format!("{machine} {}", t.name), text_ink));
+        entries.push(said(mark(t), tab_line(a, t, does), text_ink));
     }
     for line in panes {
         entries.push(said(None, format!("  {line}"), text_ink));
@@ -489,6 +510,8 @@ struct Read {
     panes: Vec<Pane>,
     elsewhere: Vec<(u32, u32)>,
     here: String,
+    /// The session's name, as its lines say it.
+    session: String,
 }
 
 impl Read {
@@ -510,8 +533,23 @@ fn read_ask(
 ) -> Result<Read, Error> {
     let act =
         Act::of(what).ok_or_else(|| Error::new(Code::Usage, "bar-menu ask close|restart …"))?;
-    // first: were the server to start anew while the rest is read, the answer is refused
-    let server = server(config)?;
+    // first: were the server to start anew while the rest is read, the answer is refused; the session's name in the same call (the server's
+    // form is digits and `-`, the name may hold anything)
+    let got = tmux(
+        config,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            session,
+            &format!("{SERVER}|#{{session_name}}"),
+        ],
+    )?;
+    let (server, session_name) = got
+        .trim_end_matches('\n')
+        .split_once('|')
+        .unwrap_or((&got, ""));
+    let (server, session_name) = (server.to_owned(), session_name.to_owned());
     let tabs = read(config, session)?;
     let window = match of {
         Of::Chosen | Of::Named(_) | Of::Ids(_) => None,
@@ -580,6 +618,7 @@ fn read_ask(
         panes,
         elsewhere,
         here,
+        session: session_name,
     })
 }
 
@@ -613,6 +652,7 @@ pub fn open_ask(
         rows: c.height as usize,
         width: c.width,
         here: &got.here,
+        session: &got.session,
     };
     let Some(mut m) = question(&ask, &r) else {
         return Ok(());
@@ -774,6 +814,7 @@ pub fn open_door(
         rows: c.height as usize,
         width: c.width,
         here: &got.here,
+        session: &got.session,
     };
     let Some(m) = question(&ask, &r) else {
         return Ok(None);
@@ -854,6 +895,7 @@ pub fn long(
         rows: c.height as usize,
         width: c.width,
         here: &got.here,
+        session: &got.session,
     };
     let Some(m) = question(&ask, &r) else {
         return Ok(None);

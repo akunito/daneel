@@ -2154,3 +2154,64 @@ fn the_panel_shows_each_sessions_share_of_this_machines_use() {
         );
     }
 }
+
+/// Another machine's rows in the panel's folders, as the service reads them over the lab's ssh: host-b's tab put in a group on host-b's own
+/// tmux (snapshot4) stands in that group's folder beside this machine's tab of the same group; host-a's row in no group stands in a folder of
+/// host-a's, after the groups. Negative: before host-b's group is set, its row is in a folder of host-b's and not in infra's.
+#[test]
+fn another_machines_rows_stand_in_their_groups_folder() {
+    let Some(l) = Lab::with("p1rem", r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}"}}"#,
+            h.path("host-c/tmux").display()
+        )
+    }) else {
+        return;
+    };
+    for (host, name) in [("host-a", "logs"), ("host-b", "db"), ("host-c", "api")] {
+        l.h.tmux(host, &["rename-window", "-t", "main:0", name]);
+        l.set_state(host, "working");
+    }
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "infra"],
+    );
+    let _svc = l.service();
+    let s = Server::start("p1panel");
+    s.ok(&["set-option", "-g", "status", "off"]);
+    s.ok(&["set-option", "-g", "window-style", "fg=white,bg=black"]);
+    resize(&s, 120, 30);
+    run(&s, &l.h.path(""), &l.h.runtime());
+    let at = |t: &str, what: &str| t.lines().position(|l| l.contains(what));
+    // a row's own line, not the preview's title (where the cursor starts depends on which answer came first)
+    let row = |t: &str, what: &str| {
+        t.lines()
+            .find(|l| l.contains(what) && !l.contains("preview"))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // host-b's row in no group yet: in host-b's folder, after infra's, not saying its machine
+    let t = wait_for(&s, |t| {
+        t.contains("▾ infra · host-c") && t.contains("▾ host-b ●") && t.contains(" 0 db")
+    });
+    assert!(!row(&t, " 0 db").contains("host-b"), "{t}");
+    assert!(at(&t, "▾ infra") < at(&t, "host-c 0 api"), "{t}");
+    assert!(at(&t, "▾ host-b ●") < at(&t, " 0 db"), "{t}");
+    // on host-b's own tmux: the same group
+    l.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "infra"],
+    );
+    let t = wait_for(&s, |t| t.contains("▾ infra · host-c, host-b"));
+    let (folder, api, db) = (
+        at(&t, "▾ infra · host-c, host-b"),
+        at(&t, "host-c 0 api"),
+        at(&t, "host-b 0 db"),
+    );
+    assert!(folder < api && api < db, "{t}");
+    assert!(!t.contains("▾ host-b"), "{t}");
+    // host-a's row in no group: a folder of its own, after the groups, the row under it
+    let (a, logs) = (at(&t, "▾ host-a ●"), at(&t, " 0 logs"));
+    assert!(a.is_some() && db < a && a < logs, "{t}");
+    assert!(!row(&t, " 0 logs").contains("host-a"), "{t}");
+}

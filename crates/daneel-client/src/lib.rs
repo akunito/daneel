@@ -14,6 +14,7 @@ mod asleep;
 mod bar;
 pub mod bar_layout;
 pub mod bar_menu;
+pub mod blocks;
 pub mod clock;
 pub mod continue_here;
 mod desktop;

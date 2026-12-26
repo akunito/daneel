@@ -12,6 +12,7 @@ const REACH: Reach = Reach {
 fn tab(id: u32, name: &str, state: &str, machine: &str) -> Tab {
     Tab {
         id,
+        index: id,
         name: name.to_owned(),
         state: state.to_owned(),
         machine: machine.to_owned(),
@@ -35,6 +36,7 @@ fn asked(act: Act, group: Option<&str>, tabs: &[Tab], panes: &[Pane], rows: usiz
         rows,
         width: 80,
         here: "host-a",
+        session: "main",
     };
     question(&ask, &REACH).expect("a question")
 }
@@ -83,9 +85,9 @@ fn the_question_names_the_tabs_and_who_is_busy_and_answers_no_first() {
     assert_eq!(
         lines(&m),
         [
-            "⧗ host-a alpha",
-            "! host-a bravo",
-            "host-a charlie",
+            "⧗ host-a · main:1 alpha · working",
+            "! host-a · main:2 bravo · asking",
+            "host-a · main:3 charlie",
             "---",
             "1 working: alpha",
             "1 asking: bravo",
@@ -111,7 +113,9 @@ fn every_name_is_listed_and_a_question_too_tall_for_the_menu_is_not_one() {
     let mut m = asked(Act::Close, Some("web"), &tabs, &panes, 40);
     assert_eq!(m.title, "close 11 tabs of web?");
     let all = lines(&m);
-    let names: Vec<String> = (1..=11).map(|i| format!("host-a t{i}")).collect();
+    let names: Vec<String> = (1..=11)
+        .map(|i| format!("host-a · main:{i} t{i}"))
+        .collect();
     assert_eq!(all[..11], names[..]);
     assert_eq!(
         all[11..14],
@@ -140,7 +144,7 @@ fn every_name_is_listed_and_a_question_too_tall_for_the_menu_is_not_one() {
     assert_eq!(
         lines(&m)
             .iter()
-            .filter(|l| l.starts_with("host-a t"))
+            .filter(|l| l.starts_with("host-a · main:"))
             .count(),
         30
     );
@@ -150,13 +154,25 @@ fn every_name_is_listed_and_a_question_too_tall_for_the_menu_is_not_one() {
     assert!(run.as_str().contains("@30/30"), "{}", run.as_str());
 }
 
-/// A view's line names its machine, the others this one.
+/// Every line is its machine first: this one's tab with its session and number, a view's tab with the other machine and its name (the session
+/// and number are the other machine's, not known here); then what it does where it does something.
 #[test]
 fn each_line_names_its_machine_first() {
-    let tabs = [tab(1, "alpha", "", ""), tab(2, "there", "ask", "host-b")];
-    let panes = [at(1, 1, ""), at(2, 2, "")];
+    let tabs = [
+        tab(1, "alpha", "", ""),
+        tab(2, "there", "ask", "host-b"),
+        tab(3, "gamma", "done", ""),
+    ];
+    let panes = [at(1, 1, ""), at(2, 2, ""), at(3, 3, "")];
     let m = asked(Act::Close, None, &tabs, &panes, 40);
-    assert_eq!(lines(&m)[..2], ["host-a alpha", "! host-b there"]);
+    assert_eq!(
+        lines(&m)[..3],
+        [
+            "host-a · main:1 alpha",
+            "! host-b · there · asking",
+            "✓ host-a · main:3 gamma · done"
+        ]
+    );
 }
 
 #[test]
@@ -177,7 +193,7 @@ fn restart_leaves_views_out_and_says_so() {
     assert_eq!(
         lines(&m),
         [
-            "host-a alpha",
+            "host-a · main:1 alpha",
             "---",
             "none working or asking",
             "-1 view of another machine is not restarted",
@@ -201,6 +217,7 @@ fn restart_leaves_views_out_and_says_so() {
         rows: 40,
         width: 80,
         here: "host-a",
+        session: "main",
     };
     assert!(question(&ask, &REACH).is_none());
 }
@@ -253,6 +270,7 @@ fn the_question_says_what_else_goes() {
         rows: 40,
         width: 80,
         here: "host-a",
+        session: "main",
     };
     let said = |a: &Ask| lines(&question(a, &REACH).expect("a question"));
     assert_eq!(
@@ -305,6 +323,7 @@ fn the_yes_carries_the_server_and_each_tabs_other_sessions() {
         rows: 40,
         width: 80,
         here: "host-a",
+        session: "main",
     };
     let m = question(&ask, &REACH).expect("a question");
     let Some(Entry::Item { run, .. }) = m.entries.last() else {
@@ -330,7 +349,11 @@ fn a_question_over_one_tab_names_its_panes() {
     let m = asked(Act::Restart, None, &tabs, &panes, 40);
     assert_eq!(
         lines(&m)[..3],
-        ["⧗ host-a alpha", "  stays · agent works", "  closes · cat"]
+        [
+            "⧗ host-a · main:1 alpha · working",
+            "  stays · agent works",
+            "  closes · cat"
+        ]
     );
     let m = asked(Act::Close, None, &tabs, &panes, 40);
     assert_eq!(
@@ -374,6 +397,7 @@ fn a_line_leaves_room_for_tmuxs_mark_of_a_cut_item() {
         rows: 40,
         width: 50,
         here: "a-machine-name",
+        session: "main",
     };
     let m = question(&ask, &REACH).expect("a question");
     let first = &lines(&m)[0];
