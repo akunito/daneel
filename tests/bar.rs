@@ -3424,31 +3424,38 @@ fn a_toast_is_seen_on_a_full_hosts_line() {
     let _s = l.service();
     let config = daneel_core::config::load_dir(&l.h.path("c/daneel")).expect("config");
     let runtime = l.h.runtime();
-    let toast = daneel_client::toast::Toast {
-        kind: daneel_client::toast::Kind::Result,
-        glyph: '◆',
-        subject: "seen".to_owned(),
-        text: "2 web · seen".to_owned(),
-    };
-    let last = |e: bool| {
-        let args: &[&str] = if e {
-            &["capture-pane", "-pe", "-t", "main:0"]
-        } else {
-            &["capture-pane", "-p", "-t", "main:0"]
-        };
-        l.h.tmux("outer", args)
-            .lines()
-            .last()
-            .unwrap_or("")
-            .to_owned()
+    // the last line with its styles, and its text without them: one capture for both, or the styles could be of a later draw (measured
+    // under load, 1 round in about 120: the line read whole was the last width's toast, still up, drawn at the new width; the toast sent for
+    // it replaced it from its first frame, the glyph alone, the chips took its room and two were cut, and that was the capture with styles)
+    let last = || {
+        let e =
+            l.h.tmux("outer", &["capture-pane", "-pe", "-t", "main:0"])
+                .lines()
+                .last()
+                .unwrap_or("")
+                .to_owned();
+        let mut text = String::with_capacity(e.len());
+        let mut parts = e.split("\x1b[");
+        text.push_str(parts.next().unwrap_or(""));
+        for p in parts {
+            text.push_str(p.split_once('m').map_or("", |(_, rest)| rest));
+        }
+        (text, e)
     };
     // the line to its cell, at each width (re-audit: a room a cell off either way passed a looser check): the chips cut where they do
     // not fit, the toast whole, this machine and the clock whole at the end
-    for (w, chips) in [
-        (40, "hosts …"),
-        (44, "hosts  hos…"),
-        (48, "hosts  host-a●…"),
+    // each width its own toast, of the same length: the line waited for is the one drawn with it, not with the last width's
+    for (w, chips, n) in [
+        (40, "hosts …", 2),
+        (44, "hosts  hos…", 4),
+        (48, "hosts  host-a●…", 8),
     ] {
+        let toast = daneel_client::toast::Toast {
+            kind: daneel_client::toast::Kind::Result,
+            glyph: '◆',
+            subject: "seen".to_owned(),
+            text: format!("{n} web · seen"),
+        };
         l.h.tmux(
             "outer",
             &[
@@ -3487,13 +3494,13 @@ fn a_toast_is_seen_on_a_full_hosts_line() {
             },
         );
         // the line itself is what is waited for (re-audit: the last width's line, its toast still up, could be read before the redraw)
-        let want = format!("{chips}   ◆ 2 web · seen  host-c  ");
-        daneel_lab::until(
+        let want = format!("{chips}   ◆ {n} web · seen  host-c  ");
+        let e = daneel_lab::until(
             "the line at that width",
             Duration::from_secs(5),
             Duration::from_millis(10),
             || {
-                let s = last(false);
+                let (s, e) = last();
                 let ok = s.len() == want.len() + 5
                     && s.starts_with(&want)
                     && s[want.len()..].bytes().enumerate().all(|(i, b)| {
@@ -3503,12 +3510,11 @@ fn a_toast_is_seen_on_a_full_hosts_line() {
                             b.is_ascii_digit()
                         }
                     });
-                ok.then_some(()).ok_or(format!("{w}: {s:?}"))
+                ok.then_some(e).ok_or(format!("{w}: {s:?}"))
             },
         );
         // past the cut the chip's styles end (re-audit: tmux's trim copies none after its limit, and the toast took the chip's paper and bold):
         // at the gap before the toast nothing is bold, and its paper is not the paper the … was drawn on where the cut is inside a chip
-        let e = last(true);
         let cut = e.find('…').expect("the …");
         let gap = cut + '…'.len_utf8() + e[cut..].find(' ').expect("the gap") - '…'.len_utf8();
         let (bold, paper) = sgr_at(&e[..gap]);
