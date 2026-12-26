@@ -848,9 +848,10 @@ pub fn open_rename(
         Ok(None) => Ok(()),
         Err(e) => Err(e),
     };
-    // a list that failed on the way leaves the rest of it undone
+    // Again from here, whatever the end: a list that failed on the way, or whose tmux was killed, leaves the rest of it undone; after one that
+    // ran it, taking out what is not there changes nothing.
+    let _ = tmux(config, &unmark);
     if let Err(e) = ended {
-        let _ = tmux(config, &unmark);
         return Err(Error::new(
             Code::Unknown,
             format!("tmux did not open the popup: {e}"),
@@ -859,8 +860,9 @@ pub fn open_rename(
     Ok(())
 }
 
-/// Nothing left of DANEEL_RENAMES but the blank it begins with: no variable.
-const UNMARKED: &str = "#{==:#{DANEEL_RENAMES}, }";
+/// Nothing left of DANEEL_RENAMES but blanks: no variable. Where it had gone already (client-detached's hook, before this list goes on) the
+/// write leaves it set and empty (measured on 3.8a), so not only the one blank it begins with.
+const UNMARKED: &str = "#{==:#{s/ //:DANEEL_RENAMES},}";
 
 /// DANEEL_RENAMES without the client's records, as a format the server evaluates against the value as it is then; a `.` in the name is only a
 /// `.` (select.nix).

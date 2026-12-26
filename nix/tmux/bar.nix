@@ -458,15 +458,17 @@ let
   # a menu, whose items are expanded as it opens, # in a key binding.
   renames = esc: rec {
     mark = what: ''set-environment -ghF DANEEL_RENAMES "${esc}{?${esc}{DANEEL_RENAMES},${esc}{DANEEL_RENAMES}, }#{client_name}${what} "'';
-    # the records of the client named by `who` out; a `.` in the name is only a `.` (select.nix); nothing left but the blank: no variable
-    unmark = who: ''set-environment -ghF DANEEL_RENAMES "${esc}{s| #{s/[.]/[.]/:${who}}[@^][0-9]*||:DANEEL_RENAMES}" ; if -F "${esc}{==:${esc}{DANEEL_RENAMES}, }" { set-environment -gu DANEEL_RENAMES }'';
+    # the records of the client named by `who` out; a `.` in the name is only a `.` (select.nix); nothing left but blanks: no variable. Not
+    # only the one blank: where the variable has gone already (the hook, an undo) the write leaves it set and empty (measured on 3.8a:
+    # `V=`), and `s/ //` takes every blank out
+    unmark = who: ''set-environment -ghF DANEEL_RENAMES "${esc}{s| #{s/[.]/[.]/:${who}}[@^][0-9]*||:DANEEL_RENAMES}" ; if -F "${esc}{==:${esc}{s/ //:DANEEL_RENAMES},}" { set-environment -gu DANEEL_RENAMES }'';
     # every client's bar: another one may show the tab
     redraw = ''run-shell -C "${esc}{L:refresh-client -S -t '${esc}{client_name}' ; }"'';
   };
   # a client that goes with its line open takes its marks with it
   renameGone = let r = renames "#"; in ''set-hook -g 'client-detached[16]' { if -F "#{m:* #{hook_client}[@^]*,#{DANEEL_RENAMES}}" { ${r.unmark "hook_client"} ; ${r.redraw} } }'';
   rename = esc: id: index: old: let r = renames esc; in lib.concatStringsSep " ; " [
-    ''if -F "#{e|>=|:#{client_width},24}" { ${r.mark id} ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; ${r.unmark "client_name"} ; ${r.redraw} } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} "set-option -w -t '${id}' -- @daneel_rename \"%%%\" ; rename-window -t '${id}' -- '##{@daneel_rename}' ; set-option -wu -t '${id}' @daneel_rename" }''
+    ''if -F "#{e|>=|:#{client_width},24}" { ${r.mark id} ; ${r.redraw} ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; ${r.unmark "client_name"} ; ${r.redraw} } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} "set-option -w -t '${id}' -- @daneel_rename \"%%%\" ; rename-window -t '${id}' -- '##{@daneel_rename}' ; set-option -wu -t '${id}' @daneel_rename" }''
   ];
   # the panel's Y (target id): a view tab's @daneel_target, or this machine's HOST/PID-START/PANE
   target = "#{?#{@daneel_target},#{@daneel_target},#{DANEEL_SELF}/#{pid}-#{start_time}/#{s/%//:pane_id}}";

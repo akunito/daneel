@@ -540,7 +540,8 @@ for t in $TMUXES; do
   for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE ESC RENAMES RENAMER RENAMING; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
   tm set -w -t main:0 @daneel_gline 1; tm set -w -t main:0 @daneel_gct 1
   traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; tm show -w -t main:0 | grep -E '^@daneel_g' || true; }
-  [ "$(traces | wc -l)" -ge 11 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
+  # 10 variables, 12 options of the session and 2 of the window, the three rename marks among them
+  [ "$(traces | wc -l)" -ge 24 ] && [ "$(traces | grep -cE '^DANEEL_RENAM(ES|ER|ING)=')" = 3 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
   tm source-file "$BAR_OFF"; [ -z "$(traces)" ] || { echo "$t: the undo left:" >&2; traces >&2; exit 1; }
   [ "$(tm show -qv -t main @hint)" = mine ] || { echo "$t: the undo took a person's own @hint" >&2; exit 1; }
   [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }

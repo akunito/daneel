@@ -466,6 +466,30 @@ fn a_client_that_goes_while_renaming_leaves_no_mark() {
     );
 }
 
+/// A line closed after its mark went (an undo of a change of generation took the variable, or the hook) leaves no variable behind: the
+/// write of the close leaves it set and empty (measured on 3.8a: `DANEEL_RENAMES=`), which nothing took out after a rollback (audit).
+#[test]
+fn a_line_closed_after_its_mark_went_leaves_no_variable() {
+    let Some((d, w, (x, y))) = renaming_desk("barrenameempty") else {
+        return;
+    };
+    let a = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    // a key of the client's own runs after what its rename list still has to do: tmux queues it behind (a client's queue is in order)
+    d.here
+        .ok(&["bind-key", "-n", "F12", "set-option", "-g", "@after", "1"]);
+    d.double_click(x + 1, y);
+    wait_held(&d, &[(&a, true)]);
+    d.here.ok(&["set-environment", "-gu", "DANEEL_RENAMES"]);
+    d.out.press_when("lab:0", "stub rename", &["Enter"]);
+    // the line covers the hosts line: READY back, the popup has gone and the key is the client's
+    d.out.press_when("lab:0", READY, &["F12"]);
+    d.here
+        .wait(&["show-options", "-gqv", "@after"], |t| t == "1");
+    let left = d.here.ok(&["show-environment", "-gh"]);
+    assert!(!left.contains("DANEEL_RENAMES"), "{left}");
+    wait_look(&d, &w, false);
+}
+
 /// Release check of 185f14b, D4: "Snooze 15 m" is in the tab menu of a tab with no agent. Greyed, as all that does not apply (no key, dim):
 /// tmux has no item that is gone where it does not apply, an empty one is a rule. And every greyed item says why (Panel release check F5).
 #[test]

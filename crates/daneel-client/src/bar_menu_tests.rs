@@ -591,4 +591,21 @@ fn a_clients_unmark_takes_its_own_records_alone() {
     assert_eq!(after(" /dev/pts/1^7 ", "/dev/pts/1"), None);
     // a client with no record changes nothing
     assert_eq!(after(all, "/dev/pts/2").as_deref(), Some(all));
+    // gone already (the hook took the last record while the list was open): no variable, not an empty one
+    t.ok(&["set-environment", "-gu", RENAMES]);
+    let unmark = unmarked("/dev/pts/1");
+    let words = [
+        "set-environment",
+        "-ghF",
+        RENAMES,
+        &unmark,
+        ";",
+        "if-shell",
+        "-F",
+        UNMARKED,
+        "set-environment -gu DANEEL_RENAMES",
+    ];
+    t.ok(&words);
+    let left = t.ok(&["show-environment", "-gh"]);
+    assert!(!left.contains("DANEEL_RENAMES"), "{left}");
 }
