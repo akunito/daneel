@@ -327,9 +327,8 @@ impl Inbox {
     fn text(&self) -> String {
         let mut s = format!("{HEADER} {}\n", self.next);
         for a in &self.open {
-            // the review holds no tab or newline (review_refused): the line stays whole
             s.push_str(&format!(
-                "{}\t{}\t{}-{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "{}\t{}\t{}-{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 a.id,
                 a.host,
                 a.server.0,
@@ -340,8 +339,14 @@ impl Inbox {
                 u8::from(a.seen),
                 a.agent,
                 a.conversation,
-                a.review
             ));
+            // only with a review: a line of nine fields is what a service of before reads, so a rollback keeps its asks. The review holds no
+            // tab or newline (review_refused): the line stays whole
+            if !a.review.is_empty() {
+                s.push('\t');
+                s.push_str(&a.review);
+            }
+            s.push('\n');
         }
         s
     }
@@ -1437,6 +1442,15 @@ mod tests {
         );
         i.review("host-a", 2, "only reads: fine \u{2764}\u{fe0f}");
         i.save().expect("save");
+        // a line with no review has the nine fields an older service reads: a rollback keeps its asks
+        let written = std::fs::read_to_string(&file).expect("read");
+        let fields: Vec<usize> = written
+            .lines()
+            .skip(1)
+            .map(|l| l.split('\t').count())
+            .collect();
+        assert_eq!(fields[0], 9, "{written:?}");
+        assert!(fields[1] > 9, "{written:?}");
         let back = Inbox::load(Some(file.clone()), &["host-a"]);
         assert_eq!(back.open(), i.open());
         assert_eq!(back.open()[1].review, "only reads: fine \u{2764}\u{fe0f}");
