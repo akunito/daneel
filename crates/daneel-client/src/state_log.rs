@@ -352,6 +352,7 @@ mod tests {
             dead: false,
             agent_start: Some(false),
             front_alone: None,
+            group: None,
         }
     }
 

@@ -202,7 +202,7 @@ pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)]) -> Value {
             Value::from(s)
         }
     };
-    Value::object([
+    let mut v = Value::object([
         ("session", Value::from(p.session.as_str())),
         ("window", int(p.window_index.into())),
         ("window_id", int(p.window_id.into())),
@@ -235,7 +235,14 @@ pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)]) -> Value {
         ),
         ("degree", Value::from(shown.degree.word())),
         ("why", Value::from(shown.why.word())),
-    ])
+    ]);
+    // snapshot4's group of the pane's window, as its own machine's tmux holds it: a name by the bar's rule (group::name_ok), else null; no key
+    // where the snapshot does not say (an agent of before), which group::tag_panes fills from a view tab here
+    if let (Some(g), Value::Object(o)) = (&p.group, &mut v) {
+        let named = Some(g.as_str()).filter(|g| crate::group::name_ok(g));
+        o.push(("group".to_owned(), named.map_or(Value::Null, Value::from)));
+    }
+    v
 }
 
 /// The panes of a list (`Report::json`) as lines to pick from: host, pane id, state, session:window, window name and path, separated by tabs. No field can

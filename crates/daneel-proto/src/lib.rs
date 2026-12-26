@@ -37,7 +37,7 @@ pub const PROTO: u32 = 1;
 
 /// What the agent says it can do, in its hello. A client reads these and ignores the ones it does not know: one more never breaks an older
 /// client (wire.rs header). `new` (board 46) is over the user's own login only, never the forced key.
-pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,snapshot3,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put";
+pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,snapshot3,snapshot4,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put";
 
 /// Field separator. tmux prints it raw only with `-u` or a UTF-8 locale: in the C locale it becomes `_` (measured on 3.7b), so the agent always passes `-u`.
 pub const US: char = '\u{1f}';
@@ -87,6 +87,13 @@ pub const AGENT_START: &str = "#{?#{m/r:(^|[^a-zA-Z0-9_.-]|\\\\[nt])(claude|open
 /// takes the groups from one `ps -A -o pid=,ppid=,pgid=,tpgid=` under its time limit (believed only when it ended well), only when some pane is one of these (about 20 ms at 558
 /// processes, measured); macOS's ps has pgid and tpgid too (not measured). A shell's prompt hook that forks into the shell's own group (a git
 /// prompt) can read 0 for a moment: counted for that poll.
+/// `snapshot4`'s field after snapshot3's: the window's group, the tab bar's `@daneel_group` (crates/daneel-client/src/group.rs), empty for none.
+/// A numbered verb rather than a line of its own: a client of before never asks it, so no extra field or line is counted as rejected, and the
+/// panes' filter holds for it as for every field. The client takes a name only by group.rs's rule and reads anything else as no group. A
+/// control character becomes `%`, which that rule refuses (not `_` as in the other fields, which would make a refused name a good one, the
+/// tab in another folder elsewhere than on its own machine: audit); measured on 3.8a, `a\001b\037c\177d` comes as `a%b%c%d`.
+pub const GROUP_FIELD: &str = "@daneel_group";
+
 pub const FRONT_ASKED: &str =
     "#{&&:#{@claude},#{!:#{m/r:^(claude|opencode|bwrap)$,#{pane_current_command}}}}";
 

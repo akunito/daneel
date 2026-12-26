@@ -1367,8 +1367,19 @@ pub fn list(config: &Config) -> Result<Listing, Error> {
     })
 }
 
-/// `ls --json`: each pane of this machine's tmux gets the group of its tab (`group`, null in none); another machine's pane the group of a view
-/// tab here that shows it, the one place this machine knows a group of another's pane. Two calls of tmux; null everywhere when tmux does not answer.
+/// `ls --json`: each pane of this machine's tmux gets the group of its tab (`group`, null in none); another machine's pane keeps the group its
+/// own machine said (snapshot4), and only where it said nothing (an agent of before) gets the group of a view tab here that shows it (`pane_group`).
+/// Two calls of tmux; null everywhere when tmux does not answer.
+/// The group a pane's JSON ends with, `None` to keep what it has. This machine's panes: what its tmux holds now (a cached report is up to a
+/// poll old: audit). Another machine's: what it said itself (snapshot4, null included) stands; a view tab here (`here`) tells it only for an
+/// agent of before, which says nothing (no key).
+fn pane_group(mine: bool, said: Option<&Value>, here: Value) -> Option<Value> {
+    match said {
+        Some(_) if !mine => None,
+        _ => Some(here),
+    }
+}
+
 pub fn tag_panes(config: &Config, json: &mut Value) {
     let local = config
         .enabled_hosts()
@@ -1464,13 +1475,41 @@ pub fn tag_panes(config: &Config, json: &mut Value) {
                     _ => None,
                 }
             };
-            p.push(("group".to_owned(), group.map_or(Value::Null, Value::from)));
+            let here = group.map_or(Value::Null, Value::from);
+            match p.iter_mut().find(|(k, _)| k == "group") {
+                Some((_, v)) => {
+                    if let Some(new) = pane_group(mine, Some(v), here) {
+                        *v = new;
+                    }
+                }
+                None => {
+                    if let Some(new) = pane_group(mine, None, here) {
+                        p.push(("group".to_owned(), new));
+                    }
+                }
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// This machine's pane: always the live group, whatever its cached report said; another machine's: what it said stands (a group or
+    /// null), and a view tab here only fills in where it said nothing.
+    #[test]
+    fn whose_group_a_pane_shows() {
+        let live = || Value::from("ops");
+        assert_eq!(pane_group(true, Some(&Value::Null), live()), Some(live()));
+        assert_eq!(
+            pane_group(true, Some(&Value::from("old")), live()),
+            Some(live())
+        );
+        assert_eq!(pane_group(true, None, live()), Some(live()));
+        assert_eq!(pane_group(false, Some(&Value::from("web")), live()), None);
+        assert_eq!(pane_group(false, Some(&Value::Null), live()), None);
+        assert_eq!(pane_group(false, None, live()), Some(live()));
+    }
+
     use super::*;
 
     #[test]

@@ -4867,6 +4867,7 @@ mod tests {
             dead: false,
             agent_start: None,
             front_alone: None,
+            group: None,
         };
         let panes = [pane(1, "c1"), pane(1, "c1"), pane(2, "c2"), pane(3, "c2")];
         let of = |c| pane_of_conversation(&panes, c);

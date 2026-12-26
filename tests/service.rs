@@ -1411,3 +1411,69 @@ fn reload_restarts_the_user_service_and_nothing_else() {
     );
     assert!(!said.exists());
 }
+
+/// Another machine's groups: the service learns from host-b's first answer that its agent offers snapshot4, asks it from then on, and `ls
+/// --json` gives host-b's pane the group its own tmux holds; a name the bar's rule refuses is none. Negative: before the group is set, none.
+#[test]
+fn another_machines_group_comes_with_its_snapshot() {
+    let Some(l) = Lab::new("grp4", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let group_of = |v: &Value, host: &str| -> Option<Option<String>> {
+        let hosts = v.get("hosts")?.as_array()?;
+        let h = hosts
+            .iter()
+            .find(|h| h.get("host").and_then(Value::as_str) == Some(host))?;
+        let p = h.get("panes")?.as_array()?.first()?;
+        Some(p.get("group").and_then(Value::as_str).map(str::to_owned))
+    };
+    let v = l.ls().1;
+    assert_eq!(group_of(&v, "host-b"), Some(None), "none yet: {v}");
+    l.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "ops"],
+    );
+    l.wait("host-b's group", |v| {
+        group_of(v, "host-b") == Some(Some("ops".to_owned()))
+    });
+    // a name the bar would refuse is none: `#` is a format character there
+    l.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "a#b"],
+    );
+    l.wait("a refused name read as none", |v| {
+        group_of(v, "host-b") == Some(None)
+    });
+}
+
+/// This machine's own panes show the group its tmux holds now, not the one of a report up to a poll old (audit): set after the service has
+/// learned snapshot4, it is in the next `ls` at once.
+#[test]
+fn this_machines_group_is_the_live_one() {
+    let Some(l) = Lab::with("grplive", r#"{"interval_ms":1500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}"}}"#,
+            h.path("host-c/tmux").display()
+        )
+    }) else {
+        return;
+    };
+    let _s = l.service();
+    let key = |v: &Value| -> Option<Option<String>> {
+        let hosts = v.get("hosts")?.as_array()?;
+        let h = hosts
+            .iter()
+            .find(|h| h.get("host").and_then(Value::as_str) == Some("host-c"))?;
+        let p = h.get("panes")?.as_array()?.first()?;
+        Some(p.get("group").and_then(Value::as_str).map(str::to_owned))
+    };
+    l.wait("this machine's pane, no group", |v| key(v) == Some(None));
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "ops"],
+    );
+    let (_, v) = l.ls();
+    assert_eq!(key(&v), Some(Some("ops".to_owned())), "{v}");
+}

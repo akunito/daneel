@@ -350,10 +350,10 @@ fn snapshot2_lines_add_a_dead_pane_and_the_start_flag() {
     assert_eq!(more(&["1", "1"]), (Some((true, Some(true))), 0));
     assert_eq!(more(&["0", "0"]), (Some((false, Some(false))), 0));
     assert_eq!(more(&["0", "1"]), (Some((false, Some(true))), 0));
-    // the negatives: one field more alone, four more (three are snapshot3's), a flag of another form
+    // the negatives: one field more alone, five more (three are snapshot3's, four snapshot4's), a flag of another form
     for bad in [
         &["1"][..],
-        &["1", "1", "1", "1"],
+        &["1", "1", "1", "x", "1"],
         &["2", "0"],
         &["0", "x"],
         &["", "1"],

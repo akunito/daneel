@@ -956,6 +956,7 @@ mod tests {
                 dead: false,
                 agent_start: None,
                 front_alone: None,
+                group: None,
             };
             super::pane(&crate::list::pane_json(&p, &[]))
                 .expect("a pane")

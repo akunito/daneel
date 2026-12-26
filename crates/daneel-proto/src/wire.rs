@@ -48,6 +48,9 @@ pub struct Pane {
     /// is stopped), `Some(false)` when the group has more (a wrapper's shell running the agent); `None` where it was not looked at (`-`) and
     /// from `snapshot` and `snapshot2`, which do not say.
     pub front_alone: Option<bool>,
+    /// `snapshot4` (GROUP_FIELD): the window's group as the agent's tmux holds it, empty for none; `None` from the snapshots before, which do
+    /// not say. Cleaned as every text field; the name rule is the client's (group.rs).
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,19 +202,22 @@ fn pane(line: &str) -> Option<Pane> {
         dead: false,
         agent_start: None,
         front_alone: None,
+        group: None,
     };
-    // `snapshot`'s 15 fields, `snapshot2`'s two more, or `snapshot3`'s three more; any other count is no record
-    match (f.next(), f.next(), f.next(), f.next()) {
-        (None, _, _, _) => Some(pane),
-        (Some(dead), Some(start), None, _) => Some(Pane {
+    // `snapshot`'s 15 fields, `snapshot2`'s two more, `snapshot3`'s three more or `snapshot4`'s four more; any other count is no record
+    match (f.next(), f.next(), f.next(), f.next(), f.next()) {
+        (None, ..) => Some(pane),
+        (Some(dead), Some(start), None, ..) => Some(Pane {
             dead: flag(dead)?,
             agent_start: Some(flag(start)?),
             ..pane
         }),
-        (Some(dead), Some(start), Some(own), None) => Some(Pane {
+        (Some(dead), Some(start), Some(own), group, None) => Some(Pane {
             dead: flag(dead)?,
             agent_start: Some(flag(start)?),
             front_alone: if own == "-" { None } else { Some(flag(own)?) },
+            // Some(""): snapshot4 said no group; None: a snapshot that does not say
+            group: group.map(clean),
             ..pane
         }),
         _ => None,

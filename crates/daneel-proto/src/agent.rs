@@ -1,6 +1,6 @@
 use crate::{
-    AGENT_START, CAPABILITIES, DEAD_FIELD, FIELDS, FRONT_ASKED, PANE_FILTER, PROTO, PUT_FOLDER_MAX,
-    PUT_MAX, VIEW_COMMAND,
+    AGENT_START, CAPABILITIES, DEAD_FIELD, FIELDS, FRONT_ASKED, GROUP_FIELD, PANE_FILTER, PROTO,
+    PUT_FOLDER_MAX, PUT_MAX, VIEW_COMMAND,
 };
 use std::fmt::Write;
 
@@ -26,6 +26,11 @@ pub fn agent_constants() -> String {
     );
     // `snapshot3`: which panes it looks at; the format's field holds pids found at run time, so the script makes it (snapshot3)
     let _ = writeln!(s, "FRONT_ASKED='{FRONT_ASKED}'");
+    // `snapshot4`: snapshot3's and the window's group after it
+    let _ = writeln!(
+        s,
+        "GROUP_TAIL=$(printf '\\037#{{=512;s/[\\001-\\037\\177]/%%/:{GROUP_FIELD}}}')"
+    );
     // `history`'s line for each window of the pane: in the shell's printf, as `history_row` has it for this machine.
     let _ = writeln!(
         s,

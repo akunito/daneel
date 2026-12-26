@@ -289,7 +289,7 @@ fn frozen_server_is_given_up_on() {
         assert!(st.expect("spawn kill").success());
     };
     let out = s.root().join("out");
-    for verb in ["snapshot", "snapshot2", "snapshot3"] {
+    for verb in ["snapshot", "snapshot2", "snapshot3", "snapshot4"] {
         kill("-STOP");
         let t = std::time::Instant::now();
         // To a file: the frozen server holds the output open (tests/tmux_facts.rs).
@@ -376,6 +376,11 @@ fn forced_command_allows_only_the_verbs() {
     for shell in shells() {
         assert_eq!(
             forced(shell, &format!("daneel-agent snapshot {NONCE}")),
+            Ok(1)
+        );
+        // the windows' groups too: a label as a window's name, which the key lists already
+        assert_eq!(
+            forced(shell, &format!("daneel-agent snapshot4 {NONCE}")),
             Ok(1)
         );
         assert_eq!(
@@ -612,7 +617,7 @@ fn the_forced_key_never_exports() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -623,7 +628,7 @@ fn the_forced_key_never_exports() {
         &copy,
         text.replace(
             list,
-            "case $verb in hello | snapshot | snapshot2 | snapshot3 | history) ;;",
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | history) ;;",
         )
         .replace(
             last,
@@ -1125,7 +1130,7 @@ fn the_forced_key_never_makes_a_window() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -1136,7 +1141,7 @@ fn the_forced_key_never_makes_a_window() {
         &copy,
         text.replace(
             list,
-            "case $verb in hello | snapshot | snapshot2 | snapshot3 | new) ;;",
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | new) ;;",
         )
         .replace(
             last,
@@ -2235,7 +2240,7 @@ fn the_forced_key_never_marks_or_renames() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -2246,7 +2251,7 @@ fn the_forced_key_never_marks_or_renames() {
         &copy,
         text.replace(
             list,
-            "case $verb in hello | snapshot | snapshot2 | snapshot3 | seen) ;;",
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | seen) ;;",
         )
         .replace(last, "seen) seen_verb 1-1 0 ;;\nhello) ask ;;"),
     )
@@ -2257,7 +2262,7 @@ fn the_forced_key_never_marks_or_renames() {
         &copy_look,
         text.replace(
             list,
-            "case $verb in hello | snapshot | snapshot2 | snapshot3 | look) ;;",
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | look) ;;",
         )
         .replace(last, "look) ro=1; view 1-1 0 ;;\nhello) ask ;;"),
     )
@@ -2917,6 +2922,98 @@ fn paste_goes_only_into_an_idle_agent_and_sends_nothing() {
         (Some(21), String::new())
     );
     no_buffer();
+}
+
+/// `snapshot4`: snapshot3's P lines and the window's group after them (daneel-proto GROUP_FIELD), as the bar sets it on this machine; empty for
+/// none. A control character in it becomes `%` in tmux; the view sessions (`_dnl_*`) are left out as for every snapshot, group or not; the
+/// polling key may ask for it. Negative: snapshot3 says no group, and its lines keep their count.
+#[test]
+fn snapshot4_says_each_windows_group() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("snap4");
+    s.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    for name in ["infra", "web", "loose"] {
+        s.ok(&["new-window", "-d", "-t", "lab:", "-n", name, "sh"]);
+    }
+    s.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "lab:infra",
+        "@daneel_group",
+        "ops",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "lab:web",
+        "@daneel_group",
+        "a\u{7}b",
+    ]);
+    s.ok(&["new-session", "-d", "-s", "_dnl_view", "sh"]);
+    s.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "_dnl_view:",
+        "@daneel_group",
+        "ops",
+    ]);
+    let rows = |out: &[u8]| -> Vec<(String, String, usize)> {
+        let prefix = format!("P{NONCE}");
+        String::from_utf8_lossy(out)
+            .lines()
+            .filter(|l| l.starts_with(&prefix))
+            .map(|l| {
+                let f: Vec<&str> = l.split('\u{1f}').collect();
+                (f[5].to_owned(), f[f.len() - 1].to_owned(), f.len())
+            })
+            .collect()
+    };
+    for shell in shells() {
+        let o = run(shell, s.sock(), &["snapshot4"], "C.UTF-8");
+        assert!(o.status.success() && o.stderr.is_empty(), "{shell}: {o:?}");
+        let got = rows(&o.stdout);
+        // lab's first window, the three, and no line of the view session
+        assert_eq!(got.len(), 4, "{shell}: {got:?}");
+        for (name, group, n) in &got {
+            assert_eq!(*n, 1 + daneel_proto::FIELDS.len() + 4, "{shell} {name}");
+            let want = match name.as_str() {
+                "infra" => "ops",
+                // `%`, which the client's name rule refuses: a refused name stays refused elsewhere
+                "web" => "a%b",
+                _ => "",
+            };
+            assert_eq!(group, want, "{shell} {name}");
+        }
+        let r = read(&o.stdout).expect("parses");
+        assert_eq!(r.rejected, 0, "{shell}");
+        let g = |n: &str| {
+            r.panes
+                .iter()
+                .find(|p| p.window_name == n)
+                .and_then(|p| p.group.clone())
+        };
+        assert_eq!(
+            (g("infra"), g("loose")),
+            // said: a group, or none (empty); never "not said"
+            (Some("ops".to_owned()), Some(String::new())),
+            "{shell}"
+        );
+        // negative: snapshot3 says no group, its lines one field fewer
+        let o3 = run(shell, s.sock(), &["snapshot3"], "C.UTF-8");
+        let r3 = read(&o3.stdout).expect("parses");
+        assert!(r3.panes.iter().all(|p| p.group.is_none()), "{shell}");
+        assert!(
+            rows(&o3.stdout)
+                .iter()
+                .all(|r| r.2 == 1 + daneel_proto::FIELDS.len() + 3),
+            "{shell}"
+        );
+    }
 }
 
 /// `snapshot3`: snapshot2's P lines and one field more for a pane with a state and no agent's program in front (daneel-proto FRONT_ASKED):

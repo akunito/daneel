@@ -66,7 +66,8 @@ impl<'a> Agents<'a> {
         }
     }
 
-    /// A host's panes: `snapshot3` where its agent offered it (and whether a shell in front is the pane's own), `snapshot2` (a pane's death
+    /// A host's panes: `snapshot4` where its agent offered it (snapshot3's and each window's group), `snapshot3` where it offered that (and
+    /// whether a shell in front is the pane's own), `snapshot2` (a pane's death
     /// and an agent in its start command, for daneel-core's believe), or `snapshot` from an agent of before, whose panes then say neither.
     pub fn snapshot(&self, host: &Host) -> Result<Reply, Error> {
         snapshot_with(&self.old, &host.name, |verb| self.ask(host, verb))
@@ -102,14 +103,15 @@ fn unknown_verb(e: &Error) -> bool {
 }
 
 /// Which snapshot verb a host's agent takes, as learned from its answers: hosts that refused `snapshot2` (an agent of before), and hosts whose
-/// last answer offered `snapshot3`.
+/// last answer offered `snapshot3`, and `snapshot4` (the windows' groups).
 #[derive(Default)]
 struct Verbs {
     refused2: Vec<String>,
     offers3: Vec<String>,
+    offers4: Vec<String>,
 }
 
-/// The newest snapshot a host's agent takes: `snapshot3` once an answer offered it (the first poll of a new agent asks `snapshot2`, which
+/// The newest snapshot a host's agent takes: `snapshot4`, else `snapshot3`, once an answer offered it (the first poll of a new agent asks `snapshot2`, which
 /// every agent of believable states answers), back to `snapshot2` when it is refused (an agent put back), and `snapshot` for an agent of before.
 fn snapshot_with(
     old: &std::sync::Mutex<Verbs>,
@@ -124,16 +126,30 @@ fn snapshot_with(
     let learn = |r: &Result<Reply, Error>| {
         if let Ok(r) = r {
             let mut v = lock();
-            let had = v.offers3.iter().position(|h| h == host);
-            match (r.agent.can("snapshot3"), had) {
-                (true, None) => v.offers3.push(host.to_owned()),
-                (false, Some(i)) => {
-                    v.offers3.swap_remove(i);
+            let Verbs {
+                offers3, offers4, ..
+            } = &mut *v;
+            for (verb, list) in [("snapshot3", offers3), ("snapshot4", offers4)] {
+                let had = list.iter().position(|h| h == host);
+                match (r.agent.can(verb), had) {
+                    (true, None) => list.push(host.to_owned()),
+                    (false, Some(i)) => {
+                        list.swap_remove(i);
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
     };
+    if lock().offers4.iter().any(|h| h == host) {
+        match ask("snapshot4") {
+            Err(e) if unknown_verb(&e) => lock().offers4.retain(|h| h != host),
+            r => {
+                learn(&r);
+                return r;
+            }
+        }
+    }
     if lock().offers3.iter().any(|h| h == host) {
         match ask("snapshot3") {
             Err(e) if unknown_verb(&e) => lock().offers3.retain(|h| h != host),
@@ -278,6 +294,45 @@ mod snapshot_tests {
         assert_eq!(
             (e.code, asked.borrow().clone()),
             (daneel_core::Code::HostTimeout, vec!["snapshot3".to_owned()])
+        );
+    }
+
+    /// An agent that offers snapshot4 (the windows' groups): asked it from the poll after its offer; put back to one without it, snapshot4 is
+    /// refused and snapshot3 asked in the same poll, then snapshot3. Negative: an agent offering only snapshot3 is never asked snapshot4.
+    #[test]
+    fn an_agent_that_offers_snapshot4_is_asked_it() {
+        let old = std::sync::Mutex::new(Verbs::default());
+        let asked = RefCell::new(Vec::new());
+        let ask = |offers: &'static str, refuses4: bool| {
+            let asked = &asked;
+            move |verb: &str| {
+                asked.borrow_mut().push(verb.to_owned());
+                if verb == "snapshot4" && refuses4 {
+                    return refused();
+                }
+                reply(offers)
+            }
+        };
+        let four = "hello,snapshot,snapshot2,snapshot3,snapshot4";
+        for _ in 0..3 {
+            assert!(snapshot_with(&old, "host-a", ask(four, false)).is_ok());
+        }
+        assert_eq!(*asked.borrow(), ["snapshot2", "snapshot4", "snapshot4"]);
+        asked.borrow_mut().clear();
+        let three = "hello,snapshot,snapshot2,snapshot3";
+        assert!(snapshot_with(&old, "host-a", ask(three, true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", ask(three, true)).is_ok());
+        assert_eq!(*asked.borrow(), ["snapshot4", "snapshot3", "snapshot3"]);
+        // negative: offering only snapshot3, it is never asked snapshot4
+        let only3 = std::sync::Mutex::new(Verbs::default());
+        asked.borrow_mut().clear();
+        for _ in 0..3 {
+            assert!(snapshot_with(&only3, "host-b", ask(three, false)).is_ok());
+        }
+        assert!(
+            !asked.borrow().iter().any(|v| v == "snapshot4"),
+            "{:?}",
+            asked.borrow()
         );
     }
 }

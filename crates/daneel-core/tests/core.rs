@@ -414,6 +414,7 @@ fn pane(id: u32, state: &str) -> Pane {
         dead: false,
         agent_start: None,
         front_alone: None,
+        group: None,
     }
 }
 
@@ -517,6 +518,7 @@ fn a_wrapper_keeps_its_state_unconfirmed() {
 fn a_wrapper_scripts_shell_is_not_an_ended_agent() {
     let with = |command: &str, own: Option<bool>| Pane {
         front_alone: own,
+        group: None,
         ..seen(command, "ask", false, false)
     };
     for sh in ["bash", "sh", "-zsh"] {
