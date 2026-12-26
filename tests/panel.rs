@@ -2338,16 +2338,10 @@ fn the_shares_are_over_every_machine_with_numbers() {
             .contains("· use: 2 of 3 machines"),
         "{seen}"
     );
-    // asked once each in the test's seconds, though polled every 500 ms; this machine never over ssh
+    // asked once each in the test's seconds, though polled every 500 ms (that this machine is never asked: usage.rs
+    // the_asker_never_asks_this_machine_and_keeps_the_minute; host-c is local here and never reached over ssh anyway)
     std::thread::sleep(Duration::from_secs(3)); // sleep: what is counted is that no second ask comes within these polls
-    assert_eq!(
-        (
-            l.usage_calls("host-b"),
-            l.usage_calls("host-a"),
-            l.calls("host-c")
-        ),
-        (1, 1, 0)
-    );
+    assert_eq!((l.usage_calls("host-b"), l.usage_calls("host-a")), (1, 1));
     assert!(l.calls("host-b") >= 6, "{}", l.calls("host-b"));
 
     // the negative: host-b's use is older than the 24 h window: no numbers from it, A is all of the use

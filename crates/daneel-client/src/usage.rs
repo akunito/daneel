@@ -604,12 +604,13 @@ pub(crate) struct Uses {
     pub others: Vec<Other>,
 }
 
-/// Another machine's last `usage` answer, and when it came.
+/// Another machine's last `usage` answer, and when it came (`since_boot`, CLOCK_BOOTTIME: an answer from before a suspend is as old after
+/// it as the suspend was long; Instant stops counting while suspended on Linux).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Other {
     pub host: String,
     pub rows: Vec<Sums>,
-    pub at: Instant,
+    pub at: Duration,
 }
 
 fn sums_of<'a>(rows: &'a [Sums], id: &str) -> Option<&'a Sums> {
@@ -1103,7 +1104,7 @@ pub(crate) fn keep(shared: &Mutex<Uses>, log: &Log) {
 /// be told from one where no service of ours runs). Each such host says `"use": true`, for the panel's header. No `use` where there is no
 /// number: an OpenCode pane, a machine without numbers, a session with nothing in the window. The same session on two machines (a moved
 /// conversation): each row its own machine's sums, the totals the session once at its largest.
-pub(crate) fn on_rows(wire: &mut Value, local: Option<&str>, u: &Uses, now: Instant) {
+pub(crate) fn on_rows(wire: &mut Value, local: Option<&str>, u: &Uses, now: Duration) {
     let waiting = local.is_some() && !u.ready;
     let table = |name: &str| -> Option<&[Sums]> {
         if Some(name) == local {
@@ -1112,9 +1113,7 @@ pub(crate) fn on_rows(wire: &mut Value, local: Option<&str>, u: &Uses, now: Inst
         u.others
             .iter()
             .find(|o| {
-                o.host == name
-                    && !o.rows.is_empty()
-                    && now.saturating_duration_since(o.at) <= OTHER_KEEP
+                o.host == name && !o.rows.is_empty() && now.saturating_sub(o.at) <= OTHER_KEEP
             })
             .map(|o| o.rows.as_slice())
     };
@@ -1194,12 +1193,12 @@ const OTHER_KEEP: Duration = Duration::from_secs(600);
 /// How often the asker looks which machines are due: a machine that has just answered its first poll is asked within this.
 const ASK_LOOK: Duration = Duration::from_secs(1);
 
-/// The last ask of a host: when it started, and whether the verb was refused.
-type Asked = Option<(Instant, bool)>;
+/// The last ask of a host: when it started (`since_boot`), and whether the verb was refused.
+type Asked = Option<(Duration, bool)>;
 
-fn due(last: Asked, now: Instant) -> bool {
+fn due(last: Asked, now: Duration) -> bool {
     last.is_none_or(|(at, refused)| {
-        now.saturating_duration_since(at) >= if refused { OTHER_KEEP } else { ASK_EVERY }
+        now.saturating_sub(at) >= if refused { OTHER_KEEP } else { ASK_EVERY }
     })
 }
 
@@ -1210,7 +1209,7 @@ fn refused(answer: &Result<Reply, Error>) -> bool {
 
 /// What an answer does to the other machines' numbers: an answer replaces the host's (sessions sorted, a repeated one once), a refusal drops
 /// them, any other failure leaves them to expire.
-fn took(others: &mut Vec<Other>, host: &str, answer: &Result<Reply, Error>, now: Instant) {
+fn took(others: &mut Vec<Other>, host: &str, answer: &Result<Reply, Error>, now: Duration) {
     match answer {
         Ok(r) => {
             let mut rows: Vec<Sums> = r
@@ -1247,37 +1246,62 @@ pub(crate) fn ask_others(
 ) {
     let mut asked: Vec<Asked> = vec![None; hosts.len()];
     loop {
-        for (i, h) in hosts.iter().enumerate() {
-            if h.local || !due(asked[i], Instant::now()) || !offers(i) {
-                continue;
-            }
-            let started = Instant::now();
-            let answer = ask(h);
-            asked[i] = Some((started, refused(&answer)));
-            took(&mut lock(shared).others, &h.name, &answer, Instant::now());
-            let mut log = lock(log);
-            if log.enabled(Level::Debug) {
-                let said = match &answer {
-                    Ok(r) => ("sessions", Value::Int(r.usage.len() as i64)),
-                    Err(e) => ("error", Value::Str(e.code.name().to_owned())),
-                };
-                log.event(
-                    Level::Debug,
-                    "client.usage_asked",
-                    &[
-                        ("host", Value::Str(h.name.clone())),
-                        ("ms", Value::Int(started.elapsed().as_millis() as i64)),
-                        said,
-                    ],
-                );
-            }
-        }
-        let now = Instant::now();
-        lock(shared)
-            .others
-            .retain(|o| now.saturating_duration_since(o.at) <= OTHER_KEEP);
+        ask_round(
+            hosts,
+            &mut asked,
+            &offers,
+            &ask,
+            shared,
+            log,
+            daneel_sys::since_boot,
+        );
         std::thread::sleep(ASK_LOOK);
     }
+}
+
+/// One look of the asker: each host that is due asked once, in turn; then what is past OTHER_KEEP dropped. `now`: the service's clock.
+fn ask_round(
+    hosts: &[&Host],
+    asked: &mut [Asked],
+    offers: &impl Fn(usize) -> bool,
+    ask: &impl Fn(&Host) -> Result<Reply, Error>,
+    shared: &Mutex<Uses>,
+    log: &Log,
+    now: impl Fn() -> Duration,
+) {
+    for (i, h) in hosts.iter().enumerate() {
+        if h.local || !due(asked[i], now()) || !offers(i) {
+            continue;
+        }
+        let started = now();
+        let answer = ask(h);
+        asked[i] = Some((started, refused(&answer)));
+        let ended = now();
+        took(&mut lock(shared).others, &h.name, &answer, ended);
+        let mut log = lock(log);
+        if log.enabled(Level::Debug) {
+            let said = match &answer {
+                Ok(r) => ("sessions", Value::Int(r.usage.len() as i64)),
+                Err(e) => ("error", Value::Str(e.code.name().to_owned())),
+            };
+            log.event(
+                Level::Debug,
+                "client.usage_asked",
+                &[
+                    ("host", Value::Str(h.name.clone())),
+                    (
+                        "ms",
+                        Value::Int(ended.saturating_sub(started).as_millis() as i64),
+                    ),
+                    said,
+                ],
+            );
+        }
+    }
+    let now = now();
+    lock(shared)
+        .others
+        .retain(|o| now.saturating_sub(o.at) <= OTHER_KEEP);
 }
 
 type Log = Mutex<Logger<std::io::Stderr>>;
@@ -1929,6 +1953,8 @@ mod tests {
     }
 
     const D: &str = "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    /// A day since boot, the service's clock in these tests.
+    const BOOT: Duration = Duration::from_secs(86_400);
 
     fn id(s: &str) -> SessionId {
         SessionId::parse(s).unwrap()
@@ -1979,7 +2005,7 @@ mod tests {
             .collect()
     }
 
-    fn other(host: &str, rows: &[(&str, u64, u64)], at: Instant) -> Other {
+    fn other(host: &str, rows: &[(&str, u64, u64)], at: Duration) -> Other {
         let mut rows: Vec<Sums> = rows.iter().map(|r| (id(r.0), r.1, r.2)).collect();
         rows.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         Other {
@@ -1989,7 +2015,7 @@ mod tests {
         }
     }
 
-    fn rows_said(u: &Uses, b: &[&str], c: &[&str], now: Instant) -> Vec<(bool, Vec<String>)> {
+    fn rows_said(u: &Uses, b: &[&str], c: &[&str], now: Duration) -> Vec<(bool, Vec<String>)> {
         let mut v = wire(b, c);
         on_rows(&mut v, Some("host-a"), u, now);
         said(&v)
@@ -2001,7 +2027,7 @@ mod tests {
     /// session does not make host-b one with numbers; a total of zero is no division.
     #[test]
     fn the_shares_are_of_every_machine_that_answered() {
-        let now = Instant::now();
+        let now = BOOT;
         let mut u = Uses {
             ready: true,
             rows: vec![(id(A), 300, 1_000), (id(B), 100, 1_000)],
@@ -2079,7 +2105,7 @@ mod tests {
     /// host-b 800: the total is 2000, not 3000. Negative beside: two different sessions both count.
     #[test]
     fn a_moved_conversation_counts_once_in_the_totals() {
-        let now = Instant::now();
+        let now = BOOT;
         let u = Uses {
             ready: true,
             rows: vec![(id(A), 1_000, 1_000)],
@@ -2108,7 +2134,7 @@ mod tests {
                 .collect();
             Ok(daneel_proto::parse(format!("{header}{lines}END n1\n").as_bytes(), "n1").unwrap())
         };
-        let (t0, t1) = (Instant::now(), Instant::now() + Duration::from_secs(60));
+        let (t0, t1) = (BOOT, BOOT + Duration::from_secs(60));
         let mut o = vec![other("host-c", &[(D, 1, 1)], t0)];
         took(
             &mut o,
@@ -2137,7 +2163,7 @@ mod tests {
     /// not due.
     #[test]
     fn a_host_is_asked_at_most_once_a_minute() {
-        let t = Instant::now();
+        let t = BOOT;
         assert!(due(None, t));
         let at = Some((t, false));
         assert!(!due(at, t));
@@ -2147,5 +2173,64 @@ mod tests {
         assert!(!due(refused, t + ASK_EVERY));
         assert!(!due(refused, t + OTHER_KEEP - Duration::from_secs(1)));
         assert!(due(refused, t + OTHER_KEEP));
+    }
+
+    /// The asker's round: this machine is never asked, even when it would be offered; another host is asked once, then not again before its
+    /// minute, then again; a host not offered is not asked; an answer from before a suspend (the boot clock jumped by it) is dropped. Negative
+    /// beside: the remote host is asked at all.
+    #[test]
+    fn the_asker_never_asks_this_machine_and_keeps_the_minute() {
+        let host = |name: &str, local| Host {
+            name: name.into(),
+            ssh: name.into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local,
+            alias: None,
+            new_roots: Vec::new(),
+            sync: true,
+        };
+        let (here, there, off) = (
+            host("host-a", true),
+            host("host-b", false),
+            host("host-c", false),
+        );
+        let hosts = [&here, &there, &off];
+        let calls = Mutex::new(Vec::<String>::new());
+        let ask = |h: &Host| -> Result<Reply, Error> {
+            lock(&calls).push(h.name.clone());
+            let text =
+                format!("DANEEL 1 0.0.0 hello,usage DOWN\nUn1\u{1f}{A}\u{1f}1\u{1f}2\nEND n1\n");
+            Ok(daneel_proto::parse(text.as_bytes(), "n1").unwrap())
+        };
+        let offers = |i: usize| i != 2;
+        let (shared, log) = (
+            Mutex::new(Uses::default()),
+            Mutex::new(Logger::new(std::io::stderr(), Level::Error, "client")),
+        );
+        let mut asked = vec![None; 3];
+        let mut round = |at: Duration| {
+            ask_round(&hosts, &mut asked, &offers, &ask, &shared, &log, || at);
+            std::mem::take(&mut *lock(&calls))
+        };
+        assert_eq!(round(BOOT), ["host-b"]);
+        assert_eq!(lock(&shared).others[0].host, "host-b");
+        assert!(round(BOOT + ASK_EVERY - Duration::from_secs(1)).is_empty());
+        assert_eq!(round(BOOT + ASK_EVERY), ["host-b"]);
+        // a suspend of an hour between two looks: the answer of before it is past OTHER_KEEP and goes, though nothing ran meanwhile
+        let ask_none =
+            |_: &Host| -> Result<Reply, Error> { Err(Error::new(Code::HostTimeout, "x")) };
+        let mut asked = vec![None; 3];
+        ask_round(
+            &hosts,
+            &mut asked,
+            &offers,
+            &ask_none,
+            &shared,
+            &log,
+            || BOOT + ASK_EVERY + Duration::from_secs(3600),
+        );
+        assert!(lock(&shared).others.is_empty());
     }
 }
