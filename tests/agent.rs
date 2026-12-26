@@ -3550,6 +3550,14 @@ fn usage_says_each_sessions_use_from_the_services_file() {
             .as_secs();
         std::fs::write(&file, format!("daneel-usage 1 {t}\n{}", edges(t))).expect("write");
         let got = run(false);
+        let after = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_secs();
+        if after / 60 == t / 60 {
+            // no boundary passed: exactly this minute's answer (a window shifted a minute late gives the next one)
+            assert_eq!(got, vec![(A.to_owned(), 1_000_010, 1_100_011)], "{shell}");
+        }
         // the minute the file was written, or the next (each edge moves with it)
         assert!(
             got == vec![(A.to_owned(), 1_000_010, 1_100_011)]
@@ -3598,7 +3606,19 @@ fn usage_says_each_sessions_use_from_the_services_file() {
                 "{shell}: {xdg:?}"
             );
         }
-        // a nonce of another shape or past 64 characters is refused
+        // 64 characters is a nonce; another shape or past 64 is refused
+        let o = Command::new(shell)
+            .arg(AGENT)
+            .args(["usage", &"a".repeat(64)])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .env("HOME", &home)
+            .output()
+            .expect("spawn agent");
+        assert!(
+            daneel_proto::parse(&o.stdout, &"a".repeat(64)).is_ok(),
+            "{shell}"
+        );
         for bad in ["A", "a;b", &"a".repeat(65)] {
             let o = Command::new(shell)
                 .arg(AGENT)
