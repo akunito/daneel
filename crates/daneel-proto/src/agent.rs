@@ -1,4 +1,7 @@
-use crate::{AGENT_START, CAPABILITIES, DEAD_FIELD, FIELDS, PANE_FILTER, PROTO, VIEW_COMMAND};
+use crate::{
+    AGENT_START, CAPABILITIES, DEAD_FIELD, FIELDS, PANE_FILTER, PROTO, PUT_FOLDER_MAX, PUT_MAX,
+    VIEW_COMMAND,
+};
 use std::fmt::Write;
 
 /// The generated block of `agent/daneel-agent`: the formats as POSIX sh assignments. A test compares it with the script.
@@ -33,6 +36,8 @@ pub fn agent_constants() -> String {
         "WIDTH_ROW=$(printf '{}')",
         width_row().replace('\t', "\\t")
     );
+    // `put`'s caps
+    let _ = writeln!(s, "PUT_MAX={PUT_MAX}\nPUT_FOLDER_MAX={PUT_FOLDER_MAX}");
     s
 }
 

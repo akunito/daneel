@@ -37,7 +37,7 @@ pub const PROTO: u32 = 1;
 
 /// What the agent says it can do, in its hello. A client reads these and ignores the ones it does not know: one more never breaks an older
 /// client (wire.rs header). `new` (board 46) is over the user's own login only, never the forced key.
-pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste";
+pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put";
 
 /// Field separator. tmux prints it raw only with `-u` or a UTF-8 locale: in the C locale it becomes `_` (measured on 3.7b), so the agent always passes `-u`.
 pub const US: char = '\u{1f}';
@@ -101,6 +101,11 @@ pub const VIEW_COMMAND: &str = view_command!();
 
 /// The most a paste carries, in bytes; the agent's `paste` refuses more, the same number. A longer text goes as a file.
 pub const PASTE_MAX: usize = 16 * 1024;
+
+/// The most one file `put` takes, in bytes, and the most its folder holds in all (`ERR too_big`, `ERR full`): generated into the agent, so
+/// that the two never differ.
+pub const PUT_MAX: u64 = 32 * 1024 * 1024;
+pub const PUT_FOLDER_MAX: u64 = 1024 * 1024 * 1024;
 
 /// What a paste may carry: 1 byte to [`PASTE_MAX`] of UTF-8, no control character but newline and tab, no C1 control, no line or paragraph
 /// separator, and no invisible character that makes a text read other than it shows: every format character (category Cf of Unicode 16: the

@@ -349,6 +349,7 @@ fn forced_command_allows_only_the_verbs() {
         for verb in [
             "daneel-agent close _dnl_1",
             "daneel-agent save-filter install",
+            "daneel-agent put 1",
         ] {
             let o = Command::new(shell)
                 .args([AGENT, "forced"])
@@ -2321,6 +2322,325 @@ fn mark_in(shell: &str, sock: &str, args: &[&str], input: &[u8]) -> (Option<i32>
         o.status.code(),
         String::from_utf8_lossy(&o.stdout).into_owned(),
     )
+}
+
+/// `put` under `shell`, its state in `state` (XDG_STATE_HOME), `input` on stdin: exit status, what it printed.
+fn put_in(
+    shell: &str,
+    state: &std::path::Path,
+    args: &[&str],
+    input: &[u8],
+) -> (Option<i32>, String) {
+    use std::io::Write;
+    let mut c = Command::new(shell)
+        .arg(AGENT)
+        .arg("put")
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").expect("PATH"))
+        .env("LC_ALL", "C.UTF-8")
+        .env("HOME", state)
+        .env("XDG_STATE_HOME", state)
+        // over ssh the agent runs in $HOME: what a relative path would reach is there
+        .current_dir(state)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn agent");
+    // a refusal may come before the bytes are read: a closed pipe then is no failure of the test
+    let _ = c.stdin.take().expect("stdin").write_all(input);
+    let o = c.wait_with_output().expect("agent");
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+    )
+}
+
+/// The folders `put` made under `state`.
+fn put_folders(state: &std::path::Path) -> Vec<String> {
+    let files = state.join("daneel/files");
+    let mut v: Vec<String> = std::fs::read_dir(&files)
+        .map(|r| {
+            r.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn put_state(test: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("dt-put-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).expect("mkdir");
+    d
+}
+
+/// `put` takes only its shapes, before a byte of the file is read, and on every way out but a whole file leaves nothing: a size that is
+/// no number or past the cap; a name with `/`, `..`, a newline, a control byte, a leading dash or dot, or over 128 bytes; one byte short,
+/// one over, nothing at all. In every shell.
+#[test]
+fn put_takes_only_its_shapes_and_a_cut_leaves_nothing() {
+    for shell in shells() {
+        let state = put_state(&format!("shape-{shell}"));
+        let long = "a".repeat(129);
+        let over = (daneel_proto::PUT_MAX + 1).to_string();
+        for (args, input, err) in [
+            (&["3"][..], &b"abc"[..], "bad_name"),
+            (&["3", "a", "b"], b"abc", "bad_name"),
+            (&["x", "a"], b"abc", "bad_size"),
+            (&["03", "a"], b"abc", "bad_size"),
+            (&["-3", "a"], b"abc", "bad_size"),
+            (&[&over, "a"], b"", "too_big"),
+            (&["3", "a/b"], b"abc", "bad_name"),
+            (&["3", ".."], b"abc", "bad_name"),
+            (&["3", ".hidden"], b"abc", "bad_name"),
+            (&["3", "-rf"], b"abc", "bad_name"),
+            (&["3", "a\nb"], b"abc", "bad_name"),
+            (&["3", "a\n"], b"abc", "bad_name"),
+            (&["3", "a\x1bb"], b"abc", "bad_name"),
+            (&["3", "a\x7f"], b"abc", "bad_name"),
+            (&["3", &long], b"abc", "bad_name"),
+        ] {
+            assert_eq!(
+                put_in(shell, &state, args, input),
+                (Some(2), format!("ERR {err}\n")),
+                "{shell} {args:?}"
+            );
+            assert!(
+                !state.join("daneel").exists(),
+                "{shell} {args:?}: made a folder before the shape was checked"
+            );
+        }
+        for (input, what) in [
+            (&b"ab"[..], "one short"),
+            (b"abcd", "one over"),
+            (b"", "nothing"),
+        ] {
+            assert_eq!(
+                put_in(shell, &state, &["3", "a"], input),
+                (Some(1), "ERR cut\n".into()),
+                "{shell} {what}"
+            );
+            assert_eq!(
+                put_folders(&state),
+                Vec::<String>::new(),
+                "{shell} {what}: something stayed"
+            );
+        }
+        std::fs::remove_dir_all(&state).expect("rm");
+    }
+}
+
+/// A whole file: the same bytes, mode 0600 in a folder of its own of 16 hex digits, mode 0700, under the state folder's daneel/files; a
+/// name in UTF-8 as it is; two files of one name in two folders. A HUP half way (ssh's end) leaves nothing.
+#[test]
+fn put_writes_the_file_alone_and_closed() {
+    use std::os::unix::fs::PermissionsExt;
+    for shell in shells() {
+        let state = put_state(&format!("whole-{shell}"));
+        let bytes: Vec<u8> = (0..70_000u32).map(|i| (i % 251) as u8).collect();
+        let size = bytes.len().to_string();
+        let (rc, out) = put_in(shell, &state, &[&size, "café 1.png"], &bytes);
+        assert_eq!(rc, Some(0), "{shell}: {out}");
+        let path = out
+            .strip_prefix("OK ")
+            .and_then(|p| p.strip_suffix('\n'))
+            .unwrap_or_else(|| panic!("{shell}: {out:?}"));
+        let path = std::path::Path::new(path);
+        let folder = path.parent().expect("folder");
+        assert_eq!(
+            folder.parent(),
+            Some(state.join("daneel/files").as_path()),
+            "{shell}: {out}"
+        );
+        let hex = folder
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            hex.len() == 16
+                && hex
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "{hex}"
+        );
+        assert_eq!(
+            path.file_name().map(|n| n.to_string_lossy().into_owned()),
+            Some("café 1.png".into())
+        );
+        assert_eq!(std::fs::read(path).expect("read"), bytes, "{shell}");
+        let mode =
+            |p: &std::path::Path| std::fs::metadata(p).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(
+            (mode(path), mode(folder), mode(&state.join("daneel/files"))),
+            (0o600, 0o700, 0o700),
+            "{shell}"
+        );
+        assert_eq!(
+            std::fs::read_dir(folder).expect("dir").count(),
+            1,
+            "{shell}: more than the file there"
+        );
+        let (rc2, out2) = put_in(shell, &state, &[&size, "café 1.png"], &bytes);
+        assert_eq!(rc2, Some(0));
+        assert_ne!(out, out2, "{shell}: one folder for two");
+        assert_eq!(put_folders(&state).len(), 2);
+        // HUP half way, then its input ends, as when ssh goes
+        let mut c = Command::new(shell)
+            .args([AGENT, "put", "10", "half"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .env("HOME", &state)
+            .env("XDG_STATE_HOME", &state)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let mut stdin = c.stdin.take().expect("stdin");
+        std::io::Write::write_all(&mut stdin, b"abcde").expect("write");
+        let id = c.id().to_string();
+        daneel_lab::until(
+            "a third folder",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(5),
+            || {
+                let n = put_folders(&state).len();
+                if n == 3 { Ok(()) } else { Err(n.to_string()) }
+            },
+        );
+        Command::new("kill")
+            .args(["-HUP", &id])
+            .status()
+            .expect("kill");
+        drop(stdin);
+        let o = c.wait_with_output().expect("wait");
+        assert_ne!(o.status.code(), Some(0), "{shell}");
+        assert_eq!(put_folders(&state).len(), 2, "{shell}: the cut one stayed");
+        std::fs::remove_dir_all(&state).expect("rm");
+    }
+}
+
+/// The folder is checked before anything is written into it: a link to another folder, one open to others, or one under a folder others
+/// may write, is refused and nothing is written there. The sweep removes only folders of its own name older than 7 days and the folder of a cut's `.part` older than a day: a
+/// folder of 6 days, one of another name (with an old .part too, and one whose name holds newlines) and a link of its name (to a folder
+/// elsewhere) stay, and the link's folder and what is beside the state folder are not touched.
+#[test]
+fn put_checks_its_folder_and_sweeps_only_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let shell = "sh";
+    let state = put_state("folder");
+    let elsewhere = state.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("mkdir");
+    std::fs::create_dir_all(state.join("daneel")).expect("mkdir");
+    std::os::unix::fs::symlink(&elsewhere, state.join("daneel/files")).expect("link");
+    assert_eq!(
+        put_in(shell, &state, &["1", "a"], b"x"),
+        (Some(1), "ERR bad_folder\n".into())
+    );
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).expect("dir").count(),
+        0,
+        "written through the link"
+    );
+    std::fs::remove_file(state.join("daneel/files")).expect("rm");
+    let files = state.join("daneel/files");
+    std::fs::create_dir_all(&files).expect("mkdir");
+    std::fs::set_permissions(&files, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert_eq!(
+        put_in(shell, &state, &["1", "a"], b"x"),
+        (Some(1), "ERR bad_folder\n".into())
+    );
+    std::fs::set_permissions(&files, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    // the folder above it open to others: someone could put a link where files is between a check and the step into it (re-audit, HIGH)
+    let daneel = state.join("daneel");
+    for mode in [0o777, 0o1777, 0o720] {
+        std::fs::set_permissions(&daneel, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        assert_eq!(
+            put_in(shell, &state, &["1", "a"], b"x"),
+            (Some(1), "ERR bad_folder\n".into()),
+            "{mode:o}"
+        );
+    }
+    std::fs::set_permissions(&daneel, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    assert_eq!(
+        std::fs::read_dir(&files).expect("dir").count(),
+        0,
+        "written while refused"
+    );
+    let days = |n: u64| {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(n * 86_400 + 3600);
+        t.duration_since(std::time::UNIX_EPOCH)
+            .expect("epoch")
+            .as_secs()
+    };
+    let age = |p: &std::path::Path, d: u64| {
+        let ok = Command::new("touch")
+            .arg("-h")
+            .arg("-d")
+            .arg(format!("@{}", days(d)))
+            .arg(p)
+            .status()
+            .expect("touch");
+        assert!(ok.success());
+    };
+    let old = files.join("0123456789abcdef");
+    let young = files.join("1123456789abcdef");
+    let foreign = files.join("not-one-of-ours");
+    let cut = files.join("2123456789abcdef");
+    let link = files.join("3123456789abcdef");
+    for d in [&old, &young, &foreign, &cut] {
+        std::fs::create_dir_all(d).expect("mkdir");
+    }
+    std::fs::write(elsewhere.join("keep"), b"k").expect("write");
+    std::os::unix::fs::symlink(&elsewhere, &link).expect("link");
+    std::fs::write(cut.join(".part"), b"half").expect("write");
+    age(&cut.join(".part"), 2);
+    // a folder of another name with an old .part, and one named to split into others on a newline (audit, HIGH: a list of names made
+    // rm -rf take Documents and .ssh of the folder the agent runs in): neither is its own, nothing of them or beside them goes
+    let other_cut = files.join("someone-elses");
+    let split = files.join("z\nDocuments\n.ssh");
+    for d in [&other_cut, &split] {
+        std::fs::create_dir_all(d).expect("mkdir");
+        std::fs::write(d.join(".part"), b"half").expect("write");
+        age(&d.join(".part"), 2);
+    }
+    for d in ["Documents", ".ssh"] {
+        std::fs::create_dir_all(state.join(d)).expect("mkdir");
+    }
+    age(&old, 8);
+    age(&young, 6);
+    age(&foreign, 30);
+    age(&link, 30);
+    assert_eq!(put_in(shell, &state, &["1", "a"], b"x").0, Some(0));
+    let left = put_folders(&state);
+    assert!(
+        !left.contains(&"0123456789abcdef".to_owned()),
+        "an old folder of its own stayed: {left:?}"
+    );
+    assert!(
+        !left.contains(&"2123456789abcdef".to_owned()),
+        "a cut's folder stayed: {left:?}"
+    );
+    for d in ["Documents", ".ssh"] {
+        assert!(state.join(d).is_dir(), "{d} beside the folder went");
+    }
+    for kept in [
+        "1123456789abcdef",
+        "not-one-of-ours",
+        "3123456789abcdef",
+        "someone-elses",
+        "z\nDocuments\n.ssh",
+    ] {
+        assert!(left.contains(&kept.to_owned()), "{kept} went: {left:?}");
+    }
+    assert!(
+        elsewhere.join("keep").exists(),
+        "the sweep went through a link"
+    );
+    std::fs::remove_dir_all(&state).expect("rm");
 }
 
 /// The text a paste is given is checked before anything runs, in every shell: 1 byte to 16 KiB, no control byte but tab and newline
