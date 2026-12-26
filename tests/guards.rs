@@ -1477,56 +1477,108 @@ fn no_test_starts_a_bare_agent() {
     }
 }
 
-/// What in a source would put something into a pane: a key, a paste, a buffer. The words are put together here, so that this file does not
-/// hold what it looks for. Comment lines are left out.
+/// The words the ask inbox's code has no reason to name: a program it would start, tmux, the transport that reaches other machines, the
+/// functions that act on panes, and anything that pastes or sends (tmux's short names too: send, pasteb, loadb, setb). The words are put
+/// together here, so that this file does not hold what it looks for. Every line counts, comments too: the inbox's files do not name them.
+fn pane_words() -> [String; 8] {
+    [
+        ["Comm", "and"].concat(),
+        ["tm", "ux"].concat(),
+        ["daneel_", "transport"].concat(),
+        ["ow", "n::"].concat(),
+        ["pas", "te"].concat(),
+        ["se", "nd"].concat(),
+        ["lo", "adb"].concat(),
+        ["se", "tb"].concat(),
+    ]
+}
+
+/// The lines of `text` that name one of `pane_words`.
 fn pane_writes(text: &str) -> Vec<String> {
-    let words = [
-        ["sen", "d-keys"].concat(),
-        ["sen", "d_keys"].concat(),
-        ["pas", "te-buffer"].concat(),
-        ["paste", "("].concat(),
-        ["set", "-buffer"].concat(),
-        ["load", "-buffer"].concat(),
-    ];
+    let words = pane_words();
     text.lines()
-        .filter(|l| !l.trim_start().starts_with("//"))
         .filter(|l| words.iter().any(|w| l.contains(w.as_str())))
         .map(str::to_owned)
         .collect()
 }
 
-/// The ask inbox only watches (the hard limit of the feature): no agent answers another's prompt through it, so its code sends no key, paste
-/// or buffer to any pane. Negative: each spelling is found; a comment and a word apart are not.
+/// The body of `fn NAME(` at the start of a line in `text`, to its closing brace at the start of a line; empty when there is none.
+fn fn_body<'t>(text: &'t str, name: &str) -> &'t str {
+    let head = format!("\nfn {name}(");
+    let Some(at) = text.find(&head) else {
+        return "";
+    };
+    let rest = &text[at + 1..];
+    rest.find("\n}\n").map_or("", |end| &rest[..end + 2])
+}
+
+/// The ask inbox only watches (the hard limit of the feature): no agent answers another's prompt through it. Its own file names nothing
+/// that would act on a pane, and neither do the service's `keep_asks` nor the CLI's `asks` and `wait`. Negative: each word is found, the
+/// short names and a call by another name too; a word that only looks alike is not; a function's body ends at its own brace.
 #[test]
-fn the_ask_inbox_sends_nothing() {
-    let file = PathBuf::from(REPO).join("crates/daneel-client/src/asks.rs");
-    let text = std::fs::read_to_string(&file).expect("asks.rs");
-    assert!(text.contains("pub fn wait("), "not the inbox's file");
-    let found = pane_writes(&text);
+fn the_ask_inbox_only_watches() {
+    let repo = PathBuf::from(REPO);
+    let read = |f: &str| std::fs::read_to_string(repo.join(f)).expect(f);
+    let inbox = read("crates/daneel-client/src/asks.rs");
+    assert!(inbox.contains("pub fn wait("), "not the inbox's file");
+    let service = read("crates/daneel-client/src/service.rs");
+    let cli = read("crates/daneel-cli/src/main.rs");
+    let mut scanned = vec![("asks.rs", inbox.as_str())];
+    for (file, text, name) in [
+        ("service.rs", &service, "keep_asks"),
+        ("main.rs", &cli, "asks"),
+        ("main.rs", &cli, "wait"),
+    ] {
+        let body = fn_body(text, name);
+        assert!(body.lines().count() > 5, "{file}: no fn {name}: {body:?}");
+        scanned.push((name, body));
+    }
+    let found: Vec<String> = scanned
+        .iter()
+        .flat_map(|(what, text)| {
+            pane_writes(text)
+                .into_iter()
+                .map(move |l| format!("{what}: {l}"))
+        })
+        .collect();
     assert!(
         found.is_empty(),
-        "the ask inbox writes into a pane: {found:#?}"
+        "the ask inbox names what acts on a pane: {found:#?}"
     );
+    let q = |w: &str| format!("\"{w}\"");
     for bad in [
         format!(
             "args.extend([\"{}\", \"-t\", p]);",
             ["sen", "d-keys"].concat()
         ),
+        format!("crate::own::{}to(c, p, text);", ["pas", "te_"].concat()),
+        format!("{}(c, p, text);", ["pas", "te_to"].concat()),
+        format!("run(&[{}, p]);", q(&["pas", "teb"].concat())),
+        format!("run(&[{}, p, \"y\"]);", q(&["se", "nd"].concat())),
+        format!("run(&[{}, f]);", q(&["lo", "adb"].concat())),
+        format!("run(&[{}, t]);", q(&["se", "tb"].concat())),
+        format!("std::process::{}::new(\"x\")", ["Comm", "and"].concat()),
         format!(
-            "daneel_transport::{}(config, p, b\"y\");",
-            ["sen", "d_keys"].concat()
+            "{}::local_{}(c, &a, d)",
+            ["daneel_", "transport"].concat(),
+            ["tm", "ux"].concat()
         ),
-        format!("tmux(&[\"{}\", \"-t\", p]);", ["pas", "te-buffer"].concat()),
-        format!("crate::own::{}c, p, text);", ["paste", "("].concat()),
-        format!("tmux(&[\"{}\", text]);", ["load", "-buffer"].concat()),
+        format!("// a comment that names {}", ["tm", "ux"].concat()),
     ] {
         assert_eq!(pane_writes(&bad).len(), 1, "{bad}");
     }
     for fine in [
-        format!("// no {} here", ["sen", "d-keys"].concat()),
-        "let pasted = 3;".to_owned(),
-        "fn sending_keys_is_not_done() {}".to_owned(),
+        "let sent = 3;",
+        "// the commands of a tmp file",
+        "a.seen = true;",
     ] {
-        assert!(pane_writes(&fine).is_empty(), "{fine}");
+        assert!(pane_writes(fine).is_empty(), "{fine}");
     }
+    let text =
+        "fn other() {\n}\n\nfn keep_asks(\n    x,\n) {\n    a;\n}\n\nfn after() {\n    b;\n}\n";
+    assert_eq!(
+        fn_body(text, "keep_asks"),
+        "fn keep_asks(\n    x,\n) {\n    a;\n}"
+    );
+    assert_eq!(fn_body(text, "missing"), "");
 }

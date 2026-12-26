@@ -1,9 +1,9 @@
 //! The ask inbox: every pane of every polled machine that asks (an agent at a permission prompt or a question), from when it was first seen
-//! asking until a poll shows it no longer does: answered, ended, gone, or its tmux server is another one. Kept by the client service across its
+//! asking until a poll shows it no longer does: answered, ended, gone, or its terminal server is another one. Kept by the client service across its
 //! restarts (`asks` in the state folder), read by `daneel asks` and `daneel wait` over the service's socket.
 //!
-//! It only reads the polls' answers. Nothing here answers, types into or pastes into any pane, nor runs tmux: an ask is answered by the person,
-//! or later by a rule the person wrote (tests/guards.rs `the_ask_inbox_sends_nothing` holds this file to it).
+//! It only reads the polls' answers. Nothing here answers or types into any pane, nor starts a program: an ask is answered by the person,
+//! or later by a rule the person wrote (tests/guards.rs `the_ask_inbox_only_watches` holds this file to it).
 
 use daneel_core::state::{AgentState, Block, believe};
 use daneel_json::Value;
@@ -27,7 +27,7 @@ pub(crate) struct Ask {
     pub(crate) id: u64,
     /// The host's name in the configuration.
     pub(crate) host: String,
-    /// The tmux server's pid and start time: a server started again has other panes under the same numbers.
+    /// The terminal server's pid and start time: a server started again has other panes under the same numbers.
     pub(crate) server: (u32, u64),
     pub(crate) pane: u32,
     /// `claude`, `opencode`, or empty: the conversation option its hook set (OpenCode's wins, as everywhere in Daneel).
@@ -49,7 +49,7 @@ pub(crate) enum Event {
         pane: u32,
         kind: &'static str,
     },
-    /// `why`: `left` (the pane is there and no longer asks), `gone` (no such pane), `server` (another tmux server, or none).
+    /// `why`: `left` (the pane is there and no longer asks), `gone` (no such pane), `server` (another terminal server, or none).
     Closed {
         pane: u32,
         why: &'static str,
@@ -207,7 +207,7 @@ impl Inbox {
         self.see_panes(host, server, &r.panes, now)
     }
 
-    /// No tmux server runs on the host: every ask of its last one has ended.
+    /// No terminal server runs on the host: every ask of its last one has ended.
     pub(crate) fn server_down(&mut self, host: &str, now: i64) -> (Vec<Event>, bool) {
         self.see_panes(host, None, &[], now)
     }
