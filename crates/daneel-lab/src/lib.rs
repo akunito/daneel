@@ -194,6 +194,8 @@ pub fn lab_env_from<'c>(
         // exports go to the downloads folder (export.rs place): the lab's, said outright, never the developer's (an audit's probe outside
         // this helper wrote two files to the real ~/Downloads/daneel)
         .env("XDG_DOWNLOAD_DIR", home.join("Downloads"))
+        // Claude Code's transcripts, which the service reads (usage.rs): the lab's, empty unless a test writes some, never the developer's
+        .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
         .env("HOME", home)
 }
 

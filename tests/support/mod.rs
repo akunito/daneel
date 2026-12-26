@@ -56,7 +56,9 @@ impl Lab {
             .env("XDG_RUNTIME_DIR", self.h.runtime())
             // Without tmux.socket it looks for a server at the default places, /tmp among them, where the developer's may be (the hermetic
             // check's decoy, 2026-12-21): this one has none.
-            .env("TMUX_TMPDIR", self.h.runtime());
+            .env("TMUX_TMPDIR", self.h.runtime())
+            // the service reads Claude Code's transcripts there (usage.rs): the lab's, never the developer's
+            .env("CLAUDE_CONFIG_DIR", self.h.path(".claude"));
         c
     }
 

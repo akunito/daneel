@@ -256,12 +256,14 @@ dtl_leak_check"#));
 /// Whatever the lab starts looks for a tmux server only in the lab's own empty place: a daneel there with no tmux.socket finds none, never the
 /// developer's (24 Dec: a probe outside this helper wrote on the live server). The developer's TMUX_TMPDIR, XDG_RUNTIME_DIR and TMUX are not
 /// passed on; tmux's fallback /tmp/tmux-UID is the live one where tmux keeps its stock place, so the lab's TMUX_TMPDIR must be set, not unset.
+/// The developer's CLAUDE_CONFIG_DIR is not passed on either: the lab's is set, so that a service in it reads no real transcript.
 #[test]
 fn the_lab_has_no_way_to_the_live_server() {
     let live = |k: &str| match k {
         "TMUX_TMPDIR" => Some(std::ffi::OsString::from("/live-tmpdir")),
         "XDG_RUNTIME_DIR" => Some(std::ffi::OsString::from("/live-run")),
         "TMUX" => Some(std::ffi::OsString::from("/live-tmpdir/tmux-1/default,1,0")),
+        "CLAUDE_CONFIG_DIR" => Some(std::ffi::OsString::from("/live-claude")),
         _ => None,
     };
     let lab = LabRoot::new("nolive");
@@ -282,6 +284,13 @@ fn the_lab_has_no_way_to_the_live_server() {
         assert_eq!(got(k).as_deref(), run.to_str(), "{k}: {env:?}");
     }
     assert_eq!(got("TMUX"), None, "{env:?}");
+    // the service reads the transcripts there (usage.rs): the lab's
+    let claude = lab.path().join("home/.claude");
+    assert_eq!(
+        got("CLAUDE_CONFIG_DIR").as_deref(),
+        claude.to_str(),
+        "{env:?}"
+    );
     let m = std::fs::metadata(&run).expect("the lab's run dir");
     assert!(m.is_dir());
     assert_eq!(
