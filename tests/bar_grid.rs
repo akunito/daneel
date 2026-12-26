@@ -2565,13 +2565,49 @@ fn shown(bytes: &[u8], most: usize) -> String {
     text.replace('\x1b', "\\e")
 }
 
-/// A move from one uncut pill to the next repaints no screen: in tmux 3.8a any set-option redraws every client whole (hover.nix, why the state
-/// is in the environment), and with the hover's state in options each such move was a whole screen to every client. What is counted is the
-/// pane's rows drawn again, not bytes: a byte bound (under 200 for the move, over 1500 for a set-option) was red at a load of ~30, "a move
-/// drew 1635 bytes" (2026-12-26). That was the hosts line's clock turning a minute inside the window: tmux then draws all the status lines
-/// again, 1635 bytes and none of the pane's rows (reproduced by a move made just after a minute turned: the same 1635 bytes, ending in the new
-/// time); a whole repaint here is 3394 bytes with the 30 rows. A loaded machine only makes the window longer. Its negative: one set -g of
-/// an option draws the pane's rows here, so the count would see one.
+/// Whether a move that drew these bytes cost what one from uncut pill to uncut pill may: none of the pane's rows (no whole repaint), and under
+/// 200 bytes (hover.nix: 0 measured; a redraw of the status lines alone is 1.2 to 1.6 KB) unless the clock's minute turned meanwhile, which
+/// draws the status lines again by itself.
+fn quiet_move(moved: &[u8], minute_turned: bool) -> Result<(), String> {
+    let rows = pane_rows(moved);
+    let turned = if minute_turned {
+        " (the clock's minute turned meanwhile)"
+    } else {
+        ""
+    };
+    if rows > 0 {
+        return Err(format!(
+            "it drew {rows} rows of the pane in {} bytes{turned}: {}",
+            moved.len(),
+            shown(moved, 2000)
+        ));
+    }
+    if moved.len() >= 200 && !minute_turned {
+        return Err(format!(
+            "it drew {} bytes, the status lines again with the minute unchanged: {}",
+            moved.len(),
+            shown(moved, 2000)
+        ));
+    }
+    if moved.len() >= 200 {
+        eprintln!("the move drew {} bytes{turned}: accepted", moved.len());
+    }
+    Ok(())
+}
+
+/// The clock's minute as the bar's server has it.
+fn minute(d: &Desk) -> String {
+    d.here.ok(&["display-message", "-p", "%H:%M"])
+}
+
+/// A move from one uncut pill to the next repaints no screen and draws nothing: in tmux 3.8a any set-option redraws every client whole
+/// (hover.nix, why the state is in the environment), and with the hover's state in options each such move was a whole screen to every client.
+/// A byte bound alone (under 200) was red at a load of ~30, "a move drew 1635 bytes" (2026-12-26): the hosts line's clock turned a minute
+/// inside the window, and tmux drew all the status lines again, 1635 bytes and none of the pane's rows (reproduced by a move made just after a
+/// minute turned: the same 1635 bytes, ending in the new time); a whole repaint here is 3394 bytes with the 30 rows. A loaded machine only makes
+/// the window longer. So the pane's rows are counted, and the bytes too unless the minute turned between a look at the clock before the
+/// window and one after it (quiet_move). Its negatives: a move with the status lines drawn again (the clock taken off, refresh-client -S) is
+/// not quiet, and one set -g of an option draws the pane's rows here.
 #[test]
 fn a_move_from_pill_to_pill_repaints_no_screen() {
     let Some(d) = hover_grid("gridhoverbytes", &HOVER_TABS) else {
@@ -2596,14 +2632,31 @@ fn a_move_from_pill_to_pill_repaints_no_screen() {
         "lab:0",
         &format!("cat >> '{}'", path.display()),
     ]);
+    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    let client = client.trim().to_owned();
     let (x, y) = d.at("2 bravo");
     rest(&d, (x + 3, y), "2 bravo");
     reached(&d, "bravo");
+    // the clock is read before the window's first byte count: a minute that turns after this look is seen by the one after the window
+    let before = minute(&d);
     let at_bravo = settled_bytes(&path) as usize;
     let (x, y) = d.at("3 charlie");
     rest(&d, (x + 3, y), "3 charlie");
     reached(&d, "charlie");
     let at_charlie = settled_bytes(&path) as usize;
+    let after = minute(&d);
+    // the negative: the next move with the status lines drawn again inside its window
+    let at_dave_from = settled_bytes(&path) as usize;
+    let (x, y) = d.at("4 dave");
+    rest(&d, (x + 3, y), "4 dave");
+    reached(&d, "dave");
+    // refresh-client -S alone drew 0 bytes (measured on 3.8a: it runs the #() jobs again, and only a line that changed is drawn): the clock is
+    // taken off the hosts line first, which changes it as a turning minute does (formats.nix right)
+    d.here.ok(&["set-environment", "-g", "DANEEL_CLOCK", "0"]);
+    d.here.ok(&["refresh-client", "-S", "-t", &client]);
+    let at_dave = settled_bytes(&path) as usize;
+    d.here.ok(&["set-environment", "-gu", "DANEEL_CLOCK"]);
+    let after_dave = minute(&d);
     d.here.ok(&["set-option", "-g", "@daneel_repaint", "1"]);
     // the repaint's rows, all 30 of them, are waited for: a settling that ended before they came saw none (fails red, not silent)
     let all = daneel_lab::until(
@@ -2612,7 +2665,7 @@ fn a_move_from_pill_to_pill_repaints_no_screen() {
         std::time::Duration::from_millis(20),
         || {
             let all = std::fs::read(&path).expect("the bytes");
-            let rows = pane_rows(all.get(at_charlie..).unwrap_or_default());
+            let rows = pane_rows(all.get(at_dave..).unwrap_or_default());
             if rows >= 30 {
                 Ok(all)
             } else {
@@ -2621,15 +2674,20 @@ fn a_move_from_pill_to_pill_repaints_no_screen() {
         },
     );
     d.here.ok(&["set-option", "-gu", "@daneel_repaint"]);
-    let moved = &all[at_bravo..at_charlie];
-    let rows = pane_rows(moved);
-    assert_eq!(
-        rows,
-        0,
-        "a move from pill to pill drew {rows} rows of the pane in {} bytes: {}",
-        moved.len(),
-        shown(moved, 2000)
+    let forced = &all[at_dave_from..at_dave];
+    assert!(
+        forced.len() >= 200,
+        "a refresh-client -S drew {} bytes: this test sees no redraw of the status lines",
+        forced.len()
     );
+    let turned = after != after_dave;
+    assert!(
+        turned || quiet_move(forced, turned).is_err(),
+        "a move with the status lines drawn again passed as quiet"
+    );
+    if let Err(e) = quiet_move(&all[at_bravo..at_charlie], before != after) {
+        panic!("a move from pill to pill is not quiet: {e}");
+    }
 }
 
 // ---- keys after a drop (nix/tmux/drag.nix, quietSave) ----
