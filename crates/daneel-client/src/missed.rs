@@ -292,6 +292,7 @@ pub(crate) mod tests {
             }),
             panes,
             rejected: 0,
+            usage: Vec::new(),
         }
     }
 

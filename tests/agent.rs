@@ -617,7 +617,7 @@ fn the_forced_key_never_exports() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | usage) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -1130,7 +1130,7 @@ fn the_forced_key_never_makes_a_window() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | usage) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -2240,7 +2240,7 @@ fn the_forced_key_never_marks_or_renames() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | usage) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -3449,5 +3449,84 @@ fn snapshot2_tells_dead_panes_and_agents_in_the_start_command() {
             1 + cases.len(),
             "{shell}: {forced:?}"
         );
+    }
+}
+
+/// `usage` says this machine's use per Claude session from its Daneel service's state file, in every shell, over the forced key too: the
+/// minutes of the last 3 and 24 hours to now (an old one, one ahead of now left out), a session that is no lowercase UUID and a pair that is
+/// no two numbers left out; nothing from a file not saved for 30 minutes, one of another layout, a link, or none.
+#[test]
+fn usage_says_each_sessions_use_from_the_services_file() {
+    const A: &str = "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    const B: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let m = now / 60;
+    for shell in shells() {
+        let home = std::env::temp_dir().join(format!("dt-usage-{shell}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let folder = home.join("st/daneel");
+        std::fs::create_dir_all(&folder).expect("mkdir");
+        let file = folder.join("usage");
+        let run = |forced: bool| {
+            let mut c = Command::new(shell);
+            c.arg(AGENT)
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").expect("PATH"))
+                .env("HOME", &home)
+                .env("XDG_STATE_HOME", home.join("st"));
+            if forced {
+                c.arg("forced")
+                    .env("SSH_ORIGINAL_COMMAND", "daneel-agent usage n1");
+            } else {
+                c.args(["usage", "n1"]);
+            }
+            let o = c.output().expect("spawn agent");
+            assert_eq!(o.status.code(), Some(0), "{shell}");
+            let r = daneel_proto::parse(&o.stdout, "n1").expect("parses");
+            assert!(r.server.is_none() && r.panes.is_empty(), "{shell}");
+            r.usage
+                .into_iter()
+                .map(|u| (u.session, u.h3, u.h24))
+                .collect::<Vec<_>>()
+        };
+        std::fs::write(
+            &file,
+            format!(
+                "daneel-usage 1 {now}\nf 1 2 3\ns {A} {}:100,{}:50,{}:7,{}:999\ns {B} {}:5\ns BAD-{A} {m}:1\ns {B} x:1,{m}:2a\ni 00 {A} 1 1\n",
+                m - 10,
+                m - 200,
+                m - 2000,
+                m + 5,
+                m - 1
+            ),
+        )
+        .expect("write");
+        let want = vec![(A.to_owned(), 100, 150), (B.to_owned(), 5, 5)];
+        assert_eq!(run(false), want, "{shell}");
+        assert_eq!(run(true), want, "{shell}: over the forced key");
+        // not saved for 30 minutes: the service is gone
+        std::fs::write(
+            &file,
+            format!("daneel-usage 1 {}\ns {A} {m}:1\n", now - 4000),
+        )
+        .expect("write");
+        assert_eq!(run(false), vec![], "{shell}: an old file");
+        std::fs::write(&file, format!("daneel-usage 2 {now}\ns {A} {m}:1\n")).expect("write");
+        assert_eq!(run(false), vec![], "{shell}: another layout");
+        // a link to a good file is not read
+        let real = home.join("real");
+        std::fs::write(&real, format!("daneel-usage 1 {now}\ns {A} {m}:1\n")).expect("write");
+        std::fs::remove_file(&file).expect("rm");
+        std::os::unix::fs::symlink(&real, &file).expect("link");
+        assert_eq!(run(false), vec![], "{shell}: a link");
+        std::fs::remove_file(&file).expect("rm");
+        assert_eq!(run(false), vec![], "{shell}: no file");
+        // the negative: the same good file read again says its numbers
+        std::fs::rename(&real, &file).expect("mv");
+        assert_eq!(run(false), vec![(A.to_owned(), 1, 1)], "{shell}");
+        std::fs::remove_dir_all(&home).expect("rm");
     }
 }

@@ -1180,6 +1180,7 @@ mod tests {
             server: None,
             panes: Vec::new(),
             rejected: 0,
+            usage: Vec::new(),
         }
     }
 

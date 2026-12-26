@@ -361,3 +361,42 @@ fn snapshot2_lines_add_a_dead_pane_and_the_start_flag() {
         assert_eq!(more(bad), (None, 1), "{bad:?}");
     }
 }
+
+/// The `usage` verb's lines: a lowercase UUID and two sums, the 3 h one no larger than the 24 h one; any other shape is rejected whole and
+/// counted, never read in part; a DOWN header (the verb runs no tmux) still carries them; at most MAX_USES.
+#[test]
+fn usage_lines_say_each_sessions_use() {
+    const DOWN: &str = "DANEEL 1 0.0.0 hello,usage DOWN\n";
+    const A: &str = "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    let read_use = |lines: &str| {
+        let r = read(format!("{DOWN}{lines}END {N}\n").as_bytes()).expect("parses");
+        (
+            r.usage
+                .iter()
+                .map(|u| (u.session.clone(), u.h3, u.h24))
+                .collect::<Vec<_>>(),
+            r.rejected,
+        )
+    };
+    assert_eq!(
+        read_use(&format!("U{N}\u{1f}{A}\u{1f}100\u{1f}150\n")),
+        (vec![(A.to_owned(), 100, 150)], 0)
+    );
+    for bad in [
+        format!("U{N}\u{1f}{}\u{1f}1\u{1f}2\n", A.to_uppercase()),
+        format!("U{N}\u{1f}{}\u{1f}1\u{1f}2\n", A.replace('-', "x")),
+        format!("U{N}\u{1f}{A}x\u{1f}1\u{1f}2\n"),
+        format!("U{N}\u{1f}{A}\u{1f}3\u{1f}2\n"),
+        format!("U{N}\u{1f}{A}\u{1f}-1\u{1f}2\n"),
+        format!("U{N}\u{1f}{A}\u{1f}1\u{1f}2\u{1f}3\n"),
+        format!("U{N}\u{1f}{A}\u{1f}1\n"),
+        format!("Uother\u{1f}{A}\u{1f}1\u{1f}2\n"),
+    ] {
+        assert_eq!(read_use(&bad), (vec![], 1), "{bad:?}");
+    }
+    let many: String = (0..daneel_proto::MAX_USES + 3)
+        .map(|_| format!("U{N}\u{1f}{A}\u{1f}1\u{1f}2\n"))
+        .collect();
+    let (got, rejected) = read_use(&many);
+    assert_eq!((got.len(), rejected), (daneel_proto::MAX_USES, 3));
+}

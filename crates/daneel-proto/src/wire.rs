@@ -61,7 +61,22 @@ pub struct Reply {
     pub panes: Vec<Pane>,
     /// Lines that are not a valid record. They are left out, never guessed at.
     pub rejected: usize,
+    /// `usage`: this machine's Daneel service's use per Claude session, weighted sums of the last 3 and 24 hours (only that verb's answer has
+    /// any; an agent of before never prints a U line).
+    pub usage: Vec<Use>,
 }
+
+/// One session's use, as the `usage` verb says it: its conversation id (a lowercase UUID) and two weighted sums (relative units: only shares
+/// of them are shown).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Use {
+    pub session: String,
+    pub h3: u64,
+    pub h24: u64,
+}
+
+/// At most this many sessions in a `usage` answer (the agent prints no more).
+pub const MAX_USES: usize = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WireError {
@@ -120,12 +135,20 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
         server,
         panes: Vec::new(),
         rejected: 0,
+        usage: Vec::new(),
     };
     loop {
         // The last piece, after the final newline, is empty; running out of pieces is a missing END.
         let l = lines.next().ok_or(WireError::Truncated)?;
         if l.strip_prefix("END ") == Some(nonce) {
             break;
+        }
+        if let Some(u) = l.strip_prefix('U').and_then(|l| l.strip_prefix(nonce)) {
+            match u.strip_prefix(US).and_then(usage_line) {
+                Some(u) if reply.usage.len() < MAX_USES => reply.usage.push(u),
+                _ => reply.rejected += 1,
+            }
+            continue;
         }
         let fields = l.strip_prefix('P').and_then(|l| l.strip_prefix(nonce));
         match fields.and_then(|f| f.strip_prefix(US)).and_then(pane) {
@@ -139,6 +162,28 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
         return Err(WireError::Truncated);
     }
     Ok(reply)
+}
+
+/// `SESSION US H3 US H24`: a lowercase UUID and two numbers, nothing else (a line of another shape is rejected, never read in part).
+fn usage_line(line: &str) -> Option<Use> {
+    let mut f = line.split(US);
+    let session = f.next()?;
+    let b = session.as_bytes();
+    let uuid = b.len() == 36
+        && b.iter().enumerate().all(|(i, &c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == b'-'
+            } else {
+                c.is_ascii_digit() || (b'a'..=b'f').contains(&c)
+            }
+        });
+    let h3 = uint(f.next()?)?;
+    let h24 = uint(f.next()?)?;
+    (uuid && f.next().is_none() && h3 <= h24).then(|| Use {
+        session: session.to_owned(),
+        h3,
+        h24,
+    })
 }
 
 fn header(line: &str) -> Result<(Agent, Option<Server>), WireError> {
