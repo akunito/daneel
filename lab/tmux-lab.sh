@@ -118,13 +118,15 @@ dtl_stop() (
 
 # dtl_fnv1a STRING: FNV-1a 64 of its bytes in 16 hex digits, as bar_layout.rs `lock_name` names a server's lock pair. Signed 64-bit arithmetic
 # that wraps, byte by byte in the C locale: measured equal to Rust 2026-12-26 in bash 5.3 (also as sh), dash 0.5.13, busybox sh and zsh, with a
-# comma, a space, glob characters and UTF-8 bytes past ASCII (each gave 195 for the byte 0xc3; the `& 255` is for a shell whose char is signed).
+# comma, a space, glob characters and UTF-8 bytes past ASCII (each gave 195 for the byte 0xc3; the `& 255` is for a shell whose char is signed);
+# oksh 7.9 too, also on `!`, `(`, `-n` and `=` (the loop's end is a case, not test, for those). mksh 59c has 32-bit arithmetic: refused, exit 1.
 dtl_fnv1a() (
 	LC_ALL=C
 	[ $((4294967296 * 4294967295)) = -4294967296 ] || dtl_die "this sh has no wrapping 64-bit arithmetic" || exit 1
 	s=$1
 	h=-3750763034362895579
-	while [ -n "$s" ]; do
+	while :; do
+		case $s in '') break ;; esac
 		r=${s#?}
 		c=${s%"$r"}
 		s=$r
