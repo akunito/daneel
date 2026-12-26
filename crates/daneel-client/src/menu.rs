@@ -48,6 +48,10 @@ pub enum What<'a> {
     TabHost(&'a str),
     /// The tab menu's New session…: board 46's dialog on the tab's machine and, for a tab of this one, its folder (its window, `@N`).
     TabNew(&'a str),
+    /// Another machine's session on the bar (remote.rs, a remote pill): its record as `daneel menu remote I` read it back and checked.
+    Remote(crate::remote::Record<'a>),
+    /// A remote pill's Remote sessions on the bar ▸, from a pill of that machine (a name of the configuration).
+    RemoteBar(&'a str),
 }
 
 /// Where a menu opens: under a column of the status line (a right click), or where the tab menu was (its submenu: a key may have opened
@@ -82,19 +86,20 @@ pub fn open(
             concat!(
                 "#{window_height}\t#{client_height}\t#{status}\t#{pane_id}\t",
                 crate::client_key!(),
-                "\t#{DANEEL_HIDDEN}\t#{@daneel_panel_cmd}\t#{@daneel_palette_cmd}"
+                "\t#{DANEEL_HIDDEN}\t#{client_width}\t#{@daneel_panel_cmd}\t#{@daneel_palette_cmd}"
             ),
         ],
         DEADLINE,
     )
     .ok_or_else(|| "that client is gone".to_owned())?;
-    let mut f = got.trim_end_matches('\n').splitn(8, '\t');
+    let mut f = got.trim_end_matches('\n').splitn(9, '\t');
     let height = room(f.next(), f.next(), f.next());
     let pane = f
         .next()
         .filter(|p| p.starts_with('%'))
         .ok_or_else(|| "that client is gone".to_owned())?;
     let (pid, records) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
+    let columns: u32 = f.next().and_then(|w| w.parse().ok()).unwrap_or(80);
     let panel = f
         .next()
         .filter(|p| p.contains(" @ARGS@"))
@@ -150,9 +155,48 @@ pub fn open(
         return local_tmux_opened(config, &args, Duration::from_millis(200))
             .map_err(|e| format!("tmux did not open the dialog: {e}"));
     }
+    // a menu whose items open another menu takes them at the release (bar_menu.rs `on_release`, measured on 3.8a)
+    let on_release = matches!(what, What::Remote(_));
     let m = match what {
         What::Counts => counts(hosts, &r),
         What::TabNew(_) => unreachable!("handled above"),
+        What::Remote(rec) => {
+            let h = hosts
+                .iter()
+                .find(|h| h.name == rec.host)
+                .ok_or_else(|| "the service does not know that host".to_owned())?;
+            let conf = config
+                .enabled_hosts()
+                .find(|c| c.name == rec.host)
+                .ok_or_else(|| "that machine is not in the configuration".to_owned())?;
+            let target = crate::remote::key(&rec);
+            let view = crate::own::views(config).and_then(|v| {
+                v.into_iter()
+                    .find(|(t, _)| *t == target)
+                    .map(|(_, typing)| typing)
+            });
+            let far = Far {
+                record: &rec,
+                label: conf.label(),
+                streamed: conf.streamed,
+                view,
+                snooze_minutes: config.snooze_minutes,
+                x: match at {
+                    At::Column(x) => x,
+                    At::Tab(_) => "W",
+                },
+                columns,
+            };
+            remote(&far, h, state_of(h, own), &r)
+        }
+        What::RemoteBar(host) => {
+            let label = config
+                .hosts
+                .iter()
+                .find(|h| h.name == host)
+                .map_or(host, |h| h.label());
+            remote_bar(host, label, config.bar_remote.show, &r)
+        }
         What::Bar => bar(hosts, own, &r),
         What::BarUnloaded => bar_unloaded(&r),
         What::Host(n) => host_menu(n, None)?,
@@ -178,7 +222,10 @@ pub fn open(
         // not the current one (measured on 3.7b and 3.8a), and the tab menu may be of any tab
         At::Tab(_) => (pane, "W"),
     };
-    let argv = m.argv_for(client, x, target, height);
+    let mut argv = m.argv_for(client, x, target, height);
+    if on_release && argv.get(1).is_some_and(|a| a == "-O") {
+        argv.remove(1);
+    }
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
     local_tmux_opened(config, &args, Duration::from_millis(200))
         .map_err(|e| format!("tmux did not open the menu: {e}"))
@@ -826,6 +873,166 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
         );
     }
     Menu { title, entries }
+}
+
+/// A remote pill's session, for its menu: the record read back, the machine as shown, whether its agent comes along with every call
+/// (`hosts.<n>.deliver = "streamed"`: no view, no Peek), the view of it open here (`Some(typing)`, own::views), snooze.minutes, the pointer's
+/// column (for the submenus) and the client's width (Peek's title).
+pub struct Far<'a> {
+    pub record: &'a crate::remote::Record<'a>,
+    pub label: &'a str,
+    pub streamed: bool,
+    pub view: Option<bool>,
+    pub snooze_minutes: i64,
+    pub x: &'a str,
+    pub columns: u32,
+}
+
+/// Why a view or a Peek of a session of `h` cannot be had now, as the panel's row menu says it (daneel-tui rowmenu.rs `why`).
+fn why_not_shown(f: &Far, h: &HostPanes, s: HostState) -> Option<String> {
+    use daneel_i18n::rowmenu as t;
+    if f.streamed {
+        return Some(t::AGENT_SENT_SHOW.get().to_owned());
+    }
+    match s {
+        HostState::Here => Some(t::THIS_DOES_NOT_ANSWER.get().to_owned()),
+        HostState::Online => h.server.is_none().then(|| t::NO_SERVER.get().to_owned()),
+        HostState::Off => Some(t::IS_OFF.fill(&[&f.label]).to_string()),
+        HostState::Asleep => Some(t::IS_ASLEEP.fill(&[&f.label]).to_string()),
+        HostState::Reconnecting => Some(t::IS_RECONNECTING.fill(&[&f.label]).to_string()),
+        HostState::Auth => Some(t::MUST_FIX.fill(&[&f.label]).to_string()),
+    }
+}
+
+/// The remote pill's menu (plans' remote pills, §3): its machine first in the title, `host-b · main:3 db`. Open (Go to its view where one is open
+/// here), View only and Peek as the panel's row has them for another machine's pane, Snooze or Unsnooze where it asks (this machine's service
+/// keeps the list), its machine's chip menu, Hide from this bar (board 27, own::hide) and the machines setting. Every item names the session
+/// by ids (`bar open I`, which reads the record back; HOST SERVER PANE, checked by the parser), never by its name.
+pub fn remote(f: &Far, h: &HostPanes, s: HostState, r: &Reach) -> Menu {
+    use daneel_i18n::{menus as m, rowmenu as t};
+    let rec = f.record;
+    let row = h
+        .panes
+        .iter()
+        .find(|p| p.pane_id == i64::from(rec.pane))
+        .filter(|_| {
+            h.server
+                .as_ref()
+                .is_none_or(|sv| format!("{}-{}", sv.pid, sv.start_time) == rec.server)
+        });
+    let named = row.map(|p| format!("{}:{} {}", p.session, p.window, p.window_name));
+    let title = match &named {
+        Some(n) => m::REMOTE_TITLE.fill(&[&f.label, n]).to_string(),
+        None => f.label.to_owned(),
+    };
+    let id = rec.id.to_string();
+    let pane = rec.pane.to_string();
+    let why = why_not_shown(f, h, s);
+    let dim = |label: &str, why: &str| format!("{label} · {why}");
+    let mut entries = Vec::with_capacity(10);
+    let open = if f.view.is_some() {
+        m::REMOTE_GO_TO_VIEW.get()
+    } else {
+        m::REMOTE_OPEN.get()
+    };
+    // a view that is open is gone to whatever its machine says now
+    entries.push(match (&why, f.view) {
+        (Some(w), None) => grey(dim(open, w), ""),
+        _ => item(open, "", r.run(&["bar", "open", &id])),
+    });
+    entries.push(match (&why, f.view) {
+        (_, Some(true)) => grey(dim(t::VIEW_ONLY.get(), t::TYPING_VIEW_OPEN.get()), "v"),
+        (Some(w), None) => grey(dim(t::VIEW_ONLY.get(), w), "v"),
+        _ => item(
+            t::VIEW_ONLY.get(),
+            "v",
+            r.run(&["--read-only", "bar", "open", &id]),
+        ),
+    });
+    entries.push(match &why {
+        Some(w) => grey(dim(t::PEEK.get(), w), "Space"),
+        None => {
+            let shown = named.as_deref().unwrap_or_default();
+            let title = format!("{}{shown}", m::PEEK_TITLE.fill(&[&f.label]));
+            let popup = peek_popup(
+                r.program,
+                rec.host,
+                rec.server,
+                i64::from(rec.pane),
+                &title,
+                false,
+                f.columns,
+            );
+            item(t::PEEK.get(), "Space", TmuxLine::popup(&popup))
+        }
+    });
+    let asks = row.is_some_and(|p| matches!(p.state, Some(AgentState::Blocked(_))));
+    let snoozed = row.is_some_and(|p| p.snoozed > 0);
+    let snooze = t::SNOOZE.fill(&[&f.snooze_minutes]).to_string();
+    entries.push(if snoozed {
+        item(
+            t::UNSNOOZE.get(),
+            "z",
+            r.run(&["unsnooze", rec.host, rec.server, &pane]),
+        )
+    } else if asks {
+        item(snooze, "z", r.run(&["snooze", rec.host, rec.server, &pane]))
+    } else {
+        grey(dim(&snooze, t::DOES_NOT_ASK.get()), "z")
+    });
+    entries.push(Entry::Line);
+    entries.push(item(
+        t::HOST.fill(&[&f.label]).to_string(),
+        "@",
+        r.run(&["menu", "host", rec.host, f.x]),
+    ));
+    entries.push(item(
+        m::REMOTE_HIDE.fill(&[&f.label]).to_string(),
+        "H",
+        r.run(&["hide", rec.host]),
+    ));
+    entries.push(item(
+        m::REMOTE_ON_BAR.get(),
+        "b",
+        r.run(&["menu", "remote-bar", rec.host, f.x]),
+    ));
+    Menu { title, entries }
+}
+
+/// Remote sessions on the bar ▸ from a pill of `host`: bar.remote.show and bar.remote.hosts, written as `daneel alias` writes (`daneel bar
+/// remote`). `show`: what the configuration says now; the item of that is dim.
+pub fn remote_bar(host: &str, label: &str, show: &str, r: &Reach) -> Menu {
+    use daneel_i18n::menus as m;
+    let one = |text: String, key: &'static str, now: bool, words: &[&str]| {
+        if now {
+            grey(format!("{text} · {}", m::REMOTE_NOW.get()), key)
+        } else {
+            item(text, key, r.run(words))
+        }
+    };
+    Menu {
+        title: m::REMOTE_ON_BAR_TITLE.get().to_owned(),
+        entries: vec![
+            one(
+                m::REMOTE_ALL.get().to_owned(),
+                "a",
+                show == "all",
+                &["bar", "remote", "all"],
+            ),
+            one(
+                m::REMOTE_WITHOUT.fill(&[&label]).to_string(),
+                "w",
+                false,
+                &["bar", "remote", "without", host],
+            ),
+            one(
+                m::REMOTE_NONE.get().to_owned(),
+                "n",
+                show == "off",
+                &["bar", "remote", "off"],
+            ),
+        ],
+    }
 }
 
 /// F5 a: the bar's menu with no configuration to read: Settings (it shows the broken one and reads it again), the rest greyed.
@@ -1666,5 +1873,216 @@ mod tests {
             "peek host-b 4 a-window-with-a-long-name · live, read-only · ⏎ open · esc"
         );
         assert!(t(true, 45).ends_with(" · ⏎ open · esc"), "{}", t(true, 45));
+    }
+
+    fn far_record() -> crate::remote::Record<'static> {
+        crate::remote::Record {
+            id: 3,
+            host: "host-b",
+            server: "100-200",
+            pane: 7,
+            group: None,
+            reached: true,
+        }
+    }
+
+    fn far<'a>(rec: &'a crate::remote::Record<'a>, view: Option<bool>) -> Far<'a> {
+        Far {
+            record: rec,
+            label: "bee",
+            streamed: false,
+            view,
+            snooze_minutes: 15,
+            x: "17",
+            columns: 120,
+        }
+    }
+
+    /// host-b with its session main:3 db, pane 7 of server 100-200.
+    fn far_host(state: Option<AgentState>, snoozed: i64, health: Health) -> HostPanes {
+        let mut p = pane(state, snoozed);
+        (p.session, p.window, p.pane_id, p.window_name) = ("main".into(), 3, 7, "db".into());
+        let mut h = host("host-b", health, Some(1), vec![p]);
+        h.server = Some(crate::panel::ServerId {
+            pid: 100,
+            start_time: 200,
+        });
+        h
+    }
+
+    fn texts(m: &Menu) -> Vec<(String, &'static str, bool, String)> {
+        m.entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Item {
+                    label,
+                    key,
+                    grey,
+                    run,
+                    ..
+                } => Some((label.clone(), *key, *grey, run.as_str().to_owned())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The remote pill's menu (plans' remote pills §3): titled machine first, `bee · main:3 db` (the machine as shown, then the session where
+    /// it is), its items in order, each command by ids (`bar open I`, HOST SERVER PANE), never by the session's name. Negative: with Open's
+    /// command naming the pane by its window's name, the `bar open 3` assertion is red.
+    #[test]
+    fn a_remote_pills_menu() {
+        let rec = far_record();
+        let h = far_host(
+            Some(AgentState::Blocked(daneel_core::state::Block::Question)),
+            0,
+            Health::Ok,
+        );
+        let m = remote(&far(&rec, None), &h, HostState::Online, &R);
+        assert_eq!(m.title, "bee · main:3 db");
+        let got = texts(&m);
+        let labels: Vec<(&str, &str, bool)> = got
+            .iter()
+            .map(|(l, k, g, _)| (l.as_str(), *k, *g))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("Open", "", false),
+                ("View only", "v", false),
+                ("Peek", "Space", false),
+                ("Snooze 15 m", "z", false),
+                ("Host bee ▸", "@", false),
+                ("Hide bee from this bar", "H", false),
+                ("Remote sessions on the bar ▸", "b", false),
+            ]
+        );
+        let run = |i: usize| got[i].3.as_str();
+        assert!(run(0).contains("/bin/daneel bar open 3 "), "{}", run(0));
+        assert!(
+            run(1).contains("/bin/daneel --read-only bar open 3 "),
+            "{}",
+            run(1)
+        );
+        assert!(
+            run(2).contains("/bin/daneel peek host-b 100-200 7"),
+            "{}",
+            run(2)
+        );
+        assert!(
+            run(3).contains("/bin/daneel snooze host-b 100-200 7 "),
+            "{}",
+            run(3)
+        );
+        assert!(
+            run(4).contains("/bin/daneel menu host host-b 17 "),
+            "{}",
+            run(4)
+        );
+        assert!(run(5).contains("/bin/daneel hide host-b "), "{}", run(5));
+        assert!(
+            run(6).contains("/bin/daneel menu remote-bar host-b 17 "),
+            "{}",
+            run(6)
+        );
+        // by ids: the session's name is in Peek's title alone, plain text that the popup draws
+        let named: Vec<usize> = (0..got.len()).filter(|&i| run(i).contains(" db")).collect();
+        assert_eq!(named, [2], "{got:?}");
+        assert!(
+            run(2).contains("-T \\\" peek bee main:3 db · "),
+            "{}",
+            run(2)
+        );
+        // the title goes through drawn(): a # of the other machine's is no format (`#{` four times, the title is expanded once more; `#[` twice)
+        let mut hostile = far_host(None, 0, Health::Ok);
+        hostile.panes[0].window_name = "x#{pid}#[bg=red]".into();
+        let m = remote(&far(&rec, None), &hostile, HostState::Online, &R);
+        let argv = m.argv("c", "17", "%1");
+        let t = argv.iter().position(|a| a == "-T").expect("-T");
+        assert!(
+            argv[t + 1].contains("x####{pid}##[bg=red]"),
+            "{}",
+            argv[t + 1]
+        );
+    }
+
+    /// Go to its view where a view of it is open here; View only dim where that view is one to type into (own::look refuses it); Unsnooze for
+    /// a snoozed one, Snooze dim for one that does not ask. Negative: with `view` ignored, Open's label stayed "Open" and the first assertion
+    /// was red.
+    #[test]
+    fn a_remote_pills_menu_goes_to_its_view() {
+        let rec = far_record();
+        let h = far_host(Some(AgentState::Working), 0, Health::Ok);
+        let labels = |f: &Far, h: &HostPanes, s| -> Vec<(String, bool)> {
+            texts(&remote(f, h, s, &R))
+                .into_iter()
+                .map(|(l, _, g, _)| (l, g))
+                .collect()
+        };
+        let typing = labels(&far(&rec, Some(true)), &h, HostState::Online);
+        assert_eq!(typing[0], ("Go to its view".to_owned(), false));
+        assert_eq!(
+            typing[1],
+            (
+                "View only · a view to type into is open for it: Enter goes to it".to_owned(),
+                true
+            )
+        );
+        assert_eq!(
+            typing[3],
+            ("Snooze 15 m · it does not ask".to_owned(), true)
+        );
+        let looking = labels(&far(&rec, Some(false)), &h, HostState::Online);
+        assert_eq!(looking[1], ("View only".to_owned(), false));
+        let snoozed = far_host(
+            Some(AgentState::Blocked(daneel_core::state::Block::Question)),
+            99,
+            Health::Ok,
+        );
+        assert_eq!(
+            labels(&far(&rec, None), &snoozed, HostState::Online)[3],
+            ("Unsnooze".to_owned(), false)
+        );
+        // a machine that does not answer: Open, View only and Peek say so; a view open here is gone to all the same
+        let down = far_host(None, 0, Health::Failed("x".into()));
+        let off = labels(&far(&rec, None), &down, HostState::Reconnecting);
+        assert_eq!(off[0], ("Open · bee is reconnecting".to_owned(), true));
+        assert!(off[1].1 && off[2].1, "{off:?}");
+        let gone_to = labels(&far(&rec, Some(false)), &down, HostState::Reconnecting);
+        assert_eq!(gone_to[0], ("Go to its view".to_owned(), false));
+        // streamed: no view, no Peek
+        let mut f = far(&rec, None);
+        f.streamed = true;
+        assert!(labels(&f, &h, HostState::Online)[0].1);
+    }
+
+    /// The machines setting from a pill of host-b: all, without host-b, none; the one in force is dim. Negative: with `show` not compared, All
+    /// machines was not dim under `all`.
+    #[test]
+    fn the_machines_setting_menu() {
+        let m = remote_bar("host-b", "bee", "all", &R);
+        assert_eq!(m.title, "remote sessions on the bar");
+        let got = texts(&m);
+        let labels: Vec<(&str, bool)> = got.iter().map(|(l, _, g, _)| (l.as_str(), *g)).collect();
+        assert_eq!(
+            labels,
+            [
+                ("All machines · as now", true),
+                ("Without bee", false),
+                ("None", false)
+            ]
+        );
+        assert!(
+            got[1].3.contains("/bin/daneel bar remote without host-b "),
+            "{}",
+            got[1].3
+        );
+        assert!(
+            got[2].3.contains("/bin/daneel bar remote off "),
+            "{}",
+            got[2].3
+        );
+        let off = texts(&remote_bar("host-b", "bee", "off", &R));
+        assert!(!off[0].2 && off[0].3.contains("bar remote all "), "{off:?}");
+        assert_eq!(off[2].0, "None · as now");
     }
 }

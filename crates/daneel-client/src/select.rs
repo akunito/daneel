@@ -1,7 +1,8 @@
 //! Choosing several tabs on the bar (nix/tmux/select.nix binds the clicks and draws them): `daneel select`.
 //!
 //! **The interface for what acts on a selection.** A client's selection is in the server's hidden variable `DANEEL_SEL`, records ` NAME@ID`
-//! (a chosen tab) and ` NAME^ID` (where a range begins), NAME being `#{client_name}`, the whole value ending in a blank. Two ways to read it,
+//! (a chosen tab), ` NAME^ID` (where a range begins) and ` NAME~HOST/SERVER/PANE` (another machine's session, a remote pill: remote.rs `key`),
+//! NAME being `#{client_name}`, the whole value ending in a blank. Two ways to read it,
 //! one call each: the format `#{E:@daneel_chosen}` (1 where the window it is expanded for is chosen by the client it is expanded for: a menu,
 //! `#{W:…}`), and `daneel select ls CLIENT SESSION`, which prints the chosen windows of that session, one `@ID` a line, in the bar's order
 //! (`ids` of `--json`). `daneel select clear CLIENT` ends it. A tab that was closed leaves a record that nothing matches. While any client
@@ -54,6 +55,23 @@ pub struct Selection {
     pub chosen: Vec<u32>,
     /// The last tab that was chosen one by one: a range begins there.
     pub anchor: Option<u32>,
+    /// Other machines' sessions, `HOST/SERVER/PANE` (remote.rs `key`), each checked as it is read. Kept by every click on a tab; a range is
+    /// of tabs alone.
+    pub remote: Vec<String>,
+}
+
+/// The selection after a click on a remote pill whose key is `key`: Ctrl's or Alt's one takes it in or out again, a range's adds it (the bar's
+/// order between tabs and other machines' pills is the layout's, which no click reads).
+pub fn click_remote(sel: &Selection, how: How, key: &str) -> Selection {
+    let mut next = sel.clone();
+    match (how, next.remote.iter().position(|k| k == key)) {
+        (How::One, Some(at)) => {
+            next.remote.remove(at);
+        }
+        (_, Some(_)) => {}
+        (_, None) => next.remote.push(key.to_owned()),
+    }
+    next
 }
 
 /// The bar's order: tabs of no group first, then each group, all by their number.
@@ -141,15 +159,22 @@ pub fn parse(value: &str, client: &str) -> Selection {
             sel.chosen.push(chosen);
         } else if let Some(anchor) = id('^') {
             sel.anchor = Some(anchor);
+        } else if let Some(key) = rest.strip_prefix('~')
+            && crate::remote::key_parts(key).is_some()
+            && !sel.remote.iter().any(|k| k == key)
+        {
+            sel.remote.push(key.to_owned());
         }
     }
     sel
 }
 
-/// The value for `set-environment -F`: what is there less this client's records, then its new ones.
+/// The value for `set-environment -F`: what is there less this client's records, then its new ones. A record's rest is digits or a remote key
+/// (lower-case letters, digits, `-` and `/`), never a blank: the class stops at the next record (measured on 3.8a, a client `/dev/pts/1`
+/// beside `/dev/pts/12`: only the first's records went).
 fn written(client: &str, sel: &Selection) -> String {
     let name = client.replace('.', "[.]");
-    let mut value = format!("#{{?#{{{VAR}}},#{{s| {name}[@^][0-9]*||:{VAR}}}, }}");
+    let mut value = format!("#{{?#{{{VAR}}},#{{s| {name}[@^~][0-9a-z/-]*||:{VAR}}}, }}");
     if !sel.chosen.is_empty() {
         for id in &sel.chosen {
             let _ = write!(value, "{client}@{id} ");
@@ -157,6 +182,9 @@ fn written(client: &str, sel: &Selection) -> String {
         if let Some(anchor) = sel.anchor {
             let _ = write!(value, "{client}^{anchor} ");
         }
+    }
+    for key in &sel.remote {
+        let _ = write!(value, "{client}~{key} ");
     }
     value
 }
@@ -200,7 +228,17 @@ fn foreign_escape(out: &str) -> bool {
 /// have taken theirs back since). A blank between fields: a client with no UTF-8 locale gets a tab printed as _.
 /// The last field is empty for a view that the bar leaves out (hidden: it has no line); such a tab is in no range.
 fn read(session: &str) -> Result<(String, Vec<Row>, bool), Error> {
+    let (value, rows, foreign, _) = read_all(session)?;
+    Ok((value, rows, foreign))
+}
+
+/// `read`, and `DANEEL_RMT` too (remote.rs: the other machines' sessions on the bar), for a click on a remote pill.
+fn read_all(session: &str) -> Result<(String, Vec<Row>, bool, String), Error> {
     let out = here(&[
+        "display-message",
+        "-p",
+        "R#{DANEEL_RMT}",
+        ";",
         "display-message",
         "-p",
         "S#{DANEEL_SEL}",
@@ -217,7 +255,12 @@ fn read(session: &str) -> Result<(String, Vec<Row>, bool), Error> {
         "list-keys -T root",
     ])?;
     let (value, rows) = rows(&out);
-    Ok((value, rows, foreign_escape(&out)))
+    let rmt = out
+        .lines()
+        .find_map(|l| l.strip_prefix('R'))
+        .unwrap_or("")
+        .to_owned();
+    Ok((value, rows, foreign_escape(&out), rmt))
 }
 
 fn rows(out: &str) -> (String, Vec<Row>) {
@@ -226,6 +269,9 @@ fn rows(out: &str) -> (String, Vec<Row>) {
     for line in out.lines() {
         if let Some(v) = line.strip_prefix('S') {
             v.clone_into(&mut value);
+            continue;
+        }
+        if line.starts_with('R') {
             continue;
         }
         let mut f = line.split(' ').skip(1);
@@ -299,15 +345,23 @@ fn write_back(client: &str, sel: &Selection, free: Option<bool>) -> Result<(), E
     .map(|_| ())
 }
 
-/// A click that chooses: `range` is `#{mouse_status_range}` (`window`, or `gN` on a group's name), `window` the one clicked.
+/// A click that chooses: `range` is `#{mouse_status_range}` (`window`, `gN` on a group's name, `oI` on another machine's session: `hosts`
+/// are the configuration's other machines, whose records alone are taken), `window` the one clicked.
 pub fn clicked(
     how: How,
     client: &str,
     session: &str,
     range: &str,
     window: &str,
+    hosts: &[&str],
 ) -> Result<(), Error> {
     checked(client)?;
+    if let Some(id) = range.strip_prefix('o') {
+        let (value, _, foreign, rmt) = read_all(session)?;
+        let r = crate::remote::find(&rmt, id, hosts).map_err(|m| Error::new(Code::PaneGone, m))?;
+        let next = click_remote(&parse(&value, client), how, &crate::remote::key(&r));
+        return write_back(client, &next, Some(!foreign));
+    }
     let number = |s: &str, sign| s.strip_prefix(sign).and_then(|n: &str| n.parse().ok());
     let on = if range == "window" {
         number(window, '@').map(On::Tab)
@@ -320,6 +374,26 @@ pub fn clicked(
     let (value, rows, foreign) = read(session)?;
     let next = click(&parse(&value, client), how, on, &rows);
     write_back(client, &next, Some(!foreign))
+}
+
+/// The other machines' sessions that the client has chosen, `HOST/SERVER/PANE`, in the order they were chosen.
+pub fn chosen_remote(client: &str) -> Result<Vec<String>, Error> {
+    checked(client)?;
+    let value = here(&["display-message", "-p", "#{DANEEL_SEL}"])?;
+    Ok(parse(value.trim_end_matches('\n'), client).remote)
+}
+
+/// `chosen` and the other machines' sessions (`chosen_remote`), in one call.
+pub fn chosen_both(client: &str, session: &str) -> Result<(Vec<String>, Vec<String>), Error> {
+    checked(client)?;
+    let (value, rows, _) = read(session)?;
+    let sel = parse(&value, client);
+    let tabs = order(&rows)
+        .into_iter()
+        .filter(|id| sel.chosen.contains(id))
+        .map(|id| format!("@{id}"))
+        .collect();
+    Ok((tabs, sel.remote))
 }
 
 /// The windows of that session that the client has chosen, `@ID`, in the bar's order.
@@ -362,6 +436,7 @@ mod tests {
         let was = Selection {
             chosen: vec![99, 4],
             anchor: Some(99),
+            ..Selection::default()
         };
         let next = click(&was, How::One, On::Tab(5), &rows());
         assert_eq!(next.chosen, [4, 5]);
@@ -370,6 +445,7 @@ mod tests {
         let was = Selection {
             chosen: vec![99],
             anchor: Some(99),
+            ..Selection::default()
         };
         let out = click(
             &click(&was, How::One, On::Tab(5), &rows()),
@@ -384,7 +460,7 @@ mod tests {
     #[test]
     fn a_dot_in_a_clients_name_is_only_a_dot() {
         let value = written("a.b", &Selection::default());
-        assert!(value.contains("a[.]b[@^]"), "{value}");
+        assert!(value.contains("a[.]b[@^~]"), "{value}");
     }
 
     #[test]
@@ -428,6 +504,7 @@ mod tests {
         Selection {
             chosen: chosen.to_vec(),
             anchor,
+            remote: Vec::new(),
         }
     }
 
@@ -510,9 +587,43 @@ mod tests {
         assert_eq!(parse("", "/dev/pts/1"), Selection::default());
     }
 
+    /// Another machine's session is a record of its own, ` NAME~HOST/SERVER/PANE`, taken only whole and checked (remote.rs `key_parts`): one that
+    /// anything on the server forged is nothing. A click on a tab keeps it, and a write puts it back. Negative: with the check in `parse`
+    /// taken out, the forged keys below were taken.
+    #[test]
+    fn a_remote_session_is_a_record_of_its_own() {
+        let value = " /dev/pts/1@3 /dev/pts/1~host-b/100-200/7 /dev/pts/12~host-c/1-2/3 /dev/pts/1~host-b/1#{pid}-2/7 /dev/pts/1~Host/1-2/3 /dev/pts/1~host-b/100-200/7 /dev/pts/1~a;b/1-2/3 ";
+        let sel = parse(value, "/dev/pts/1");
+        assert_eq!(sel.chosen, [3]);
+        assert_eq!(sel.remote, ["host-b/100-200/7"]);
+        assert_eq!(parse(value, "/dev/pts/12").remote, ["host-c/1-2/3"]);
+        // a click on a tab keeps it
+        let after = click(&sel, How::One, On::Tab(5), &rows());
+        assert_eq!(after.remote, ["host-b/100-200/7"]);
+        let w = written("/dev/pts/1", &after);
+        assert!(
+            w.ends_with("/dev/pts/1@3 /dev/pts/1@5 /dev/pts/1^5 /dev/pts/1~host-b/100-200/7 "),
+            "{w}"
+        );
+        // Ctrl's click takes it out again, Shift's only adds
+        let out = click_remote(&sel, How::One, "host-b/100-200/7");
+        assert!(out.remote.is_empty() && out.chosen == [3]);
+        assert_eq!(
+            click_remote(&sel, How::Range, "host-b/100-200/7").remote,
+            sel.remote
+        );
+        assert_eq!(
+            click_remote(&out, How::Range, "host-c/1-2/3").remote,
+            ["host-c/1-2/3"]
+        );
+        // remote alone is a selection: written, and cleared
+        let only = click_remote(&Selection::default(), How::One, "host-c/1-2/3");
+        assert!(written("/dev/pts/1", &only).ends_with(" }/dev/pts/1~host-c/1-2/3 "));
+    }
+
     #[test]
     fn a_write_takes_out_this_clients_records_and_clearing_adds_none() {
-        let keeps = "#{?#{DANEEL_SEL},#{s| /dev/pts/1[@^][0-9]*||:DANEEL_SEL}, }";
+        let keeps = "#{?#{DANEEL_SEL},#{s| /dev/pts/1[@^~][0-9a-z/-]*||:DANEEL_SEL}, }";
         assert_eq!(
             written("/dev/pts/1", &sel(&[3, 7], Some(3))),
             format!("{keeps}/dev/pts/1@3 /dev/pts/1@7 /dev/pts/1^3 ")

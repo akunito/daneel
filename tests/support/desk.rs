@@ -62,6 +62,7 @@ pub fn bar_on(tmux: &dyn Fn(&[&str]) -> String, conf: &str) {
         ("@daneel_select_cmd", "select"),
         ("@daneel_barmenu_cmd", "bar-menu"),
         ("@daneel_open_cmd", "bar open"),
+        ("@daneel_menu_cmd", "menu"),
     ] {
         tmux(&["set-option", "-g", option, &format!("'{daneel}' {verb}")]);
     }

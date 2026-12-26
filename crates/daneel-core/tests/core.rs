@@ -100,11 +100,20 @@ fn config_defaults_and_values() {
 #[test]
 fn remote_pills_are_settings() {
     let c = cfg("{}").expect("valid");
-    assert_eq!((c.bar.remote_show, c.bar_remote_hosts.len()), ("all", 0));
+    assert_eq!((c.bar_remote.show, c.bar_remote.hosts.len()), ("all", 0));
     let c = cfg(r#"{"hosts":{"host-a":{},"host-b":{}},"bar":{"remote":{"show":"chosen","hosts":["host-b","host-a"]}}}"#)
         .expect("valid");
-    assert_eq!(c.bar.remote_show, "chosen");
-    assert_eq!(c.bar_remote_hosts, ["host-b", "host-a"]);
+    assert_eq!(c.bar_remote.show, "chosen");
+    assert_eq!(c.bar_remote.hosts, ["host-b", "host-a"]);
+    // out of the hash, as an alias: `daneel bar remote` gives them to the running service, whose requests must still be taken after it
+    let hash = |c: &daneel_core::config::Config| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        c.hash(&mut h);
+        h.finish()
+    };
+    let plain = cfg(r#"{"hosts":{"host-a":{},"host-b":{}}}"#).expect("valid");
+    assert_eq!(hash(&c), hash(&plain));
 }
 
 /// notify.toast.*_s (board 23): board 23's times by default, seconds that need not be whole, 0.5 to 10.
@@ -1223,9 +1232,11 @@ fn the_hash_holds_what_the_service_reads_and_nothing_else() {
         let c = cfg(&tree).unwrap_or_else(|e| panic!("{}: {tree}: {e:?}", k.name));
         assert_ne!(c, base, "{} = {other} changes nothing", k.name);
         let same = hash(&c) == hash(&base);
+        // given to the running service at once by the command that writes them (`daneel bar remote`), as hosts.<n>.alias by `daneel alias`
+        const GIVEN: [&str; 2] = ["bar.remote.show", "bar.remote.hosts"];
         assert_eq!(
             same,
-            matches!(k.apply, Apply::Open | Apply::Tmux),
+            matches!(k.apply, Apply::Open | Apply::Tmux) || GIVEN.contains(&k.name),
             "{} (apply {}): in the hash: {}",
             k.name,
             k.apply.name(),

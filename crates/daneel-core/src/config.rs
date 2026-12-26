@@ -60,8 +60,7 @@ pub struct Config {
     pub reconnect: Reconnect,
     pub open: OnOpen,
     pub bar: BarSettings,
-    /// `bar.remote.hosts`: the machines whose sessions `bar.remote.show = "chosen"` puts on the bar.
-    pub bar_remote_hosts: Vec<String>,
+    pub bar_remote: RemoteBar,
     pub notify: NotifySettings,
     pub theme: ThemeSettings,
     /// Sorted by name.
@@ -93,6 +92,20 @@ pub struct OnOpen {
 }
 
 impl std::hash::Hash for OnOpen {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+/// `bar.remote.*`: other machines' sessions as pills on this bar. Left out of the configuration's hash, as hosts.<n>.alias is: `daneel bar
+/// remote` (a remote pill's menu) writes them and gives them to the running service at once, whose requests must still be taken after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteBar {
+    /// `bar.remote.show`: `all`, `chosen` (those of `hosts`) or `off`.
+    pub show: &'static str,
+    /// `bar.remote.hosts`: the machines whose sessions `chosen` puts on the bar.
+    pub hosts: Vec<String>,
+}
+
+impl std::hash::Hash for RemoteBar {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
@@ -267,8 +280,6 @@ pub struct BarSettings {
     pub pill_style: &'static str,
     pub group_background: bool,
     pub group_border: bool,
-    /// `bar.remote.show`: other machines' sessions as pills on this bar, `all`, `chosen` (those of `Config::bar_remote_hosts`) or `off`.
-    pub remote_show: &'static str,
     /// `bar.counts_fixed`: the counts take their 15 columns always; false, as wide as their text.
     pub counts_fixed: bool,
     /// `ui.motion`.
@@ -735,7 +746,6 @@ fn build(tree: &Value) -> Result<Config, Error> {
         pill_style: choice(&pill, "style", &["neutral", "fill", "border", "bare"])?,
         group_background: group.bool("background")?.unwrap_or(true),
         group_border: group.bool("border")?.unwrap_or(true),
-        remote_show: choice(&remote, "show", &["all", "chosen", "off"])?,
         counts_fixed: bt.bool("counts_fixed")?.unwrap_or(true),
         toast_ms: [
             shown("failure_s", 4000)?,
@@ -904,6 +914,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
     }
     hosts.sort_by(|a, b| a.name.cmp(&b.name));
     // bar.remote.hosts: machines of hosts.<name>, each once
+    let remote_show = choice(&remote, "show", &["all", "chosen", "off"])?;
     let bar_remote_hosts = match remote.get("hosts") {
         None => Vec::new(),
         Some(Value::Array(a)) => {
@@ -951,7 +962,10 @@ fn build(tree: &Value) -> Result<Config, Error> {
         reconnect,
         open,
         bar,
-        bar_remote_hosts,
+        bar_remote: RemoteBar {
+            show: remote_show,
+            hosts: bar_remote_hosts,
+        },
         notify,
         theme,
         hosts,

@@ -386,6 +386,56 @@ fn menus_of_every_builder() -> Vec<(&'static str, Vec<Menu>)> {
                 menu::bar(&[], None, &r),
             ],
         ),
+        ("remote", remote_menus(&r)),
+        (
+            "remote-bar",
+            ["all", "chosen", "off"]
+                .map(|show| menu::remote_bar("host-b", "bee", show, &r))
+                .into(),
+        ),
+    ]
+}
+
+/// A remote pill's menus (menu.rs `remote`): host-b's session 2 asking, snoozed, and on a machine that does not answer; with a view of it
+/// open here, to type into or not.
+fn remote_menus(r: &Reach) -> Vec<Menu> {
+    let rec = daneel_client::remote::Record {
+        id: 3,
+        host: "host-b",
+        server: "100-200",
+        pane: 2,
+        group: None,
+        reached: true,
+    };
+    let far = |view| menu::Far {
+        record: &rec,
+        label: "bee",
+        streamed: false,
+        view,
+        snooze_minutes: 15,
+        x: "17",
+        columns: 120,
+    };
+    // a server that answers: Open, View only and Peek run (without one they are dim and run nothing)
+    let mut asks = fleet(vec![], vec![pane(2, blocked(), 0)]);
+    let mut snoozed = fleet(vec![], vec![pane(2, blocked(), 99)]);
+    for f in [&mut asks, &mut snoozed] {
+        f[1].server = Some(daneel_client::panel::ServerId {
+            pid: 100,
+            start_time: 200,
+        });
+    }
+    let down = host(
+        "host-b",
+        Health::Failed("x".into()),
+        Some(5),
+        vec![pane(2, blocked(), 0)],
+    );
+    vec![
+        menu::remote(&far(None), &asks[1], HostState::Online, r),
+        menu::remote(&far(Some(false)), &snoozed[1], HostState::Online, r),
+        menu::remote(&far(Some(true)), &asks[1], HostState::Online, r),
+        menu::remote(&far(None), &down, HostState::Reconnecting, r),
     ]
 }
 
@@ -430,7 +480,7 @@ fn every_command_a_menu_holds_is_taken_by_the_parser() {
     // the subcommands the menus are known to use: the extraction must have found each
     for verb in [
         "panel", "palette", "next", "back", "seen", "snooze", "unsnooze", "export", "connect",
-        "doctor", "alias", "hide", "show", "fix", "new",
+        "doctor", "alias", "hide", "show", "fix", "new", "bar", "menu", "peek",
     ] {
         assert!(
             seen.iter().any(|a| a[0] == verb),
@@ -529,6 +579,8 @@ fn format_value(inner: &str) -> &'static str {
         (_, "mouse_x" | "mouse_y") => "17",
         (_, "session_id") => "$1",
         (i, "mouse_status_range") if i.starts_with("s/^h//") => "2",
+        // a remote pill's I (bar.nix rightRelease, remote.rs)
+        (i, "mouse_status_range") if i.starts_with("s/^o//") => "0",
         // bar.nix viewOfTab: the view's pane of the tab (R1b's Close view)
         (i, _) if i.starts_with("s| .*||:#{W:") => "%3",
         (_, "mouse_status_range") => "h2",
@@ -660,12 +712,19 @@ fn the_nix_menus_run_through_the_parser() {
     // `@daneel_open_cmd` is `bar open`, the remote pill's number after it (bar.nix openClick)
     let open_cmd = ["bar".to_owned(), "open".to_owned()];
     let open: Vec<String> = ["bar", "open", "0"].map(str::to_owned).into();
+    // `@daneel_menu_cmd` is `menu`, for the remote pill's right click (bar.nix remoteMenu)
+    let menu_cmd = ["menu".to_owned()];
+    let remote: Vec<String> = ["menu", "remote", "0", "7"].map(str::to_owned).into();
     let refused: Vec<String> = found
         .iter()
         .filter(|a| {
-            a[..] != alone[..] && a[..] != choose[..] && a[..] != menus[..] && a[..] != open_cmd[..]
+            a[..] != alone[..]
+                && a[..] != choose[..]
+                && a[..] != menus[..]
+                && a[..] != open_cmd[..]
+                && a[..] != menu_cmd[..]
         })
-        .chain([&fold, &drop, &leave, &open])
+        .chain([&fold, &drop, &leave, &open, &remote])
         .chain(&clicks)
         .chain(&opens)
         .filter_map(|a| lab.refusal(a))
@@ -685,6 +744,10 @@ fn the_nix_menus_run_through_the_parser() {
     assert!(
         text.contains("#{@daneel_open_cmd} "),
         "the remote pill's press runs another verb"
+    );
+    assert!(
+        text.contains("#{@daneel_menu_cmd} remote "),
+        "the remote pill's right click runs another verb"
     );
     for what in ["tabs", "group", "add-menu", "out"] {
         assert!(
@@ -716,6 +779,7 @@ fn the_nix_menus_run_through_the_parser() {
     ] {
         assert!(verbs.contains(verb), "no invocation of `{verb}` found");
     }
+    // `menu remote` runs by `@daneel_menu_cmd` (checked above, as `remote`), not by the program's path
     for sub in ["export", "tab-host", "counts", "host", "bar"] {
         assert!(
             found

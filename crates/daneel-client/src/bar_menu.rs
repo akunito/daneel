@@ -65,22 +65,75 @@ pub enum Clicked {
     Tab(u32),
     /// A group's name: its place on the bar.
     Group(u32),
+    /// Another machine's session that the client has chosen (a remote pill, `daneel menu remote`): the selection.
+    Remote,
+}
+
+/// Another machine's session in a selection (select.rs `~` records), as its menu lists it: machine first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Far {
+    /// `HOST/SERVER/PANE` (remote.rs `key`).
+    pub key: String,
+    /// The machine as shown (its alias, or its name).
+    pub label: String,
+    /// `SESSION:WINDOW NAME` there, as the service has it; empty where it does not answer.
+    pub named: String,
+    /// As a tab's (`ask`, `done`, …): what Snooze and Mark seen hold for.
+    pub state: String,
+    pub snoozed: bool,
+}
+
+impl Far {
+    /// `host-b · main:3 db`.
+    fn line(&self) -> String {
+        if self.named.is_empty() {
+            self.label.clone()
+        } else {
+            daneel_i18n::menus::REMOTE_TITLE
+                .fill(&[&self.label, &self.named])
+                .to_string()
+        }
+    }
 }
 
 /// The tabs that a right click there acts on, in the bar's order (`tabs` is in it).
 pub fn acts_on<'a>(tabs: &'a [Tab], chosen: &[u32], clicked: Clicked) -> Vec<&'a Tab> {
+    acts_on_with(tabs, chosen, 0, clicked)
+}
+
+/// The same with `far` other machines' sessions chosen too: a group wholly chosen with them is the selection's.
+pub fn acts_on_with<'a>(
+    tabs: &'a [Tab],
+    chosen: &[u32],
+    far: usize,
+    clicked: Clicked,
+) -> Vec<&'a Tab> {
     let the_chosen = || tabs.iter().filter(|t| chosen.contains(&t.id)).collect();
     match clicked {
+        Clicked::Remote => the_chosen(),
         Clicked::Tab(id) if chosen.contains(&id) => the_chosen(),
         Clicked::Tab(id) => tabs.iter().filter(|t| t.id == id).collect(),
         Clicked::Group(n) => {
             let members: Vec<&Tab> = tabs.iter().filter(|t| t.gi == Some(n)).collect();
-            let chosen_count = tabs.iter().filter(|t| chosen.contains(&t.id)).count();
+            let chosen_count = tabs.iter().filter(|t| chosen.contains(&t.id)).count() + far;
             if chosen_count > members.len() && members.iter().all(|t| chosen.contains(&t.id)) {
                 the_chosen()
             } else {
                 members
             }
+        }
+    }
+}
+
+/// Whether a right click there acts on the selection, other machines' sessions in it too.
+pub fn of_selection(tabs: &[Tab], chosen: &[u32], far: usize, clicked: Clicked) -> bool {
+    match clicked {
+        Clicked::Remote => true,
+        Clicked::Tab(id) => chosen.contains(&id),
+        Clicked::Group(n) => {
+            let members = tabs.iter().filter(|t| t.gi == Some(n));
+            let all = members.clone().all(|t| chosen.contains(&t.id));
+            all && tabs.iter().filter(|t| chosen.contains(&t.id)).count() + far > members.count()
         }
     }
 }
@@ -114,13 +167,22 @@ fn whole<'a>(tabs: &[Tab], targets: &[&'a Tab]) -> Vec<&'a str> {
 
 /// The menu's title: the one tab's name, `web group · 5 tabs` for a group's name, else `7 tabs · 2 whole groups · 2 machines`.
 pub fn title(tabs: &[Tab], targets: &[&Tab], clicked: Clicked) -> String {
-    let n = targets.len() as u64;
+    title_with(tabs, targets, &[], clicked)
+}
+
+/// The same with other machines' sessions among them: each a tab of its machine in the counts; one alone is `host-b · main:3 db`.
+pub fn title_with(tabs: &[Tab], targets: &[&Tab], far: &[Far], clicked: Clicked) -> String {
+    let n = (targets.len() + far.len()) as u64;
     let count = text::TABS_PIECE.fill(n, &[&n]).to_string();
-    if let Some(name) = of_group(targets, clicked) {
+    if far.is_empty()
+        && let Some(name) = of_group(targets, clicked)
+    {
         return text::GROUP_TITLE.fill(&[&name, &count]).to_string();
     }
-    if let [one] = targets {
-        return one.name.clone();
+    match (targets, far) {
+        ([one], []) => return one.name.clone(),
+        ([], [one]) => return one.line(),
+        _ => {}
     }
     let mut out = count;
     let whole = whole(tabs, targets);
@@ -128,6 +190,12 @@ pub fn title(tabs: &[Tab], targets: &[&Tab], clicked: Clicked) -> String {
     for t in targets {
         if !machines.contains(&t.machine.as_str()) {
             machines.push(&t.machine);
+        }
+    }
+    for f in far {
+        let host = f.key.split('/').next().unwrap_or("");
+        if !machines.contains(&host) {
+            machines.push(host);
         }
     }
     let many = |p: &daneel_i18n::P, n: usize| p.fill(n as u64, &[&n]).to_string();
@@ -188,7 +256,35 @@ impl Reach<'_> {
         let who = [("DANEEL_CLIENT", Value::Format("#{client_name}"))];
         TmuxLine::background(&who, &self.words(head, ids))
     }
+
+    /// `run` with other machines' sessions after the tabs, by their keys (checked again by the verb: snooze_each).
+    fn run_far(&self, head: &[&str], ids: &[u32], keys: &[&str]) -> TmuxLine {
+        let who = [("DANEEL_CLIENT", Value::Format("#{client_name}"))];
+        let tabs = ids.iter().map(|id| format!("{}:@{id}", self.session));
+        let words: Vec<String> = [self.program, "bar-menu"]
+            .iter()
+            .chain(head)
+            .map(|w| (*w).to_owned())
+            .chain(tabs)
+            .chain(keys.iter().map(|k| (*k).to_owned()))
+            .collect();
+        TmuxLine::background(&who, &ShellLine::new(words.iter().map(String::as_str)))
+    }
 }
+
+/// Dim, saying why: an item over other machines' sessions alone that would run something on that machine (B4 of the plans' remote pills).
+fn not_yet(label: &str, key: &'static str) -> Entry {
+    Entry::Item {
+        label: format!("{label} · {}", text::ON_THAT_MACHINE_NOT_YET.get()),
+        key,
+        run: TmuxLine::default(),
+        grey: true,
+        unbuilt: false,
+    }
+}
+
+/// How many of other machines' sessions a menu lists by name before it says how many more.
+const FAR_LINES: usize = 5;
 
 fn item(label: String, key: &'static str, run: TmuxLine) -> Entry {
     Entry::Item {
@@ -307,18 +403,58 @@ pub fn menu(
     r: &Reach,
     columns: usize,
 ) -> Menu {
-    let title = title(tabs, targets, clicked);
+    menu_with(tabs, targets, &[], clicked, chosen, looks, r, columns)
+}
+
+/// The same with other machines' sessions of the selection (`far`), listed machine first under the title. What would run on that machine
+/// (Put in group, Take out, Mark seen, Export, Restart, Close) acts on this machine's tabs alone, counted against them all and said under the
+/// items, or is dim with "on that machine: not yet" where there is no tab of this machine; Snooze acts on theirs too, as this machine's service
+/// keeps the list (the panel's selection counts them out the same way: daneel-tui choose_tests.rs).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "menu's seven and the other machines' sessions"
+)]
+pub fn menu_with(
+    tabs: &[Tab],
+    targets: &[&Tab],
+    far: &[Far],
+    clicked: Clicked,
+    chosen: &[u32],
+    looks: &Looks,
+    r: &Reach,
+    columns: usize,
+) -> Menu {
+    let title = title_with(tabs, targets, far, clicked);
+    let all = targets.len() + far.len();
     let ids: Vec<u32> = targets.iter().map(|t| t.id).collect();
     let grouped: Vec<u32> = targets
         .iter()
         .filter(|t| t.group.is_some())
         .map(|t| t.id)
         .collect();
-    let mut entries = match of_group(targets, clicked) {
+    let mut entries = match of_group(targets, clicked).filter(|_| far.is_empty()) {
         Some(name) => group_items(r, name, &ids, chosen, looks, columns),
         None => Vec::new(),
     };
-    if let [a, b] = targets {
+    // machine first, as the panel's questions list another machine's rows
+    if !far.is_empty() && !(targets.is_empty() && far.len() == 1) {
+        for f in far.iter().take(FAR_LINES) {
+            entries.push(Entry::Said {
+                mark: None,
+                text: f.line(),
+                ink: Some(theme::text()),
+            });
+        }
+        if far.len() > FAR_LINES {
+            entries.push(Entry::Said {
+                mark: None,
+                text: format!("+{}", far.len() - FAR_LINES),
+                ink: None,
+            });
+        }
+        entries.push(Entry::Line);
+    }
+    if let ([a, b], []) = (targets, far) {
         // the bar orders by group first: two tabs of different groups cannot trade places, and the item says so
         let one_group = a.group == b.group;
         let label = if one_group {
@@ -343,7 +479,7 @@ pub fn menu(
             .collect();
         let asks = text::JOIN_PROMPT.fill(&[&groups.len()]).to_string();
         entries.push(item(
-            counted(text::JOIN_GROUPS.get(), of_them.len(), ids.len()),
+            counted(text::JOIN_GROUPS.get(), of_them.len(), all),
             "i",
             prompt(r, &asks, "named", &of_them, of_them.first().copied()),
         ));
@@ -362,14 +498,18 @@ pub fn menu(
             ));
         }
     }
-    entries.push(item(
-        text::PUT_IN_GROUP.get().to_owned(),
-        "p",
-        r.run(&["add-menu", r.session, r.x], &ids),
-    ));
+    if ids.is_empty() {
+        entries.push(not_yet(text::PUT_IN_GROUP.get(), "p"));
+    } else {
+        entries.push(item(
+            counted(text::PUT_IN_GROUP.get(), ids.len(), all),
+            "p",
+            r.run(&["add-menu", r.session, r.x], &ids),
+        ));
+    }
     if !grouped.is_empty() {
         entries.push(item(
-            counted(text::TAKE_OUT.get(), grouped.len(), ids.len()),
+            counted(text::TAKE_OUT.get(), grouped.len(), all),
             "o",
             r.run(&["out"], &grouped),
         ));
@@ -379,32 +519,45 @@ pub fn menu(
         .filter(|t| holds(Verb::Seen, t))
         .map(|t| t.id)
         .collect();
+    let seen = daneel_i18n::rowmenu::MARK_SEEN.get();
     if !done.is_empty() {
         entries.push(item(
-            counted(daneel_i18n::rowmenu::MARK_SEEN.get(), done.len(), ids.len()),
+            counted(seen, done.len(), all),
             "x",
             r.run(&["seen"], &done),
         ));
+    } else if far.iter().any(|f| f.state == "done") {
+        // another machine's seen goes over ssh to it (own::seen_there): B4's
+        entries.push(not_yet(seen, "x"));
     }
-    // as a tab's Snooze, which is greyed where it does not ask
+    // as a tab's Snooze, which is greyed where it does not ask; another machine's too: this machine's service keeps the list
     let asking: Vec<u32> = targets
         .iter()
         .filter(|t| holds(Verb::Snooze, t))
         .map(|t| t.id)
         .collect();
-    if !asking.is_empty() {
+    let far_asking: Vec<&str> = far
+        .iter()
+        .filter(|f| f.state == "ask" && !f.snoozed)
+        .map(|f| f.key.as_str())
+        .collect();
+    if !asking.is_empty() || !far_asking.is_empty() {
         let label = text::SNOOZE_TABS.fill(&[&r.snooze]).to_string();
         entries.push(item(
-            counted(&label, asking.len(), ids.len()),
+            counted(&label, asking.len() + far_asking.len(), all),
             "z",
-            r.run(&["snooze"], &asking),
+            r.run_far(&["snooze"], &asking, &far_asking),
         ));
     }
-    entries.push(item(
-        daneel_i18n::rowmenu::EXPORT_AS.get().to_owned(),
-        "e",
-        r.run(&["export-menu", r.session, r.x], &ids),
-    ));
+    if ids.is_empty() {
+        entries.push(not_yet(daneel_i18n::rowmenu::EXPORT_AS.get(), "e"));
+    } else {
+        entries.push(item(
+            counted(daneel_i18n::rowmenu::EXPORT_AS.get(), ids.len(), all),
+            "e",
+            r.run(&["export-menu", r.session, r.x], &ids),
+        ));
+    }
     // a view's tab has no Respawn
     let local = targets.iter().filter(|t| t.machine.is_empty()).count();
     // no ids on these two: the question reads them anew and counts what it finds, and tmux's one command list is what bounds the menu
@@ -420,13 +573,28 @@ pub fn menu(
     entries.push(Entry::Line);
     if local > 0 {
         entries.push(item(
-            counted(text::RESTART_TABS.get(), local, ids.len()),
+            counted(text::RESTART_TABS.get(), local, all),
             "R",
             ask("restart"),
         ));
+    } else if ids.is_empty() {
+        entries.push(not_yet(text::RESTART_TABS.get(), "R"));
     }
-    entries.push(item(text::CLOSE_TABS.get().to_owned(), "X", ask("close")));
-    if !chosen.is_empty() {
+    if ids.is_empty() {
+        entries.push(not_yet(text::CLOSE_TABS.get(), CLOSE_KEY));
+    } else {
+        entries.push(item(text::CLOSE_TABS.get().to_owned(), "X", ask("close")));
+    }
+    if !far.is_empty() && !ids.is_empty() {
+        entries.push(Entry::Said {
+            mark: None,
+            text: text::REMOTE_LEFT_OUT
+                .fill(far.len() as u64, &[&far.len()])
+                .to_string(),
+            ink: None,
+        });
+    }
+    if !chosen.is_empty() || !far.is_empty() {
         entries.push(Entry::Line);
         entries.push(item(
             text::END_SELECTION.get().to_owned(),
@@ -781,7 +949,12 @@ fn run(config: &Config, mut argv: Vec<String>) -> Result<(), Error> {
         .map_err(|e| Error::new(Code::Unknown, format!("tmux did not open the menu: {e}")))
 }
 
-/// Opens the menu of what was right-clicked. `what`: `tabs @N` or `group gN`; nothing where there is nothing of it left.
+/// Opens the menu of what was right-clicked. `what`: `tabs @N` or `group gN`; nothing where there is nothing of it left. `runtime`: where the
+/// service answers, for the other machines' sessions of a selection.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the words of `daneel bar-menu tabs|group`, and where the service answers"
+)]
 pub fn open(
     config: &Config,
     client_name: &str,
@@ -790,6 +963,7 @@ pub fn open(
     on: &str,
     x: &str,
     program: &str,
+    runtime: Option<&std::path::Path>,
 ) -> Result<(), Error> {
     let bad = || {
         Error::new(
@@ -806,14 +980,118 @@ pub fn open(
         _ => None,
     }
     .ok_or_else(bad)?;
+    open_at(config, client_name, session, clicked, x, program, runtime)
+}
+
+/// The selection's menu from a right click on a remote pill that the client has chosen (`daneel menu remote`), in the client's session.
+pub fn open_remote(
+    config: &Config,
+    client_name: &str,
+    x: &str,
+    program: &str,
+    runtime: Option<&std::path::Path>,
+) -> Result<(), Error> {
+    let session = tmux(
+        config,
+        &["display-message", "-p", "-c", client_name, "#{session_id}"],
+    )?;
+    let session = session.trim_end();
+    if !session
+        .strip_prefix('$')
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(Error::new(Code::PaneGone, "that client is gone"));
+    }
+    open_at(
+        config,
+        client_name,
+        session,
+        Clicked::Remote,
+        x,
+        program,
+        runtime,
+    )
+}
+
+/// The chosen other machines' sessions, machine first, as the service has them (`hosts`, none where it does not answer: then by key alone).
+/// A session that the service has no more is left out: nothing draws it.
+pub fn far_of(
+    config: &Config,
+    keys: &[String],
+    hosts: Option<&[crate::panel::HostPanes]>,
+) -> Vec<Far> {
+    let mut out = Vec::with_capacity(keys.len());
+    for key in keys {
+        let Some((host, server, pane)) = crate::remote::key_parts(key) else {
+            continue;
+        };
+        let Some(conf) = config.enabled_hosts().find(|h| h.name == host && !h.local) else {
+            continue;
+        };
+        let mut far = Far {
+            key: key.clone(),
+            label: conf.label().to_owned(),
+            named: String::new(),
+            state: String::new(),
+            snoozed: false,
+        };
+        if let Some(hosts) = hosts {
+            let row = hosts.iter().find(|h| h.name == host).and_then(|h| {
+                let same = h
+                    .server
+                    .as_ref()
+                    .is_none_or(|s| format!("{}-{}", s.pid, s.start_time) == server);
+                h.panes
+                    .iter()
+                    .find(|p| same && p.pane_id == i64::from(pane))
+            });
+            let Some(row) = row else { continue };
+            use daneel_core::state::AgentState as S;
+            far.named = format!("{}:{} {}", row.session, row.window, row.window_name);
+            far.state = match row.state {
+                Some(S::Blocked(_)) => "ask",
+                Some(S::Done) => "done",
+                Some(S::Error) => "error",
+                Some(S::Working) => "busy",
+                _ => "",
+            }
+            .to_owned();
+            far.snoozed = row.snoozed > 0;
+        }
+        out.push(far);
+    }
+    out
+}
+
+fn open_at(
+    config: &Config,
+    client_name: &str,
+    session: &str,
+    clicked: Clicked,
+    x: &str,
+    program: &str,
+    runtime: Option<&std::path::Path>,
+) -> Result<(), Error> {
     let c = client(config, client_name)?;
     let tabs = read(config, session)?;
-    let chosen: Vec<u32> = select::chosen(client_name, session)?
-        .iter()
-        .filter_map(|w| number(w))
-        .collect();
-    let targets = acts_on(&tabs, &chosen, clicked);
-    if targets.is_empty() {
+    let (chosen, keys) = select::chosen_both(client_name, session)?;
+    let chosen: Vec<u32> = chosen.iter().filter_map(|w| number(w)).collect();
+    // the far sessions that still check out, not the raw keys: a stale key with a wholly chosen group made a right click on the group's name
+    // the selection's menu (audit)
+    let far = if keys.is_empty() {
+        Vec::new()
+    } else {
+        let hosts = runtime.and_then(|r| match crate::panel_now(config, r) {
+            crate::panel::Answer::Hosts(h) => Some(h),
+            _ => None,
+        });
+        far_of(config, &keys, hosts.as_deref())
+    };
+    let n = far.len();
+    let selection = of_selection(&tabs, &chosen, n, clicked);
+    let far = if selection { far } else { Vec::new() };
+    let targets = acts_on_with(&tabs, &chosen, n, clicked);
+    if targets.is_empty() && far.is_empty() {
         return Ok(());
     }
     let r = Reach {
@@ -822,18 +1100,27 @@ pub fn open(
         x,
         snooze: config.snooze_minutes,
     };
-    let m = menu(
+    let m = menu_with(
         &tabs,
         &targets,
+        &far,
         clicked,
         &chosen,
         &group::looks(),
         &r,
         c.width,
     );
-    let group = of_group(&targets, clicked).is_some();
+    let group = far.is_empty() && of_group(&targets, clicked).is_some();
     let elsewhere: &[&str] = if group { &ELSEWHERE } else { &[] };
-    show(config, m, &c, x, elsewhere, targets.len(), group)
+    show(
+        config,
+        m,
+        &c,
+        x,
+        elsewhere,
+        targets.len() + far.len(),
+        group,
+    )
 }
 
 /// The Put in group ▸ submenu over those windows.
@@ -1065,6 +1352,7 @@ pub fn summed(got: &[Result<String, Error>], counted: &daneel_i18n::T) -> Result
 }
 
 /// Each of those tabs' asks off the queue for snooze.minutes, as a tab's Snooze does (`daneel snooze @N`): what came of each, in their order.
+/// Another machine's session by its key (remote.rs `key`, from a selection's menu): this machine's service snoozes it as any other.
 pub fn snooze_each(
     config: &Config,
     runtime: &std::path::Path,
@@ -1073,6 +1361,15 @@ pub fn snooze_each(
     windows
         .iter()
         .map(|w| {
+            if w.contains('/') {
+                let (host, server, pane) = crate::remote::key_parts(w)
+                    .filter(|(h, ..)| config.enabled_hosts().any(|c| c.name == *h && !c.local))
+                    .ok_or_else(|| {
+                        Error::new(Code::PaneGone, "not another machine's session any more")
+                    })?;
+                return crate::snooze(config, runtime, host, server, pane, config.snooze_minutes)
+                    .map(|()| String::new());
+            }
             let (name, server, pane) =
                 crate::own::tab_pane(config, bare(w)).map_err(|m| Error::new(Code::PaneGone, m))?;
             crate::snooze(config, runtime, &name, &server, pane, config.snooze_minutes)
@@ -1156,6 +1453,7 @@ pub fn select(
         session,
         &format!("g{place}"),
         "",
+        &[],
     )?;
     // a click's binding redraws by itself (select.nix); this is no click
     select::redraw()

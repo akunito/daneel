@@ -710,6 +710,8 @@ let
   # and of 400 ms; hand check D4: they closed at once). The tab menu is display-menu from the binding itself, which the release leaves.
   # what any of these run-shells prints goes over the active pane in view mode (hand check D4): the client hears it by a toast instead
   menuOf = what: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu ${what} #{mouse_x} >/dev/null 2>&1 || :"'';
+  # a remote pill's menu by its option, as openClick: the driven tests point the options at their build (the configuration's program is a stub there)
+  remoteMenu = ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_menu_cmd} remote '#{s/^o//:mouse_status_range}' #{mouse_x} >/dev/null 2>&1 || :"'';
   # on a chosen tab the menu is the selection's, built by `daneel bar-menu` at the release (tabRelease)
   # The tab menu opens at the release too: opened at the press without -O, that click's release is outside it and closes it. So the press only
   # says which client and tab it was on, for a hand that slips a cell: tmux then sends MouseDragEnd3 and no MouseUp3. A release anywhere takes it
@@ -724,12 +726,15 @@ let
   # ids only: what the menu says and does is read by the program (crates/daneel-client/src/bar_menu.rs)
   barMenuAt = x: what: on: ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ${what} '#{session_id}' '${on}' ${x} >/dev/null 2>&1 || :"'';
   barMenu = barMenuAt "#{mouse_x}";
+  # Another machine's session (remote.rs `o<I>`, a full match as its press's): its own menu, or the selection's where this client has it chosen
+  # (`daneel menu remote` reads that); never the bar's (the audit of B1, NIT 3).
   rightRelease = lib.concatStrings [
     "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
     "{ if -F \"#{m/r:^h[0-9]+$,#{mouse_status_range}}\" { ${menuOf "host '@#{s/^h//:mouse_status_range}'"} } "
     "{ if -F \"#{m/r:^g[0-9]+$,#{mouse_status_range}}\" { ${barMenu "group" "#{mouse_status_range}"} } "
+    "{ if -F \"#{m/r:^o[0-9]+$,#{mouse_status_range}}\" { ${remoteMenu} } "
     "{ if -F \"#{==:#{mouse_status_range},window}\" { ${tabRelease} } "
-    "{ if -F \"#{!=:#{mouse_status_range},toast}\" { ${menuOf "bar"} } } } } }"
+    "{ if -F \"#{!=:#{mouse_status_range},toast}\" { ${menuOf "bar"} } } } } } }"
   ];
   # a right click on a toast takes it away (board 23)
   dismiss = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} toast dismiss >/dev/null 2>&1 || :"'';
@@ -887,10 +892,13 @@ let
     ''set -g @daneel_kstrip "${strip}"''
     ''set -g @daneel_kstrip_cols "${stripCols}"''
     # what a remote pill is drawn in (crates/daneel-client/src/remote.rs Paint): the pill's paper and ink, the ink of a machine not reached,
-    # the machine chip's ink and paper; the layout writes them into its text, which holds only theme colours
-    ''set -g @daneel_rpaint "${pill} ${text} ${dim} ${host} ${hostTag}"''
+    # the machine chip's ink and paper, a chosen pill's paper and ink (a chosen tab's in cells); the layout writes them into its text, which
+    # holds only theme colours
+    ''set -g @daneel_rpaint "${pill} ${text} ${dim} ${host} ${hostTag} ${bright} ${ground}"''
     # `daneel bar open`, for a remote pill's press (openClick)
     ''set -g @daneel_open_cmd "${program} bar open"''
+    # `daneel menu`, for a remote pill's right click (remoteMenu)
+    ''set -g @daneel_menu_cmd "${program} menu"''
     # `daneel group`, for the click that folds; by an option, as @daneel_rows
     ''set -g @daneel_group_cmd "${program} group"''
     ''set -g @daneel_barmenu_cmd "${program} bar-menu"''
@@ -946,7 +954,7 @@ let
     ++ map (k: undoKeys.back { } "root:${k}") hover.moveKeys ++ hover.undo
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
-    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of

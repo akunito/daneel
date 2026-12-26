@@ -75,6 +75,16 @@ struct Toasting {
     asks: Mutex<crate::asks::Inbox>,
     /// Who writes the inbox's file now, and the generation on disk. A leaf lock, taken without `asks`.
     asks_written: Mutex<crate::asks::Written>,
+    /// bar.remote.show and bar.remote.hosts as a remote pill's menu changed them (`daneel bar remote`, which writes the file too), over the
+    /// configuration's until a restart reads the file. Taken before a host's state (remote_sessions), never under one.
+    remote: Mutex<Option<RemoteShown>>,
+}
+
+/// The machines whose sessions the bar shows, as `remote_now` sets them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct RemoteShown {
+    show: &'static str,
+    hosts: Vec<String>,
 }
 
 impl Toasting {
@@ -913,6 +923,7 @@ pub fn serve(
             &hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
         )),
         asks_written: Mutex::default(),
+        remote: Mutex::new(None),
     };
     let restored = lock(&toasting.asks).open().len();
     if restored > 0 {
@@ -1039,19 +1050,24 @@ pub fn serve(
 /// without panel.show_shells, ended or not) of every enabled machine but this one, as `bar.remote.show` and `bar.remote.hosts` say. One
 /// rule for "not reached" and counted (P1's audit, LOW 3): a machine whose answer is still counted (`is_current`) is reached, its marks as
 /// they are; past that its pills stay with their last state, dim.
+/// `shown`: what a remote pill's menu set since the start (`remote_now`), over the configuration's.
 fn remote_sessions(
     config: &Config,
     hosts: &[&Host],
     states: &[Mutex<State>],
+    shown: Option<&RemoteShown>,
 ) -> Vec<crate::remote::Session> {
     let mut out = Vec::new();
-    let show = config.bar.remote_show;
+    let (show, chosen) = match shown {
+        Some(s) => (s.show, &s.hosts),
+        None => (config.bar_remote.show, &config.bar_remote.hosts),
+    };
     if show == "off" {
         return out;
     }
     let (now, limit, at) = (since_boot(), age_limit(config), unix_now());
     for (h, s) in hosts.iter().zip(states) {
-        if h.local || (show == "chosen" && !config.bar_remote_hosts.contains(&h.name)) {
+        if h.local || (show == "chosen" && !chosen.contains(&h.name)) {
             continue;
         }
         let s = lock(s);
@@ -1221,7 +1237,12 @@ fn keep_bar(
         if renewing {
             remote.renew();
         }
-        let far = remote.change(&remote_sessions(config, hosts, states));
+        let far = remote.change(&remote_sessions(
+            config,
+            hosts,
+            states,
+            lock(&toasting.remote).as_ref(),
+        ));
         if !far.commands.is_empty() && !bar::remote(config, &far, !showing) {
             remote = crate::remote::Pushed::default();
         }
@@ -2676,6 +2697,22 @@ fn answer(
             };
             return peer.write_all(said);
         }
+        // `daneel bar remote`: SHOW and the chosen hosts, `,` between them (none: nothing after the blank), checked as the configuration checks
+        // bar.remote.*: a show of the three, each host once and one of the configuration's
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("remote", config).trim_end())) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            let said: &[u8] = match remote_shown(rest, hosts) {
+                Some(shown) => {
+                    *lock(&toasting.remote) = Some(shown);
+                    changed.notify();
+                    b"ok\n"
+                }
+                None => b"ERR remote\n",
+            };
+            return peer.write_all(said);
+        }
         g if g.ends_with('\n')
             && g.starts_with(&format!("{} ", request("toast", config).trim_end())) =>
         {
@@ -3507,6 +3544,59 @@ pub fn connect_now(config: &Config, runtime: &Path, host: &str) -> Result<(), Er
             format!("the service has no host {host}"),
         )),
         // an older service, or one that runs another configuration (the request carries its hash)
+        Ok(_) => Err(Error::new(
+            Code::NoService,
+            "the service does not take it: restart it (it is older, or its configuration changed)",
+        )),
+        Err(e) => Err(Error::new(
+            Code::NoService,
+            format!("no service answers: {e}"),
+        )),
+    }
+}
+
+/// A `remote` request's `SHOW HOST,HOST`, checked: a show of bar.remote.show's three, hosts of the service's, each once.
+fn remote_shown(rest: &str, hosts: &[&Host]) -> Option<RemoteShown> {
+    let (show, list) = rest.split_once(' ').unwrap_or((rest, ""));
+    let show = ["all", "chosen", "off"].into_iter().find(|s| *s == show)?;
+    let mut chosen: Vec<String> = Vec::new();
+    for h in list.split(',').filter(|h| !h.is_empty()) {
+        if chosen.iter().any(|c| c == h) || !hosts.iter().any(|x| x.name == h) {
+            return None;
+        }
+        chosen.push(h.to_owned());
+    }
+    Some(RemoteShown {
+        show,
+        hosts: chosen,
+    })
+}
+
+/// bar.remote.show and bar.remote.hosts in the running service, at once: the pills as the file now says, without a restart (`daneel bar
+/// remote` writes the file first). `config`: the one the service runs, read before the file changed (its hash is in the request).
+pub fn remote_now(
+    config: &Config,
+    runtime: &Path,
+    show: &str,
+    hosts: &[String],
+) -> Result<(), Error> {
+    let line = format!(
+        "{} {show} {}\n",
+        request("remote", config).trim_end(),
+        hosts.join(",")
+    );
+    if line.len() as u64 > MAX_REQUEST {
+        return Err(Error::new(
+            Code::Usage,
+            "too many hosts for one request: daneel client reload",
+        ));
+    }
+    match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
+        Ok(b) if b.starts_with(b"ok") => Ok(()),
+        Ok(b) if b.starts_with(b"ERR remote") => Err(Error::new(
+            Code::Usage,
+            "the service does not take that setting",
+        )),
         Ok(_) => Err(Error::new(
             Code::NoService,
             "the service does not take it: restart it (it is older, or its configuration changed)",
@@ -4796,6 +4886,7 @@ mod tests {
             usage: Mutex::default(),
             asks: Mutex::default(),
             asks_written: Mutex::default(),
+            remote: Mutex::new(None),
         };
         lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
         let states = [Mutex::new(State {
@@ -4892,6 +4983,7 @@ mod tests {
             usage: Mutex::default(),
             asks: Mutex::default(),
             asks_written: Mutex::default(),
+            remote: Mutex::new(None),
         };
         let item = |pane: u32| daneel_infra::notify::Item {
             key: crate::missed::item_key("host-a", (42, 99), pane),
@@ -4973,6 +5065,7 @@ mod tests {
             usage: Mutex::default(),
             asks: Mutex::default(),
             asks_written: Mutex::default(),
+            remote: Mutex::new(None),
         };
         let states = [Mutex::new(State {
             last: Some((reply(42, 99, "blocked:permission"), since_boot())),
@@ -5065,7 +5158,7 @@ mod tests {
             answered(Duration::ZERO),
         ];
         let got = |remote: &str| {
-            remote_sessions(&config(remote), &[&a, &b, &c], &states)
+            remote_sessions(&config(remote), &[&a, &b, &c], &states, None)
                 .into_iter()
                 .map(|s| (s.host, s.pane, s.name, s.reached))
                 .collect::<Vec<_>>()
@@ -5079,6 +5172,25 @@ mod tests {
         assert_eq!(got(r#"{"show":"chosen","hosts":["host-b"]}"#), both[..1]);
         assert_eq!(got(r#"{"show":"chosen"}"#), []);
         assert_eq!(got(r#"{"show":"off","hosts":["host-b"]}"#), []);
+        // a remote pill's menu set it since (`daneel bar remote`, the `remote` request): over the file's, checked as the file is. Negative:
+        // with `shown` not read, host-c's pill stayed under "chosen host-b" and the next assertion was red.
+        let set = remote_shown("chosen host-b", &[&a, &b, &c]).expect("taken");
+        let over = remote_sessions(&config("{}"), &[&a, &b, &c], &states, Some(&set));
+        assert_eq!(
+            over.iter().map(|s| s.host.as_str()).collect::<Vec<_>>(),
+            ["host-b"]
+        );
+        let off = remote_shown("off ", &[&a, &b, &c]).expect("taken");
+        assert!(remote_sessions(&config("{}"), &[&a, &b, &c], &states, Some(&off)).is_empty());
+        for bad in [
+            "maybe",
+            "chosen host-z",
+            "chosen host-b,host-b",
+            "chosen host-b host-c",
+            "",
+        ] {
+            assert_eq!(remote_shown(bad, &[&a, &b, &c]), None, "{bad:?}");
+        }
     }
 
     /// A snooze holds while its pane asks the same kind of thing on the same server, before its time; it ends with any of those, and the

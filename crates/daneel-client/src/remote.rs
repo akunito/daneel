@@ -23,7 +23,7 @@ pub const NAME_MAX: usize = 64;
 /// counted in the `+N`.
 pub const RECORDS_MAX: usize = 12 * 1024;
 /// The bytes of an X line: whole lines go through strftime's buffer of 8192 (bar.nix: a status format with a % past 8191 bytes is drawn
-/// empty, measured on 3.8a), and a pill is about 380.
+/// empty, measured on 3.8a), and a pill is about 500 with its chosen test.
 pub const X_MAX: usize = 6 * 1024;
 
 /// A record of `DANEEL_RMT`, checked: what a press does with it goes into a tmux format (own.rs view_of) and a command's argv.
@@ -111,26 +111,66 @@ pub fn find<'a>(rmt: &'a str, id: &str, hosts: &[&str]) -> Result<Record<'a>, &'
     Ok(found)
 }
 
-/// `daneel bar open I`, a remote pill's press (bar.nix openClick): the record read back from the server and checked (`find`), then its view
-/// opened in the client's session, or gone to where one is open (own::join).
-pub fn open(config: &daneel_core::config::Config, id: &str) -> Result<(), &'static str> {
-    let rmt = daneel_transport::local_tmux(
+/// The configuration's other machines, whose records `find` takes.
+pub fn hosts(config: &daneel_core::config::Config) -> Vec<&str> {
+    config
+        .enabled_hosts()
+        .filter(|h| !h.local)
+        .map(|h| h.name.as_str())
+        .collect()
+}
+
+/// `DANEEL_RMT` as this machine's tmux server has it now.
+pub fn read(config: &daneel_core::config::Config) -> Result<String, &'static str> {
+    let mut rmt = daneel_transport::local_tmux(
         config,
         &["display-message", "-p", "#{DANEEL_RMT}"],
         std::time::Duration::from_secs(3),
     )
     .ok_or("there is no tmux server on this machine")?;
-    let hosts: Vec<&str> = config
-        .enabled_hosts()
-        .filter(|h| !h.local)
-        .map(|h| h.name.as_str())
-        .collect();
-    let r = find(rmt.trim_end_matches('\n'), id, &hosts)?;
+    if rmt.ends_with('\n') {
+        rmt.pop();
+    }
+    Ok(rmt)
+}
+
+/// A remote session as a selection holds it (select.rs `~` records) and as a chosen pill looks for it: `HOST/SERVER/PANE`.
+pub fn key(r: &Record) -> String {
+    format!("{}/{}/{}", r.host, r.server, r.pane)
+}
+
+/// `HOST/SERVER/PANE` back, each part checked as a record's: anything on the server can set the selection's variable.
+pub fn key_parts(k: &str) -> Option<(&str, &str, u32)> {
+    let mut f = k.split('/');
+    let (host, server, pane) = (f.next()?, f.next()?, f.next()?);
+    let ok = f.next().is_none()
+        && daneel_core::config::valid_name(host)
+        && server_ok(server)
+        && digits(pane);
+    ok.then_some(())?;
+    Some((host, server, pane.parse().ok()?))
+}
+
+/// `daneel bar open I`, a remote pill's press (bar.nix openClick) and its menu's Open, Go to its view and View only (`read_only`): the record
+/// read back from the server and checked (`find`), then its view opened in the client's session, or gone to where one is open (own::join,
+/// own::look).
+pub fn open(
+    config: &daneel_core::config::Config,
+    id: &str,
+    read_only: bool,
+) -> Result<(), &'static str> {
+    let rmt = read(config)?;
+    let r = find(&rmt, id, &hosts(config))?;
     let host = config
         .enabled_hosts()
         .find(|h| h.name == r.host)
         .ok_or("that machine is not in the configuration")?;
-    crate::own::join(config, host, r.server, i64::from(r.pane))
+    let open = if read_only {
+        crate::own::look
+    } else {
+        crate::own::join
+    };
+    open(config, host, r.server, i64::from(r.pane))
 }
 
 /// Text that goes into an X line as it is: `#` and `%` doubled (a label and a group name have neither; a check that fails here costs nothing).
@@ -167,8 +207,8 @@ pub fn fitted(out: &mut String, text: &str, cols: usize) {
     }
 }
 
-/// The bar's colours a remote pill is drawn in (`@daneel_rpaint`, bar.nix): the pill's paper, its ink, the ink of a machine not reached, and
-/// the machine chip's ink and paper. Each `#rrggbb`, else no pill is drawn.
+/// The bar's colours a remote pill is drawn in (`@daneel_rpaint`, bar.nix): the pill's paper, its ink, the ink of a machine not reached, the
+/// machine chip's ink and paper, and a chosen pill's paper and ink (a chosen tab's in cells). Each `#rrggbb`, else no pill is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Paint<'a> {
     pub pill: &'a str,
@@ -176,12 +216,19 @@ pub struct Paint<'a> {
     pub dim: &'a str,
     pub host: &'a str,
     pub tag: &'a str,
+    pub chosen: &'a str,
+    pub chosen_text: &'a str,
 }
 
 impl<'a> Paint<'a> {
     pub fn of(s: &'a str) -> Option<Paint<'a>> {
+        // lower case: an X line is a format, and `#D…` or `#F…` would be tmux's pane id or window flags there
         let ok = |c: &str| {
-            c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            c.len() == 7
+                && c.starts_with('#')
+                && c[1..]
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         };
         let mut f = s.split(' ');
         let p = Paint {
@@ -190,11 +237,21 @@ impl<'a> Paint<'a> {
             dim: f.next()?,
             host: f.next()?,
             tag: f.next()?,
+            chosen: f.next()?,
+            chosen_text: f.next()?,
         };
-        [p.pill, p.text, p.dim, p.host, p.tag]
-            .into_iter()
-            .all(ok)
-            .then_some(p)
+        [
+            p.pill,
+            p.text,
+            p.dim,
+            p.host,
+            p.tag,
+            p.chosen,
+            p.chosen_text,
+        ]
+        .into_iter()
+        .all(ok)
+        .then_some(p)
     }
 }
 
@@ -208,20 +265,23 @@ const FIXED: u16 = 4;
 
 /// One pill, `cell` columns, after the blank before it: `#[range=user|o<I>]`, never the drag's `l`/`r` (drag.nix matches `[lr][0-9]*`). Its
 /// paper is a plain colour on every client: the picture draws no remote pill yet. `label`: the machine's alias or name.
-pub fn pill(
-    out: &mut String,
-    id: u8,
-    cell: u16,
-    label: &str,
-    reached: bool,
-    p: &Paint,
-    bare: bool,
-) {
-    let (l, r) = if bare { (' ', ' ') } else { (LEFT, RIGHT) };
+/// Chosen by the client it is drawn for (select.rs `~` records, one test of its key against DANEEL_SEL): its body in the chosen paper and ink,
+/// its ends as they are. The paper and ink are chosen once and pushed as the default, which the chip's end and the name take (`default`), and
+/// popped before the right end, which is drawn on the line's ground again (measured on 3.8a: `#[push-default]` after a `#{?…}` of two
+/// styles, then `bg=default` is the pushed paper, `fg=default` the pushed ink, and after `#[pop-default]` `bg=default` the line's).
+pub fn pill(out: &mut String, r: &Record, cell: u16, label: &str, p: &Paint, bare: bool) {
+    let (l, rc) = if bare { (' ', ' ') } else { (LEFT, RIGHT) };
+    let id = r.id;
+    let ink = if r.reached { p.text } else { p.dim };
     let _ = write!(
         out,
-        " #[range=user|o{id}]#[fg={0}]#[bg=default]{l}#[bg={0}]",
-        p.pill
+        " #[range=user|o{id}]#[fg={pill}]#[bg=default]{l}#{{?#{{m:* #{{client_name}}~{host}/{server}/{pane} *,#{{DANEEL_SEL}}}},#[fg={ct}]#[bg={cp}],#[fg={ink}]#[bg={pill}]}}#[push-default]",
+        pill = p.pill,
+        host = r.host,
+        server = r.server,
+        pane = r.pane,
+        ct = p.chosen_text,
+        cp = p.chosen,
     );
     let chip = cell >= CHIP + FIXED + 2;
     if chip {
@@ -232,10 +292,10 @@ pub fn pill(
             h = p.host
         );
         fitted(out, label, 8);
-        let _ = write!(out, "#[fg={t}]#[bg={0}]{RIGHT} ", p.pill, t = p.tag);
+        let _ = write!(out, "#[fg={t}]#[bg=default]{RIGHT} ", t = p.tag);
     }
     let n = cell.saturating_sub(FIXED + if chip { CHIP } else { 0 });
-    let _ = write!(out, "#[fg={}]", if reached { p.text } else { p.dim });
+    out.push_str("#[fg=default]");
     if n >= 2 {
         // tmux cuts the name, so its width is tmux's own; q/h: a name is drawn, never read as a style or a format (the plan's audit, 3.8a)
         let _ = write!(
@@ -248,7 +308,7 @@ pub fn pill(
     }
     let _ = write!(
         out,
-        "#{{E:DANEEL_RMT_M{id}}}#[nobold]#[fg={0}]#[bg=default]{r}#[norange]",
+        "#{{E:DANEEL_RMT_M{id}}}#[nobold]#[pop-default]#[fg={0}]#[bg=default]{rc}#[norange]",
         p.pill
     );
 }
@@ -734,12 +794,25 @@ mod tests {
         assert_eq!(daneel_term::columns(&s), 8);
     }
 
+    const PAINT: &str = "#111111 #222222 #333333 #444444 #555555 #666666 #777777";
+
+    fn rec(id: u8, reached: bool) -> Record<'static> {
+        Record {
+            id,
+            host: "host-b",
+            server: "100-200",
+            pane: 7,
+            group: None,
+            reached,
+        }
+    }
+
     /// A pill is drawn in the range `o<I>`, its name through q/h and its mark from the environment; its columns are its cell's.
     #[test]
     fn a_pill_has_its_range_name_and_mark() {
-        let p = Paint::of("#111111 #222222 #333333 #444444 #555555").expect("paint");
+        let p = Paint::of(PAINT).expect("paint");
         let mut s = String::new();
-        pill(&mut s, 7, 24, "host-b", true, &p, false);
+        pill(&mut s, &rec(7, true), 24, "host-b", &p, false);
         assert!(s.starts_with(" #[range=user|o7]"), "{s}");
         assert!(s.contains("#{p/9/:#{=/8/…:#{q/h:DANEEL_RMT_N7}}}"), "{s}");
         assert!(s.contains("#{E:DANEEL_RMT_M7}"), "{s}");
@@ -747,9 +820,60 @@ mod tests {
         assert!(s.ends_with("#[norange]"), "{s}");
         assert!(!s.contains('%'));
         let mut dim = String::new();
-        pill(&mut dim, 7, 24, "host-b", false, &p, false);
-        assert!(dim.contains("#[fg=#333333]#{p/"), "{dim}");
-        assert!(Paint::of("#111111 #222222 #333333 #444444").is_none());
-        assert!(Paint::of("#111111 #222222 #333333 #444444 #55555g").is_none());
+        pill(&mut dim, &rec(7, false), 24, "host-b", &p, false);
+        assert!(dim.contains(",#[fg=#333333]#[bg=#111111]}"), "{dim}");
+        assert!(Paint::of("#111111 #222222 #333333 #444444 #555555 #666666").is_none());
+        assert!(Paint::of("#111111 #222222 #333333 #444444 #555555 #666666 #77777g").is_none());
+        // upper case is a format's `#D` or `#F` in an X line
+        assert!(Paint::of("#111111 #222222 #333333 #444444 #555555 #666666 #DDDDDD").is_none());
+    }
+
+    /// A pill tests its own key against the client's selection once, before its body: chosen, the chosen paper and ink are pushed as the default,
+    /// which the chip's end and the name take, and popped before its right end. Negative: with the key of another pane in the test (a mutant of
+    /// `pill`'s format), this test fails on the key's text.
+    #[test]
+    fn a_pill_is_drawn_chosen_by_its_own_key() {
+        let p = Paint::of(PAINT).expect("paint");
+        let mut s = String::new();
+        pill(&mut s, &rec(7, true), 24, "host-b", &p, false);
+        let test = "#{?#{m:* #{client_name}~host-b/100-200/7 *,#{DANEEL_SEL}},#[fg=#777777]#[bg=#666666],#[fg=#222222]#[bg=#111111]}#[push-default]";
+        assert_eq!(s.matches(test).count(), 1, "{s}");
+        assert_eq!(s.matches("#{?").count(), 1, "one test a pill: {s}");
+        assert!(s.find(test) < s.find("host-b  "), "{s}");
+        let pop = s.find("#[pop-default]").expect("popped");
+        assert!(pop > s.find("#{E:DANEEL_RMT_M7}").expect("mark"), "{s}");
+        assert!(
+            s[pop..].starts_with("#[pop-default]#[fg=#111111]#[bg=default]"),
+            "{s}"
+        );
+        // between the push and the pop no colour of the pill's own paper or ink: the default is the one chosen
+        let body = &s[s.find(test).expect("test") + test.len()..pop];
+        assert!(
+            !body.contains("#111111") && !body.contains("#222222"),
+            "{body}"
+        );
+        assert!(body.contains("#[fg=default]"), "{body}");
+        assert_eq!(key(&rec(7, true)), "host-b/100-200/7");
+    }
+
+    /// A selection's key passes only whole, each part a record's (a forged one in DANEEL_SEL is nothing).
+    #[test]
+    fn a_selection_key_is_checked() {
+        assert_eq!(
+            key_parts("host-b/100-200/7"),
+            Some(("host-b", "100-200", 7))
+        );
+        for bad in [
+            "host-b/100-200",
+            "host-b/100-200/7/8",
+            "Host-B/100-200/7",
+            "host-b/100/7",
+            "host-b/100-200/x",
+            "host-b/100-200/",
+            "host-b/1#{pid}-2/7",
+            "",
+        ] {
+            assert_eq!(key_parts(bad), None, "{bad}");
+        }
     }
 }

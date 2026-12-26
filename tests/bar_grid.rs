@@ -3043,6 +3043,24 @@ impl Far {
         record.split('␟').next().expect("its I").to_owned()
     }
 
+    /// A right click as a hand makes it, once `seen` is on the screen: its menu opens at the release (bar.nix rightRelease).
+    fn right_at(&self, (x, y): (usize, usize), seen: &str) {
+        std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: a press within 300 ms of the one before is another key, a double click's
+        let to = |keys: String| self.out.press_when("lab:0", seen, &["-l", &keys]);
+        to(format!("\x1b[<35;{x};{y}M"));
+        to(format!("\x1b[<2;{x};{y}M"));
+        std::thread::sleep(std::time::Duration::from_millis(80)); // sleep: a button is held for about that long
+        to(format!("\x1b[<2;{x};{y}m"));
+    }
+
+    /// A Ctrl+click (select.nix), once `seen` is on the screen.
+    fn ctrl_at(&self, (x, y): (usize, usize), seen: &str) {
+        std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: a press within 300 ms of the one before is another key, a double click's
+        let to = |keys: String| self.out.press_when("lab:0", seen, &["-l", &keys]);
+        to(format!("\x1b[<35;{x};{y}M"));
+        to(format!("\x1b[<16;{x};{y}M\x1b[<16;{x};{y}m"));
+    }
+
     /// host-b's views open on the desk: `SESSION TARGET` of each.
     fn views(&self) -> Vec<String> {
         let all = self.here(&[
@@ -3196,4 +3214,198 @@ fn remote_pills_go_with_the_service() {
     d.until(&["show-environment", "-h", "-t", "main"], |t| {
         !t.contains("DANEEL_RMT_X")
     });
+}
+
+/// A menu of the bar is drawn on the screen: its rounded top border.
+fn menu_open(t: &str) -> bool {
+    t.contains('╭')
+}
+
+/// A right click on another machine's pill opens that session's menu (plans' remote pills, B2): titled machine first, `host-b · main:0 dbx`,
+/// with its items; never the bar's own menu any more (the audit of B1, NIT 3). An I that is no pill's (gone since the click) is said and exits
+/// pane_gone, never usage. Negative (red-first): before the `o` branch in bar.nix rightRelease the same click opened the bar's own menu
+/// (`Command palette`), and the wait for the title was red.
+#[test]
+fn a_right_click_on_a_remote_pill_opens_its_menu() {
+    let Some((d, _svc)) = far("rmtmenu") else {
+        return;
+    };
+    let id = d.remote_id();
+    // its record comes from the service's rows: its session and window are known by then
+    screen_once(&d.out, |t| t.contains("dbx") && t.contains("logs"));
+    // what the right click runs, run here: it opens the menu on that client
+    let client = d.here(&["list-clients", "-F", "#{client_name}"]);
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a command of the lab's daneel that ends at once: it opens a menu and returns"
+    )]
+    let out = d
+        .lab
+        .daneel(&["menu", "remote", &id, "5"])
+        .env("DANEEL_CLIENT", client.trim())
+        .output()
+        .expect("daneel");
+    assert!(out.status.success(), "{out:?}");
+    screen_once(&d.out, |t| t.contains("Remote sessions on the bar ▸"));
+    d.out
+        .press_when("lab:0", "Remote sessions on the bar", &["Escape"]);
+    screen_once(&d.out, |t| !menu_open(t));
+    let at = d.at("dbx");
+    d.right_at(at, "dbx");
+    let t = screen_once(&d.out, |t| t.contains("Remote sessions on the bar ▸"));
+    assert!(t.contains("host-b · main:0 dbx"), "{t}");
+    for item in [
+        "Open",
+        "View only",
+        "Peek",
+        "Snooze",
+        "Host host-b ▸",
+        "Hide host-b from this bar",
+    ] {
+        assert!(t.contains(item), "{item}: {t}");
+    }
+    assert!(!t.contains("Command palette"), "the bar's own menu: {t}");
+    d.out
+        .press_when("lab:0", "Remote sessions on the bar", &["Escape"]);
+    screen_once(&d.out, |t| !menu_open(t));
+    // a stale I: said, pane_gone (1), not usage (2)
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a command of the lab's daneel that ends at once: tmux answers or not"
+    )]
+    let out = d
+        .lab
+        .daneel(&["menu", "remote", "99", "5"])
+        .env("DANEEL_CLIENT", client.trim())
+        .output()
+        .expect("daneel");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("that session is gone"),
+        "{out:?}"
+    );
+}
+
+/// Ctrl+click takes another machine's pill into the selection as a record of its own (`~HOST/SERVER/PANE`), drawn chosen (the chosen paper)
+/// and counted on the hosts line; a right click on a chosen tab lists it machine first in the selection's menu and says that only Snooze
+/// reaches it yet; on the chosen pill alone, the selection's menu with what would run on that machine dim. Negative: with select.nix's `o`
+/// full match taken out of the Ctrl binding (as before B4's local part), the click chose nothing and the wait for the record was red.
+#[test]
+fn a_chosen_remote_pill_is_in_the_selections_menu() {
+    let Some((d, _svc)) = far("rmtsel") else {
+        return;
+    };
+    // room on the hosts line for `N selected`
+    d.out
+        .ok(&["resize-window", "-t", "lab:0", "-x", "200", "-y", "40"]);
+    d.remote_id();
+    screen_once(&d.out, |t| t.contains("dbx") && t.contains("logs"));
+    let at = d.at("dbx");
+    d.ctrl_at(at, "dbx");
+    let sel = d.until(&["display-message", "-p", "#{DANEEL_SEL}"], |t| {
+        t.contains("~host-b/")
+    });
+    assert!(!sel.contains('@'), "no tab: {sel}");
+    screen_once(&d.out, |t| t.contains("1 selected"));
+    // drawn in the chosen paper (a chosen tab's in cells: @daneel_rpaint's sixth colour)
+    let paint = d.here(&["show-options", "-gv", "@daneel_rpaint"]);
+    let bright = paint.split(' ').nth(5).expect("the chosen paper");
+    let bright = u32::from_str_radix(bright.trim_start_matches('#'), 16).expect("a colour");
+    let want = ground_of(bright);
+    daneel_lab::until(
+        "the pill in the chosen paper",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let seen = d.out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+            let rows = daneel_lab::parse_capture(&seen, 200, 40);
+            let bg = rows.iter().find_map(|row| {
+                let text: String = row.iter().map(|c| c.ch).collect();
+                let at = text.find("dbx")?;
+                Some(row[text[..at].chars().count()].style.bg)
+            });
+            if bg == Some(want) {
+                Ok(())
+            } else {
+                Err(format!("{bg:?}"))
+            }
+        },
+    );
+    // the tab too: a right click on it is the selection's menu, the remote session listed machine first
+    let shell = d.at("0 shell");
+    d.ctrl_at(shell, "0 shell");
+    d.until(&["display-message", "-p", "#{DANEEL_SEL}"], |t| {
+        t.contains('@')
+    });
+    screen_once(&d.out, |t| t.contains("2 selected"));
+    d.right_at(d.at("0 shell"), "0 shell");
+    let t = screen_once(&d.out, |t| t.contains("End the selection"));
+    assert!(t.contains("2 tabs · 2 machines"), "{t}");
+    assert!(t.contains("host-b · main:0 dbx"), "{t}");
+    assert!(
+        t.contains("1 of another machine: only Snooze reaches it yet"),
+        "{t}"
+    );
+    assert!(t.contains("Put in group ▸  1 of 2"), "{t}");
+    d.out.press_when("lab:0", "End the selection", &["Escape"]);
+    screen_once(&d.out, |t| !menu_open(t));
+    // the tab out again; on the chosen pill alone, what would run on that machine is dim and says it comes later
+    d.ctrl_at(d.at("0 shell"), "0 shell");
+    d.until(&["display-message", "-p", "#{DANEEL_SEL}"], |t| {
+        !t.contains('@') && t.contains("~host-b/")
+    });
+    d.right_at(d.at("dbx"), "dbx");
+    let t = screen_once(&d.out, |t| t.contains("End the selection"));
+    assert!(t.contains("host-b · main:0 dbx"), "{t}");
+    assert!(
+        t.contains("Put in group ▸ · on that machine: not yet"),
+        "{t}"
+    );
+    assert!(t.contains("Close… · on that machine: not yet"), "{t}");
+    assert!(
+        !t.contains("Remote sessions on the bar"),
+        "the pill's own menu: {t}"
+    );
+    // End the selection: nothing chosen, the pill in its own paper
+    d.out.press_when("lab:0", "End the selection", &["d"]);
+    d.until(&["show-environment", "-gh"], |t| !t.contains("DANEEL_SEL="));
+}
+
+/// Remote sessions on the bar ▸ (the machines setting): Without host-b writes bar.remote.show = "chosen" and bar.remote.hosts = ["host-a"]
+/// into local.toml, as `daneel alias` writes, and the running service takes it at once: host-b's pill goes, host-a's stays. All machines
+/// brings it back. Negative: with the service not told (remote_now not called) the pill stayed until a restart and the wait for it to go was
+/// red; with local.toml not written the file's assertion was.
+#[test]
+fn the_machines_setting_from_a_remote_pill() {
+    let Some((d, _svc)) = far("rmtbar") else {
+        return;
+    };
+    d.remote_id();
+    screen_once(&d.out, |t| t.contains("dbx") && t.contains("logs"));
+    d.right_at(d.at("dbx"), "dbx");
+    d.out
+        .press_when("lab:0", "Remote sessions on the bar ▸", &["b"]);
+    d.out.press_when("lab:0", "Without host-b", &["w"]);
+    let local = d.lab.h.path("c/daneel/local.toml");
+    let file = daneel_lab::until(
+        "local.toml",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let f = std::fs::read_to_string(&local).unwrap_or_default();
+            if f.contains("chosen") { Ok(f) } else { Err(f) }
+        },
+    );
+    assert!(
+        file.contains(r#"show = "chosen""#) && file.contains(r#"hosts = ["host-a"]"#),
+        "{file}"
+    );
+    screen_once(&d.out, |t| !t.contains("dbx") && t.contains("logs"));
+    d.right_at(d.at("logs"), "logs");
+    d.out
+        .press_when("lab:0", "Remote sessions on the bar ▸", &["b"]);
+    d.out.press_when("lab:0", "All machines", &["a"]);
+    screen_once(&d.out, |t| t.contains("dbx") && t.contains("logs"));
+    let file = std::fs::read_to_string(&local).expect("local.toml");
+    assert!(file.contains(r#"show = "all""#), "{file}");
 }

@@ -80,7 +80,10 @@ usage: daneel [--json] [--config FILE] COMMAND
   alias HOST [TEXT]       what the bar, the panel and the menus show for a host (empty: its name); no TEXT: what they show
   hide HOST, show HOST    take a host's chip and views off this client's bar, or put them back (not saved)
   menu counts|bar X       the bar's right-click menus (board 28), at column X; menu host NAME|@N X: a host's;
-                          menu export|tab-host @WINDOW X|W: a tab's submenus (board 30), W at the tab
+                          menu export|tab-host @WINDOW X|W: a tab's submenus (board 30), W at the tab;
+                          menu remote I X: another machine's session on the bar (its pill's I); menu remote-bar NAME X: its setting
+  bar remote all|off|without HOST
+                          other machines' sessions on this bar: bar.remote.show and bar.remote.hosts in local.toml, and the service at once
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   close-view %PANE        close the view in that pane: its client there ends first, so that no hook of the user's runs there
   view-mode %PANE only|type   the view in that pane again as View only, or to type into (the tab menu's): its client there ends first
@@ -562,8 +565,8 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.load && words.as_slice() != ["keys", "apply"] {
         return Err(usage("--load goes with keys apply"));
     }
-    if a.read_only && !matches!(words.as_slice(), ["open", _, _, _]) {
-        return Err(usage("--read-only goes with open"));
+    if a.read_only && !matches!(words.as_slice(), ["open", _, _, _] | ["bar", "open", _]) {
+        return Err(usage("--read-only goes with open and bar open"));
     }
     if a.missed && words.first() != Some(&"panel") {
         return Err(usage("--missed goes with panel"));
@@ -855,7 +858,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["group", rest @ ..] => group(a, rest),
         #[cfg(feature = "client")]
-        ["select", rest @ ..] => select(rest),
+        ["select", rest @ ..] => select(a, rest),
         #[cfg(feature = "client")]
         ["bar-menu", rest @ ..] => bar_menu(a, rest),
         // The tab bar's layout, run by its hooks (nix/tmux/bar.nix): no configuration is read, nothing is printed and nothing fails.
@@ -876,7 +879,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["bar", "open", id] => {
             let c = load(a)?;
             daneel_client::lang::install(&c);
-            let done = daneel_client::remote::open(&c, id);
+            let done = daneel_client::remote::open(&c, id, a.read_only);
             if let (Err(why), Some(client)) = (&done, daneel_client::own::whose(&c)) {
                 use daneel_client::toast::Kind;
                 daneel_client::own::tell(&c, &client, Kind::Failure, "open", why);
@@ -885,6 +888,9 @@ fn run(a: &Args) -> Result<Output, Error> {
             done.map_err(|m| Error::new(Code::PaneGone, m))?;
             Ok(Output::ok(String::new(), Value::Null))
         }
+        // A remote pill's Remote sessions on the bar ▸ (menu.rs remote_bar): bar.remote.show and bar.remote.hosts, as `daneel alias` writes.
+        #[cfg(feature = "client")]
+        ["bar", "remote", how @ ..] => bar_remote(a, how),
         // The paste: the text on stdin into the prompt of that pane, never sent (for dictation, groups and the inbox alike)
         #[cfg(feature = "client")]
         ["paste", name, server, pane] => paste(a, name, server, pane),
@@ -1145,7 +1151,23 @@ fn run(a: &Args) -> Result<Output, Error> {
                 would_check(&c, &runtime, name, server, pane, minutes > 0)?;
                 return Ok(would_snooze(&[(name, server, pane)], minutes));
             }
-            daneel_client::snooze(&c, &runtime, name, server, pane, minutes)?;
+            let done = daneel_client::snooze(&c, &runtime, name, server, pane, minutes);
+            // from a remote pill's menu (run-shell has no terminal): said to the client that chose it, as a tab's
+            if std::env::var_os("DANEEL_CLIENT").is_some()
+                && let Some(client) = daneel_client::own::whose(&c)
+            {
+                use daneel_client::toast::Kind;
+                let (kind, said) = match &done {
+                    Ok(()) if minutes > 0 => (
+                        Kind::Result,
+                        format!("snoozed {minutes} m · off the queue, still shown"),
+                    ),
+                    Ok(()) => (Kind::Result, "back in the queue".to_owned()),
+                    Err(e) => (Kind::Failure, e.message.clone()),
+                };
+                daneel_client::own::tell(&c, &client, kind, "snooze", &said);
+            }
+            done?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         // Board 28, the counts menu's bulk items. From a menu: what came of it is said to the client.
@@ -1355,6 +1377,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         // Board 28: a right-click on the bar opens the menu of what is under the pointer; `x` is the pointer's column.
         #[cfg(feature = "client")]
         ["menu", what @ ..] if !a.json => {
+            let what_words = what;
             // F5 a: a bar menu is wanted even when the configuration does not load (the client is the one that clicked)
             let (c, unloaded) = if matches!(what, ["bar", _]) {
                 match loaded(a) {
@@ -1386,11 +1409,18 @@ fn run(a: &Args) -> Result<Output, Error> {
                 ["export", w, x] if window(w) => (What::Export(w), *x),
                 ["tab-host", w, x] if window(w) => (What::TabHost(w), *x),
                 ["tab-new", w, x] if window(w) => (What::TabNew(w), *x),
+                // I as the press reads it: checked against what it reads back below (a stale one is no usage error)
+                ["remote", _, x] => (What::RemoteBar(""), *x),
+                ["remote-bar", h, x] => (What::RemoteBar(h), *x),
                 _ => {
                     return Err(usage(
-                        "menu counts X, menu bar X, menu host NAME|@N X, menu export @WINDOW X|W, menu tab-host @WINDOW X|W or menu tab-new @WINDOW W",
+                        "menu counts X, menu bar X, menu host NAME|@N X, menu export @WINDOW X|W, menu tab-host @WINDOW X|W, menu tab-new @WINDOW W, menu remote I X or menu remote-bar NAME X",
                     ));
                 }
+            };
+            let remote_id = match what_words {
+                ["remote", id, _] => Some(*id),
+                _ => None,
             };
             // W: at the tab (a submenu of the tab menu)
             let at = match (&what, x) {
@@ -1420,16 +1450,49 @@ fn run(a: &Args) -> Result<Output, Error> {
                     &e.message,
                 )
             };
+            let program =
+                std::env::current_exe().map_err(|e| Error::new(Code::Unknown, e.to_string()))?;
             let named;
-            let what = match what {
-                What::Host(h) => {
+            let rmt;
+            let what = match (what, remote_id) {
+                (What::Host(h), _) => {
                     named = host_named(&c, h).inspect_err(tell)?;
                     What::Host(&named)
                 }
-                w => w,
+                // a remote pill (bar.nix rightRelease): its record read back and checked as `bar open` does; a stale I is said, and is no usage
+                // error (tests/menus.rs runs every command of the configuration and refuses exit 2)
+                (_, Some(id)) => {
+                    use daneel_client::remote;
+                    let gone = |m: &str| Error::new(Code::PaneGone, m);
+                    rmt = remote::read(&c).map_err(gone).inspect_err(tell)?;
+                    let r = remote::find(&rmt, id, &remote::hosts(&c))
+                        .map_err(gone)
+                        .inspect_err(tell)?;
+                    // one the client has chosen: the selection's menu, as a chosen tab's (bar_menu.rs)
+                    let key = remote::key(&r);
+                    if daneel_client::select::chosen_remote(&client).is_ok_and(|k| k.contains(&key))
+                    {
+                        let opened = daneel_client::bar_menu::open_remote(
+                            &c,
+                            &client,
+                            x,
+                            &program.to_string_lossy(),
+                            Some(&runtime),
+                        );
+                        if let Err(e) = &opened {
+                            tell(e);
+                        }
+                        opened?;
+                        return Ok(Output::ok(String::new(), Value::Null));
+                    }
+                    What::Remote(r)
+                }
+                (What::RemoteBar(h), None) => {
+                    named = host_named(&c, h).inspect_err(tell)?;
+                    What::RemoteBar(&named)
+                }
+                (w, None) => w,
             };
-            let program =
-                std::env::current_exe().map_err(|e| Error::new(Code::Unknown, e.to_string()))?;
             let shown = |hosts: &[daneel_client::panel::HostPanes]| {
                 daneel_client::menu::open(&c, hosts, what, &client, at, &program.to_string_lossy())
                     .map_err(|e| Error::new(Code::Unknown, e))
@@ -1580,15 +1643,23 @@ fn terminal_check(a: &Args) -> Result<Output, Error> {
 
 /// `daneel select …`: the tabs a client has chosen on the bar, in the tmux it runs in (nix/tmux/select.nix).
 #[cfg(feature = "client")]
-fn select(words: &[&str]) -> Result<Output, Error> {
+fn select(a: &Args, words: &[&str]) -> Result<Output, Error> {
     use daneel_client::select::{self, How};
     let done = || Output::ok(String::new(), Value::Null);
     match *words {
-        ["one", client, session, range, window] => {
-            select::clicked(How::One, client, session, range, window).map(|()| done())
-        }
-        ["range", client, session, range, window] => {
-            select::clicked(How::Range, client, session, range, window).map(|()| done())
+        [how @ ("one" | "range"), client, session, range, window] => {
+            let how = if how == "one" { How::One } else { How::Range };
+            // another machine's session: its record is taken only for a machine of the configuration (remote.rs `find`)
+            let c = if range.starts_with('o') {
+                Some(load(a)?)
+            } else {
+                None
+            };
+            let hosts = c
+                .as_ref()
+                .map(daneel_client::remote::hosts)
+                .unwrap_or_default();
+            select::clicked(how, client, session, range, window, &hosts).map(|()| done())
         }
         ["ls", client, session] => {
             let ids = select::chosen(client, session)?;
@@ -1629,9 +1700,16 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
             .map_err(|e| Error::new(Code::Unknown, e.to_string()))
     };
     let done = match *words {
-        [what @ ("tabs" | "group"), session, on, x] => {
-            menus::open(&c, &client, session, what, on, x, &program()?)
-        }
+        [what @ ("tabs" | "group"), session, on, x] => menus::open(
+            &c,
+            &client,
+            session,
+            what,
+            on,
+            x,
+            &program()?,
+            runtime().as_deref(),
+        ),
         ["add-menu", session, x, ref windows @ ..] => {
             menus::open_add(&c, &client, session, x, windows, &program()?)
         }
@@ -2365,6 +2443,106 @@ fn alias_with(
         Value::object([
             ("host", Value::from(name.clone())),
             ("alias", shown.map_or(Value::Null, Value::from)),
+            (
+                "file",
+                Value::from(change.file.to_string_lossy().into_owned()),
+            ),
+        ]),
+    ))
+}
+
+/// `daneel bar remote all|off|without HOST`: a remote pill's Remote sessions on the bar ▸ (menu.rs remote_bar). bar.remote.show and
+/// bar.remote.hosts in local.toml, this machine's own file, which goes before every other one; then the running service at once, as `daneel
+/// alias` tells it (remote_now). `without HOST`: the machines shown now but that one; none left is `off`.
+#[cfg(feature = "client")]
+fn bar_remote(a: &Args, how: &[&str]) -> Result<Output, Error> {
+    let c = load(a)?;
+    bar_remote_with(a, &c, how).map_err(|e| told(&c, "remote", e))
+}
+
+#[cfg(feature = "client")]
+fn bar_remote_with(a: &Args, c: &Config, how: &[&str]) -> Result<Output, Error> {
+    use config::keys::Scope;
+    if a.config.is_some() {
+        return Err(usage(
+            "--config is one file; a change goes to a file of the configuration directory",
+        ));
+    }
+    let others = || {
+        c.enabled_hosts()
+            .filter(|h| !h.local)
+            .map(|h| h.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let (show, hosts, said): (&str, Vec<String>, String) = match how {
+        ["all"] => ("all", Vec::new(), "all machines".to_owned()),
+        ["off"] => ("off", Vec::new(), "none".to_owned()),
+        ["without", host] => {
+            let name = host_named(c, host)?;
+            if c.self_name.as_deref() == Some(name.as_str()) {
+                return Err(usage("this machine's sessions are its tabs"));
+            }
+            let now = match c.bar_remote.show {
+                "chosen" => c
+                    .bar_remote
+                    .hosts
+                    .iter()
+                    .filter(|h| others().contains(h))
+                    .cloned()
+                    .collect(),
+                "off" => Vec::new(),
+                _ => others(),
+            };
+            let rest: Vec<String> = now.into_iter().filter(|h| *h != name).collect();
+            if rest.is_empty() {
+                ("off", rest, "none".to_owned())
+            } else {
+                let said = rest.join(", ");
+                ("chosen", rest, said)
+            }
+        }
+        _ => {
+            return Err(usage(
+                "bar remote all, bar remote off or bar remote without HOST",
+            ));
+        }
+    };
+    let edits = [
+        ("bar.remote.show".to_owned(), Some(show.to_owned())),
+        ("bar.remote.hosts".to_owned(), Some(hosts.join(","))),
+    ];
+    let change = config::edit::set_many(&dir()?, Scope::Local, &edits, false)?;
+    if change.is_new() {
+        change.write()?;
+    }
+    // the service runs the configuration read before the change: its hash is the request's
+    let told = runtime().map(|rt| daneel_client::remote_now(c, &rt, show, &hosts));
+    let mut line = format!("remote sessions on the bar: {said}");
+    match told {
+        Some(Ok(())) => {}
+        Some(Err(e)) => {
+            use std::fmt::Write as _;
+            let _ = write!(line, " · not on the bar yet: {}", e.message);
+        }
+        None => line.push_str(" · the bar shows it when the service runs"),
+    }
+    if let Some(client) = daneel_client::own::whose(c) {
+        daneel_client::own::tell(
+            c,
+            &client,
+            daneel_client::toast::Kind::Result,
+            "remote",
+            &line,
+        );
+    }
+    Ok(Output::ok(
+        format!("{line}\n"),
+        Value::object([
+            ("show", Value::from(show)),
+            (
+                "hosts",
+                Value::Array(hosts.into_iter().map(Value::Str).collect()),
+            ),
             (
                 "file",
                 Value::from(change.file.to_string_lossy().into_owned()),

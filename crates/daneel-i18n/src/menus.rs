@@ -208,6 +208,28 @@ crate::texts! {
     CHANGED = "it changed meanwhile";
     /// why none was done: the answer is to a question of a tmux server that is not running any more
     SERVER_ANEW = "the tmux server restarted since the question";
+    /// a remote pill's menu (another machine's session on the bar), its title: {0} the machine as shown, {1} `SESSION:WINDOW NAME` there
+    REMOTE_TITLE [same] = "{0} · {1}";
+    /// a remote pill's menu: its view opened in this session
+    REMOTE_OPEN = "Open";
+    /// the same where a view of it is open here: that tab is gone to
+    REMOTE_GO_TO_VIEW = "Go to its view";
+    /// a remote pill's menu: that machine's chip, views and pills off this client's bar, not saved; {0} the machine as shown
+    REMOTE_HIDE = "Hide {0} from this bar";
+    /// a remote pill's menu: the submenu of bar.remote.show and bar.remote.hosts
+    REMOTE_ON_BAR = "Remote sessions on the bar ▸";
+    /// that submenu's title
+    REMOTE_ON_BAR_TITLE = "remote sessions on the bar";
+    /// that submenu: every other machine's sessions (bar.remote.show = "all")
+    REMOTE_ALL = "All machines";
+    /// that submenu: those shown now but this machine's; {0} the machine as shown
+    REMOTE_WITHOUT = "Without {0}";
+    /// that submenu: none (bar.remote.show = "off")
+    REMOTE_NONE = "None";
+    /// after the item of the setting in force in that submenu, which is dim
+    REMOTE_NOW = "as now";
+    /// why an item over another machine's session is dim: it would run a command on that machine, which comes later
+    ON_THAT_MACHINE_NOT_YET = "on that machine: not yet";
 
     @plural VIEWS_STAY "the Restart question's line for tabs that show another machine; {0}: how many" = ["{0} view of another machine is not restarted", "{0} views of other machines are not restarted"];
     @plural PANES_BESIDE "the Restart question's line: panes that go with a restart, beside each tab's first; {0}: how many" = ["{0} pane beside them closes: {1}", "{0} panes beside them close: {1}"];
@@ -219,6 +241,7 @@ crate::texts! {
     @plural TABS_PIECE "a menu's title: how many tabs it acts on; {0}: how many" = ["{0} tab", "{0} tabs"];
     @plural WHOLE_GROUPS "after it: groups with every tab in the menu's set; {0}: how many" = [" · {0} whole group", " · {0} whole groups"];
     @plural MACHINES "after it, when there is more than one: the machines of those tabs; {0}: how many" = [" · {0} machine", " · {0} machines"];
+    @plural REMOTE_LEFT_OUT "the selection's menu, under its items: chosen sessions of other machines, which the items but Snooze leave out; {0}: how many" = ["{0} of another machine: only Snooze reaches it yet", "{0} of other machines: only Snooze reaches them yet"];
     @plural COUNTS_ASKS "the counts menu's title, after its head: panes that ask" = ["{0} asks", "{0} asks"], ["{0} pregunta", "{0} preguntas"], ["{0} pyta", "{0} pytają", "{0} pyta"];
     @plural COUNTS_ERRORS [same] "the counts menu's title: panes with an error" = ["{0} error", "{0} error"], ["{0} error", "{0} errores"], ["{0} błąd", "{0} błędy", "{0} błędów"];
     @plural COUNTS_DONE "the counts menu's title: panes that are done" = ["{0} done", "{0} done"], ["{0} hecho", "{0} hechos"], ["{0} zrobiony", "{0} zrobione", "{0} zrobionych"];

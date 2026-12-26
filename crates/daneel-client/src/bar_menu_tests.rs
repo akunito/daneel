@@ -683,3 +683,239 @@ fn a_clients_unmark_takes_its_own_records_alone() {
     let left = t.ok(&["show-environment", "-gh"]);
     assert!(!left.contains("DANEEL_RENAMES"), "{left}");
 }
+
+fn far(host: &str, pane: u32, named: &str, state: &str) -> Far {
+    Far {
+        key: format!("{host}/100-200/{pane}"),
+        label: host.replace("host-", "h"),
+        named: named.to_owned(),
+        state: state.to_owned(),
+        snoozed: false,
+    }
+}
+
+fn shown_far(chosen: &[u32], far: &[Far], clicked: Clicked) -> (String, Vec<String>, Menu) {
+    let tabs = tabs();
+    let targets = acts_on_with(&tabs, chosen, far.len(), clicked);
+    let m = menu_with(
+        &tabs,
+        &targets,
+        far,
+        clicked,
+        chosen,
+        &Looks::default(),
+        &REACH,
+        80,
+    );
+    let shown = labels(&m).into_iter().map(str::to_owned).collect();
+    (m.title.clone(), shown, m)
+}
+
+/// The selection's menu with other machines' sessions in it (remote pills chosen): each listed machine first under the title; what would run
+/// on that machine acts on this machine's tabs alone, counted against them all and said under the items; Snooze takes theirs too, by key
+/// (this machine's service). Negative: with the remote sessions left out of `all`, the counts said `1 of 1` and the first assertion of the
+/// items was red.
+#[test]
+fn a_selection_lists_other_machines_sessions_machine_first() {
+    let fars = [
+        far("host-c", 7, "main:3 db", "ask"),
+        far("host-c", 8, "main:4 web", "done"),
+    ];
+    let (title, shown, m) = shown_far(&[5], &fars, Clicked::Tab(5));
+    assert_eq!(title, "3 tabs · 2 machines");
+    assert_eq!(
+        shown,
+        [
+            "hc · main:3 db",
+            "hc · main:4 web",
+            "-",
+            "Put in group ▸  1 of 3",
+            "Mark seen  1 of 3",
+            "Snooze 15 m  1 of 3",
+            "Export as ▸  1 of 3",
+            "-",
+            "Restart…  1 of 3",
+            "Close…",
+            "2 of other machines: only Snooze reaches them yet",
+            "-",
+            "End the selection"
+        ]
+    );
+    let snooze = m
+        .entries
+        .iter()
+        .find_map(|e| match e {
+            Entry::Item { key: "z", run, .. } => Some(run.as_str().to_owned()),
+            _ => None,
+        })
+        .expect("Snooze");
+    assert!(
+        snooze.contains("bar-menu snooze host-c/100-200/7 "),
+        "{snooze}"
+    );
+    // a right click on a chosen remote pill is the whole selection: the chosen tabs with it
+    let (title, ..) = shown_far(&[5, 1], &fars[..1], Clicked::Remote);
+    assert_eq!(
+        title,
+        "3 tabs · 1 whole group · 2 machines".replace(" · 1 whole group", "")
+    );
+    // a tab that is not chosen is alone, its menu without them
+    let tabs = tabs();
+    assert!(!of_selection(&tabs, &[5], 1, Clicked::Tab(1)));
+    assert!(of_selection(&tabs, &[5], 1, Clicked::Tab(5)));
+    // a group wholly chosen with a remote session beside it: the selection's
+    assert!(of_selection(&tabs, &[1, 2], 1, Clicked::Group(0)));
+    assert!(!of_selection(&tabs, &[1, 2], 0, Clicked::Group(0)));
+}
+
+/// Only other machines' sessions chosen: every item that would run something there is dim and says it comes later; Snooze acts where one asks.
+/// Negative: with `not_yet` an active item, Put in group ▸ ran `add-menu` with no tab and this test was red.
+#[test]
+fn a_selection_of_other_machines_alone_is_dim_but_snooze() {
+    let one = [far("host-c", 7, "main:3 db", "ask")];
+    let (title, shown, m) = shown_far(&[], &one, Clicked::Remote);
+    assert_eq!(title, "hc · main:3 db");
+    assert_eq!(
+        shown,
+        [
+            "Put in group ▸ · on that machine: not yet",
+            "Snooze 15 m",
+            "Export as ▸ · on that machine: not yet",
+            "-",
+            "Restart… · on that machine: not yet",
+            "Close… · on that machine: not yet",
+            "-",
+            "End the selection"
+        ]
+    );
+    let greyed: Vec<&str> = m
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Item {
+                key,
+                grey: true,
+                run,
+                ..
+            } => {
+                assert!(run.as_str().is_empty());
+                Some(*key)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(greyed, ["p", "e", "R", "X"]);
+    let two = [
+        far("host-c", 7, "main:3 db", "done"),
+        far("host-d", 1, "", ""),
+    ];
+    let (title, shown, _) = shown_far(&[], &two, Clicked::Remote);
+    assert_eq!(title, "2 tabs · 2 machines");
+    assert_eq!(&shown[..3], ["hc · main:3 db", "hd", "-"]);
+    assert!(
+        shown.contains(&"Mark seen · on that machine: not yet".to_owned()),
+        "{shown:?}"
+    );
+    assert!(!shown.iter().any(|s| s.starts_with("Snooze")), "{shown:?}");
+}
+
+/// A selection's other machines' sessions by their keys, each checked, a machine of the configuration's and not this one, named as the
+/// service has it; one the service has no more is left out.
+#[test]
+fn far_sessions_are_read_by_checked_keys() {
+    let config = daneel_core::config::from_value(
+        daneel_json::parse(
+            r#"{"hosts":{"host-a":{},"host-b":{"alias":"bee"}},"self":{"name":"host-a"}}"#,
+        )
+        .expect("JSON"),
+    )
+    .expect("valid");
+    let keys: Vec<String> = [
+        "host-b/100-200/7",
+        "host-b/100-200/8",
+        "host-a/1-2/3",
+        "host-z/1-2/3",
+        "host-b/1#{pid}-2/7",
+    ]
+    .map(str::to_owned)
+    .into();
+    let unanswered = far_of(&config, &keys, None);
+    let got: Vec<(&str, &str)> = unanswered
+        .iter()
+        .map(|f| (f.key.as_str(), f.label.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [("host-b/100-200/7", "bee"), ("host-b/100-200/8", "bee")]
+    );
+    let mut p = crate::panel::PaneRow {
+        claude_session: None,
+        degree: daneel_core::state::Degree::None,
+        why: daneel_core::state::Why::NoAgent,
+        last: None,
+        group: None,
+        usage: crate::panel::Usage::None,
+        review: None,
+        session: "main".into(),
+        window: 3,
+        pane_id: 7,
+        window_name: "db".into(),
+        command: "claude".into(),
+        state: Some(daneel_core::state::AgentState::Blocked(
+            daneel_core::state::Block::Question,
+        )),
+        path: "/".into(),
+        title: String::new(),
+        activity: 0,
+        since: 0,
+        since_least: false,
+        snoozed: 0,
+        active: true,
+        tab: 1,
+    };
+    p.snoozed = 5;
+    let h = crate::panel::HostPanes {
+        name: "host-b".into(),
+        health: crate::panel::Health::Ok,
+        age: None,
+        server: Some(crate::panel::ServerId {
+            pid: 100,
+            start_time: 200,
+        }),
+        panes: vec![p],
+        rejected: 0,
+        stale: crate::Stale::DEFAULT,
+        asleep_since: None,
+        unanswered_since: None,
+        down: None,
+        missed: Vec::new(),
+        ended: Vec::new(),
+        ended_since: 0,
+        usage: false,
+    };
+    let answered = far_of(&config, &keys, Some(std::slice::from_ref(&h)));
+    assert_eq!(answered.len(), 1, "{answered:?}");
+    assert_eq!(
+        (
+            answered[0].named.as_str(),
+            answered[0].state.as_str(),
+            answered[0].snoozed
+        ),
+        ("main:3 db", "ask", true)
+    );
+}
+
+/// A chosen session of a machine that has left the configuration since is gone (pane_gone), not a usage error: the words were right.
+#[test]
+fn a_far_key_of_a_machine_gone_from_the_configuration_is_gone() {
+    let dir = std::env::temp_dir().join(format!("daneel-snooze-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let conf = dir.join("config.toml");
+    std::fs::write(&conf, "").expect("write");
+    let config = daneel_core::config::load_file(&conf).expect("config");
+    let got = snooze_each(&config, &dir, &["host-z/123-456/7"]);
+    std::fs::remove_dir_all(&dir).expect("rm");
+    let e = got[0].as_ref().expect_err("gone");
+    assert_eq!(e.code, Code::PaneGone, "{e:?}");
+}

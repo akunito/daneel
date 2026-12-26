@@ -1971,7 +1971,7 @@ BEGIN {
   ALLOW["@daneel_tab_hidden"] = ALLOW["@daneel_ghead"] = "this configuration's own formats (bar.nix), copied as they are into DANEEL_HV_TABH and DANEEL_HV_HEAD, which draw them (hover.nix)"
   # (a name's wildcard is cut at its first _: DANEEL_HV_C is looked up as DANEEL_*, so the hover's are named one by one)
   ALLOW["DANEEL_HV_C"] = "a client name: the hover sets it from #{client_name} (hover.nix)"
-  PROG["@daneel_rows"] = PROG["@daneel_select_cmd"] = PROG["@daneel_group_cmd"] = PROG["@daneel_barmenu_cmd"] = PROG["@daneel_open_cmd"] = 1
+  PROG["@daneel_rows"] = PROG["@daneel_select_cmd"] = PROG["@daneel_group_cmd"] = PROG["@daneel_barmenu_cmd"] = PROG["@daneel_open_cmd"] = PROG["@daneel_menu_cmd"] = 1
   for (k in PROG) ALLOW[k] = "Daneel's program and its words, set by this configuration (checked: a path and words, nothing that sh reads)"
   PROG["@daneel_save"] = PROG["@daneel_away"] = 1
   # the layout, the save and the away note: a program and words inside this configuration's guard (bar.nix `guarded`), the form checked (END)
@@ -2581,22 +2581,31 @@ NEG
   # Ranges of their own on the hosts line, where a service draws its chips (DANEEL_HOSTS, while DANEEL_UNTIL is ahead): a left, a Ctrl+ and a
   # right click on g0';x;', a right click on h1;x;, and no file (each made it before, measured on 3.8a).
   tf set-environment -gh DANEEL_UNTIL $(( $(date +%s) + 3600 ))
-  tf set-environment -gh DANEEL_HOSTS "#[range=user|g0';x;']GGG#[norange] #[range=user|h1;x;]HHH#[norange]"
+  # A remote pill's range (remote.rs `o<I>`) the same: its press opens it, Ctrl+click chooses it and its right click opens its menu, each with
+  # the range's digits in shell words (B2: the right click's `menu remote`, the selection's Ctrl+click).
+  tf set-environment -gh DANEEL_HOSTS "#[range=user|g0';x;']GGG#[norange] #[range=user|h1;x;]HHH#[norange] #[range=user|o0';x;']OOO#[norange]"
   # drawn at once: a status line is drawn again at status-interval or an event, and the first draw of the attach may be before the variables
   drawnNow() { tf refresh-client -S -t "$fc"; onScreen "$1"; }
-  await "the two ranges on the hosts line" 10 drawnNow 'GGG HHH'
+  await "the three ranges on the hosts line" 10 drawnNow 'GGG HHH OOO'
   click GGG 0; after "a left click on the range g0';x;'"
   click GGG 16; after "a Ctrl+click on the range g0';x;'"
   click GGG 2; after "a right click on the range g0';x;'"
   click HHH 2; after "a right click on the range h1;x;"
+  click OOO 0; after "a left click on the range o0';x;'"
+  click OOO 16; after "a Ctrl+click on the range o0';x;'"
+  click OOO 2; after "a right click on the range o0';x;'"
   # its negative: the same bindings with the globs of before (and the host's @N bare) make the file, by the same clicks
-  grep -E '^bind -n (C-)?Mouse(Down1|Up3)Status ' "$BAR_ON" | sed -E "s|#\{m/r:\^([gh])\[0-9\]\+\\\$,|#{m:\1[0-9]*,|g; s|'@#\{s/\^h//:mouse_status_range\}'|@#{s/^h//:mouse_status_range}|g" >"$TMPDIR/globs.conf"
+  grep -E '^bind -n (C-)?Mouse(Down1|Up3)Status ' "$BAR_ON" | sed -E "s|#\{m/r:\^([gho])\[0-9\]\+\\\$,|#{m:\1[0-9]*,|g; s|'@#\{s/\^h//:mouse_status_range\}'|@#{s/^h//:mouse_status_range}|g" >"$TMPDIR/globs.conf"
   [ "$(grep -oF '#{m:g[0-9]*,' "$TMPDIR/globs.conf" | wc -l)" -ge 3 ] || { echo "$t: the negative put no glob back: $(head -c 300 "$TMPDIR/globs.conf")" >&2; exit 1; }
+  [ "$(grep -oF '#{m:o[0-9]*,' "$TMPDIR/globs.conf" | wc -l)" -ge 3 ] || { echo "$t: the negative put no glob back for o: $(grep -oF '#{m:o' "$TMPDIR/globs.conf" | wc -l) of 3" >&2; exit 1; }
   tf source-file "$TMPDIR/globs.conf"
   click GGG 0; hit "a left click with the glob"
   click GGG 16; hit "a Ctrl+click with the glob"
   click GGG 2; hit "a right click with the glob"
   click HHH 2; hit "a right click on h1;x; with the glob and @N bare"
+  click OOO 0; hit "a left click on o0';x;' with the glob"
+  click OOO 16; hit "a Ctrl+click on o0';x;' with the glob"
+  click OOO 2; hit "a right click on o0';x;' with the glob"
   # U4: Copy target id pasted @daneel_target into two commands, and whatever can set that option chooses it. prefix u, Y on a tab whose
   # target says `a" ; run-shell "x`: no file, and the buffer is the target whole (measured on 3.8a: x ran twice before); then a plain one.
   tf set -w -t main:0 @daneel_target 'a" ; run-shell "x'

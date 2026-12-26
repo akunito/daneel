@@ -18,16 +18,19 @@ let
   # this client's record of a window, `w` a format of its id (a glob: exact between the blanks)
   chosenOf = w: "#{?#{DANEEL_SEL},#{m:* #{client_name}${w} *,#{DANEEL_SEL}},0}";
   chosen = chosenOf "#{window_id}";
-  # an x for each chosen tab of the client's session: empty when none is
-  marks = "#{W:#{?#{E:@daneel_chosen},x,}}";
+  # an x for each chosen tab of the client's session and a ~ for each other machine's session it has chosen (select.rs `~` records, which
+  # every session's bar draws): empty when none is. The client's remote records become a lone `~`, every other record goes, then the blanks
+  # (measured on 3.8a: 2 for a client with two, beside another client's whose name it begins).
+  marks = "#{W:#{?#{E:@daneel_chosen},x,}}#{s/ //:#{s|[^ ~][^ ]*||:#{s| #{s/[.]/[.]/:client_name}~[^ ]*| ~|:DANEEL_SEL}}}";
   # once no client has anything chosen: ours is unbound (1 alone is true), and the variable goes, the mark of a declined one too
   escOff = ''if -F "#{==:#{DANEEL_SEL},}" { if -F "#{DANEEL_ESC}" { unbind -q -n Escape } ; set-environment -gu DANEEL_ESC }'';
   # nothing left but the blank the value begins with: no variable
   tidy = ''if -F "#{==:#{DANEEL_SEL}, }" { set-environment -gu DANEEL_SEL } ; ${escOff}'';
   # the records of the client named by `who` out; a `.` in the name is only a `.` (measured: unescaped, `a.b` took `axb`'s)
-  without = who: ''set-environment -ghF DANEEL_SEL "#{s| #{s/[.]/[.]/:${who}}[@^][0-9]*||:DANEEL_SEL}" ; ${tidy}'';
+  # (a record's rest is digits or a remote key, never a blank: select.rs `written`)
+  without = who: ''set-environment -ghF DANEEL_SEL "#{s| #{s/[.]/[.]/:${who}}[@^~][0-9a-z/-]*||:DANEEL_SEL}" ; ${tidy}'';
   # any record of this client's, shown or not
-  has = "#{m:* #{client_name}[@^]*,#{DANEEL_SEL}}";
+  has = "#{m:* #{client_name}[@^~]*,#{DANEEL_SEL}}";
   # the picture draws the chosen pills (picture.rs), and no hook fires on a variable: this client's layout, one running and at most one
   # waiting (the wheel's). Nothing without a picture. Measured, release build: click → the new picture given to tmux, median 42 ms, p90 50 ms, max 60 (30 clicks, harness's sends included).
   redraw = ''if -F "#{&&:#{client_picture},#{@daneel_rows}}" { run-shell -b "#{@daneel_rows} wheel" }'';
@@ -46,15 +49,17 @@ let
   # Not -b: the client's next click waits for this one (measured), so three fast clicks are three changes, one after another. Ids, a range
   # name of the bar's and the client's tty only.
   act = how: ''run-shell "#{@daneel_select_cmd} ${how} '#{client_name}' '#{session_id}' '#{mouse_status_range}' '#{window_id}' >/dev/null 2>&1 || :"'';
-  # a tab, or a group's name
+  # a tab, a group's name, or another machine's session (remote.rs `o<I>`: `daneel select` takes its record as checked, select.rs)
   # by a full match: the range's name goes into act's shell words (bar.nix foldClick)
-  onTab = "#{||:#{==:#{mouse_status_range},window},#{m/r:^g[0-9]+$,#{mouse_status_range}}}";
+  onTab = "#{||:#{==:#{mouse_status_range},window},#{||:#{m/r:^g[0-9]+$,#{mouse_status_range}},#{m/r:^o[0-9]+$,#{mouse_status_range}}}}";
   dragOn = "#{!=:${pushed "DRAG_ON" "mouse.drag.enabled"},0}";
 in
 {
   inherit chosen chosenOf;
   # on the left of the hosts line while something is chosen; `fits`: the line has room for it
-  says = "#{?#{DANEEL_SEL},#{n:${marks}},0}";
+  # (the marks by an option: @daneel_gleft holds this twice and a frame scans it whole even while nothing is chosen; with the remote count
+  # written out there the grid's worst form at 60 tabs took 0.18 % more, 6.510 times tmux's own against main's 6.498, bound 6.500: measured on 3.8a)
+  says = "#{?#{DANEEL_SEL},#{n:#{E:@daneel_sel_marks}},0}";
   # ` ·` at its end: the daneel ? chip follows, and "esc daneel ?" read as one phrase
   text = count: "#[fg=${bright}]#[bold]${count}#[nobold]#[fg=${dim}] selected#{?#{DANEEL_ESC}, · esc,} ·";
   # what a plain press on the bar does first: on a tab, what was chosen is not any more. Not on a chosen tab while tabs can be dragged: that
@@ -63,6 +68,7 @@ in
   ends = ''if -F "${has}" { ${clear} ; refresh-client -S }'';
   lines = [
     ''set -g @daneel_chosen "${chosen}"''
+    ''set -g @daneel_sel_marks "${marks}"''
     ''set -g @daneel_select_cmd "${program} select"''
     # run by `daneel select` with `run-shell -C`, which is done before the next command of its list (measured)
     ''set -g @daneel_esc_on { if -F "#{&&:#{DANEEL_SEL},#{==:#{DANEEL_ESC},}}" { bind -n Escape { if -F "#{?#{DANEEL_SEL},${marks},}" { ${clear} ; refresh-client -S } { send-keys Escape ; if -F "${has}" { ${clear} ; refresh-client -S } } } ; set-environment -gh DANEEL_ESC 1 } }''
@@ -74,5 +80,5 @@ in
   # tmux's own Ctrl+click swaps windows (list-keys of a fresh 3.8a); the other keys it binds to nothing. Escape goes where the binding is the
   # selection's, not where DANEEL_ESC says so: a person may have bound theirs over it since.
   undo = map (undoKeys.back { "root:C-MouseDown1Status" = "swap-window -t @"; }) (each (_: key: "root:${key}") ++ [ "root:Escape" ])
-    ++ [ "set-hook -gu 'client-detached[15]'" "set-hook -gu 'client-session-changed[15]'" "set -gu @daneel_chosen" "set -gu @daneel_select_cmd" ];
+    ++ [ "set-hook -gu 'client-detached[15]'" "set-hook -gu 'client-session-changed[15]'" "set -gu @daneel_chosen" "set -gu @daneel_sel_marks" "set -gu @daneel_select_cmd" ];
 }

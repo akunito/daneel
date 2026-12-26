@@ -1175,15 +1175,7 @@ impl<'a> Far<'a> {
                     remote::more(&mut piece, more, layout.cell, &p, read.bare);
                 } else {
                     let name = label(read.aliases, r.host);
-                    remote::pill(
-                        &mut piece,
-                        r.id,
-                        layout.cell,
-                        name,
-                        r.reached,
-                        &p,
-                        read.bare,
-                    );
+                    remote::pill(&mut piece, r, layout.cell, name, &p, read.bare);
                 }
                 if x.len() + piece.len() > remote::X_MAX {
                     break;
@@ -2387,7 +2379,7 @@ mod tests {
         );
     }
 
-    const PAINT: &str = "#111111 #222222 #333333 #444444 #555555";
+    const PAINT: &str = "#111111 #222222 #333333 #444444 #555555 #666666 #777777";
     const NOW: u64 = 1_000;
 
     /// `read` with the service's remote sessions (remote.rs): its lease, aliases, the bar's colours for them and the records; `targets`:
@@ -2481,8 +2473,8 @@ mod tests {
             "{x2}"
         );
         // the machine not reached: its name dim
-        assert!(x2.contains("#[fg=#333333]#{p/"), "{x2}");
-        assert!(x1.contains("#[fg=#222222]#{p/"), "{x1}");
+        assert!(x2.contains(",#[fg=#333333]#[bg=#111111]}"), "{x2}");
+        assert!(x1.contains(",#[fg=#222222]#[bg=#111111]}"), "{x1}");
         assert_eq!(at("DANEEL_RMT_S0").as_deref(), Some("#{E:DANEEL_RMT_X0}"));
         assert_eq!(at("DANEEL_RMT_S11").as_deref(), Some("#{E:DANEEL_RMT_X11}"));
         assert!(at("DANEEL_RMT_H").is_some_and(|h| h.ends_with(":3")));
