@@ -1635,7 +1635,15 @@ impl Panel {
             if narrow && !fresh && !stale_said {
                 what.push_str(pv::STALE_APPEND.get());
             }
-            f.put(x, y, &what, faint(style), end.saturating_sub(x));
+            let after = f.put(x, y, &what, faint(style), end.saturating_sub(x));
+            // the reviewer's note (`daneel review`) after the words, labelled and in its own colour: never read as the agent's own; cut to
+            // what is left, through put's filter as any text here
+            if let Some(r) = &p.review
+                && after + 2 < end
+            {
+                let said = pv::REVIEW_SAYS.fill(&[r]).to_string();
+                f.put(after + 2, y, &said, faint(own_style()), end - after - 2);
+            }
         }
         if let Some(t) = age.filter(|_| w > 30) {
             let room = if away { columns(&t) } else { age_width() };
@@ -4875,6 +4883,80 @@ mod tests {
         let mut p = with(&answer);
         assert!(text(&mut p, 64, 24).contains("last output"));
         assert!(!text(&mut p, 50, 24).contains("last output"));
+    }
+
+    /// The reviewer's note on an ask (`daneel review`) after the row's words, labelled `review:` in its own colour and cut to the width; a
+    /// row with none says nothing of it; a text the rule refuses never reaches the frame (from_wire drops it).
+    #[test]
+    fn an_asking_row_shows_its_review_labelled() {
+        let review = |r: &str| {
+            titled(1, "s", r#""blocked""#, "t").replace(
+                r#""activity":5"#,
+                &format!(r#""activity":5,"review":{}"#, daneel_json::Value::from(r)),
+            )
+        };
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[
+                    review(
+                        "REVIEWED only reads the log, fine to allow: it changes nothing anywhere"
+                    ),
+                    titled(2, "s", r#""blocked""#, "t2")
+                ]
+            )
+        );
+        let mut p = with(&answer);
+        let t = text(&mut p, 160, 24);
+        let row = |t: &str, w: &str| {
+            t.lines()
+                .filter(|l| l.contains(w) && !l.contains("preview"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let one = row(&t, "w1");
+        assert!(
+            one.iter()
+                .any(|l| l.contains("asks") && l.contains("review: REVIEWED only reads the log, fine to allow: it changes nothing anywhere")),
+            "{t}"
+        );
+        assert!(row(&t, "w2").iter().all(|l| !l.contains("review:")), "{t}");
+        // its own colour: not the words' style
+        let f = p.render(160, 24);
+        let y = (0..f.height())
+            .find(|&y| {
+                let line: String = f.row(y).iter().map(|c| c.ch).collect();
+                line.contains("review: REVIEWED")
+            })
+            .expect("the row");
+        let line: Vec<char> = f.row(y).iter().map(|c| c.ch).collect();
+        let at = line
+            .windows(7)
+            .position(|w| w.iter().collect::<String>() == "review:")
+            .expect("the label");
+        let words = line
+            .windows(4)
+            .position(|w| w.iter().collect::<String>() == "asks")
+            .expect("the words");
+        assert_ne!(f.row(y)[at].style, f.row(y)[words].style, "{t}");
+        // cut to the width: the row ends in … and draws nothing past it
+        let t = text(&mut p, 100, 24);
+        assert!(
+            row(&t, "w1")
+                .iter()
+                .any(|l| l.contains("review: REV") && l.contains('…')),
+            "{t}"
+        );
+        // a hostile text never arrives
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[review("fine\u{1b}]52;c;eA==\u{7}")])
+        );
+        let mut p = with(&answer);
+        let t = text(&mut p, 160, 24);
+        assert!(!t.contains("review:") && !t.contains("52;c"), "{t}");
     }
 
     /// Board 48: a stale host's row says `· stale` after its words, where the right edge does not.

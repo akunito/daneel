@@ -1,5 +1,6 @@
-//! The ask inbox of the client service, `daneel asks` and `daneel wait`: an ask stays until its pane no longer asks, across a restart of the
-//! service, apart by machine; the wait returns, times out, refuses without a service; and none of it ever reaches a pane's input.
+//! The ask inbox of the client service, `daneel asks`, `daneel wait` and `daneel review`: an ask stays until its pane no longer asks, across a
+//! restart of the service, apart by machine; the wait returns, times out, refuses without a service; a review is kept from the reviewer's pane
+//! only and shown labelled; and none of it ever reaches a pane's input.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -633,4 +634,351 @@ fn a_quiet_ask_of_this_machine_is_doubted() {
     doubted("undoubted", false, 15);
     l.h.tmux("host-c", &["set-option", "-p", "-t", &p, "@claude", "busy"]);
     wait_asks(&l, "closed", |v| of_this_machine(v).is_none());
+}
+
+/// The reviewer's conversation (asks.reviewer) in these labs.
+const REVIEWER: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+
+/// `with_this_machine` with asks.reviewer set: host-c is this machine, whose panes the reviewer check reads.
+fn with_reviewer(name: &str) -> Option<Lab> {
+    Lab::with(name, r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}},"asks":{{"reviewer":"{REVIEWER}"}}"#,
+            h.path("host-c/tmux").display()
+        )
+    })
+}
+
+/// A pane of this machine (host-c) that carries `conversation` as its Claude session; its id.
+fn conversation_pane(l: &Lab, conversation: &str) -> String {
+    let p = l.h.tmux(
+        "host-c",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            "sleep 600",
+        ],
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            &p,
+            "@claude_session",
+            conversation,
+        ],
+    );
+    p
+}
+
+/// `daneel --json review ARGS` as run in `pane` of host-c (its `$TMUX` and `$TMUX_PANE`; none: run outside tmux): exit code and envelope.
+fn review_from(l: &Lab, pane: Option<&str>, args: &[&str]) -> (Option<i32>, Value) {
+    let mut c = l.daneel(&[&["--json", "review"], args].concat());
+    if let Some(p) = pane {
+        let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
+        c.env(
+            "TMUX",
+            format!("{},{pid},0", l.h.path("host-c/tmux").display()),
+        )
+        .env("TMUX_PANE", p);
+    }
+    envelope(&c.output().expect("spawn"))
+}
+
+fn code(v: &Value) -> Option<&str> {
+    v.get("error")
+        .and_then(|e| e.get("code"))
+        .and_then(Value::as_str)
+}
+
+/// The panel of this lab in a window of host-b's tmux (a lab server; `env -u TMUX`, every folder the lab's), 160 columns wide: its window.
+fn panel_window(l: &Lab) -> String {
+    let root = l.h.path("");
+    let cmd = format!(
+        "cd /; env -u TMUX TZ=UTC PATH='{path}' HOME='{home}' XDG_CONFIG_HOME='{home}/c' XDG_STATE_HOME='{home}/state' XDG_DATA_HOME='{home}/data' XDG_CACHE_HOME='{home}/cache' XDG_RUNTIME_DIR='{run}' TMUX_TMPDIR='{run}' CLAUDE_CONFIG_DIR='{home}/.claude' '{bin}' panel; exec sleep 1000",
+        path = l.h.client_path().to_string_lossy(),
+        home = root.display(),
+        run = l.h.runtime().display(),
+        bin = env!("CARGO_BIN_EXE_daneel"),
+    );
+    let w = l.h.tmux(
+        "host-b",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-t",
+            "main:",
+            &cmd,
+        ],
+    );
+    l.h.tmux(
+        "host-b",
+        &["resize-window", "-t", &w, "-x", "160", "-y", "30"],
+    );
+    w
+}
+
+/// The reviewer reviews an open ask: `daneel review` from its pane keeps it, `asks` (plain and `--json`) shows it labelled, the panel's row of
+/// that ask says `review: …`, a restart of the service keeps it, and it ends with its ask. Negatives: a pane of another conversation and a
+/// call outside tmux are refused (exit 5, not_reviewer), a pane with no open ask too (exit 6, no_ask), a hostile or long text (exit 2), and
+/// none of them changes what is kept. The log says `ask.review` by host and pane, never the text.
+#[test]
+fn the_reviewer_reviews_an_open_ask() {
+    let Some(l) = with_reviewer("askreview") else {
+        return;
+    };
+    let reviewer = conversation_pane(&l, REVIEWER);
+    let other = conversation_pane(&l, "2f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+    let a0 = pane_id(&l, "host-a", "main:0");
+    l.set_state("host-a", "blocked:permission");
+    let mut service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    wait_asks(&l, "host-a's ask", |v| {
+        v.iter()
+            .any(|a| field(a, "host").as_str() == Some("host-a"))
+    });
+    let a = a0.to_string();
+    let text = "REVIEW-CANARY-5e: only reads the log, fine \u{2764}\u{fe0f}";
+    // the negatives first: nothing is kept by any of them
+    let (rc, v) = review_from(&l, Some(&other), &["host-a", &a, text]);
+    assert_eq!((rc, code(&v)), (Some(5), Some("not_reviewer")), "{v}");
+    let (rc, v) = review_from(&l, None, &["host-a", &a, text]);
+    assert_eq!((rc, code(&v)), (Some(5), Some("not_reviewer")), "{v}");
+    let b0 = pane_id(&l, "host-b", "main:0").to_string();
+    let (rc, v) = review_from(&l, Some(&reviewer), &["host-b", &b0, text]);
+    assert_eq!((rc, code(&v)), (Some(6), Some("no_ask")), "{v}");
+    let hostile = "fine\u{1b}]52;c;cm0gLXJmIH4=\u{7}";
+    let long = "a".repeat(201);
+    for bad in [hostile, "a\u{202e}b", "two\nlines", long.as_str()] {
+        let (rc, v) = review_from(&l, Some(&reviewer), &["host-a", &a, bad]);
+        assert_eq!((rc, code(&v)), (Some(2), Some("usage")), "{bad:?}: {v}");
+    }
+    let host_a = |list: &[Value]| -> Value {
+        list.iter()
+            .find(|x| field(x, "host").as_str() == Some("host-a"))
+            .cloned()
+            .expect("host-a's ask")
+    };
+    assert_eq!(field(&host_a(&asks(&l)), "review"), &Value::Null);
+
+    // the reviewer's pane: kept, and shown
+    let (rc, v) = review_from(&l, Some(&reviewer), &["host-a", &format!("%{a}"), text]);
+    assert_eq!(rc, Some(0), "{v}");
+    let got = host_a(&asks(&l));
+    assert_eq!(field(&got, "review").as_str(), Some(text), "{got}");
+    let line =
+        String::from_utf8(l.daneel(&["asks"]).output().expect("spawn").stdout).expect("utf-8");
+    let line = line
+        .lines()
+        .find(|w| w.starts_with("host-a "))
+        .unwrap_or_default()
+        .to_owned();
+    assert!(line.ends_with(&format!(" review: {text}")), "{line:?}");
+    let window = panel_window(&l);
+    let screen = || l.h.tmux("host-b", &["capture-pane", "-p", "-t", &window]);
+    let shown = daneel_lab::until(
+        "the panel's row with its review",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let t = screen();
+            if t.contains("review: REVIEW-CANARY-5e") {
+                Ok(t)
+            } else {
+                Err(t)
+            }
+        },
+    );
+    let row = shown
+        .lines()
+        .find(|r| r.contains("review: REVIEW-CANARY-5e"))
+        .unwrap_or_default();
+    assert!(
+        row.contains("host-a") || row.contains("permission"),
+        "{shown}"
+    );
+
+    // a restart keeps it (the inbox's file)
+    drop(service);
+    let mut log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+    service = l.service();
+    let got = wait_asks(&l, "the review after a restart", |v| {
+        v.iter().any(|x| field(x, "review").as_str() == Some(text))
+    });
+    assert_eq!(field(&host_a(&got), "pane").as_i64(), Some(a0));
+    // answered: the ask and its review are gone, from the list, the panel and the file
+    l.set_state("host-a", "busy");
+    wait_asks(&l, "host-a answered", |v| {
+        !v.iter()
+            .any(|x| field(x, "host").as_str() == Some("host-a"))
+    });
+    daneel_lab::until(
+        "the panel without the review",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let t = screen();
+            if t.contains("review:") {
+                Err(t)
+            } else {
+                Ok(())
+            }
+        },
+    );
+    let file = l.h.path("state/daneel/asks");
+    daneel_lab::until(
+        "the review out of the file",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || {
+            let t = std::fs::read_to_string(&file).unwrap_or_default();
+            if t.contains("REVIEW-CANARY") {
+                Err(t)
+            } else {
+                Ok(())
+            }
+        },
+    );
+    // and a closed ask takes none
+    let (rc, v) = review_from(&l, Some(&reviewer), &["host-a", &a, text]);
+    assert_eq!((rc, code(&v)), (Some(6), Some("no_ask")), "{v}");
+    drop(service);
+    log.push_str(&std::fs::read_to_string(l.h.path("service.log")).expect("log"));
+    let reviewed = log_events(&log, "ask.review");
+    assert_eq!(reviewed.len(), 1, "{log}");
+    let k = reviewed[0].get("k").expect("fields");
+    assert_eq!(k.get("host").and_then(Value::as_str), Some("host-a"), "{k}");
+    assert_eq!(
+        k.get("pane").and_then(Value::as_str),
+        Some(format!("%{a}").as_str()),
+        "{k}"
+    );
+    for never in ["REVIEW-CANARY", "52;c;", "cm0gLXJmIH4"] {
+        assert!(!log.contains(never), "{never} in the log: {log}");
+    }
+}
+
+/// The hard limit, for the review: `daneel review` keeps a note in the service and reaches no pane. The asking pane's program takes every
+/// byte typed into it (raw, into a file); after a review it got none, its screen and history are as they were. Negative: a key typed by the
+/// test lands in the file.
+#[test]
+fn a_review_never_touches_the_pane() {
+    let Some(l) = with_reviewer("askrevtouch") else {
+        return;
+    };
+    let reviewer = conversation_pane(&l, REVIEWER);
+    let typed = l.h.path("typed");
+    let script = format!(
+        "stty raw -echo; printf \"READY-2e\\n\"; cat >{}; true",
+        typed.display()
+    );
+    let agent = l.h.as_agent("host-a", &script);
+    let p = l.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            &agent,
+        ],
+    );
+    daneel_lab::until(
+        "the pane ready",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || {
+            let s = l.h.tmux("host-a", &["capture-pane", "-p", "-t", &p]);
+            if s.contains("READY-2e") && typed.exists() {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
+    l.h.tmux(
+        "host-a",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            &p,
+            "@claude",
+            "blocked:permission",
+        ],
+    );
+    let look = || {
+        (
+            l.h.tmux(
+                "host-a",
+                &["capture-pane", "-p", "-e", "-S", "-", "-E", "-", "-t", &p],
+            ),
+            l.h.tmux(
+                "host-a",
+                &[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    &p,
+                    "#{pane_input_off} #{history_size} #{cursor_x},#{cursor_y}",
+                ],
+            ),
+        )
+    };
+    let before = look();
+    let _service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    let n = p.trim_start_matches('%').to_owned();
+    wait_asks(&l, "the ask", |v| {
+        v.iter()
+            .any(|a| field(a, "pane").as_i64().map(|x| x.to_string()) == Some(n.clone()))
+    });
+    // a review that reads like an answer, and one like a key: neither goes anywhere but the inbox
+    for text in ["y", "1 yes, allow", "/exit"] {
+        let (rc, v) = review_from(&l, Some(&reviewer), &["host-a", &n, text]);
+        assert_eq!(rc, Some(0), "{text}: {v}");
+    }
+    let calls = l.calls("host-a");
+    daneel_lab::until(
+        "two polls more",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || {
+            if l.calls("host-a") >= calls + 2 {
+                Ok(())
+            } else {
+                Err(String::new())
+            }
+        },
+    );
+    assert_eq!(look(), before);
+    assert_eq!(
+        std::fs::read(&typed).expect("typed"),
+        b"",
+        "something was typed into the pane"
+    );
+    // the negative: a key typed into the pane is seen by this test
+    l.h.press_when("host-a", &p, "READY-2e", &["-l", "z"]);
+    daneel_lab::until(
+        "the typed key in the file",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || match std::fs::read(&typed) {
+            Ok(b) if b == b"z" => Ok(()),
+            other => Err(format!("{other:?}")),
+        },
+    );
 }

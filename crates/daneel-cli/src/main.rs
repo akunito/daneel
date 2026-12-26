@@ -71,6 +71,9 @@ usage: daneel [--json] [--config FILE] COMMAND
   wait [asks]             wait until there is an open ask, not a stale or doubted one, and print it as asks does (--json: one object); --new: one that opened
                           after the wait began; --timeout SECONDS (1 to 86400; none: no end), then exit 124. It only watches:
                           nothing is ever answered, typed or pasted into a pane
+  review HOST PANE TEXT   a note on that open ask (PANE as asks says it), shown beside it in asks and the panel, from the pane of the
+                          conversation asks.reviewer names only; at most 200 characters, no control or invisible one; it ends with its ask.
+                          Never an answer: it goes to no pane. Exit 5 not the reviewer, 6 no such open ask
   new --on HOST FOLDER PROGRAM [--name NAME] [--dry-run]
                           a session on that host's tmux: PROGRAM (claude, opencode, codex, shell) in FOLDER (/… or a quoted ~/…; never made)
   fix HOST                what to do about a host a person must fix: its key, its login, its agent (changes nothing)
@@ -109,7 +112,7 @@ usage: daneel [--json] [--config FILE] COMMAND
 --dry-run goes with config set, config unset, config import, snooze, unsnooze, new, group send and select send: what would
 change is said and nothing is done; any other command refuses it. After --, nothing is an option.
 
-Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed, 124 the wait's time is up.
+Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed, 5 not the reviewer, 6 no such open ask, 124 the wait's time is up.
 ";
 
 struct Output {
@@ -662,6 +665,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["status"] => status(a),
         #[cfg(feature = "client")]
         ["asks"] => asks(a),
+        #[cfg(feature = "client")]
+        ["review", host, pane, text] => review(a, host, pane, text),
         #[cfg(feature = "client")]
         ["wait"] | ["wait", "asks"] => wait(a),
         #[cfg(feature = "client")]
@@ -3401,6 +3406,39 @@ fn asks(a: &Args) -> Result<Output, Error> {
     Ok(Output::ok(
         text,
         Value::object([("asks", Value::from(json))]),
+    ))
+}
+
+/// `daneel review HOST PANE TEXT`: a review kept on that open ask by the running service, from the reviewer's pane (asks.reviewer) only; the
+/// caller is the pane `$TMUX` and `$TMUX_PANE` name. Exit codes in the door of `wait`: 0 kept, 1 no service, 2 usage, 5 not the reviewer, 6 no
+/// such open ask. The service keeps it in the ask inbox; it reaches no pane.
+#[cfg(feature = "client")]
+fn review(a: &Args, host: &str, pane: &str, text: &str) -> Result<Output, Error> {
+    let config = load(a)?;
+    if !config.hosts.iter().any(|h| h.name == host) {
+        return Err(usage(format!("no host {host} in the configuration")));
+    }
+    let pane = pane
+        .strip_prefix('%')
+        .unwrap_or(pane)
+        .parse::<u32>()
+        .map_err(|_| usage("PANE is a pane's number, as daneel asks says it"))?;
+    if let Some(why) = daneel_client::asks::review_refused(text) {
+        return Err(usage(why));
+    }
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let var = |k: &str| std::env::var(k).ok();
+    let caller =
+        daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
+    daneel_client::review_now(&config, &runtime, host, pane, caller, text)?;
+    Ok(Output::ok(
+        format!("kept: the review of {host} {pane}\n"),
+        Value::object([
+            ("host", Value::from(host)),
+            ("pane", Value::Int(i64::from(pane))),
+            ("review", Value::from(text)),
+        ]),
     ))
 }
 

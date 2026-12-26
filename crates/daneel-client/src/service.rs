@@ -36,8 +36,12 @@ fn request(verb: &str, config: &Config) -> String {
 }
 
 /// Longer than any request: a snooze line is about 105 bytes with a host name of 32 bytes (`check_name`'s limit); a toast's text is at most
-/// 48 cells (4 bytes each at most) and a subject, after the verb, its hash, a client and a kind.
-const MAX_REQUEST: u64 = 512;
+/// 48 cells (4 bytes each at most) and a subject, after the verb, its hash, a client and a kind; a review is at most 200 characters (4 bytes
+/// each at most) after the verb, its hash, a host and three numbers (`review_in`).
+const MAX_REQUEST: u64 = 1024;
+const _: () = assert!(
+    "review ".len() + 17 + 33 + 3 * 11 + 4 * crate::asks::REVIEW_MOST + 1 < MAX_REQUEST as usize
+);
 /// A clear line: `missed`, a space, 16 hex digits, a space and at most 20 ids of about 13 digits and a comma each (20 × 14 + 25 = 305).
 const _: () = assert!(20 * 21 + 25 < MAX_REQUEST as usize);
 /// What a toast request may carry after its header, at most.
@@ -1022,7 +1026,7 @@ pub fn serve(
             match listener.accept() {
                 // A peer that goes away in the middle is its own problem.
                 Ok((peer, _)) => drop(answer(
-                    peer, config, running, &hosts, &states, &changed, &toasting,
+                    peer, config, running, &hosts, &states, &changed, &toasting, &log,
                 )),
                 // Out of descriptors, most likely: accept would fail again at once.
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
@@ -2198,6 +2202,15 @@ fn keep_asks(
                             ("open_s", Value::Int(open_s)),
                         ],
                     ),
+                    // never the review's text
+                    crate::asks::Event::Reviewed { pane } => log.event(
+                        Level::Info,
+                        "ask.review",
+                        &[
+                            ("host", Value::from(host)),
+                            ("pane", Value::Str(format!("%{pane}"))),
+                        ],
+                    ),
                 }
             }
         }
@@ -2211,6 +2224,58 @@ fn keep_asks(
             &[("error", Value::Str(format!("{:?}", e.kind())))],
         );
     }
+}
+
+/// `daneel review`'s request after its header: `HOST PANE CALLER_PID CALLER_PANE TEXT` (`-` for a caller not known; the text to the end of
+/// the line). Kept only from the reviewer's pane (asks.rs `not_reviewer`, against this machine's latest answer) on an open ask, with a text
+/// that `review_refused` passes. It writes the ask inbox's memory and file and the log's `ask.review` (host and pane, never the text), and
+/// nothing else: no pane, no program.
+fn review_in(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    toasting: &Toasting,
+    log: &Log,
+    args: &str,
+) -> &'static str {
+    let mut f = args.splitn(5, ' ');
+    let (Some(host), Some(Ok(pane)), Some(pid), Some(at), Some(text)) = (
+        f.next(),
+        f.next().map(str::parse::<u32>),
+        f.next(),
+        f.next(),
+        f.next(),
+    ) else {
+        return "ERR usage\n";
+    };
+    if crate::asks::review_refused(text).is_some() {
+        return "ERR text\n";
+    }
+    let caller = pid.parse::<u32>().ok().zip(at.parse::<u32>().ok());
+    // this machine's latest answer, under its state's lock alone: the inbox's is taken after it is let go
+    let refused = {
+        let here = hosts.iter().position(|h| h.local).map(|i| lock(&states[i]));
+        crate::asks::not_reviewer(
+            config.asks_reviewer.as_deref(),
+            here.as_ref().and_then(|s| s.last.as_ref()).map(|(r, _)| r),
+            caller,
+        )
+    };
+    match refused {
+        Some("unset") => return "ERR not_reviewer unset\n",
+        Some("other") => return "ERR not_reviewer other\n",
+        Some(_) => return "ERR not_reviewer unknown\n",
+        None => {}
+    }
+    let mut kept = false;
+    keep_asks(toasting, log, host, |i| match i.review(host, pane, text) {
+        Some(e) => {
+            kept = true;
+            (vec![e], true)
+        }
+        None => (Vec::new(), false),
+    });
+    if kept { "ok\n" } else { "ERR no_ask\n" }
 }
 
 /// Board 44 + ANSWER d5a-park (b): the same trouble for a person this long, and the host is parked. Not on the first one: an agent replaced
@@ -2513,6 +2578,10 @@ fn listen(runtime: &Path) -> Result<(UnixListener, File), Error> {
 }
 
 /// To `ls` it says nothing, so that the hosts are asked directly, unless it knows about every one of them now.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the service's shared parts, each its own lock"
+)]
 fn answer(
     mut peer: UnixStream,
     config: &Config,
@@ -2521,6 +2590,7 @@ fn answer(
     states: &[Mutex<State>],
     changed: &Changed,
     toasting: &Toasting,
+    log: &Log,
 ) -> std::io::Result<()> {
     peer.set_read_timeout(Some(PEER_TIMEOUT))?;
     peer.set_write_timeout(Some(PEER_TIMEOUT))?;
@@ -2544,6 +2614,14 @@ fn answer(
         g if g == request("budget", config) => {
             let cut = *lock(&toasting.cut);
             return peer.write_all(cut.to_wire().as_bytes());
+        }
+        // `daneel review`: kept in the ask inbox only (review_in)
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("review", config).trim_end())) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            let said = review_in(config, hosts, states, toasting, log, rest);
+            return peer.write_all(said.as_bytes());
         }
         g if g.ends_with('\n')
             && g.starts_with(&format!("{} ", request("snooze", config).trim_end())) =>
@@ -3179,6 +3257,8 @@ fn panel_text(
     toasting: &Toasting,
 ) -> String {
     let (now, limit) = (since_boot(), age_limit(config));
+    // before the hosts' states: the inbox's lock is never taken under one
+    let reviews = lock(&toasting.asks).reviews();
     let held: Vec<_> = states.iter().map(lock).collect();
     let at = unix_now();
     let rows = hosts.iter().zip(&held).map(|(h, s)| {
@@ -3214,6 +3294,11 @@ fn panel_text(
     }
     let local = hosts.iter().find(|h| h.local).map(|h| h.name.as_str());
     crate::usage::on_rows(&mut wire, local, &lock(&toasting.usage), since_boot());
+    crate::asks::on_rows(&mut wire, &reviews, |name| {
+        let i = hosts.iter().position(|h| h.name == name)?;
+        let (r, _) = held[i].last.as_ref()?;
+        r.server.as_ref().map(|v| (v.pid, v.start_time))
+    });
     wire.to_string()
 }
 
@@ -3283,6 +3368,59 @@ pub fn asks_now(config: &Config, runtime: &Path) -> Result<(Vec<crate::asks::Lis
         Err(e) => Err(Error::new(
             Code::NoService,
             format!("no service answers: {e}"),
+        )),
+    }
+}
+
+/// `daneel review`: the review kept on `host`'s open ask on `pane`, by the running service, if `caller` (`asks::caller_from`) is the
+/// reviewer's pane. The service keeps it in its ask inbox; it goes to no pane.
+pub fn review_now(
+    config: &Config,
+    runtime: &Path,
+    host: &str,
+    pane: u32,
+    caller: Option<(u32, u32)>,
+    text: &str,
+) -> Result<(), Error> {
+    let (pid, at) = caller.map_or_else(
+        || ("-".to_owned(), "-".to_owned()),
+        |(p, a)| (p.to_string(), a.to_string()),
+    );
+    let line = format!(
+        "{} {host} {pane} {pid} {at} {text}\n",
+        request("review", config).trim_end()
+    );
+    let said = match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
+        Ok(b) => b,
+        Err(e) => {
+            return Err(Error::new(
+                Code::NoService,
+                format!("no service answers: {e}"),
+            ));
+        }
+    };
+    match said.as_slice() {
+        b"ok\n" => Ok(()),
+        b"ERR not_reviewer unset\n" => Err(Error::new(
+            Code::NotReviewer,
+            "asks.reviewer is not set: no review is kept",
+        )),
+        b"ERR not_reviewer other\n" => Err(Error::new(
+            Code::NotReviewer,
+            "this pane is not the reviewer's: its conversation is not the one asks.reviewer names",
+        )),
+        b"ERR not_reviewer unknown\n" => Err(Error::new(
+            Code::NotReviewer,
+            "the service does not know this pane as one of this machine's (run it in the reviewer's pane, where $TMUX and $TMUX_PANE say which; a new pane is known after the next poll)",
+        )),
+        b"ERR no_ask\n" => Err(Error::new(
+            Code::NoAsk,
+            format!("{host} has no open ask on pane {pane} (daneel asks lists them)"),
+        )),
+        b"ERR text\n" => Err(Error::new(Code::Usage, "the service refused the text")),
+        _ => Err(Error::new(
+            Code::NoService,
+            "the service does not take it: restart it (it is older, or its configuration changed)",
         )),
     }
 }
@@ -3667,6 +3805,7 @@ mod tests {
             last: None,
             group: None,
             usage: crate::panel::Usage::None,
+            review: None,
             session: "s".into(),
             window: 1,
             pane_id: 4,
@@ -4584,6 +4723,124 @@ mod tests {
         assert!(clear_lines("missed 0123456789abcdef", &[]).is_empty());
     }
 
+    /// The socket's review: kept only from the reviewer's pane of this machine's latest answer, on an open ask, with a text the rule passes;
+    /// each refusal leaves the inbox as it was; asks.reviewer unset refuses all.
+    #[test]
+    fn the_socket_keeps_a_review_from_the_reviewers_pane_only() {
+        use std::os::unix::net::UnixStream;
+        const R: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let (_, host) = missed_config();
+        let with = |reviewer: &str| {
+            daneel_core::config::from_value(
+                daneel_json::parse(&format!(
+                    r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}}{reviewer}}}"#
+                ))
+                .expect("JSON"),
+            )
+            .expect("config")
+        };
+        // pane 5 is the reviewer's conversation; pane 6 asks and has none
+        let line = |pane: &str, state: &str, conversation: &str| {
+            let f = [
+                "s",
+                "3",
+                "@7",
+                pane,
+                "w",
+                "claude",
+                state,
+                conversation,
+                "",
+                "1",
+                "1",
+                "0",
+                "17",
+                "/tmp",
+                "t",
+            ];
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        };
+        let text = format!(
+            "DANEEL 1 0 hello UP 42 99 3.8a\n{}\n{}\nEND n\n",
+            line("%5", "idle", R),
+            line("%6", "blocked:permission", "")
+        );
+        let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let toasting = Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
+            usage: Mutex::default(),
+            asks: Mutex::default(),
+            asks_written: Mutex::default(),
+        };
+        lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
+        let states = [Mutex::new(State {
+            last: Some((r, since_boot())),
+            ..State::default()
+        })];
+        let said = |config: &Config, rest: &str| {
+            let (a, b) = UnixStream::pair().expect("pair");
+            let l = format!("{} {rest}\n", request("review", config).trim_end());
+            (&a).write_all(l.as_bytes()).expect("write");
+            a.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            answer(
+                b,
+                config,
+                "",
+                &[&host],
+                &states,
+                &Changed::default(),
+                &toasting,
+                &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
+            )
+            .expect("answered");
+            let mut out = String::new();
+            let mut a = a;
+            let _ = a.read_to_string(&mut out);
+            out
+        };
+        let config = with(&format!(r#","asks":{{"reviewer":"{R}"}}"#));
+        let none = |what: &str| assert!(lock(&toasting.asks).reviews().is_empty(), "{what}");
+        for (rest, want) in [
+            ("host-a 6 42 5 fine\u{1b}[2J", "ERR text\n"),
+            ("host-a 6 42 5 a\u{202e}b", "ERR text\n"),
+            (&format!("host-a 6 42 5 {}", "a".repeat(201)), "ERR text\n"),
+            ("host-a 6 42 6 fine", "ERR not_reviewer other\n"),
+            ("host-a 6 - - fine", "ERR not_reviewer unknown\n"),
+            ("host-a 6 43 5 fine", "ERR not_reviewer unknown\n"),
+            ("host-a 6 42 9 fine", "ERR not_reviewer unknown\n"),
+            ("host-a 5 42 5 fine", "ERR no_ask\n"),
+            ("host-b 6 42 5 fine", "ERR no_ask\n"),
+            ("host-a x 42 5 fine", "ERR usage\n"),
+            ("host-a 6 42 5", "ERR usage\n"),
+        ] {
+            assert_eq!(said(&config, rest), want, "{rest:?}");
+            none(rest);
+        }
+        assert_eq!(
+            said(&with(""), "host-a 6 42 5 fine"),
+            "ERR not_reviewer unset\n"
+        );
+        none("unset");
+        assert_eq!(said(&config, "host-a 6 42 5 looks fine to me"), "ok\n");
+        assert_eq!(
+            lock(&toasting.asks).reviews(),
+            [(
+                "host-a".to_owned(),
+                (42, 99),
+                6,
+                "looks fine to me".to_owned()
+            )]
+        );
+    }
+
     /// What the socket makes of a clear: junk ids are left out, an empty list clears nothing, a line that is cut (no newline within the
     /// limit) is not taken at all.
     #[test]
@@ -4638,6 +4895,7 @@ mod tests {
                 &states,
                 &Changed::default(),
                 &toasting,
+                &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
             )
             .expect("answered");
             let mut out = String::new();
@@ -4658,7 +4916,7 @@ mod tests {
         assert_eq!(said(&format!("{head}\n")), "");
         assert_eq!(left(), 1);
         // too long: the limit cuts it before its newline, and nothing is cleared
-        let long = format!("{head} {}{}\n", ids[1], ",1".repeat(300));
+        let long = format!("{head} {}{}\n", ids[1], ",1".repeat(600));
         assert!(long.len() > MAX_REQUEST as usize);
         assert_eq!(said(&long), "");
         assert_eq!(left(), 1);

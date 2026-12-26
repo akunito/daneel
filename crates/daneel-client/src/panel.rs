@@ -183,6 +183,9 @@ pub struct PaneRow {
     pub group: Option<String>,
     /// Its session's share of this machine's use (the service's usage.rs); `None` on another machine's row.
     pub usage: Usage,
+    /// The reviewer's note on its open ask (`daneel review`, asks.rs), passed by `review_refused` again here; drawn labelled as a review,
+    /// never as the agent's words.
+    pub review: Option<String>,
 }
 
 /// What the panel says of a row's use: the share of its Claude session in what all of this machine's sessions used, weighted by token kind and
@@ -585,6 +588,7 @@ fn pane(v: &Value) -> Option<PaneRow> {
         // only what the name rule takes, as tmux's own value is read
         group: text(v, "group").filter(|g| crate::group::name_ok(g)),
         usage: Usage::from_wire(v.get("use")),
+        review: text(v, "review").filter(|r| crate::asks::review_refused(r).is_none()),
     })
 }
 
@@ -874,6 +878,7 @@ mod tests {
             last: None,
             group: None,
             usage: Usage::None,
+            review: None,
             session: "s".into(),
             window: 0,
             pane_id: 1,
@@ -938,6 +943,7 @@ mod tests {
             last: None,
             group: None,
             usage: Usage::None,
+            review: None,
             session: "s".into(),
             window: 0,
             pane_id: 1,

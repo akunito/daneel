@@ -142,6 +142,8 @@ crate::texts! {
     STALE_SEEN_AGO = "stale, seen {0} ago", "obsoleto, hace {0}", "stare, sprzed {0}";
     /// appended to a stale host's row where the right edge did not say it
     STALE_APPEND = " · stale", " · obsoleto", " · stare";
+    /// an asking row: the reviewer's note on that ask (daneel review), after the row's words; {0}: the review
+    REVIEW_SAYS = "review: {0}";
     /// a row's age when its last output is under a minute
     AGE_NOW = "now", "ahora", "teraz";
     /// the detail line, when the last output is under a minute

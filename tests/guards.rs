@@ -1570,8 +1570,10 @@ fn reads_only(body: &str) -> Result<(), String> {
 }
 
 /// The ask inbox only watches (the hard limit of the feature): no agent answers another's prompt through it. Its own file names nothing
-/// that would act on a pane, and neither do the service's `keep_asks` nor the CLI's `asks` and `wait`. Negative: each word is found, the
-/// short names and a call by another name too; a word that only looks alike is not; a function's body ends at its own brace.
+/// that would act on a pane, and neither do the service's `keep_asks` nor the CLI's `asks` and `wait`; nor the review's path: the service's
+/// `review_in` and `review_now`, the CLI's `review` (a review is kept in the inbox's memory and file, and reaches no pane). Negative: each
+/// word is found, the short names and a call by another name too; a word that only looks alike is not; a function's body ends at its own
+/// brace; a review body that acts on a pane is found.
 #[test]
 fn the_ask_inbox_only_watches() {
     let repo = PathBuf::from(REPO);
@@ -1586,6 +1588,9 @@ fn the_ask_inbox_only_watches() {
         ("service.rs", &service, "asks_now"),
         ("main.rs", &cli, "asks"),
         ("main.rs", &cli, "wait"),
+        ("service.rs", &service, "review_in"),
+        ("service.rs", &service, "review_now"),
+        ("main.rs", &cli, "review"),
     ] {
         let body = fn_body(text, name);
         assert!(body.lines().count() > 5, "{file}: no fn {name}: {body:?}");
@@ -1629,6 +1634,15 @@ fn the_ask_inbox_only_watches() {
     ] {
         assert_eq!(pane_writes(&bad).len(), 1, "{bad}");
     }
+    // a review path that would hand its text to a pane is caught, by its own function's body
+    let review = format!(
+        "fn review_in(\n    x,\n) {{\n    let t = text;\n    crate::{}::{}to(c, p, t);\n    \"ok\"\n}}\n\nfn after() {{}}\n",
+        ["ow", "n"].concat(),
+        ["pas", "te_"].concat()
+    );
+    let body = fn_body(&review, "review_in");
+    assert!(next_is_an_item(&review, body));
+    assert_eq!(pane_writes(body).len(), 1, "{body}");
     for fine in [
         "let sent = 3;",
         "// the commands of a tmp file",

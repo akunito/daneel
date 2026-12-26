@@ -565,6 +565,7 @@ mod tests {
             last: None,
             group: None,
             usage: crate::panel::Usage::None,
+            review: None,
         }
     }
 

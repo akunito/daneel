@@ -3,7 +3,9 @@
 //! restarts (`asks` in the state folder), read by `daneel asks` and `daneel wait` over the service's socket.
 //!
 //! It only reads the polls' answers. Nothing here answers or types into any pane, nor starts a program: an ask is answered by the person,
-//! or later by a rule the person wrote (tests/guards.rs `the_ask_inbox_only_watches` holds this file to it).
+//! or later by a rule the person wrote (tests/guards.rs `the_ask_inbox_only_watches` holds this file to it). A review (`daneel review`, from
+//! the pane of the conversation `asks.reviewer` names) is a note kept on an open ask, in this inbox's memory and file, and shown beside it:
+//! it goes to no pane, and ends with its ask.
 
 use daneel_core::state::{AgentState, Block, believe};
 use daneel_json::Value;
@@ -29,6 +31,8 @@ const MOST: u64 = 4 << 20;
 const ID_MOST: u64 = i64::MAX as u64;
 /// A conversation id is a short token; a longer value is not kept.
 const CONVERSATION_MOST: usize = 128;
+/// A review is at most this many characters (`daneel review`).
+pub const REVIEW_MOST: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Ask {
@@ -54,6 +58,9 @@ pub(crate) struct Ask {
     /// pane. The quiet time is from the move to that read, never to now: a read that failed, or did not list the pane, is no time quiet.
     /// Not kept in the file: a restart reads it again.
     pub(crate) out: Option<(u64, Duration, Duration)>,
+    /// The reviewer's note on it (`review_refused` passed it), empty for none; the last one kept wins. In the file with the ask, so a restart
+    /// keeps it; never in the log.
+    pub(crate) review: String,
 }
 
 /// What a poll changed, for the log: no name of anything in it.
@@ -68,6 +75,10 @@ pub(crate) enum Event {
         pane: u32,
         why: &'static str,
         open_s: i64,
+    },
+    /// The reviewer kept a review on it: the log says host and pane, never the text.
+    Reviewed {
+        pane: u32,
     },
 }
 
@@ -100,6 +111,113 @@ fn kind_word(w: &str) -> Option<&'static str> {
 
 fn agent_word(w: &str) -> Option<&'static str> {
     ["claude", "opencode", ""].into_iter().find(|k| *k == w)
+}
+
+/// Why a review's text is refused, for the person; `None`: it is kept as it is. 1 to REVIEW_MOST characters, not blank, and the text rule of
+/// docs/inbox.md's order titles (`order::text_rule`): no control character (newline and tab too), no C1 control, no line or paragraph
+/// separator, no format character (bidirectional, zero-width, tags) and no variation selector but U+FE0F. Refused, never cleaned: a text
+/// changed here is not the one meant.
+pub fn review_refused(text: &str) -> Option<&'static str> {
+    if text.trim().is_empty() {
+        return Some("the review is empty");
+    }
+    if text.chars().count() > REVIEW_MOST {
+        return Some("the review is longer than 200 characters");
+    }
+    if !daneel_proto::order::text_rule(text, true) {
+        return Some(
+            "the review holds a control, format or invisible character (newline and tab too): it is refused, never cleaned",
+        );
+    }
+    None
+}
+
+/// The caller of `daneel review` from its environment: the terminal server's pid in `$TMUX` (`SOCKET,PID,SESSION`; the socket may hold
+/// commas, the last two fields are numbers) and the pane in `$TMUX_PANE` (`%N`). `None` when either is missing or not of that form.
+pub fn caller_from(server_var: Option<&str>, pane_var: Option<&str>) -> Option<(u32, u32)> {
+    let mut f = server_var?.rsplitn(3, ',');
+    let (_, pid, Some(_)) = (f.next()?, f.next()?, f.next()) else {
+        return None;
+    };
+    let pane = pane_var?.strip_prefix('%')?.parse().ok()?;
+    Some((pid.parse().ok()?, pane))
+}
+
+/// Why the caller may not review, as the socket's word: `unset` (no `asks.reviewer`), `unknown` (no caller, no answer of this machine yet,
+/// another terminal server, or no such pane in it), `other` (the pane carries another conversation, or none); `None`: it is the reviewer's
+/// pane. Checked against `here`, the service's latest answer of this machine. A same-user label check, not security: anything that runs as
+/// this user can set a pane's conversation option or `$TMUX_PANE`. The hard limit does not rest on it: a review reaches no pane.
+pub(crate) fn not_reviewer(
+    reviewer: Option<&str>,
+    here: Option<&Reply>,
+    caller: Option<(u32, u32)>,
+) -> Option<&'static str> {
+    let Some(reviewer) = reviewer else {
+        return Some("unset");
+    };
+    let (Some((pid, pane)), Some(r)) = (caller, here) else {
+        return Some("unknown");
+    };
+    if r.server.as_ref().map(|s| s.pid) != Some(pid) {
+        return Some("unknown");
+    }
+    let Some(p) = r.panes.iter().find(|p| p.pane_id == pane) else {
+        return Some("unknown");
+    };
+    if p.claude_session == reviewer || p.opencode_session == reviewer {
+        None
+    } else {
+        Some("other")
+    }
+}
+
+/// A review as the panel's rows get it: host, server, pane, text.
+pub(crate) type Reviewed = (String, (u32, u64), u32, String);
+
+/// The panel's answer: a pane of an open ask that has a review gets `review`, its text. `server_of`: each host's server in the answers the
+/// rows were made of (a pane number is only that server's).
+pub(crate) fn on_rows(
+    wire: &mut Value,
+    reviews: &[Reviewed],
+    server_of: impl Fn(&str) -> Option<(u32, u64)>,
+) {
+    if reviews.is_empty() {
+        return;
+    }
+    let Value::Object(o) = wire else {
+        return;
+    };
+    let Some((_, Value::Array(all))) = o.iter_mut().find(|(k, _)| k == "hosts") else {
+        return;
+    };
+    for h in all {
+        let Some(name) = h.get("host").and_then(Value::as_str) else {
+            continue;
+        };
+        let server = server_of(name);
+        let mine: Vec<&Reviewed> = reviews
+            .iter()
+            .filter(|r| r.0 == name && Some(r.1) == server)
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let Value::Object(fields) = h else {
+            continue;
+        };
+        let Some((_, Value::Array(panes))) = fields.iter_mut().find(|(k, _)| k == "panes") else {
+            continue;
+        };
+        for p in panes {
+            let id = p.get("pane_id").and_then(Value::as_i64);
+            if let (Some(r), Value::Object(f)) =
+                (mine.iter().find(|r| Some(i64::from(r.2)) == id), p)
+                && !f.iter().any(|(k, _)| k == "review")
+            {
+                f.push(("review".to_owned(), Value::from(r.3.as_str())));
+            }
+        }
+    }
 }
 
 /// A conversation id as it may be kept and written: no blank, control or tab in it (the file is tab-separated), short.
@@ -142,6 +260,12 @@ impl Inbox {
         // MAX_PANES a host at most: what is past it is not this service's file, and the duplicate scan below stays bounded
         for l in lines.take(daneel_proto::MAX_PANES.saturating_mul(hosts.len())) {
             let f: Vec<&str> = l.split('\t').collect();
+            // a line of before reviews has no tenth field
+            let (f, review) = match f.len() {
+                9 => (&f[..], ""),
+                10 => (&f[..9], f[9]),
+                _ => continue,
+            };
             let [
                 id,
                 host,
@@ -189,6 +313,12 @@ impl Inbox {
                 since,
                 seen: seen == "1",
                 out: None,
+                // one that does not pass the rule is not kept: the ask is
+                review: if review_refused(review).is_none() {
+                    review.to_owned()
+                } else {
+                    String::new()
+                },
             });
         }
         self.open.sort_by_key(|a| (a.since, a.id));
@@ -197,8 +327,9 @@ impl Inbox {
     fn text(&self) -> String {
         let mut s = format!("{HEADER} {}\n", self.next);
         for a in &self.open {
+            // the review holds no tab or newline (review_refused): the line stays whole
             s.push_str(&format!(
-                "{}\t{}\t{}-{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "{}\t{}\t{}-{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 a.id,
                 a.host,
                 a.server.0,
@@ -208,7 +339,8 @@ impl Inbox {
                 a.since,
                 u8::from(a.seen),
                 a.agent,
-                a.conversation
+                a.conversation,
+                a.review
             ));
         }
         s
@@ -381,6 +513,7 @@ impl Inbox {
                     since: now,
                     seen: shown,
                     out: None,
+                    review: String::new(),
                 });
                 self.next += 1;
                 events.push(Event::Opened { pane, kind });
@@ -388,6 +521,27 @@ impl Inbox {
             }
         }
         (events, changed)
+    }
+
+    /// The reviewer's review of `host`'s open ask on `pane` (the newest, should a file have brought two), checked by `review_refused` before:
+    /// kept on it, the last one wins. `None`: no such open ask.
+    pub(crate) fn review(&mut self, host: &str, pane: u32, text: &str) -> Option<Event> {
+        let a = self
+            .open
+            .iter_mut()
+            .filter(|a| a.host == host && a.pane == pane)
+            .max_by_key(|a| a.id)?;
+        a.review = text.to_owned();
+        Some(Event::Reviewed { pane })
+    }
+
+    /// The open asks that have a review, for the panel's rows.
+    pub(crate) fn reviews(&self) -> Vec<Reviewed> {
+        self.open
+            .iter()
+            .filter(|a| !a.review.is_empty())
+            .map(|a| (a.host.clone(), a.server, a.pane, a.review.clone()))
+            .collect()
     }
 
     /// The socket's answer: `{"asks":[…],"next":N}`, oldest first. An ask is stale when its host has not answered since this service started,
@@ -452,6 +606,14 @@ fn ask_value(a: &Ask, answered: Option<Duration>, stale: bool, doubted: bool) ->
         ),
         ("stale", Value::Bool(stale)),
         ("doubted", Value::Bool(doubted)),
+        (
+            "review",
+            if a.review.is_empty() {
+                Value::Null
+            } else {
+                Value::from(a.review.as_str())
+            },
+        ),
     ])
 }
 
@@ -473,6 +635,8 @@ pub struct Listed {
     pub stale: bool,
     /// This machine's ask whose pane has printed nothing for DOUBT_AFTER: its prompt may be gone with no hook to say so (Esc).
     pub doubted: bool,
+    /// The reviewer's note on it (`daneel review`), not the agent's words; checked by `review_refused` again as it comes.
+    pub review: Option<String>,
 }
 
 impl Listed {
@@ -496,13 +660,15 @@ impl Listed {
             ),
             ("stale", Value::Bool(self.stale)),
             ("doubted", Value::Bool(self.doubted)),
+            ("review", opt(&self.review)),
         ])
     }
 
-    /// One line: host, server, pane (what `daneel open` and `daneel snooze` take), kind, age, seen or unseen, fresh or stale, doubted or -.
+    /// One line: host, server, pane (what `daneel open` and `daneel snooze` take), kind, age, seen or unseen, fresh or stale, doubted or -;
+    /// then, when it has one, `review:` and the review, to the end of the line.
     pub fn line(&self, now: i64) -> String {
         format!(
-            "{} {} {} {} {} {} {} {}\n",
+            "{} {} {} {} {} {} {} {}{}{}\n",
             self.host,
             self.server,
             self.pane,
@@ -510,7 +676,13 @@ impl Listed {
             age(now.saturating_sub(self.since).max(0)),
             if self.seen { "seen" } else { "unseen" },
             if self.stale { "stale" } else { "fresh" },
-            if self.doubted { "doubted" } else { "-" }
+            if self.doubted { "doubted" } else { "-" },
+            if self.review.is_some() {
+                " review: "
+            } else {
+                ""
+            },
+            self.review.as_deref().unwrap_or("")
         )
     }
 }
@@ -543,6 +715,7 @@ pub(crate) fn from_wire(v: &Value) -> Option<(Vec<Listed>, u64)> {
             answered_s: a.get("answered_s").and_then(Value::as_i64),
             stale: a.get("stale").and_then(Value::as_bool).unwrap_or(false),
             doubted: a.get("doubted").and_then(Value::as_bool).unwrap_or(false),
+            review: text("review").filter(|r| review_refused(r).is_none()),
         });
     }
     Some((out, next))
@@ -1091,10 +1264,237 @@ mod tests {
                 "seen",
                 "answered_s",
                 "stale",
-                "doubted"
+                "doubted",
+                "review"
             ]
         );
         assert!(from_wire(&daneel_json::parse("{}").expect("JSON")).is_none());
+    }
+
+    /// The review's text rule: each class refused (never cleaned), what is left kept as it is; 200 characters, not bytes.
+    #[test]
+    fn a_review_text_is_refused_by_class_and_length() {
+        for ok in [
+            "looks safe: it only reads",
+            "zażółć 日本 thanks \u{2764}\u{fe0f}",
+            &"ż".repeat(REVIEW_MOST),
+        ] {
+            assert_eq!(review_refused(ok), None, "{ok:?}");
+        }
+        for (bad, class) in [
+            ("", "empty"),
+            ("   ", "blank"),
+            ("a\u{1}b", "control"),
+            ("a\nb", "newline"),
+            ("a\tb", "tab"),
+            ("a\u{1b}[31mb", "escape"),
+            ("a\u{7f}b", "delete"),
+            ("a\u{85}b", "C1"),
+            ("a\u{9b}31mb", "C1 CSI"),
+            ("a\u{2028}b", "line separator"),
+            ("a\u{2029}b", "paragraph separator"),
+            ("a\u{202e}b", "bidi override"),
+            ("a\u{2066}b", "bidi isolate"),
+            ("a\u{200b}b", "zero-width space"),
+            ("a\u{200d}b", "zero-width joiner"),
+            ("a\u{feff}b", "byte-order mark"),
+            ("a\u{ad}b", "soft hyphen"),
+            ("a\u{e0041}b", "tag"),
+            ("a\u{fe0e}b", "variation selector"),
+            ("a\u{e0100}b", "supplementary variation selector"),
+            ("a\u{180b}b", "Mongolian variation selector"),
+        ] {
+            assert!(review_refused(bad).is_some(), "{class}: {bad:?}");
+        }
+        assert!(review_refused(&"a".repeat(REVIEW_MOST + 1)).is_some());
+        assert!(review_refused(&"ż".repeat(REVIEW_MOST + 1)).is_some());
+    }
+
+    #[test]
+    fn the_caller_is_read_from_its_environment() {
+        assert_eq!(
+            caller_from(Some("/tmp/t/default,4242,0"), Some("%7")),
+            Some((4242, 7))
+        );
+        // a socket's path may hold commas: the last two fields are the numbers
+        assert_eq!(
+            caller_from(Some("/tmp/a,b/s,17,3"), Some("%0")),
+            Some((17, 0))
+        );
+        for (server, pane) in [
+            (None, Some("%7")),
+            (Some("/tmp/s,1,0"), None),
+            (Some("/tmp/s,1,0"), Some("7")),
+            (Some("/tmp/s,1,0"), Some("%x")),
+            (Some("4242,0"), Some("%7")),
+            (Some("/tmp/s,pid,0"), Some("%7")),
+            (Some(""), Some("%7")),
+        ] {
+            assert_eq!(caller_from(server, pane), None, "{server:?} {pane:?}");
+        }
+    }
+
+    /// The reviewer's pane is the one of this machine's latest answer that carries the conversation; anything else is refused, with why.
+    #[test]
+    fn only_the_reviewers_pane_may_review() {
+        const R: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let mut mine = pane(3, "idle");
+        mine.claude_session = R.into();
+        let mut oc = pane(4, "idle");
+        oc.claude_session = String::new();
+        oc.opencode_session = "ses_9x".into();
+        let here = reply(7, vec![mine, oc, pane(5, "ask")]);
+        assert_eq!(not_reviewer(Some(R), Some(&here), Some((7, 3))), None);
+        assert_eq!(
+            not_reviewer(Some("ses_9x"), Some(&here), Some((7, 4))),
+            None
+        );
+        assert_eq!(not_reviewer(None, Some(&here), Some((7, 3))), Some("unset"));
+        // another pane, with another conversation or none
+        assert_eq!(
+            not_reviewer(Some(R), Some(&here), Some((7, 5))),
+            Some("other")
+        );
+        assert_eq!(
+            not_reviewer(Some(R), Some(&here), Some((7, 4))),
+            Some("other")
+        );
+        // the caller not known: no $TMUX_PANE, another terminal server, no such pane, no answer of this machine yet
+        for (here, caller) in [
+            (Some(&here), None),
+            (Some(&here), Some((8, 3))),
+            (Some(&here), Some((7, 9))),
+            (None, Some((7, 3))),
+        ] {
+            assert_eq!(
+                not_reviewer(Some(R), here, caller),
+                Some("unknown"),
+                "{caller:?}"
+            );
+        }
+        let mut down = here.clone();
+        down.server = None;
+        assert_eq!(
+            not_reviewer(Some(R), Some(&down), Some((7, 3))),
+            Some("unknown")
+        );
+    }
+
+    /// A review is kept on an open ask only, the last one wins, and it ends with its ask: the next ask of that pane has none.
+    #[test]
+    fn a_review_ends_with_its_ask() {
+        let mut i = Inbox::load(None, &[]);
+        i.see(
+            "host-a",
+            &reply(7, vec![pane(1, "ask"), pane(2, "busy")]),
+            100,
+        );
+        assert_eq!(i.review("host-a", 2, "x"), None, "no ask on that pane");
+        assert_eq!(i.review("host-b", 1, "x"), None, "another host");
+        assert_eq!(
+            i.review("host-a", 1, "first"),
+            Some(Event::Reviewed { pane: 1 })
+        );
+        i.review("host-a", 1, "second");
+        assert_eq!(i.open()[0].review, "second");
+        assert_eq!(
+            i.reviews(),
+            [("host-a".to_owned(), (7, 9), 1, "second".to_owned())]
+        );
+        // the same ask, named better: the review stays
+        i.see(
+            "host-a",
+            &reply(7, vec![pane(1, "blocked:permission")]),
+            101,
+        );
+        assert_eq!(i.open()[0].review, "second");
+        // answered: gone with it, and a closed ask takes none
+        i.see("host-a", &reply(7, vec![pane(1, "busy")]), 102);
+        assert!(i.reviews().is_empty());
+        assert_eq!(i.review("host-a", 1, "late"), None);
+        i.see("host-a", &reply(7, vec![pane(1, "ask")]), 103);
+        assert_eq!(i.open()[0].review, "");
+        let v = daneel_json::parse(
+            i.wire(Duration::from_secs(60), Duration::from_secs(103))
+                .trim_end(),
+        )
+        .expect("JSON");
+        assert_eq!(from_wire(&v).expect("asks").0[0].review, None);
+    }
+
+    /// The review goes into the file with its ask and comes back; a line of before (nine fields) is an ask with none; a review in the file
+    /// that the rule refuses is dropped, its ask kept. The wire and the line carry it, labelled.
+    #[test]
+    fn a_review_is_kept_in_the_file_and_shown_labelled() {
+        let dir = std::env::temp_dir().join(format!("daneel-asks-r-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join(FILE);
+        let mut i = Inbox::load(Some(file.clone()), &["host-a"]);
+        i.see(
+            "host-a",
+            &reply(7, vec![pane(1, "ask"), pane(2, "ask")]),
+            50,
+        );
+        i.review("host-a", 2, "only reads: fine \u{2764}\u{fe0f}");
+        i.save().expect("save");
+        let back = Inbox::load(Some(file.clone()), &["host-a"]);
+        assert_eq!(back.open(), i.open());
+        assert_eq!(back.open()[1].review, "only reads: fine \u{2764}\u{fe0f}");
+        let v = daneel_json::parse(
+            back.wire(Duration::from_secs(60), Duration::from_secs(50))
+                .trim_end(),
+        )
+        .expect("JSON");
+        let (l, _) = from_wire(&v).expect("asks");
+        assert_eq!(l[0].review, None);
+        assert_eq!(
+            l[1].line(50),
+            "host-a 7-9 2 other 0s unseen stale - review: only reads: fine \u{2764}\u{fe0f}\n"
+        );
+        assert_eq!(
+            l[1].json(50).get("review").and_then(Value::as_str),
+            Some("only reads: fine \u{2764}\u{fe0f}")
+        );
+        std::fs::write(
+            &file,
+            "daneel-asks 1 9\n2\thost-a\t7-9\t3\tpermission\t50\t0\tclaude\tc\n3\thost-a\t7-9\t4\tother\t50\t0\tclaude\tc\ta\u{202e}b\n4\thost-a\t7-9\t5\tother\t50\t0\t\t\tok\textra\n",
+        )
+        .expect("write");
+        let i = Inbox::load(Some(file.clone()), &["host-a"]);
+        let got: Vec<(u32, &str)> = i
+            .open()
+            .iter()
+            .map(|a| (a.pane, a.review.as_str()))
+            .collect();
+        assert_eq!(got, [(3, ""), (4, "")]);
+        // a hostile review from the socket is not believed either
+        let v = daneel_json::parse(
+            r#"{"next":2,"asks":[{"id":1,"host":"h","server":"1-2","pane":1,"kind":"other","since":1,"seen":false,"review":"a\u001b]52;c;eA==\u0007"}]}"#,
+        )
+        .expect("JSON");
+        assert_eq!(from_wire(&v).expect("asks").0[0].review, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The panel's rows: the review on its host's pane, of the server the rows were made of; none on another host or server.
+    #[test]
+    fn the_panels_rows_get_the_review_of_their_ask() {
+        let mut wire = daneel_json::parse(
+            r#"{"hosts":[{"host":"host-a","panes":[{"pane_id":1},{"pane_id":2}]},{"host":"host-b","panes":[{"pane_id":1}]}]}"#,
+        )
+        .expect("JSON");
+        let reviews = [
+            ("host-a".to_owned(), (7, 9), 2, "fine".to_owned()),
+            ("host-b".to_owned(), (5, 9), 1, "old server".to_owned()),
+        ];
+        on_rows(&mut wire, &reviews, |h| match h {
+            "host-a" => Some((7, 9)),
+            _ => Some((6, 9)),
+        });
+        assert_eq!(
+            wire.to_string(),
+            r#"{"hosts":[{"host":"host-a","panes":[{"pane_id":1},{"pane_id":2,"review":"fine"}]},{"host":"host-b","panes":[{"pane_id":1}]}]}"#
+        );
     }
 
     #[test]
@@ -1113,6 +1513,7 @@ mod tests {
             answered_s: Some(0),
             stale: false,
             doubted: false,
+            review: None,
         };
         let calls = Cell::new(0);
         let answers = |n: usize| {

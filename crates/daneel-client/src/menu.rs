@@ -1046,6 +1046,7 @@ mod tests {
             last: None,
             group: None,
             usage: crate::panel::Usage::None,
+            review: None,
             session: "s".into(),
             window: 1,
             pane_id: 1,
