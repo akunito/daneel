@@ -159,12 +159,21 @@ pub(crate) struct Marks {
     file: Option<PathBuf>,
     /// One more at each change that is to be written (asks.rs `Written` skips an older one).
     generation: u64,
-    /// Changed since the last `take_write`.
+    /// Changed since the last `take_write`, or its write failed (`redirty`): written at the next one.
     dirty: bool,
+    /// The last write failed: the log says it once, not at every poll's retry.
+    failing: bool,
+    /// What `load` did with a file it could not take as its own, until `set_aside` hands it to the log: where it was moved, or why it could
+    /// not be.
+    aside: Option<Result<PathBuf, String>>,
+    /// Such a file could not be moved aside: it is never written over (`take_write` gives nothing, `blocked` says so).
+    blocked: bool,
 }
 
 impl Marks {
-    /// The marks of the file; an unreadable or foreign one is none.
+    /// The marks of the file. One that is unreadable (not a plain file, larger than BYTES_MOST, not UTF-8, refused) or not ours (its first
+    /// line is not HEADER) is never written over: it is moved aside to `private.bad` (`private.bad.SECONDS` when that is taken), and
+    /// `set_aside` says what was done; when it cannot be moved, nothing is written (`blocked`).
     pub(crate) fn load(file: Option<PathBuf>) -> Self {
         let mut m = Marks {
             file,
@@ -173,17 +182,60 @@ impl Marks {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        let text = m.file.as_deref().and_then(|f| {
-            let meta = std::fs::metadata(f).ok()?;
-            if !meta.is_file() || meta.len() > BYTES_MOST {
-                return None;
+        let Some(f) = m.file.clone() else {
+            return m;
+        };
+        let text = match std::fs::symlink_metadata(&f) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return m,
+            Ok(meta) if meta.is_file() && meta.len() <= BYTES_MOST => {
+                std::fs::read_to_string(&f).ok()
             }
-            std::fs::read_to_string(f).ok()
-        });
-        if let Some(text) = text {
-            m.parse(&text, now);
+            _ => None,
+        };
+        match text {
+            Some(t) if t.lines().next() == Some(HEADER) => m.parse(&t, now),
+            _ => {
+                let dir = f.parent().map(PathBuf::from).unwrap_or_default();
+                let mut bad = dir.join("private.bad");
+                if bad.exists() {
+                    bad = dir.join(format!("private.bad.{now}"));
+                }
+                m.aside = Some(match std::fs::rename(&f, &bad) {
+                    Ok(()) => Ok(bad),
+                    Err(e) => {
+                        m.blocked = true;
+                        Err(format!("{:?}", e.kind()))
+                    }
+                });
+            }
         }
         m
+    }
+
+    /// What `load` did with a file it could not take, once: where it is now, or why it could not be moved (then nothing is written).
+    pub(crate) fn set_aside(&mut self) -> Option<Result<PathBuf, String>> {
+        self.aside.take()
+    }
+
+    /// A file that could not be moved aside is there still: nothing is written over it.
+    pub(crate) fn blocked(&self) -> bool {
+        self.blocked
+    }
+
+    /// The write `take_write` gave failed: written again at the next one. Whether it was failing already (the log said it then).
+    pub(crate) fn redirty(&mut self) -> bool {
+        self.dirty = true;
+        std::mem::replace(&mut self.failing, true)
+    }
+
+    /// A write went through.
+    pub(crate) fn saved(&mut self) {
+        self.failing = false;
+    }
+
+    /// Written at the next `take_write` though nothing changed: `on` writes whatever the pane was, so that a failure says nothing of it.
+    pub(crate) fn touch(&mut self) {
+        self.changed();
     }
 
     /// `now`: the seen time of a conversation mark whose line has none.
@@ -399,7 +451,7 @@ impl Marks {
 
     /// What to write when something changed since the last call: its generation, the text and the file (none without a state folder).
     pub(crate) fn take_write(&mut self) -> Option<(u64, String, PathBuf)> {
-        if !std::mem::take(&mut self.dirty) {
+        if self.blocked || !std::mem::take(&mut self.dirty) {
             return None;
         }
         Some((self.generation, self.text(), self.file.clone()?))
@@ -716,5 +768,59 @@ mod tests {
         assert!(m.forget("w:host-a 7-9 1"));
         assert!(m.listed().is_empty());
         assert_ne!(m.generation(), g);
+    }
+
+    /// A marks file that is unreadable (too large here) or not ours is not written over: it is kept aside as `private.bad`, and said once.
+    #[test]
+    fn a_foreign_marks_file_is_kept_aside() {
+        let dir = std::env::temp_dir().join(format!("daneel-private-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let file = dir.join(FILE);
+        let bad = dir.join("private.bad");
+        for (what, text) in [
+            ("foreign", "something else\nc:x 1\n".to_owned()),
+            (
+                "too large",
+                format!("{HEADER}\n{}", "c:x 1\n".repeat(20_000)),
+            ),
+        ] {
+            let _ = std::fs::remove_file(&bad);
+            std::fs::write(&file, &text).expect("write");
+            let mut m = Marks::load(Some(file.clone()));
+            assert_eq!(m.set_aside(), Some(Ok(bad.clone())), "{what}");
+            assert_eq!(m.set_aside(), None, "{what}: said once");
+            assert_eq!(
+                std::fs::read_to_string(&bad).expect("kept aside"),
+                text,
+                "{what}"
+            );
+            assert!(!file.exists(), "{what}");
+            assert!(m.list().is_empty());
+            m.set("host-a", S, &pane(1, 1, "c-one", ""), false, How::On, 0)
+                .expect("room");
+            crate::asks::Written::default()
+                .write(m.take_write().expect("a change"))
+                .expect("write");
+            assert!(
+                std::fs::read_to_string(&file)
+                    .expect("new")
+                    .starts_with(HEADER)
+            );
+            assert_eq!(
+                std::fs::read_to_string(&bad).expect("still there"),
+                text,
+                "{what}"
+            );
+        }
+        // ours, or none: nothing is set aside
+        let m = Marks::load(Some(file.clone()));
+        assert_eq!(m.list().len(), 2);
+        let mut m = m;
+        assert_eq!(m.set_aside(), None);
+        let _ = std::fs::remove_file(&file);
+        let mut none = Marks::load(Some(file.clone()));
+        assert_eq!(none.set_aside(), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

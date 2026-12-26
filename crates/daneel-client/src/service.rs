@@ -945,6 +945,20 @@ pub fn serve(
         private_written: Mutex::default(),
         remote: Mutex::new(None),
     };
+    let aside = lock(&toasting.asks).marks.set_aside();
+    match aside {
+        Some(Ok(to)) => lock(&log).event(
+            Level::Warn,
+            "private.bad_file",
+            &[("kept", Value::Str(to.display().to_string()))],
+        ),
+        Some(Err(e)) => lock(&log).event(
+            Level::Warn,
+            "private.bad_file",
+            &[("error", Value::Str(e)), ("kept", Value::Bool(false))],
+        ),
+        None => {}
+    }
     let restored = lock(&toasting.asks).open().len();
     if restored > 0 {
         lock(&log).event(
@@ -2304,14 +2318,26 @@ fn keep_asks(
     save_marks(toasting, log, marks);
 }
 
-/// The private marks' file written again (outside the inbox's lock), when they changed.
-fn save_marks(toasting: &Toasting, log: &Log, marks: Option<(u64, String, PathBuf)>) {
-    if let Some(Err(e)) = marks.map(|w| lock(&toasting.private_written).write(w)) {
-        lock(log).event(
-            Level::Warn,
-            "private.save_failed",
-            &[("error", Value::Str(format!("{:?}", e.kind())))],
-        );
+/// The private marks' file written again (outside the inbox's lock), when they changed. A failed write leaves them to be written at the next
+/// one (a poll's at the latest), logged once until one goes through. Whether the marks are on disk (true with nothing to write).
+fn save_marks(toasting: &Toasting, log: &Log, marks: Option<(u64, String, PathBuf)>) -> bool {
+    match marks.map(|w| lock(&toasting.private_written).write(w)) {
+        None => true,
+        Some(Ok(())) => {
+            lock(&toasting.asks).marks.saved();
+            true
+        }
+        Some(Err(e)) => {
+            let said = lock(&toasting.asks).marks.redirty();
+            if !said {
+                lock(log).event(
+                    Level::Warn,
+                    "private.save_failed",
+                    &[("error", Value::Str(format!("{:?}", e.kind())))],
+                );
+            }
+            false
+        }
     }
 }
 
@@ -2414,17 +2440,23 @@ fn private_in(
     };
     let Some(how) = how else {
         if let Some(mark) = rest {
-            let (gone, marks, asks) = {
+            let (gone, blocked, marks, asks) = {
                 let mut inbox = lock(&toasting.asks);
                 let gone = inbox.marks.forget(mark);
-                (gone, inbox.marks.take_write(), views(&mut inbox))
+                let blocked = inbox.marks.blocked();
+                (gone, blocked, inbox.marks.take_write(), views(&mut inbox))
             };
             if gone {
                 marked(false);
             }
-            save_marks(toasting, log, marks);
+            let saved = save_marks(toasting, log, marks) && !blocked;
             save_asks(toasting, log, asks);
-            return if gone { "ok off\n" } else { "ERR no_mark\n" }.to_owned();
+            return match (gone, saved) {
+                (false, _) => "ERR no_mark\n",
+                (true, false) => "ERR save\n",
+                (true, true) => "ok off\n",
+            }
+            .to_owned();
         }
         let listed = lock(&toasting.asks).marks.listed();
         let mut out = format!("ok {}\n", listed.len());
@@ -2465,7 +2497,7 @@ fn private_in(
     let Some(p) = found else {
         return "ERR no_pane\n".to_owned();
     };
-    let (said, changed, marks, asks) = {
+    let (said, changed, blocked, marks, asks) = {
         let mut inbox = lock(&toasting.asks);
         let group = inbox.group_private(p.group.as_deref());
         let before = inbox.marks.generation();
@@ -2476,13 +2508,29 @@ fn private_in(
             Err(crate::private::Full) => "ERR full\n",
         };
         let changed = inbox.marks.generation() != before;
-        (said, changed, inbox.marks.take_write(), views(&mut inbox))
+        // on writes whatever the pane was: a failed write is then said for a marked pane and an unmarked one alike
+        if how == crate::private::How::On && said == "ok on\n" {
+            inbox.marks.touch();
+        }
+        let blocked = inbox.marks.blocked();
+        (
+            said,
+            changed,
+            blocked,
+            inbox.marks.take_write(),
+            views(&mut inbox),
+        )
     };
     if changed {
         marked(said == "ok on\n");
     }
-    save_marks(toasting, log, marks);
+    let saved = save_marks(toasting, log, marks);
     save_asks(toasting, log, asks);
+    // a change, or an on, that is not on disk
+    if said.starts_with("ok") && (blocked || !saved) && (changed || how == crate::private::How::On)
+    {
+        return "ERR save\n".to_owned();
+    }
     said.to_owned()
 }
 
@@ -3809,6 +3857,14 @@ fn refused() -> Error {
     )
 }
 
+/// The marks changed (or `on` was asked) but their file could not be written: the service keeps them and tries again.
+fn unsaved() -> Error {
+    Error::new(
+        Code::FileWrite,
+        "the service keeps the mark but could not write its marks' file (the state folder): it tries again at every poll, and its log says why",
+    )
+}
+
 /// `daneel private`: the running service marks the pane of `host`'s `server` private (`on`), takes its marks off (`off`) or the one of the two
 /// that changes it (`toggle`); `caller` (`asks::caller_from`) for off and toggle, which only a shell's pane of this machine may ask. The mark is
 /// kept in the service's inbox and its file; it goes to no pane.
@@ -3843,6 +3899,7 @@ pub fn private_now(
         b"ok off\n" => Ok(Private::Off),
         b"ok group\n" => Ok(Private::Group),
         b"ERR refused\n" => Err(refused()),
+        b"ERR save\n" => Err(unsaved()),
         b"ERR no_host\n" => Err(Error::new(
             Code::Usage,
             format!("no host {host} in the service's configuration"),
@@ -3930,6 +3987,7 @@ pub fn private_forget_now(
 ) -> Result<(), Error> {
     match private_ask(config, runtime, caller, &format!("forget {mark}"))?.as_slice() {
         b"ok off\n" => Ok(()),
+        b"ERR save\n" => Err(unsaved()),
         b"ERR no_mark\n" => Err(Error::new(
             Code::Usage,
             format!("no mark {mark:?} (daneel private list shows them)"),
@@ -5666,6 +5724,114 @@ mod tests {
         );
         assert_eq!(shown(&config, "42 5"), (vec![6, 8], 0));
         assert_eq!(said(&config, "private", "42 10 list"), "ok 0\n");
+    }
+
+    /// A save of the marks that fails is said to the CLI (`ERR save`), on as well whether the pane was marked or not (on always writes), and the
+    /// marks stay to be written: the next poll's or request's write tries again, and once it can, the file holds them.
+    #[test]
+    fn a_failed_save_of_the_marks_is_said_and_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixStream;
+        let (_, host) = missed_config();
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"self":{"name":"host-a"},"hosts":{"host-a":{}}}"#)
+                .expect("JSON"),
+        )
+        .expect("config");
+        let f = [
+            "s",
+            "3",
+            "@6",
+            "%6",
+            "w",
+            "claude",
+            "blocked:permission",
+            "c-six",
+            "",
+            "1",
+            "1",
+            "0",
+            "17",
+            "/tmp",
+            "t",
+        ];
+        let text = format!(
+            "DANEEL 1 0 hello UP 42 99 3.8a\n{}\nEND n\n",
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        );
+        let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let dir = std::env::temp_dir().join(format!("daneel-private-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let file = dir.join(crate::private::FILE);
+        let toasting = Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
+            usage: Mutex::default(),
+            asks: Mutex::new(
+                crate::asks::Inbox::load(None, &["host-a"])
+                    .with_private(Vec::new(), Some(file.clone())),
+            ),
+            asks_written: Mutex::default(),
+            private_written: Mutex::default(),
+            remote: Mutex::new(None),
+        };
+        let states = [Mutex::new(State {
+            last: Some((r, since_boot())),
+            ..State::default()
+        })];
+        let changed = Changed::default();
+        let said = |rest: &str| {
+            let (a, b) = UnixStream::pair().expect("pair");
+            let l = format!("{} {rest}\n", request("private", &config).trim_end());
+            (&a).write_all(l.as_bytes()).expect("write");
+            a.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            answer(
+                b,
+                &config,
+                "",
+                &[&host],
+                &states,
+                &changed,
+                &toasting,
+                &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
+            )
+            .expect("answered");
+            let mut out = String::new();
+            let mut a = a;
+            let _ = a.read_to_string(&mut out);
+            out
+        };
+        let mode = |m: u32| {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).expect("chmod");
+        };
+        mode(0o500);
+        assert_eq!(said("- - on host-a 42-99 6"), "ERR save\n");
+        // marked already: the same answer
+        assert_eq!(said("- - on host-a 42-99 6"), "ERR save\n");
+        assert!(!file.exists());
+        mode(0o700);
+        // the next write tries again: a poll's (keep_asks) here
+        keep_asks(
+            &toasting,
+            &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
+            "host-a",
+            |_| (Vec::new(), false),
+        );
+        let text = std::fs::read_to_string(&file).expect("written at the retry");
+        assert!(
+            text.contains("c:c-six ") && text.contains("w:host-a 42-99 6"),
+            "{text}"
+        );
+        assert_eq!(said("- - on host-a 42-99 6"), "ok on\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A clear takes at most CLEAR_IDS ids, as the panel sends them: the request limit (1024 bytes since reviews) would admit about 500.
