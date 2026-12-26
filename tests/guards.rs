@@ -1476,3 +1476,57 @@ fn no_test_starts_a_bare_agent() {
         assert!(bare_agent_spawns(&fine).is_empty(), "{fine}");
     }
 }
+
+/// What in a source would put something into a pane: a key, a paste, a buffer. The words are put together here, so that this file does not
+/// hold what it looks for. Comment lines are left out.
+fn pane_writes(text: &str) -> Vec<String> {
+    let words = [
+        ["sen", "d-keys"].concat(),
+        ["sen", "d_keys"].concat(),
+        ["pas", "te-buffer"].concat(),
+        ["paste", "("].concat(),
+        ["set", "-buffer"].concat(),
+        ["load", "-buffer"].concat(),
+    ];
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .filter(|l| words.iter().any(|w| l.contains(w.as_str())))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The ask inbox only watches (the hard limit of the feature): no agent answers another's prompt through it, so its code sends no key, paste
+/// or buffer to any pane. Negative: each spelling is found; a comment and a word apart are not.
+#[test]
+fn the_ask_inbox_sends_nothing() {
+    let file = PathBuf::from(REPO).join("crates/daneel-client/src/asks.rs");
+    let text = std::fs::read_to_string(&file).expect("asks.rs");
+    assert!(text.contains("pub fn wait("), "not the inbox's file");
+    let found = pane_writes(&text);
+    assert!(
+        found.is_empty(),
+        "the ask inbox writes into a pane: {found:#?}"
+    );
+    for bad in [
+        format!(
+            "args.extend([\"{}\", \"-t\", p]);",
+            ["sen", "d-keys"].concat()
+        ),
+        format!(
+            "daneel_transport::{}(config, p, b\"y\");",
+            ["sen", "d_keys"].concat()
+        ),
+        format!("tmux(&[\"{}\", \"-t\", p]);", ["pas", "te-buffer"].concat()),
+        format!("crate::own::{}c, p, text);", ["paste", "("].concat()),
+        format!("tmux(&[\"{}\", text]);", ["load", "-buffer"].concat()),
+    ] {
+        assert_eq!(pane_writes(&bad).len(), 1, "{bad}");
+    }
+    for fine in [
+        format!("// no {} here", ["sen", "d-keys"].concat()),
+        "let pasted = 3;".to_owned(),
+        "fn sending_keys_is_not_done() {}".to_owned(),
+    ] {
+        assert!(pane_writes(&fine).is_empty(), "{fine}");
+    }
+}

@@ -1,0 +1,481 @@
+//! The ask inbox of the client service, `daneel asks` and `daneel wait`: an ask stays until its pane no longer asks, across a restart of the
+//! service, apart by machine; the wait returns, times out, refuses without a service; and none of it ever reaches a pane's input.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::exit,
+    clippy::mem_forget,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
+
+mod support;
+
+use daneel_json::{Value, parse};
+use std::process::{Child, Output, Stdio};
+use std::time::{Duration, Instant};
+use support::*;
+
+/// `daneel --json ARGS`: its exit code and envelope.
+fn run(l: &Lab, args: &[&str]) -> (Option<i32>, Value) {
+    let o = l
+        .daneel(&[&["--json"], args].concat())
+        .output()
+        .expect("spawn");
+    envelope(&o)
+}
+
+fn envelope(o: &Output) -> (Option<i32>, Value) {
+    let text = String::from_utf8_lossy(&o.stdout);
+    let v = parse(text.trim_end()).unwrap_or_else(|e| panic!("{e:?}: {text:?} {o:?}"));
+    (o.status.code(), v)
+}
+
+fn asks(l: &Lab) -> Vec<Value> {
+    let (rc, v) = run(l, &["asks"]);
+    assert_eq!(rc, Some(0), "{v}");
+    v.get("data")
+        .and_then(|d| d.get("asks"))
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("{v}"))
+        .to_vec()
+}
+
+fn field<'v>(a: &'v Value, k: &str) -> &'v Value {
+    a.get(k).unwrap_or_else(|| panic!("no {k}: {a}"))
+}
+
+/// Polls `daneel asks` until `pred` holds; the list then.
+#[track_caller]
+fn wait_asks(l: &Lab, what: &str, pred: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+    daneel_lab::until(
+        what,
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            // a service that starts: no_service until it listens
+            let (rc, v) = run(l, &["asks"]);
+            let list = match (rc, v.get("data").and_then(|d| d.get("asks"))) {
+                (Some(0), Some(Value::Array(a))) => a.clone(),
+                _ => return Err(v.to_string()),
+            };
+            if pred(&list) {
+                Ok(list)
+            } else {
+                Err(format!("{list:?}"))
+            }
+        },
+    )
+}
+
+fn pane_id(l: &Lab, host: &str, target: &str) -> i64 {
+    l.h.tmux(host, &["display-message", "-p", "-t", target, "#{pane_id}"])
+        .trim_start_matches('%')
+        .parse()
+        .expect("pane id")
+}
+
+fn server(l: &Lab, host: &str) -> String {
+    l.h.tmux(host, &["display-message", "-p", "#{pid}-#{start_time}"])
+}
+
+fn log_events(log: &str, ev: &str) -> Vec<Value> {
+    log.lines()
+        .map(|line| parse(line).expect("every line is JSON"))
+        .filter(|v| v.get("ev").and_then(Value::as_str) == Some(ev))
+        .collect()
+}
+
+/// A pane that asks opens an entry; one that works closes it; a restart of the service keeps what is open, with its number and time, also while
+/// its host does not answer, and closes it at the first poll that shows it answered; a pane killed closes; two machines' asks are apart. The log
+/// says each by host and pane number, never a name.
+#[test]
+fn an_ask_stays_until_its_pane_no_longer_asks() {
+    let Some(l) = Lab::new("asks", r#"{"interval_ms":500,"timeout_ms":600}"#) else {
+        return;
+    };
+    let canary = "ASKNAME-7f3c";
+    l.h.tmux("host-a", &["rename-window", "-t", "main:0", canary]);
+    l.h.tmux("host-b", &["rename-window", "-t", "main:0", canary]);
+    let mut service = l.service();
+    // each service writes its log anew
+    let mut log = String::new();
+    let keep_log = |log: &mut String| {
+        log.push_str(&std::fs::read_to_string(l.h.path("service.log")).expect("log"));
+    };
+    l.wait("both hosts", served);
+    assert!(asks(&l).is_empty());
+    let a0 = pane_id(&l, "host-a", "main:0");
+    l.set_state("host-a", "blocked:permission");
+    let list = wait_asks(&l, "host-a's ask", |v| v.len() == 1);
+    let a = list[0].clone();
+    assert_eq!(field(&a, "host").as_str(), Some("host-a"), "{a}");
+    assert_eq!(field(&a, "pane").as_i64(), Some(a0), "{a}");
+    assert_eq!(field(&a, "kind").as_str(), Some("permission"), "{a}");
+    assert_eq!(field(&a, "seen").as_bool(), Some(false), "{a}");
+    assert_eq!(
+        field(&a, "server").as_str(),
+        Some(server(&l, "host-a").as_str())
+    );
+    // the other machine's ask is another entry, after it
+    l.set_state("host-b", "ask");
+    let list = wait_asks(&l, "both asks", |v| v.len() == 2);
+    assert_eq!(field(&list[1], "host").as_str(), Some("host-b"), "{list:?}");
+    assert_eq!(field(&list[1], "kind").as_str(), Some("other"), "{list:?}");
+    assert_eq!(field(&list[0], "id"), field(&a, "id"), "{list:?}");
+    // answered: host-a's closes, host-b's stays
+    l.set_state("host-a", "busy");
+    let list = wait_asks(&l, "host-a answered", |v| v.len() == 1);
+    let b = list[0].clone();
+    assert_eq!(field(&b, "host").as_str(), Some("host-b"), "{b}");
+
+    // a restart keeps it: served from the file while host-b does not answer, the same number and time
+    let file = l.h.path("state/daneel/asks");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file)
+            .expect("the file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    drop(service);
+    keep_log(&mut log);
+    let frozen = l.h.freeze_tmux("host-b");
+    service = l.service();
+    let list = wait_asks(&l, "the restored ask", |v| !v.is_empty());
+    assert_eq!(list.len(), 1, "{list:?}");
+    for k in [
+        "id",
+        "host",
+        "server",
+        "pane",
+        "agent",
+        "conversation",
+        "kind",
+        "since",
+        "seen",
+    ] {
+        assert_eq!(
+            field(&list[0], k),
+            field(&b, k),
+            "{k}: {list:?} against {b}"
+        );
+    }
+    frozen.resume();
+    l.wait("both hosts after the restart", served);
+    let list = asks(&l);
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(field(&list[0], "id"), field(&b, "id"));
+    assert_eq!(field(&list[0], "since"), field(&b, "since"));
+    // answered while no service ran: closed at the first poll
+    drop(service);
+    keep_log(&mut log);
+    l.set_state("host-b", "done");
+    service = l.service();
+    wait_asks(&l, "closed after the restart", <[Value]>::is_empty);
+
+    // a pane that is killed closes its ask
+    let agent = l.h.as_agent("host-a", "sleep 600; true");
+    let p = l.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-n",
+            canary,
+            "-t",
+            "main:",
+            &agent,
+        ],
+    );
+    l.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", &p, "@claude", "blocked:question"],
+    );
+    let list = wait_asks(&l, "the second window's ask", |v| v.len() == 1);
+    assert_eq!(field(&list[0], "kind").as_str(), Some("question"));
+    l.h.tmux("host-a", &["kill-pane", "-t", &p]);
+    wait_asks(&l, "the killed pane's ask closed", <[Value]>::is_empty);
+
+    drop(service);
+    keep_log(&mut log);
+    let opened = log_events(&log, "ask.open");
+    let closed = log_events(&log, "ask.close");
+    let why: Vec<&str> = closed
+        .iter()
+        .filter_map(|v| v.get("k")?.get("why")?.as_str())
+        .collect();
+    assert_eq!(opened.len(), 3, "{opened:?}");
+    assert_eq!(why, ["left", "left", "gone"], "{closed:?}");
+    assert_eq!(log_events(&log, "ask.restored").len(), 2, "{log}");
+    assert!(!log.contains(canary), "{log}");
+    assert!(
+        !std::fs::read_to_string(&file)
+            .expect("file")
+            .contains(canary)
+    );
+}
+
+/// The pane shown on a client of its tmux (its session attached, its window current, the active pane) is seen; until then it is not.
+#[test]
+fn an_ask_shown_on_a_client_is_seen() {
+    let Some(l) = Lab::new("askseen", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _service = l.service();
+    l.set_state("host-a", "ask");
+    let list = wait_asks(&l, "the ask", |v| v.len() == 1);
+    assert_eq!(field(&list[0], "seen").as_bool(), Some(false));
+    // a client of host-a's server, in a window of host-b's (both the lab's)
+    let sock = l.h.path("host-a/tmux");
+    let attach = format!(
+        "env -u TMUX tmux -S '{}' attach-session -t main",
+        sock.display()
+    );
+    l.h.tmux("host-b", &["new-window", "-d", "-t", "main:", &attach]);
+    daneel_lab::until(
+        "a client on host-a",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || {
+            let n = l.h.tmux("host-a", &["list-clients"]);
+            if n.is_empty() {
+                Err("none".to_owned())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    wait_asks(&l, "seen", |v| {
+        v.len() == 1 && field(&v[0], "seen").as_bool() == Some(true)
+    });
+    // detached again: it stays seen
+    l.h.tmux("host-a", &["detach-client", "-s", "main"]);
+    let list = asks(&l);
+    assert_eq!(field(&list[0], "seen").as_bool(), Some(true), "{list:?}");
+}
+
+fn spawn_wait(l: &Lab, args: &[&str]) -> Child {
+    l.daneel(&[&["--json", "wait"], args].concat())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn")
+}
+
+/// Waits for the child to end, at most `limit`; its output then.
+#[track_caller]
+fn ended(mut c: Child, limit: Duration) -> Output {
+    let t = Instant::now();
+    loop {
+        if c.try_wait().expect("wait").is_some() {
+            return c.wait_with_output().expect("output");
+        }
+        if t.elapsed() > limit {
+            let _ = c.kill();
+            panic!("still waiting after {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20)); // sleep: a poll of a child process
+    }
+}
+
+/// `daneel wait`: refused at once without a service (exit 1, no_service); 124 when the time is up; returns when a pane asks, with it; `--new`
+/// leaves an ask already open alone.
+#[test]
+fn wait_returns_when_a_pane_asks() {
+    let Some(l) = Lab::new("askwait", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let t = Instant::now();
+    let o = ended(spawn_wait(&l, &["--timeout", "30"]), Duration::from_secs(5));
+    let (rc, v) = envelope(&o);
+    assert_eq!(rc, Some(1), "{v}");
+    assert_eq!(
+        v.get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Value::as_str),
+        Some("no_service"),
+        "{v}"
+    );
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    let (rc, v) = run(&l, &["asks"]);
+    assert_eq!(rc, Some(1), "{v}");
+
+    let _service = l.service();
+    l.wait("both hosts", served);
+    let t = Instant::now();
+    let (rc, v) = run(&l, &["wait", "--timeout", "1"]);
+    let took = t.elapsed();
+    assert_eq!(rc, Some(124), "{v}");
+    assert_eq!(
+        v.get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Value::as_str),
+        Some("timeout"),
+        "{v}"
+    );
+    assert!(
+        took >= Duration::from_secs(1) && took < Duration::from_millis(2500),
+        "{took:?}"
+    );
+
+    let waiting = spawn_wait(&l, &["asks", "--timeout", "30"]);
+    l.set_state("host-a", "blocked:permission");
+    let (rc, v) = envelope(&ended(waiting, Duration::from_secs(15)));
+    assert_eq!(rc, Some(0), "{v}");
+    let got = v.get("data").and_then(|d| d.get("ask")).expect("ask");
+    assert_eq!(field(got, "host").as_str(), Some("host-a"), "{v}");
+    assert_eq!(field(got, "kind").as_str(), Some("permission"), "{v}");
+    // the line without --json: host, server, pane, kind, age, seen
+    let o = l.daneel(&["wait"]).output().expect("spawn");
+    let line = String::from_utf8(o.stdout).expect("utf-8");
+    let words: Vec<&str> = line.split_whitespace().collect();
+    assert!(
+        o.status.code() == Some(0)
+            && words.len() == 6
+            && words[0] == "host-a"
+            && words[1] == server(&l, "host-a")
+            && words[3] == "permission"
+            && words[5] == "unseen",
+        "{line:?}"
+    );
+
+    // --new: host-a's open ask is not new
+    let (rc, v) = run(&l, &["wait", "--new", "--timeout", "1"]);
+    assert_eq!(rc, Some(124), "{v}");
+    let mut waiting = spawn_wait(&l, &["--new", "--timeout", "30"]);
+    std::thread::sleep(Duration::from_millis(1200)); // sleep: that it keeps waiting through an open ask is what is tested
+    assert!(
+        waiting.try_wait().expect("wait").is_none(),
+        "--new took the open ask"
+    );
+    l.set_state("host-b", "ask");
+    let (rc, v) = envelope(&ended(waiting, Duration::from_secs(15)));
+    assert_eq!(rc, Some(0), "{v}");
+    let got = v.get("data").and_then(|d| d.get("ask")).expect("ask");
+    assert_eq!(field(got, "host").as_str(), Some("host-b"), "{v}");
+}
+
+/// The hard limit: `daneel asks` and `daneel wait` only watch. A pane that asks, whose program takes every byte typed into it (raw, into a
+/// file), gets none, its screen and history stay as they were, and its input is not turned off.
+#[test]
+fn asks_and_wait_never_touch_the_pane() {
+    let Some(l) = Lab::new("asknotouch", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let typed = l.h.path("typed");
+    let script = format!(
+        "stty raw -echo; printf \"READY-1d\\n\"; cat >{}; true",
+        typed.display()
+    );
+    let agent = l.h.as_agent("host-a", &script);
+    let p = l.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            &agent,
+        ],
+    );
+    daneel_lab::until(
+        "the pane ready",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || {
+            let s = l.h.tmux("host-a", &["capture-pane", "-p", "-t", &p]);
+            if s.contains("READY-1d") && typed.exists() {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
+    l.h.tmux(
+        "host-a",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            &p,
+            "@claude",
+            "blocked:permission",
+        ],
+    );
+    let look = || {
+        (
+            l.h.tmux(
+                "host-a",
+                &["capture-pane", "-p", "-e", "-S", "-", "-E", "-", "-t", &p],
+            ),
+            l.h.tmux(
+                "host-a",
+                &[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    &p,
+                    "#{pane_input_off} #{history_size} #{cursor_x},#{cursor_y}",
+                ],
+            ),
+        )
+    };
+    let before = look();
+    assert!(before.1.starts_with("0 "), "{before:?}");
+    let _service = l.service();
+    wait_asks(&l, "the ask", |v| v.len() == 1);
+    for args in [
+        &["asks"][..],
+        &["wait"],
+        &["wait", "asks"],
+        &["wait", "--timeout", "1"],
+    ] {
+        let (rc, v) = run(&l, args);
+        assert_eq!(rc, Some(0), "{args:?}: {v}");
+        let o = l.daneel(args).output().expect("spawn");
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {o:?}");
+    }
+    let (rc, _) = run(&l, &["wait", "--new", "--timeout", "1"]);
+    assert_eq!(rc, Some(124));
+    // two polls more of the service on top
+    let calls = l.calls("host-a");
+    daneel_lab::until(
+        "two polls more",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || {
+            if l.calls("host-a") >= calls + 2 {
+                Ok(())
+            } else {
+                Err(String::new())
+            }
+        },
+    );
+    assert_eq!(look(), before);
+    assert_eq!(
+        std::fs::read(&typed).expect("typed"),
+        b"",
+        "something was typed into the pane"
+    );
+    // the negative: a key typed into the pane is seen by this test (here, from the test itself)
+    l.h.press_when("host-a", &p, "READY-1d", &["-l", "z"]);
+    daneel_lab::until(
+        "the typed key in the file",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || match std::fs::read(&typed) {
+            Ok(b) if b == b"z" => Ok(()),
+            other => Err(format!("{other:?}")),
+        },
+    );
+}

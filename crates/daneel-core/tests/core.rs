@@ -330,10 +330,11 @@ fn codes_are_unique() {
             Exit::Error,
             Exit::Usage,
             Exit::Human,
-            Exit::Partial
+            Exit::Partial,
+            Exit::Timeout
         ]
         .map(|e| e as u8),
-        [0, 1, 2, 3, 4]
+        [0, 1, 2, 3, 4, 124]
     );
 }
 
