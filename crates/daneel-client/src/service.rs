@@ -1894,7 +1894,10 @@ fn watch(
                     && lock(&toasting.asks).asks_on(&host.name)
                     && let Some(counts) = output_counts(config)
                 {
-                    lock(&toasting.asks).see_output(&host.name, &counts, since_boot());
+                    // a review whose pane printed since is dropped: the file is written again
+                    keep_asks(toasting, log, &host.name, |i| {
+                        (Vec::new(), i.see_output(&host.name, &counts, since_boot()))
+                    });
                 }
                 if let Some((moved, cleared)) = follow.as_mut().and_then(|f| f.see(config, &r)) {
                     lock(log).event(
