@@ -413,6 +413,7 @@ fn pane(id: u32, state: &str) -> Pane {
         title: String::new(),
         dead: false,
         agent_start: None,
+        front_alone: None,
     }
 }
 
@@ -507,6 +508,38 @@ fn a_wrapper_keeps_its_state_unconfirmed() {
         shown(&seen("sh", "ask", false, false)),
         (None, "ended", "ended", 0)
     );
+}
+
+/// (d2) A wrapper SCRIPT (`myclaude`, no `exec`) shows its own shell in front while its agent runs, and the start command names no agent:
+/// `snapshot3` says that shell's group holds more than it, so the state is counted, unconfirmed. Negatives: a shell alone in front (Ctrl-Z,
+/// a quit agent, a nested shell) is ended; not said (snapshot2, `-`) ends it as before; an agent's program in front is confirmed either way.
+#[test]
+fn a_wrapper_scripts_shell_is_not_an_ended_agent() {
+    let with = |command: &str, own: Option<bool>| Pane {
+        front_alone: own,
+        ..seen(command, "ask", false, false)
+    };
+    for sh in ["bash", "sh", "-zsh"] {
+        assert_eq!(
+            shown(&with(sh, Some(false))),
+            (Some("blocked"), "unconfirmed", "wrapper", 1),
+            "{sh}"
+        );
+        assert_eq!(
+            shown(&with(sh, Some(true))),
+            (None, "ended", "ended", 0),
+            "{sh}"
+        );
+        assert_eq!(shown(&with(sh, None)), (None, "ended", "ended", 0), "{sh}");
+    }
+    assert_eq!(shown(&with("claude", Some(false))).1, "confirmed");
+    assert_eq!(shown(&with("claude", Some(true))).1, "confirmed");
+    // a dead pane is ended whatever is said of its front
+    let dead = Pane {
+        dead: true,
+        ..with("bash", Some(false))
+    };
+    assert_eq!(shown(&dead).1, "ended");
 }
 
 /// (e) claude in front with no state: a listed row, not counted. Negative: zsh with no state is no row (only panel.show_shells lists it).

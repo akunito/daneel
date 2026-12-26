@@ -979,6 +979,7 @@ mod tests {
             title: String::new(),
             dead: false,
             agent_start: None,
+            front_alone: None,
         }
     }
 

@@ -53,7 +53,7 @@ pub struct Agents<'a> {
     config: &'a Config,
     ssh: ssh::Ssh<'a>,
     /// Hosts whose agent answered `snapshot2` with unknown_verb: asked `snapshot` until one of its answers offers `snapshot2`.
-    old: std::sync::Mutex<Vec<String>>,
+    old: std::sync::Mutex<Verbs>,
 }
 
 impl<'a> Agents<'a> {
@@ -62,12 +62,12 @@ impl<'a> Agents<'a> {
         Agents {
             config,
             ssh: ssh::Ssh::new(config, role, runtime),
-            old: std::sync::Mutex::new(Vec::new()),
+            old: std::sync::Mutex::new(Verbs::default()),
         }
     }
 
-    /// A host's panes: `snapshot2` (a pane's death and an agent in its start command, for daneel-core's believe), or `snapshot` from an agent
-    /// of before, whose panes then say neither.
+    /// A host's panes: `snapshot3` where its agent offered it (and whether a shell in front is the pane's own), `snapshot2` (a pane's death
+    /// and an agent in its start command, for daneel-core's believe), or `snapshot` from an agent of before, whose panes then say neither.
     pub fn snapshot(&self, host: &Host) -> Result<Reply, Error> {
         snapshot_with(&self.old, &host.name, |verb| self.ask(host, verb))
     }
@@ -101,8 +101,18 @@ fn unknown_verb(e: &Error) -> bool {
     e.code == daneel_core::Code::AgentError && e.message == "the agent reported: unknown_verb"
 }
 
+/// Which snapshot verb a host's agent takes, as learned from its answers: hosts that refused `snapshot2` (an agent of before), and hosts whose
+/// last answer offered `snapshot3`.
+#[derive(Default)]
+struct Verbs {
+    refused2: Vec<String>,
+    offers3: Vec<String>,
+}
+
+/// The newest snapshot a host's agent takes: `snapshot3` once an answer offered it (the first poll of a new agent asks `snapshot2`, which
+/// every agent of believable states answers), back to `snapshot2` when it is refused (an agent put back), and `snapshot` for an agent of before.
 fn snapshot_with(
-    old: &std::sync::Mutex<Vec<String>>,
+    old: &std::sync::Mutex<Verbs>,
     host: &str,
     ask: impl Fn(&str) -> Result<Reply, Error>,
 ) -> Result<Reply, Error> {
@@ -110,17 +120,44 @@ fn snapshot_with(
         old.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
-    if !lock().iter().any(|h| h == host) {
+    // what an answer offers, for the next poll
+    let learn = |r: &Result<Reply, Error>| {
+        if let Ok(r) = r {
+            let mut v = lock();
+            let had = v.offers3.iter().position(|h| h == host);
+            match (r.agent.can("snapshot3"), had) {
+                (true, None) => v.offers3.push(host.to_owned()),
+                (false, Some(i)) => {
+                    v.offers3.swap_remove(i);
+                }
+                _ => {}
+            }
+        }
+    };
+    if lock().offers3.iter().any(|h| h == host) {
+        match ask("snapshot3") {
+            Err(e) if unknown_verb(&e) => lock().offers3.retain(|h| h != host),
+            r => {
+                learn(&r);
+                return r;
+            }
+        }
+    }
+    if !lock().refused2.iter().any(|h| h == host) {
         match ask("snapshot2") {
-            Err(e) if unknown_verb(&e) => lock().push(host.to_owned()),
-            r => return r,
+            Err(e) if unknown_verb(&e) => lock().refused2.push(host.to_owned()),
+            r => {
+                learn(&r);
+                return r;
+            }
         }
     }
     let r = ask("snapshot");
     // updated since: the next poll asks the new verb
     if r.as_ref().is_ok_and(|r| r.agent.can("snapshot2")) {
-        lock().retain(|h| h != host);
+        lock().refused2.retain(|h| h != host);
     }
+    learn(&r);
     r
 }
 
@@ -150,7 +187,7 @@ mod snapshot_tests {
     /// Negative: any other failure of snapshot2 is the answer, never a second ask.
     #[test]
     fn an_agent_of_before_is_asked_snapshot() {
-        let old = std::sync::Mutex::new(Vec::new());
+        let old = std::sync::Mutex::new(Verbs::default());
         let asked = RefCell::new(Vec::new());
         let ask = |updated: bool| {
             let asked = &asked;
@@ -191,6 +228,57 @@ mod snapshot_tests {
         );
         assert!(unknown_verb(&refused().expect_err("refused")));
         assert!(!unknown_verb(&e));
+    }
+
+    /// An agent that offers snapshot3: its first poll asks snapshot2 (its answer says what it offers), then snapshot3. Put back to one without
+    /// it: snapshot3 refused, snapshot2 asked in the same poll, and from then on snapshot2; an answer that stops offering it does the same.
+    /// Negative: another failure of snapshot3 is the answer, never a second ask.
+    #[test]
+    fn an_agent_that_offers_snapshot3_is_asked_it() {
+        let old = std::sync::Mutex::new(Verbs::default());
+        let asked = RefCell::new(Vec::new());
+        let ask = |offers: &'static str, refuses3: bool| {
+            let asked = &asked;
+            move |verb: &str| {
+                asked.borrow_mut().push(verb.to_owned());
+                if verb == "snapshot3" && refuses3 {
+                    return refused();
+                }
+                reply(offers)
+            }
+        };
+        let new = "hello,snapshot,snapshot2,snapshot3";
+        for _ in 0..3 {
+            assert!(snapshot_with(&old, "host-a", ask(new, false)).is_ok());
+        }
+        assert_eq!(*asked.borrow(), ["snapshot2", "snapshot3", "snapshot3"]);
+        // put back: refused, then snapshot2 at once, and snapshot2 after
+        asked.borrow_mut().clear();
+        let back = "hello,snapshot,snapshot2";
+        assert!(snapshot_with(&old, "host-a", ask(back, true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", ask(back, true)).is_ok());
+        assert_eq!(*asked.borrow(), ["snapshot3", "snapshot2", "snapshot2"]);
+        // offered again, then an answer of snapshot3 that no longer offers it
+        asked.borrow_mut().clear();
+        assert!(snapshot_with(&old, "host-a", ask(new, false)).is_ok());
+        assert!(snapshot_with(&old, "host-a", ask(back, false)).is_ok());
+        assert!(snapshot_with(&old, "host-a", ask(back, false)).is_ok());
+        assert_eq!(*asked.borrow(), ["snapshot2", "snapshot3", "snapshot2"]);
+        // negative: a host that does not answer snapshot3 is that answer
+        assert!(snapshot_with(&old, "host-a", ask(new, false)).is_ok());
+        asked.borrow_mut().clear();
+        let down = |verb: &str| -> Result<Reply, Error> {
+            asked.borrow_mut().push(verb.to_owned());
+            Err(Error::new(
+                daneel_core::Code::HostTimeout,
+                "the host did not answer in time",
+            ))
+        };
+        let e = snapshot_with(&old, "host-a", down).expect_err("down");
+        assert_eq!(
+            (e.code, asked.borrow().clone()),
+            (daneel_core::Code::HostTimeout, vec!["snapshot3".to_owned()])
+        );
     }
 }
 

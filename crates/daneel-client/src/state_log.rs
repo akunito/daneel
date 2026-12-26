@@ -351,6 +351,7 @@ mod tests {
             title: HOSTILE.to_owned(),
             dead: false,
             agent_start: Some(false),
+            front_alone: None,
         }
     }
 

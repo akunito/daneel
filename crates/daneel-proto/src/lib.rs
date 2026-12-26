@@ -37,7 +37,7 @@ pub const PROTO: u32 = 1;
 
 /// What the agent says it can do, in its hello. A client reads these and ignores the ones it does not know: one more never breaks an older
 /// client (wire.rs header). `new` (board 46) is over the user's own login only, never the forced key.
-pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put";
+pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,snapshot3,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put";
 
 /// Field separator. tmux prints it raw only with `-u` or a UTF-8 locale: in the C locale it becomes `_` (measured on 3.7b), so the agent always passes `-u`.
 pub const US: char = '\u{1f}';
@@ -76,6 +76,19 @@ pub const FIELDS: [&str; 15] = [
 /// backslash for the agent's printf.
 pub const DEAD_FIELD: &str = "pane_dead";
 pub const AGENT_START: &str = "#{?#{m/r:(^|[^a-zA-Z0-9_.-]|\\\\[nt])(claude|opencode|bwrap)([^a-zA-Z0-9_.-]|$),#{pane_start_command}},1,0}";
+
+/// `snapshot3`'s field after snapshot2's, for the panes of [`FRONT_ASKED`]: 1 when what leads the terminal's foreground is alone in its process
+/// group, 0 when the group has more, `-` for the other panes and whenever it could not be seen. A wrapper script that runs the agent as a
+/// child (no `exec`), typed at a shell or as the pane's start command, shows its own shell in front while the agent runs, and that shell's
+/// group holds the agent too: without this, a start command naming no agent read as ended and its ask went uncounted. Measured on 3.8a
+/// (Linux, procps), the agent's own answer: the pane's shell idle, after Ctrl-Z, a nested interactive shell (`sh -i`, as nix develop, su)
+/// idle or after Ctrl-Z, a program alone in front: 1; a wrapper typed, as the start command, or exec'd: 0; no state: `-`. (The pane's pid
+/// against the foreground group, tried first, read a nested shell as a wrapper and a start-command wrapper as ended: audit.) The agent
+/// takes the groups from one `ps -A -o pid=,pgid=,tpgid=` under its time limit, only when some pane is one of these (about 20 ms at 558
+/// processes, measured); macOS's ps has pgid and tpgid too (not measured). A shell's prompt hook that forks into the shell's own group (a git
+/// prompt) can read 0 for a moment: counted for that poll.
+pub const FRONT_ASKED: &str =
+    "#{&&:#{@claude},#{!:#{m/r:^(claude|opencode|bwrap)$,#{pane_current_command}}}}";
 
 /// `list-panes -f`: no views (`_dnl_*`), no bootstrap session, and no pane that is a view of another machine here, told by the command that
 /// daneel-client's `own::join` starts it with, the whole of it: an agent started with a text of those words is listed. Not by the options of its tab:

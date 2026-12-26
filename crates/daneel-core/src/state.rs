@@ -217,12 +217,21 @@ pub fn believe(p: &Pane) -> Shown {
         AgentState::from_wire(&p.state),
         p.dead,
         p.agent_start,
+        p.front_alone,
     )
 }
 
 /// `believe` from its parts, for what is not a `Pane` (a panel row from a service of before). `start`: None when not said (`snapshot`), which
-/// never makes a live agent ended.
-pub fn judge(command: &str, raw: Option<AgentState>, dead: bool, start: Option<bool>) -> Shown {
+/// never makes a live agent ended. `alone`: whether what leads the terminal's foreground is alone in its process group (`snapshot3`);
+/// `Some(false)`, the group holds more, is a wrapper's shell running the agent as a child (kept and counted); None, not said (`snapshot2`
+/// and before), ends as a shell in front did.
+pub fn judge(
+    command: &str,
+    raw: Option<AgentState>,
+    dead: bool,
+    start: Option<bool>,
+    alone: Option<bool>,
+) -> Shown {
     let front = is_agent_program(command);
     let (state, degree, why) = match raw {
         // remain-on-exit keeps the name of what ran: dead wins over it (measured on 3.8a, daneel-proto DEAD_FIELD)
@@ -231,6 +240,10 @@ pub fn judge(command: &str, raw: Option<AgentState>, dead: bool, start: Option<b
         Some(s) => match start {
             Some(true) => (Some(s), Degree::Unconfirmed, Why::Wrapper),
             None => (Some(s), Degree::Unconfirmed, Why::NotSaid),
+            // a wrapper script's shell (no `exec`) while its agent runs: its group holds more than it (daneel-proto FRONT_ASKED)
+            Some(false) if is_shell(command) && alone == Some(false) => {
+                (Some(s), Degree::Unconfirmed, Why::Wrapper)
+            }
             Some(false) if is_shell(command) => (None, Degree::Ended, Why::Ended),
             Some(false) => (Some(s), Degree::Unconfirmed, Why::NotInFront),
         },

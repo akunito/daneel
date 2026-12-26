@@ -298,6 +298,45 @@ fn more_capabilities_are_read_and_ignored() {
     );
 }
 
+/// `snapshot3`'s P lines: snapshot2's and one field more, whether what leads the terminal's foreground is alone in its group, `-` when not
+/// looked at (None, as snapshot2's and snapshot's). Anything else is no record.
+#[test]
+fn snapshot3_lines_add_whether_what_is_in_front_is_alone() {
+    let more = |extra: &[&str]| {
+        let l = format!("P{N}\u{1f}{}\n", [&GOOD[..], extra].concat().join("\u{1f}"));
+        let mut r = read(format!("{HEAD}{l}END {N}\n").as_bytes()).expect("parses");
+        (
+            r.panes
+                .pop()
+                .map(|p| (p.dead, p.agent_start, p.front_alone)),
+            r.rejected,
+        )
+    };
+    assert_eq!(more(&[]), (Some((false, None, None)), 0));
+    assert_eq!(more(&["0", "0"]), (Some((false, Some(false), None)), 0));
+    assert_eq!(
+        more(&["0", "0", "1"]),
+        (Some((false, Some(false), Some(true))), 0)
+    );
+    assert_eq!(
+        more(&["0", "1", "0"]),
+        (Some((false, Some(true), Some(false))), 0)
+    );
+    // `-`: not looked at, not said
+    assert_eq!(
+        more(&["0", "0", "-"]),
+        (Some((false, Some(false), None)), 0)
+    );
+    for bad in [
+        &["0", "0", "2"][..],
+        &["0", "0", ""],
+        &["0", "0", "x"],
+        &["0", "0", "--"],
+    ] {
+        assert_eq!(more(bad), (None, 1), "{bad:?}");
+    }
+}
+
 /// `snapshot2`'s P lines: the 15 fields and two flags more, a dead pane and an agent in its start command. `snapshot`'s say neither: dead is
 /// false and the flag unknown (None), never "no agent". Any other count, or a flag that is not 0 or 1, is no record.
 #[test]
@@ -311,10 +350,10 @@ fn snapshot2_lines_add_a_dead_pane_and_the_start_flag() {
     assert_eq!(more(&["1", "1"]), (Some((true, Some(true))), 0));
     assert_eq!(more(&["0", "0"]), (Some((false, Some(false))), 0));
     assert_eq!(more(&["0", "1"]), (Some((false, Some(true))), 0));
-    // the negatives: one field more alone, three more, a flag of another form
+    // the negatives: one field more alone, four more (three are snapshot3's), a flag of another form
     for bad in [
         &["1"][..],
-        &["1", "1", "1"],
+        &["1", "1", "1", "1"],
         &["2", "0"],
         &["0", "x"],
         &["", "1"],

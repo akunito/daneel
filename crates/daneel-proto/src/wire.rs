@@ -44,6 +44,10 @@ pub struct Pane {
     pub dead: bool,
     /// `snapshot2` (AGENT_START): its start command names an agent; `None` from `snapshot`, which does not say: never read as "no agent".
     pub agent_start: Option<bool>,
+    /// `snapshot3` (FRONT_ASKED): what leads the terminal's foreground is alone in its process group (a shell at its prompt: the agent ended or
+    /// is stopped), `Some(false)` when the group has more (a wrapper's shell running the agent); `None` where it was not looked at (`-`) and
+    /// from `snapshot` and `snapshot2`, which do not say.
+    pub front_alone: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,13 +198,20 @@ fn pane(line: &str) -> Option<Pane> {
         title: clean(next()?),
         dead: false,
         agent_start: None,
+        front_alone: None,
     };
-    // `snapshot`'s 15 fields, or `snapshot2`'s two more; any other count is no record
-    match (f.next(), f.next(), f.next()) {
-        (None, _, _) => Some(pane),
-        (Some(dead), Some(start), None) => Some(Pane {
+    // `snapshot`'s 15 fields, `snapshot2`'s two more, or `snapshot3`'s three more; any other count is no record
+    match (f.next(), f.next(), f.next(), f.next()) {
+        (None, _, _, _) => Some(pane),
+        (Some(dead), Some(start), None, _) => Some(Pane {
             dead: flag(dead)?,
             agent_start: Some(flag(start)?),
+            ..pane
+        }),
+        (Some(dead), Some(start), Some(own), None) => Some(Pane {
+            dead: flag(dead)?,
+            agent_start: Some(flag(start)?),
+            front_alone: if own == "-" { None } else { Some(flag(own)?) },
             ..pane
         }),
         _ => None,

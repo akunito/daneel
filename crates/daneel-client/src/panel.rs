@@ -506,7 +506,7 @@ fn pane(v: &Value) -> Option<PaneRow> {
             why,
             last: raw,
         },
-        _ => daneel_core::state::judge(&command, raw, false, None),
+        _ => daneel_core::state::judge(&command, raw, false, None, None),
     };
     Some(PaneRow {
         session: text(v, "session")?,
@@ -955,6 +955,7 @@ mod tests {
                 title: String::new(),
                 dead: false,
                 agent_start: None,
+                front_alone: None,
             };
             super::pane(&crate::list::pane_json(&p, &[]))
                 .expect("a pane")

@@ -273,36 +273,45 @@ fn no_server_is_down_and_is_never_started() {
     assert!(r.server.is_some() && r.agent.can("snapshot"));
 }
 
-/// Against a frozen server the agent gives up by itself and leaves no process behind.
+/// Against a frozen server the agent gives up by itself and leaves no process behind: every snapshot verb (snapshot3's first call read
+/// through a pipe once and never returned: audit).
 #[test]
 fn frozen_server_is_given_up_on() {
     if !tmux_present() {
         return;
     }
     let s = Server::start("giveup");
+    // a pane snapshot3 asks about: a state, a shell in front
+    s.ok(&["set-option", "-p", "-t", "lab:0", "@claude", "ask"]);
     let pid = s.ok(&["display-message", "-p", "#{pid}"]);
     let kill = |sig: &str| {
         let st = Command::new("kill").args([sig, &pid]).status();
         assert!(st.expect("spawn kill").success());
     };
     let out = s.root().join("out");
-    kill("-STOP");
-    let t = std::time::Instant::now();
-    // To a file: the frozen server holds the output open (tests/tmux_facts.rs).
-    let st = Command::new("timeout")
-        .args(["-s", "KILL", "10", "sh", AGENT, "snapshot", NONCE])
-        .env("DANEEL_TMUX_SOCKET", s.sock())
-        .env("DANEEL_TMUX_TIMEOUT", "0.3")
-        .env_remove("TMUX")
-        .stdout(std::fs::File::create(&out).expect("create"))
-        .stderr(std::process::Stdio::null())
-        .status();
-    let took = t.elapsed();
-    kill("-CONT");
-    assert_eq!(st.expect("spawn agent").code(), Some(1));
-    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
-    let got = std::fs::read(&out).expect("read");
-    assert_eq!(read(&got), Err(WireError::Agent("tmux_timeout".into())));
+    for verb in ["snapshot", "snapshot2", "snapshot3"] {
+        kill("-STOP");
+        let t = std::time::Instant::now();
+        // To a file: the frozen server holds the output open (tests/tmux_facts.rs).
+        let st = Command::new("timeout")
+            .args(["-s", "KILL", "10", "sh", AGENT, verb, NONCE])
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .env("DANEEL_TMUX_TIMEOUT", "0.3")
+            .env_remove("TMUX")
+            .stdout(std::fs::File::create(&out).expect("create"))
+            .stderr(std::process::Stdio::null())
+            .status();
+        let took = t.elapsed();
+        kill("-CONT");
+        assert_eq!(st.expect("spawn agent").code(), Some(1), "{verb}");
+        assert!(took < std::time::Duration::from_secs(5), "{verb} {took:?}");
+        let got = std::fs::read(&out).expect("read");
+        assert_eq!(
+            read(&got),
+            Err(WireError::Agent("tmux_timeout".into())),
+            "{verb}"
+        );
+    }
 }
 
 #[test]
@@ -603,7 +612,7 @@ fn the_forced_key_never_exports() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -614,7 +623,7 @@ fn the_forced_key_never_exports() {
         &copy,
         text.replace(
             list,
-            "case $verb in hello | snapshot | snapshot2 | history) ;;",
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | history) ;;",
         )
         .replace(
             last,
@@ -1116,7 +1125,7 @@ fn the_forced_key_never_makes_a_window() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -1125,11 +1134,14 @@ fn the_forced_key_never_makes_a_window() {
     );
     std::fs::write(
         &copy,
-        text.replace(list, "case $verb in hello | snapshot | snapshot2 | new) ;;")
-            .replace(
-                last,
-                "new) new_verb 1-1 \"$HOME\" shell n \"$nonce\" ;;\nhello) ask ;;",
-            ),
+        text.replace(
+            list,
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | new) ;;",
+        )
+        .replace(
+            last,
+            "new) new_verb 1-1 \"$HOME\" shell n \"$nonce\" ;;\nhello) ask ;;",
+        ),
     )
     .expect("write");
     let run = |agent: &str, shell: &str, asked: &str| {
@@ -2223,7 +2235,7 @@ fn the_forced_key_never_marks_or_renames() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -2234,7 +2246,7 @@ fn the_forced_key_never_marks_or_renames() {
         &copy,
         text.replace(
             list,
-            "case $verb in hello | snapshot | snapshot2 | seen) ;;",
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | seen) ;;",
         )
         .replace(last, "seen) seen_verb 1-1 0 ;;\nhello) ask ;;"),
     )
@@ -2245,7 +2257,7 @@ fn the_forced_key_never_marks_or_renames() {
         &copy_look,
         text.replace(
             list,
-            "case $verb in hello | snapshot | snapshot2 | look) ;;",
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | look) ;;",
         )
         .replace(last, "look) ro=1; view 1-1 0 ;;\nhello) ask ;;"),
     )
@@ -2905,6 +2917,236 @@ fn paste_goes_only_into_an_idle_agent_and_sends_nothing() {
         (Some(21), String::new())
     );
     no_buffer();
+}
+
+/// `snapshot3`: snapshot2's P lines and one field more for a pane with a state and no agent's program in front (daneel-proto FRONT_ASKED):
+/// 1 when what leads its terminal's foreground is alone in its process group, 0 when the group holds more (a wrapper's shell running the
+/// agent as a child), `-` for the others. Measured on 3.8a, each case beside its opposite: the pane's shell idle or after Ctrl-Z, a nested
+/// interactive shell idle or after Ctrl-Z, a program alone: 1; a wrapper typed, as the start command, or exec'd: 0; no state: `-`; without
+/// ps every pane `-` (said nothing more than snapshot2); snapshot2 unchanged; the polling key may ask for it.
+#[test]
+fn snapshot3_tells_whether_what_is_in_front_is_alone() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("snap3");
+    s.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    let wrap = s.root().join("wrap.sh");
+    std::fs::write(&wrap, "#!/bin/sh\nsleep 1000\ntrue\n").expect("wrap");
+    std::fs::set_permissions(&wrap, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let wrap = wrap.to_str().expect("utf-8").to_owned();
+    let cases = [
+        ("own", "1"),
+        ("typed", "0"),
+        ("nested", "1"),
+        ("nestedz", "1"),
+        ("startwrap", "0"),
+        ("execwrap", "0"),
+        ("prog", "1"),
+        ("ownz", "1"),
+        ("nostate", "-"),
+    ];
+    for (name, _) in cases {
+        let cmd = if name == "startwrap" {
+            wrap.as_str()
+        } else {
+            "sh"
+        };
+        s.ok(&["new-window", "-d", "-t", "lab:", "-n", name, cmd]);
+    }
+    let w = |name: &str| format!("lab:{name}");
+    // the args of a pane's process's children
+    let ps_of = |name: &str| {
+        let pid = s.ok(&["display-message", "-p", "-t", &w(name), "#{pane_pid}"]);
+        let o = Command::new("ps")
+            .args(["-o", "args=", "--ppid", pid.trim()])
+            .output()
+            .expect("ps");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let screen = |name: &str| s.ok(&["capture-pane", "-p", "-t", &w(name)]);
+    s.press_when(&w("typed"), "$", &["-l", "sh -c 'sleep 1000; true'\r"]);
+    s.press_when(&w("nested"), "$", &["-l", "sh -i\r"]);
+    s.press_when(&w("nestedz"), "$", &["-l", "sh -i\r"]);
+    s.press_when(&w("execwrap"), "$", &["-l", &format!("exec {wrap}\r")]);
+    s.press_when(&w("prog"), "$", &["-l", "sleep 1000\r"]);
+    s.press_when(&w("ownz"), "$", &["-l", "sleep 1000\r"]);
+    // nested: a shell under the pane's, at its own prompt (two prompts on the screen)
+    for name in ["nested", "nestedz"] {
+        daneel_lab::until(
+            "the nested shell's prompt",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let t = screen(name);
+                if ps_of(name).contains("sh -i") && t.matches('$').count() >= 2 {
+                    Ok(())
+                } else {
+                    Err(t)
+                }
+            },
+        );
+    }
+    s.press_when(&w("nestedz"), "$ sh -i", &["-l", "sleep 1000\r"]);
+    // stopped: Ctrl-Z once sleep runs, then the shell says so
+    for name in ["nestedz", "ownz"] {
+        daneel_lab::until(
+            "sleep in front",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let c = s.ok(&[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    &w(name),
+                    "#{pane_current_command}",
+                ]);
+                if c.trim() == "sleep" { Ok(()) } else { Err(c) }
+            },
+        );
+        s.press_when(&w(name), "sleep 1000", &["C-z"]);
+        s.wait(&["capture-pane", "-p", "-t", &w(name)], |t| {
+            t.contains("Stopped")
+        });
+    }
+    // the wrappers' sleep under their shell
+    for name in ["typed", "startwrap", "execwrap"] {
+        daneel_lab::until(
+            "the wrapper's child",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let k = if name == "typed" {
+                    // the wrapper sh is the pane's shell's child; its sleep under it
+                    let pid = s.ok(&["display-message", "-p", "-t", &w(name), "#{pane_pid}"]);
+                    let o = Command::new("ps")
+                        .args(["-o", "pid=,args=", "--ppid", pid.trim()])
+                        .output()
+                        .expect("ps");
+                    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+                    out.lines()
+                        .filter(|l| l.contains("sleep 1000; true"))
+                        .filter_map(|l| l.split_whitespace().next().map(str::to_owned))
+                        .map(|p| {
+                            let o = Command::new("ps")
+                                .args(["-o", "args=", "--ppid", &p])
+                                .output()
+                                .expect("ps");
+                            String::from_utf8_lossy(&o.stdout).into_owned()
+                        })
+                        .collect::<String>()
+                } else {
+                    ps_of(name)
+                };
+                if k.contains("sleep 1000") {
+                    Ok(())
+                } else {
+                    Err(k)
+                }
+            },
+        );
+    }
+    s.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &w("prog"),
+            "#{pane_current_command}",
+        ],
+        |o| o.trim() == "sleep",
+    );
+    for (name, _) in cases {
+        if name != "nostate" {
+            s.ok(&["set-option", "-p", "-t", &w(name), "@claude", "ask"]);
+        }
+    }
+    let flags = |out: &[u8]| -> Vec<(String, String, usize)> {
+        let prefix = format!("P{NONCE}");
+        String::from_utf8_lossy(out)
+            .lines()
+            .filter(|l| l.starts_with(&prefix))
+            .map(|l| {
+                let f: Vec<&str> = l.split('\u{1f}').collect();
+                (f[5].to_owned(), f[f.len() - 1].to_owned(), f.len())
+            })
+            .collect()
+    };
+    let want = |name: &str| cases.iter().find(|c| c.0 == name).map_or("-", |c| c.1);
+    for shell in shells() {
+        let o = run(shell, s.sock(), &["snapshot3"], "C.UTF-8");
+        assert!(o.status.success() && o.stderr.is_empty(), "{shell}: {o:?}");
+        let rows = flags(&o.stdout);
+        assert_eq!(rows.len(), 1 + cases.len(), "{shell}: {o:?}");
+        for (name, flag, n) in &rows {
+            assert_eq!(*n, 1 + daneel_proto::FIELDS.len() + 3, "{shell} {name}");
+            assert_eq!(flag.as_str(), want(name), "{shell} {name}");
+        }
+        // the parser reads them: `-` is not said
+        let r = read(&o.stdout).expect("parses");
+        assert_eq!(r.rejected, 0, "{shell}");
+        assert_eq!(
+            r.panes
+                .iter()
+                .filter(|p| p.front_alone == Some(false))
+                .count(),
+            3,
+            "{shell}"
+        );
+        // snapshot2 as before: two fields more, not three
+        let o2 = run(shell, s.sock(), &["snapshot2"], "C.UTF-8");
+        assert!(
+            flags(&o2.stdout)
+                .iter()
+                .all(|r| r.2 == 1 + daneel_proto::FIELDS.len() + 2),
+            "{shell}: {o2:?}"
+        );
+        // without ps, every other tool there: nothing more is said, every pane `-`
+        let found = |p: &str| {
+            let o = Command::new("sh")
+                .args(["-c", &format!("command -v {p}")])
+                .output()
+                .expect("sh");
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        };
+        let bin = s.root().join(format!("nops-{shell}"));
+        std::fs::create_dir_all(&bin).expect("bin");
+        for p in [shell, "tmux", "mktemp", "cat", "rm", "tr", "awk", "timeout"] {
+            let _ = std::os::unix::fs::symlink(found(p), bin.join(p));
+        }
+        let bare = Command::new(bin.join(shell))
+            .args([AGENT, "snapshot3", NONCE])
+            .env_clear()
+            .env("PATH", &bin)
+            .env("LC_ALL", "C.UTF-8")
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .env("HOME", home_of(s.sock()))
+            .output()
+            .expect("spawn agent");
+        let rows = flags(&bare.stdout);
+        assert!(
+            rows.len() == 1 + cases.len() && rows.iter().all(|r| r.1 == "-"),
+            "{shell}: {bare:?}"
+        );
+    }
+    // the polling key may ask for it, and is told the same
+    let forced = Command::new("sh")
+        .args([AGENT, "forced"])
+        .env("DANEEL_TMUX_SOCKET", s.sock())
+        .env(
+            "SSH_ORIGINAL_COMMAND",
+            format!("daneel-agent snapshot3 {NONCE}"),
+        )
+        .output()
+        .expect("spawn agent");
+    assert!(forced.status.success(), "{forced:?}");
+    let rows = flags(&forced.stdout);
+    assert_eq!(rows.len(), 1 + cases.len(), "{forced:?}");
+    for (name, flag, _) in &rows {
+        assert_eq!(flag.as_str(), want(name), "forced {name}");
+    }
 }
 
 /// `snapshot2`: the P lines of `snapshot` and two fields more, the pane's death and whether its start command names an agent (a 0 or a 1, never the
