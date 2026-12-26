@@ -152,8 +152,9 @@ pub fn caller_from(server_var: Option<&str>, pane_var: Option<&str>) -> Option<(
 
 /// Why the caller may not review, as the socket's word: `unset` (no `asks.reviewer`), `unknown` (no caller, no answer of this machine yet,
 /// another terminal server, or no such pane in it), `other` (the pane carries another conversation, or none); `None`: it is the reviewer's
-/// pane. Checked against `here`, the service's latest answer of this machine. A same-user label check, not security: anything that runs as
-/// this user can set a pane's conversation option or `$TMUX_PANE`. The hard limit does not rest on it: a review reaches no pane.
+/// pane. Checked against `here`, the service's latest answer of this machine. A label, not a proof: it trusts `$TMUX` and `$TMUX_PANE`, so
+/// any process of this user, the reviewed agent too, can claim to be the reviewer (and can set a pane's conversation option). The hard limit
+/// does not rest on it: a review reaches no pane. Hardening by the socket peer's credentials is later work.
 pub(crate) fn not_reviewer(
     reviewer: Option<&str>,
     here: Option<&Reply>,
@@ -176,6 +177,11 @@ pub(crate) fn not_reviewer(
     } else {
         Some("other")
     }
+}
+
+/// Whether the caller reviews its own pane: `target` is the reviewed pane when it is this machine's.
+pub(crate) fn reviews_itself(target: Option<u32>, caller: Option<(u32, u32)>) -> bool {
+    target.is_some() && caller.map(|c| c.1) == target
 }
 
 /// A review as the panel's rows get it: host, server, pane, text.
@@ -1421,6 +1427,18 @@ mod tests {
             not_reviewer(Some(R), Some(&down), Some((7, 3))),
             Some("unknown")
         );
+    }
+
+    /// The reviewer never reviews its own pane: this machine's pane that is the caller's; another machine's pane of the same number is another.
+    #[test]
+    fn a_pane_never_reviews_itself() {
+        assert!(reviews_itself(Some(3), Some((7, 3))));
+        assert!(!reviews_itself(Some(4), Some((7, 3))));
+        assert!(
+            !reviews_itself(None, Some((7, 3))),
+            "another machine's pane 3"
+        );
+        assert!(!reviews_itself(Some(3), None));
     }
 
     /// A review is for the prompt it was written on: a pane whose window printed since (a new prompt within one poll: its activity moved), this

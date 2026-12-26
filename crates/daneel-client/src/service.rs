@@ -2270,6 +2270,11 @@ fn review_in(
         Some(_) => return "ERR not_reviewer unknown\n",
         None => {}
     }
+    // the reviewer's own pane: the reviewed agent claiming to be its own reviewer is refused (a label check still: see not_reviewer)
+    let here = hosts.iter().any(|h| h.local && h.name == host);
+    if crate::asks::reviews_itself(here.then_some(pane), caller) {
+        return "ERR not_reviewer self\n";
+    }
     let mut kept = false;
     keep_asks(toasting, log, host, |i| match i.review(host, pane, text) {
         Some(e) => {
@@ -3411,6 +3416,10 @@ pub fn review_now(
         b"ERR not_reviewer other\n" => Err(Error::new(
             Code::NotReviewer,
             "this pane is not the reviewer's: its conversation is not the one asks.reviewer names",
+        )),
+        b"ERR not_reviewer self\n" => Err(Error::new(
+            Code::NotReviewer,
+            "a pane never reviews its own ask",
         )),
         b"ERR not_reviewer unknown\n" => Err(Error::new(
             Code::NotReviewer,
@@ -4819,7 +4828,9 @@ mod tests {
             ("host-a 6 - - fine", "ERR not_reviewer unknown\n"),
             ("host-a 6 43 5 fine", "ERR not_reviewer unknown\n"),
             ("host-a 6 42 9 fine", "ERR not_reviewer unknown\n"),
-            ("host-a 5 42 5 fine", "ERR no_ask\n"),
+            // the reviewer's own pane, whether it asks or not: it never reviews itself
+            ("host-a 5 42 5 fine", "ERR not_reviewer self\n"),
+            ("host-a 7 42 5 fine", "ERR no_ask\n"),
             ("host-b 6 42 5 fine", "ERR no_ask\n"),
             ("host-a x 42 5 fine", "ERR usage\n"),
             ("host-a 6 42 5", "ERR usage\n"),
