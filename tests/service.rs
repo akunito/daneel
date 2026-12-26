@@ -337,6 +337,192 @@ fn the_log_has_the_changes_and_no_contents() {
     );
 }
 
+/// The log of what the panes show (`state.change`): a change, a word not known and a pane gone are each a line, and none of a pane's names is in
+/// the log, even names a hostile program chose. Red with a line that says the window's name (tried once, 2026-12-26).
+#[test]
+fn the_state_log_holds_no_names() {
+    let Some(l) = Lab::new("statelog", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    // control characters, a format's start, both quotes and a newline. tmux 3.8a takes none of these control characters into a name or a
+    // title (measured 2026-12-26: rename-window, rename-session and new-window -n say "invalid window name" or "invalid session name" for
+    // ESC, BEL or LF; select-pane -T and an OSC 2 with one leave the title as it was; a name by ESC k loses them): each name gets the whole
+    // marker where tmux takes it, else its printable part, and both are looked for. tmux expands formats in these names: `##{` is `#{`.
+    let marker = "HOSTILE-4e1a\x1b[31m#{pane_title}\"q'\nNL-9c\x07";
+    let printable = "HOSTILE-4e1a #{pane_title}\"q' NL-9c";
+    let parts = [
+        "HOSTILE-4e1a",
+        "#{",
+        "\x1b",
+        "\\u001b",
+        "q'",
+        "\"q",
+        "NL-9c",
+        "\x07",
+        "\\u0007",
+    ];
+    let name = |args: &[&str]| {
+        let whole = marker.replace("#{", "##{");
+        let part = printable.replace("#{", "##{");
+        let with = |n: &str| -> Vec<String> {
+            args.iter()
+                .map(|a| if *a == "NAME" { n } else { a }.to_owned())
+                .collect()
+        };
+        fn argv(v: &[String]) -> Vec<&str> {
+            v.iter().map(String::as_str).collect()
+        }
+        match l.h.try_tmux("host-a", &argv(&with(&whole))) {
+            Ok(out) => out,
+            Err(e) => {
+                assert!(e.contains("invalid"), "{e}");
+                l.h.tmux("host-a", &argv(&with(&part)))
+            }
+        }
+    };
+    // the fake agent in front, and no interactive shell under it: a prompt sets the title again (the lab's bash did, red once)
+    let agent = l.h.as_agent("host-a", "sleep 600; true");
+    l.h.tmux("host-a", &["respawn-pane", "-k", "-t", "main:0", &agent]);
+    let a = l.h.tmux(
+        "host-a",
+        &["display-message", "-p", "-t", "main:0", "#{pane_id}"],
+    );
+    let b = name(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        "main:",
+        "-n",
+        "NAME",
+        &agent,
+    ]);
+    let b = b.trim_end_matches('\n').to_owned();
+    name(&["rename-window", "-t", "main:0", "NAME"]);
+    for p in [&a, &b] {
+        l.h.tmux(
+            "host-a",
+            &["select-pane", "-t", p, "-T", &marker.replace("#{", "##{")],
+        );
+        let title = l.h.tmux(
+            "host-a",
+            &["display-message", "-p", "-t", p, "#{pane_title}"],
+        );
+        if !title.contains("HOSTILE-4e1a") {
+            l.h.tmux(
+                "host-a",
+                &[
+                    "select-pane",
+                    "-t",
+                    p,
+                    "-T",
+                    &printable.replace("#{", "##{"),
+                ],
+            );
+        }
+    }
+    name(&["rename-session", "-t", "main", "NAME"]);
+    let set = |p: &str, w: &str| {
+        l.h.tmux("host-a", &["set-option", "-p", "-t", p, "@claude", w])
+    };
+    set(&a, "ask");
+    set(&b, "done");
+    let _s = l.service();
+    l.wait("both hosts", served);
+    // the names did reach the service: what it must leave out of its log
+    let (_, v) = l.ls();
+    let panes = host(&v, "host-a")
+        .and_then(|h| h.get("panes"))
+        .and_then(Value::as_array)
+        .expect("panes");
+    for key in ["window_name", "session", "title"] {
+        assert!(
+            panes.iter().all(|p| p
+                .get(key)
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.contains("HOSTILE-4e1a") && n.contains("#{"))),
+            "{key}: {v}"
+        );
+    }
+    let (pa, pb) = (a.trim_start_matches('%'), b.trim_start_matches('%'));
+    let shows = |p: &str, want: &str| {
+        let (_, v) = l.ls();
+        host(&v, "host-a")
+            .and_then(|h| h.get("panes"))
+            .and_then(Value::as_array)
+            .is_some_and(|ps| {
+                ps.iter().any(|q| {
+                    q.get("pane_id")
+                        .and_then(Value::as_i64)
+                        .map(|i| i.to_string())
+                        .as_deref()
+                        == Some(p)
+                        && q.get("state").and_then(Value::as_str) == Some(want)
+                })
+            })
+    };
+    set(&a, "busy");
+    l.wait("busy", |_| shows(pa, "working"));
+    // a plain word that is no state: kept out as `unknown`, and over the agent in front no state at all
+    set(&a, "HOSTILE-4e1a");
+    l.h.tmux("host-a", &["kill-window", "-t", &b]);
+    let want = [
+        "state.first".to_owned(),
+        format!("state.change {pa} blocked/confirmed working/confirmed hook:busy"),
+        format!("state.change {pa} working/confirmed -/no_state no_state:no_state"),
+        format!("state.change {pb} done/confirmed gone gone"),
+    ];
+    let log = daneel_lab::until(
+        "the state lines",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+            let got: Vec<String> = log
+                .lines()
+                .map(|t| parse(t).expect("every line is JSON"))
+                .filter(|v| {
+                    v.get("k")
+                        .and_then(|k| k.get("host"))
+                        .and_then(Value::as_str)
+                        == Some("host-a")
+                })
+                .filter_map(|v| {
+                    let ev = v.get("ev").and_then(Value::as_str)?;
+                    let k = v.get("k")?;
+                    let f = |n: &str| k.get(n).and_then(Value::as_str).unwrap_or("?");
+                    match ev {
+                        "state.first" => Some(ev.to_owned()),
+                        "state.change" => Some(format!(
+                            "{ev} {} {} {} {}",
+                            f("pane").trim_start_matches('%'),
+                            f("from"),
+                            f("to"),
+                            f("source")
+                        )),
+                        _ => None,
+                    }
+                })
+                .collect();
+            // the word and the kill may land in one poll or two: those two in either order
+            let mut sorted = got.clone();
+            sorted.sort();
+            let mut wanted = want.to_vec();
+            wanted.sort();
+            if sorted == wanted && got[..2] == want[..2] {
+                Ok(log)
+            } else {
+                Err(format!("{got:?}"))
+            }
+        },
+    );
+    for part in parts {
+        assert!(!log.contains(part), "{part:?} in the log: {log}");
+    }
+}
+
 /// D2 with the real interval of 2 s: 95 of 100 changes show within 2.5 s, at no more than 35 calls a minute. A gate, not a unit test: about two seconds
 /// an event. `DANEEL_D2_EVENTS=60 cargo test -p daneel-cli --test service -- --ignored --nocapture`
 #[test]
