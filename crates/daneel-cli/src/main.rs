@@ -75,7 +75,8 @@ usage: daneel [--json] [--config FILE] COMMAND
                           machine (agents' panes, outside tmux) gets only how many there are, in asks and never in wait; by its
                           conversation, else by its window until that tmux server ends. private @WINDOW [on|off]: that tab's active pane
                           (none: toggle). on from anyone; off and toggle only from a shell's pane of this machine, else exit 7.
-                          asks.private_groups: by group
+                          private list: every mark, as private off MARK takes it (a shell's pane only; a conversation's mark ends
+                          after 90 days unseen). asks.private_groups: by group
   review HOST PANE TEXT   a note on that open ask (PANE as asks says it), shown beside it in asks and the panel, from the pane of the
                           conversation asks.reviewer names only; at most 200 characters, no control or invisible one; it ends with its ask.
                           Never an answer: it goes to no pane. Exit 5 not the reviewer, 6 no such open ask
@@ -681,6 +682,10 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["private", host, server, pane, how @ ("on" | "off")] => {
             private_pane(a, host, server, pane, how)
         }
+        #[cfg(feature = "client")]
+        ["private", "list"] => private_list(a),
+        #[cfg(feature = "client")]
+        ["private", "off", mark] => private_forget(a, mark),
         // The tab menu's "Private: not for the reviewer" (`on`); without one, the toggle
         #[cfg(feature = "client")]
         ["private", window, how @ ("on" | "off")] => private_tab(a, window, how),
@@ -3645,6 +3650,52 @@ fn review(a: &Args, host: &str, pane: &str, text: &str) -> Result<Output, Error>
     ))
 }
 
+/// The caller of `daneel private`: its `$TMUX` and `$TMUX_PANE`.
+#[cfg(feature = "client")]
+fn private_caller() -> Option<(u32, u32)> {
+    let var = |k: &str| std::env::var(k).ok();
+    daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref())
+}
+
+/// `daneel private list`: the running service's marks, a line each as `daneel private off MARK` takes it (from a shell's pane only).
+#[cfg(feature = "client")]
+fn private_list(a: &Args) -> Result<Output, Error> {
+    let c = load(a)?;
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let marks = daneel_client::private_list_now(&c, &runtime, private_caller())?;
+    let text: String = marks.iter().map(|(m, _)| format!("{m}\n")).collect();
+    let json: Vec<Value> = marks
+        .iter()
+        .map(|(m, seen)| {
+            Value::object([
+                ("mark", Value::from(m.as_str())),
+                ("seen", seen.map_or(Value::Null, Value::Int)),
+            ])
+        })
+        .collect();
+    Ok(Output::ok(
+        text,
+        Value::object([("marks", Value::from(json))]),
+    ))
+}
+
+/// `daneel private off MARK`: that mark, as `daneel private list` shows it, taken off (from a shell's pane only).
+#[cfg(feature = "client")]
+fn private_forget(a: &Args, mark: &str) -> Result<Output, Error> {
+    let c = load(a)?;
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    if mark.contains('\n') {
+        return Err(usage("MARK is one line, as daneel private list shows it"));
+    }
+    daneel_client::private_forget_now(&c, &runtime, private_caller(), mark)?;
+    Ok(Output::ok(
+        format!("{mark} taken off\n"),
+        Value::object([("mark", Value::from(mark)), ("private", Value::from("off"))]),
+    ))
+}
+
 /// `daneel private HOST SERVER PANE on|off`.
 #[cfg(feature = "client")]
 fn private_pane(
@@ -3693,10 +3744,7 @@ fn private(
 ) -> Result<(Output, &'static str), Error> {
     let runtime =
         runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
-    let var = |k: &str| std::env::var(k).ok();
-    let caller =
-        daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
-    let now = daneel_client::private_now(c, &runtime, caller, host, server, pane, how)?;
+    let now = daneel_client::private_now(c, &runtime, private_caller(), host, server, pane, how)?;
     let (word, said) = match now {
         daneel_client::Private::On => ("on", "private · the reviewer does not see its asks"),
         daneel_client::Private::Off => ("off", "not private · the reviewer sees its asks"),

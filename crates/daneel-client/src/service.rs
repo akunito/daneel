@@ -2282,6 +2282,14 @@ fn keep_asks(
             }
         }
         let write = if changed { inbox.take_write() } else { None };
+        let expired = inbox.marks.take_expired();
+        if expired > 0 {
+            lock(log).event(
+                Level::Info,
+                "private.expired",
+                &[("marks", Value::Int(expired as i64))],
+            );
+        }
         // a window mark of a server that has ended (private.rs `server_seen`)
         (write, inbox.marks.take_write())
     };
@@ -2371,12 +2379,13 @@ fn asks_in(
     lock(&toasting.asks).wire(stale_after, since_boot(), withhold)
 }
 
-/// `daneel private`'s request after its header: `PID PANE` (the caller, `-` for not known), then `on|off|toggle HOST SERVER PANE`. On is taken
-/// from anyone and answers `ok on` whatever the pane was (a mark that covers it already is kept). Off and toggle, which say or change the
-/// state, only from a caller that is not withheld (`withheld`) and is placed: any other gets `ERR refused`, before the pane is looked up, and
-/// nothing changes. The pane is read from the host's latest answer (its conversation, else its window, and its group); the mark is kept in
-/// the inbox's memory and its own file. Answers `ok on`, `ok off`, `ok group` (no mark, but its group is private), or `ERR usage`, `ERR
-/// refused`, `ERR no_host`, `ERR no_pane`, `ERR full`. A change of the marks is logged as `private.marked`, never with host, pane or id.
+/// `daneel private`'s request after its header: `PID PANE` (the caller, `-` for not known), then `on|off|toggle HOST SERVER PANE`, `list`, or
+/// `forget MARK` (a line as `list` shows it). On is taken from anyone and answers `ok on` whatever the pane was (a mark that covers it already
+/// is kept). Off, toggle, list and forget, which say or change the state, only from a caller that is placed and not withheld (`withheld`):
+/// any other gets `ERR refused`, before anything is looked up, and nothing changes. The pane is read from the host's latest answer (its
+/// conversation and its window, and its group); the marks are kept in the inbox's memory and their own file. Answers `ok on`, `ok off`, `ok
+/// group` (no mark, but its group is private), `ok N` and N lines `MARK\tSEEN` (`-` for a window's), or `ERR usage`, `ERR refused`, `ERR
+/// no_host`, `ERR no_pane`, `ERR no_mark`, `ERR full`. A change of the marks is logged as `private.marked`, never with host, pane or id.
 fn private_in(
     config: &Config,
     hosts: &[&Host],
@@ -2384,33 +2393,68 @@ fn private_in(
     toasting: &Toasting,
     log: &Log,
     args: &str,
-) -> &'static str {
-    let mut f = args.split(' ');
-    let (Some(pid), Some(at), Some(Some(how)), Some(host), Some(server), Some(Ok(pane)), None) = (
-        f.next(),
-        f.next(),
-        f.next().map(crate::private::How::word),
+) -> String {
+    let mut f = args.splitn(4, ' ');
+    let (Some(pid), Some(at), Some(verb)) = (f.next(), f.next(), f.next()) else {
+        return "ERR usage\n".to_owned();
+    };
+    let rest = f.next();
+    let how = crate::private::How::word(verb);
+    if how.is_none() && !matches!((verb, rest), ("list", None) | ("forget", Some(_))) {
+        return "ERR usage\n".to_owned();
+    }
+    if how != Some(crate::private::How::On) {
+        let at = place(hosts, states, caller_in(pid, at));
+        if at == Place::Unplaced || withheld(config, at) {
+            return "ERR refused\n".to_owned();
+        }
+    }
+    let marked = |on: bool| {
+        lock(log).event(Level::Info, "private.marked", &[("on", Value::Bool(on))]);
+    };
+    let Some(how) = how else {
+        if let Some(mark) = rest {
+            let (gone, marks) = {
+                let mut inbox = lock(&toasting.asks);
+                let gone = inbox.marks.forget(mark);
+                (gone, inbox.marks.take_write())
+            };
+            if gone {
+                marked(false);
+            }
+            save_marks(toasting, log, marks);
+            return if gone { "ok off\n" } else { "ERR no_mark\n" }.to_owned();
+        }
+        let listed = lock(&toasting.asks).marks.listed();
+        let mut out = format!("ok {}\n", listed.len());
+        for (mark, seen) in listed {
+            out.push_str(&mark);
+            out.push('\t');
+            match seen {
+                Some(t) => out.push_str(&t.to_string()),
+                None => out.push('-'),
+            }
+            out.push('\n');
+        }
+        return out;
+    };
+    let mut f = rest.unwrap_or("").split(' ');
+    let (Some(host), Some(server), Some(Ok(pane)), None) = (
         f.next(),
         f.next(),
         f.next().map(str::parse::<u32>),
         f.next(),
     ) else {
-        return "ERR usage\n";
+        return "ERR usage\n".to_owned();
     };
     let Some(server) = server
         .split_once('-')
         .and_then(|(p, t)| Some((p.parse::<u32>().ok()?, t.parse::<u64>().ok()?)))
     else {
-        return "ERR usage\n";
+        return "ERR usage\n".to_owned();
     };
-    if how != crate::private::How::On {
-        let at = place(hosts, states, caller_in(pid, at));
-        if at == Place::Unplaced || withheld(config, at) {
-            return "ERR refused\n";
-        }
-    }
     let Some(i) = hosts.iter().position(|h| h.name == host) else {
-        return "ERR no_host\n";
+        return "ERR no_host\n".to_owned();
     };
     // the host's latest answer under its state's lock alone: the inbox's is taken after it is let go
     let found = lock(&states[i]).last.as_ref().and_then(|(r, _)| {
@@ -2418,13 +2462,13 @@ fn private_in(
         r.panes.iter().find(|p| on && p.pane_id == pane).cloned()
     });
     let Some(p) = found else {
-        return "ERR no_pane\n";
+        return "ERR no_pane\n".to_owned();
     };
     let (said, changed, marks) = {
         let mut inbox = lock(&toasting.asks);
         let group = inbox.group_private(p.group.as_deref());
         let before = inbox.marks.generation();
-        let said = match inbox.marks.set(host, server, &p, group, how) {
+        let said = match inbox.marks.set(host, server, &p, group, how, unix_now()) {
             Ok(crate::private::Now::On) => "ok on\n",
             Ok(crate::private::Now::Off) => "ok off\n",
             Ok(crate::private::Now::Group) => "ok group\n",
@@ -2434,14 +2478,10 @@ fn private_in(
         (said, changed, inbox.marks.take_write())
     };
     if changed {
-        lock(log).event(
-            Level::Info,
-            "private.marked",
-            &[("on", Value::Bool(said == "ok on\n"))],
-        );
+        marked(said == "ok on\n");
     }
     save_marks(toasting, log, marks);
-    said
+    said.to_owned()
 }
 
 /// `daneel review`'s request after its header: `HOST PANE CALLER_PID CALLER_PANE TEXT` (`-` for a caller not known; the text to the end of
@@ -3797,6 +3837,81 @@ pub fn private_now(
             ),
         )),
         b"ERR usage\n" => Err(Error::new(Code::Usage, "the service refused the request")),
+        _ => Err(Error::new(
+            Code::NoService,
+            "the service does not take it: restart it (it is older, or its configuration changed)",
+        )),
+    }
+}
+
+/// `daneel private list` and `daneel private off MARK`'s request: the caller, then `list` or `forget MARK`; the service's answer, or the error.
+fn private_ask(
+    config: &Config,
+    runtime: &Path,
+    caller: Option<(u32, u32)>,
+    what: &str,
+) -> Result<Vec<u8>, Error> {
+    let (pid, at) = caller.map_or_else(
+        || ("-".to_owned(), "-".to_owned()),
+        |(p, a)| (p.to_string(), a.to_string()),
+    );
+    let line = format!(
+        "{} {pid} {at} {what}\n",
+        request("private", config).trim_end()
+    );
+    let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
+        .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
+    if said == b"ERR refused\n" {
+        return Err(refused());
+    }
+    Ok(said)
+}
+
+/// `daneel private list`: every mark of the running service, as a line `off MARK` takes, and a conversation's last seen time (unix seconds).
+pub fn private_list_now(
+    config: &Config,
+    runtime: &Path,
+    caller: Option<(u32, u32)>,
+) -> Result<Vec<(String, Option<i64>)>, Error> {
+    let said = private_ask(config, runtime, caller, "list")?;
+    let text = String::from_utf8_lossy(&said);
+    let mut lines = text.lines();
+    let older = || {
+        Error::new(
+            Code::NoService,
+            "the service does not take it: restart it (it is older, or its configuration changed)",
+        )
+    };
+    let n: usize = lines
+        .next()
+        .and_then(|l| l.strip_prefix("ok "))
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(older)?;
+    let out: Vec<(String, Option<i64>)> = lines
+        .filter_map(|l| {
+            let (mark, seen) = l.split_once('\t')?;
+            Some((mark.to_owned(), seen.parse().ok()))
+        })
+        .collect();
+    if out.len() != n {
+        return Err(older());
+    }
+    Ok(out)
+}
+
+/// `daneel private off MARK`: that mark taken off by the running service (an ended conversation's too).
+pub fn private_forget_now(
+    config: &Config,
+    runtime: &Path,
+    caller: Option<(u32, u32)>,
+    mark: &str,
+) -> Result<(), Error> {
+    match private_ask(config, runtime, caller, &format!("forget {mark}"))?.as_slice() {
+        b"ok off\n" => Ok(()),
+        b"ERR no_mark\n" => Err(Error::new(
+            Code::Usage,
+            format!("no mark {mark:?} (daneel private list shows them)"),
+        )),
         _ => Err(Error::new(
             Code::NoService,
             "the service does not take it: restart it (it is older, or its configuration changed)",
@@ -5455,6 +5570,13 @@ mod tests {
             ("43 10 off host-a 42-99 6", "ERR refused\n"),
             ("42 77 toggle host-a 42-99 6", "ERR refused\n"),
             ("42 5 off host-a 42-99 77", "ERR refused\n"),
+            // and so are what shows or takes off a mark by its line
+            ("42 5 list", "ERR refused\n"),
+            ("- - list", "ERR refused\n"),
+            ("42 8 forget w:host-a 42-99 6", "ERR refused\n"),
+            ("42 5 forget c:nothing", "ERR refused\n"),
+            ("42 10 list x", "ERR usage\n"),
+            ("42 10 forget", "ERR usage\n"),
         ] {
             assert_eq!(said(&config, "private", rest), want, "{rest:?}");
         }
@@ -5494,6 +5616,34 @@ mod tests {
             "ok on\n"
         );
         assert_eq!(shown(&config, "42 5"), (vec![6], 1));
+        // the shell's pane lists the marks and takes one off by its line
+        let listed = said(&config, "private", "42 10 list");
+        let mut lines = listed.lines();
+        assert_eq!(lines.next(), Some("ok 2"), "{listed}");
+        assert!(
+            lines.next().is_some_and(|l| l.starts_with("c:c-eight\t")),
+            "{listed}"
+        );
+        assert_eq!(lines.next(), Some("w:host-a 42-99 8\t-"), "{listed}");
+        assert_eq!(
+            said(&config, "private", "42 10 forget c:c-nothing"),
+            "ERR no_mark\n"
+        );
+        assert_eq!(
+            said(&config, "private", "42 10 forget w:host-a 42-99 8"),
+            "ok off\n"
+        );
+        assert_eq!(
+            shown(&config, "42 5"),
+            (vec![6], 1),
+            "its conversation's mark holds"
+        );
+        assert_eq!(
+            said(&config, "private", "42 10 forget c:c-eight"),
+            "ok off\n"
+        );
+        assert_eq!(shown(&config, "42 5"), (vec![6, 8], 0));
+        assert_eq!(said(&config, "private", "42 10 list"), "ok 0\n");
     }
 
     /// A clear takes at most CLEAR_IDS ids, as the panel sends them: the request limit (1024 bytes since reviews) would admit about 500.

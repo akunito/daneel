@@ -104,6 +104,8 @@ pub(crate) struct Inbox {
     /// asks.private_groups, and the person's marks (private.rs), which this inbox keeps under its lock and writes to their own file.
     groups: Vec<String>,
     pub(crate) marks: crate::private::Marks,
+    /// How many hosts this service polls (`load`'s).
+    hosts: usize,
 }
 
 /// Whether an ask is private: a mark names its conversation or its window, or its group is one of `groups`.
@@ -283,6 +285,7 @@ impl Inbox {
             answered: Vec::new(),
             groups: Vec::new(),
             marks: crate::private::Marks::default(),
+            hosts: hosts.len(),
         };
         if let Some(text) = inbox.file.as_deref().and_then(read_small) {
             inbox.parse(&text, hosts);
@@ -501,6 +504,12 @@ impl Inbox {
         }
         // a partial answer names its server too: the window marks of another one have ended
         self.marks.server_seen(host, server);
+        // the conversations it shows are seen; marks of those no poll has shown for long end
+        self.marks.seen(panes, now);
+        // only once every host has answered in this run: after a long stop, the first host's poll must not end what another shows
+        if self.answered.len() >= self.hosts {
+            self.marks.expire(now);
+        }
         let mut events = Vec::new();
         let mut changed = false;
         // (pane, kind, agent, conversation, shown, window, group): a window linked into two sessions lists its panes twice
@@ -1922,11 +1931,11 @@ mod tests {
         use crate::private::{How, Now};
         assert_eq!(
             i.marks
-                .set("host-a", (7, 9), &grouped(3, ""), false, How::On),
+                .set("host-a", (7, 9), &grouped(3, ""), false, How::On, 0),
             Ok(Now::On)
         );
         assert_eq!(
-            i.marks.set("host-a", (7, 9), &bare, false, How::On),
+            i.marks.set("host-a", (7, 9), &bare, false, How::On, 0),
             Ok(Now::On)
         );
         assert_eq!(listed(&i, true), (vec![2], 3));
@@ -1985,7 +1994,7 @@ mod tests {
         let first = grouped(3, "");
         i.see("host-a", &reply(7, vec![first.clone()]), 1);
         assert_eq!(
-            i.marks.set("host-a", (7, 9), &first, false, How::On),
+            i.marks.set("host-a", (7, 9), &first, false, How::On, 0),
             Ok(Now::On)
         );
         let mut next = grouped(3, "");
@@ -1997,7 +2006,7 @@ mod tests {
             "a new conversation in the marked tab"
         );
         assert_eq!(
-            i.marks.set("host-a", (7, 9), &next, false, How::Off),
+            i.marks.set("host-a", (7, 9), &next, false, How::Off, 0),
             Ok(Now::Off)
         );
         assert!(!i.private_on("host-a", 3));

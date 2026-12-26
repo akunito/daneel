@@ -1,8 +1,8 @@
 //! Private asks: a pane whose asks the reviewer (`asks.reviewer`) does not see, nor a caller that cannot say which pane it is. A pane is private
 //! by its window's group (`asks.private_groups`) or by a mark the person set on its tab (`daneel private`, the tab menu). The marks are kept by
-//! the client service in the state folder (`private`), a line each: `c:ID` or `o:ID`, the pane's Claude Code or OpenCode conversation (so the
-//! mark follows it to any machine and through a restart of its terminal server), or `w:HOST SERVER WINDOW` for a pane without one, which ends
-//! with that terminal server (a host's answer with another server drops it).
+//! the client service in the state folder (`private`), a line each: `c:ID SEEN` or `o:ID SEEN`, the pane's Claude Code or OpenCode conversation
+//! and when a poll last showed it (so the mark follows it to any machine and through a restart of its terminal server; one not seen for
+//! EXPIRE_AFTER ends), or `w:HOST SERVER WINDOW`, its tab, which ends with that terminal server (a host's answer with another server drops it).
 //!
 //! It only decides what `daneel asks` and `daneel wait` leave out: it reads the polls' answers and writes its own file. Nothing here answers or
 //! types into any pane, nor starts a program (tests/guards.rs `the_ask_inbox_only_watches` holds this file to it).
@@ -17,6 +17,12 @@ const HEADER: &str = "daneel-private 1";
 pub(crate) const MOST: usize = 512;
 /// More than MOST lines of the longest mark (`w:`, a host of 32 bytes, a server of 31, a window of 10): a larger file is not read.
 const BYTES_MOST: u64 = 64 * 1024;
+/// A conversation mark that no poll of any host has shown for this long ends (`expire`), so that marks of ended conversations do not fill
+/// MOST. Seconds.
+pub(crate) const EXPIRE_AFTER: i64 = 90 * 86_400;
+/// When a seen conversation's time is written again: a file written on every poll would cost an fsync a poll for nothing; a day is nothing
+/// against EXPIRE_AFTER.
+const SEEN_STEP: i64 = 86_400;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
@@ -72,7 +78,8 @@ pub(crate) fn id_ok(s: &str) -> bool {
 }
 
 impl Mark {
-    fn parse(line: &str) -> Option<Self> {
+    /// A mark as `list` shows it (and `daneel private off MARK` takes it).
+    pub(crate) fn parse(line: &str) -> Option<Self> {
         let (kind, rest) = line.split_at_checked(2)?;
         match kind {
             "c:" | "o:" => id_ok(rest).then(|| Mark::Conversation {
@@ -106,17 +113,18 @@ impl Mark {
         }
     }
 
-    fn line(&self, out: &mut String) {
+    /// The mark as `list` shows it, without a newline.
+    pub(crate) fn text(&self, out: &mut String) {
         use std::fmt::Write as _;
         let _ = match self {
             Mark::Conversation { claude, id } => {
-                writeln!(out, "{}:{id}", if *claude { 'c' } else { 'o' })
+                write!(out, "{}:{id}", if *claude { 'c' } else { 'o' })
             }
             Mark::Window {
                 host,
                 server,
                 window,
-            } => writeln!(out, "w:{host} {}-{} {window}", server.0, server.1),
+            } => write!(out, "w:{host} {}-{} {window}", server.0, server.1),
         };
     }
 
@@ -144,7 +152,10 @@ impl Mark {
 
 #[derive(Debug, Default)]
 pub(crate) struct Marks {
-    list: Vec<Mark>,
+    /// Each mark and, for a conversation's, when a poll last showed it (unix seconds; 0 for a window's).
+    list: Vec<(Mark, i64)>,
+    /// Conversation marks that `expire` ended since `take_expired`: the log counts them.
+    expired: usize,
     file: Option<PathBuf>,
     /// One more at each change that is to be written (asks.rs `Written` skips an older one).
     generation: u64,
@@ -159,6 +170,9 @@ impl Marks {
             file,
             ..Marks::default()
         };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
         let text = m.file.as_deref().and_then(|f| {
             let meta = std::fs::metadata(f).ok()?;
             if !meta.is_file() || meta.len() > BYTES_MOST {
@@ -167,12 +181,13 @@ impl Marks {
             std::fs::read_to_string(f).ok()
         });
         if let Some(text) = text {
-            m.parse(&text);
+            m.parse(&text, now);
         }
         m
     }
 
-    fn parse(&mut self, text: &str) {
+    /// `now`: the seen time of a conversation mark whose line has none.
+    fn parse(&mut self, text: &str, now: i64) {
         let mut lines = text.lines();
         if lines.next() != Some(HEADER) {
             return;
@@ -181,10 +196,18 @@ impl Marks {
             if self.list.len() >= MOST {
                 break;
             }
-            if let Some(mark) = Mark::parse(l)
-                && !self.list.contains(&mark)
+            // a conversation's line ends with its seen time, a window's has none
+            let (text, seen) = match l.rsplit_once(' ') {
+                Some((m, t)) if !l.starts_with("w:") => match t.parse::<i64>() {
+                    Ok(t) => (m, t),
+                    Err(_) => continue,
+                },
+                _ => (l, if l.starts_with("w:") { 0 } else { now }),
+            };
+            if let Some(mark) = Mark::parse(text)
+                && !self.list.iter().any(|(m, _)| *m == mark)
             {
-                self.list.push(mark);
+                self.list.push((mark, seen));
             }
         }
     }
@@ -193,15 +216,91 @@ impl Marks {
         let mut s = String::with_capacity(HEADER.len() + 1 + self.list.len() * 40);
         s.push_str(HEADER);
         s.push('\n');
-        for m in &self.list {
-            m.line(&mut s);
+        for (m, seen) in &self.list {
+            m.text(&mut s);
+            if matches!(m, Mark::Conversation { .. }) {
+                s.push(' ');
+                s.push_str(&seen.to_string());
+            }
+            s.push('\n');
         }
         s
     }
 
     #[cfg(test)]
-    pub(crate) fn list(&self) -> &[Mark] {
-        &self.list
+    pub(crate) fn list(&self) -> Vec<Mark> {
+        self.list.iter().map(|(m, _)| m.clone()).collect()
+    }
+
+    /// Every mark as `daneel private list` shows it, and its seen time (a conversation's; none for a window's).
+    pub(crate) fn listed(&self) -> Vec<(String, Option<i64>)> {
+        self.list
+            .iter()
+            .map(|(m, seen)| {
+                let mut t = String::new();
+                m.text(&mut t);
+                (t, matches!(m, Mark::Conversation { .. }).then_some(*seen))
+            })
+            .collect()
+    }
+
+    /// `daneel private off MARK`: that mark, as `listed` shows it, taken off. Whether there was one.
+    pub(crate) fn forget(&mut self, text: &str) -> bool {
+        let Some(mark) = Mark::parse(text) else {
+            return false;
+        };
+        let before = self.list.len();
+        self.list.retain(|(m, _)| *m != mark);
+        let gone = self.list.len() != before;
+        if gone {
+            self.changed();
+        }
+        gone
+    }
+
+    /// The conversations a poll showed (each pane's, either agent's) are seen at `now`; written again at most once a SEEN_STEP each.
+    pub(crate) fn seen(&mut self, panes: &[Pane], now: i64) {
+        let mut moved = false;
+        for (m, seen) in &mut self.list {
+            let Mark::Conversation { claude, id } = m else {
+                continue;
+            };
+            if now.saturating_sub(*seen) < SEEN_STEP {
+                continue;
+            }
+            let shown = panes.iter().any(|p| {
+                if *claude {
+                    p.claude_session == *id
+                } else {
+                    p.opencode_session == *id
+                }
+            });
+            if shown {
+                *seen = now;
+                moved = true;
+            }
+        }
+        if moved {
+            self.changed();
+        }
+    }
+
+    /// The conversation marks not seen for EXPIRE_AFTER end; `take_expired` counts them for the log.
+    pub(crate) fn expire(&mut self, now: i64) {
+        let before = self.list.len();
+        self.list.retain(|(m, seen)| {
+            !matches!(m, Mark::Conversation { .. }) || now.saturating_sub(*seen) <= EXPIRE_AFTER
+        });
+        let gone = before - self.list.len();
+        if gone > 0 {
+            self.expired += gone;
+            self.changed();
+        }
+    }
+
+    /// How many conversation marks expired since the last call.
+    pub(crate) fn take_expired(&mut self) -> usize {
+        std::mem::take(&mut self.expired)
     }
 
     /// Whether a mark names this conversation (`agent` as an ask has it: `claude`, `opencode` or empty).
@@ -213,13 +312,13 @@ impl Marks {
         };
         !id.is_empty()
             && self.list.iter().any(
-                |m| matches!(m, Mark::Conversation { claude: c, id: i } if *c == claude && i == id),
+                |(m, _)| matches!(m, Mark::Conversation { claude: c, id: i } if *c == claude && i == id),
             )
     }
 
     /// Whether a mark names that window; `None` (not known yet): whether any window of the host is marked.
     pub(crate) fn has_window(&self, host: &str, server: (u32, u64), window: Option<u32>) -> bool {
-        self.list.iter().any(|m| match m {
+        self.list.iter().any(|(m, _)| match m {
             Mark::Window {
                 host: h,
                 server: s,
@@ -231,7 +330,7 @@ impl Marks {
 
     /// Whether a mark covers that pane: its conversation (either agent's) or its window.
     fn covers(&self, host: &str, server: (u32, u64), p: &Pane) -> bool {
-        self.list.iter().any(|m| covers(m, host, server, p))
+        self.list.iter().any(|(m, _)| covers(m, host, server, p))
     }
 
     /// The mark asked for on a pane of `host`'s `server`; `group`: whether its group keeps it private whatever the marks say. On adds the pane's
@@ -244,6 +343,7 @@ impl Marks {
         p: &Pane,
         group: bool,
         how: How,
+        now: i64,
     ) -> Result<Now, Full> {
         let covered = self.covers(host, server, p);
         let on = match how {
@@ -257,16 +357,20 @@ impl Marks {
                 return Err(Full);
             }
             let (conversation, window) = Mark::of(host, server, p);
-            for m in conversation.into_iter().chain([window]) {
-                if !self.list.contains(&m) {
-                    self.list.push(m);
+            for (m, seen) in conversation
+                .map(|c| (c, now))
+                .into_iter()
+                .chain([(window, 0)])
+            {
+                if !self.list.iter().any(|(x, _)| *x == m) {
+                    self.list.push((m, seen));
                     self.changed();
                 }
             }
             return Ok(Now::On);
         }
         if covered {
-            self.list.retain(|m| !covers(m, host, server, p));
+            self.list.retain(|(m, _)| !covers(m, host, server, p));
             self.changed();
         }
         Ok(if group { Now::Group } else { Now::Off })
@@ -276,7 +380,7 @@ impl Marks {
     pub(crate) fn server_seen(&mut self, host: &str, server: Option<(u32, u64)>) {
         let before = self.list.len();
         self.list.retain(
-            |m| !matches!(m, Mark::Window { host: h, server: s, .. } if h == host && Some(*s) != server),
+            |(m, _)| !matches!(m, Mark::Window { host: h, server: s, .. } if h == host && Some(*s) != server),
         );
         if self.list.len() != before {
             self.changed();
@@ -373,15 +477,15 @@ mod tests {
     fn a_pane_is_marked_by_its_conversation_and_its_window() {
         let mut m = Marks::load(None);
         let a = pane(1, 1, "c-one", "");
-        assert_eq!(m.set("host-a", S, &a, false, How::Toggle), Ok(Now::On));
+        assert_eq!(m.set("host-a", S, &a, false, How::Toggle, 0), Ok(Now::On));
         // OpenCode's wins, as an ask names it
         let b = pane(2, 2, "c-two", "o_two");
-        assert_eq!(m.set("host-a", S, &b, false, How::On), Ok(Now::On));
+        assert_eq!(m.set("host-a", S, &b, false, How::On, 0), Ok(Now::On));
         // none, or one the agent would not keep: the window
         let c = pane(3, 3, "", "");
         let d = pane(4, 4, "bad $(x)", "");
-        m.set("host-a", S, &c, false, How::On).expect("room");
-        m.set("host-b", S, &d, false, How::On).expect("room");
+        m.set("host-a", S, &c, false, How::On, 0).expect("room");
+        m.set("host-b", S, &d, false, How::On, 0).expect("room");
         assert_eq!(
             m.list(),
             [
@@ -407,15 +511,15 @@ mod tests {
         assert!(!m.has_window("host-c", S, None));
         // on again changes nothing; toggle takes it off; off of an unmarked pane changes nothing
         let g = m.generation;
-        assert_eq!(m.set("host-a", S, &a, false, How::On), Ok(Now::On));
+        assert_eq!(m.set("host-a", S, &a, false, How::On, 0), Ok(Now::On));
         assert_eq!(m.generation, g);
-        assert_eq!(m.set("host-a", S, &a, false, How::Toggle), Ok(Now::Off));
+        assert_eq!(m.set("host-a", S, &a, false, How::Toggle, 0), Ok(Now::Off));
         assert!(!m.has_conversation("claude", "c-one") && !m.has_window("host-a", S, Some(1)));
-        assert_eq!(m.set("host-a", S, &a, false, How::Off), Ok(Now::Off));
+        assert_eq!(m.set("host-a", S, &a, false, How::Off, 0), Ok(Now::Off));
         // a pane private by its group: toggle takes its marks off and says the group keeps it
-        assert_eq!(m.set("host-a", S, &c, true, How::Toggle), Ok(Now::Group));
+        assert_eq!(m.set("host-a", S, &c, true, How::Toggle, 0), Ok(Now::Group));
         assert!(!m.has_window("host-a", S, Some(3)));
-        assert_eq!(m.set("host-a", S, &c, true, How::Toggle), Ok(Now::Group));
+        assert_eq!(m.set("host-a", S, &c, true, How::Toggle, 0), Ok(Now::Group));
     }
 
     /// Off takes every mark that covers the pane: its window's, made while it had no conversation, and its conversation's; on adds what is
@@ -424,11 +528,11 @@ mod tests {
     fn off_takes_every_mark_of_the_pane() {
         let mut m = Marks::load(None);
         let bare = pane(3, 3, "", "");
-        m.set("host-a", S, &bare, false, How::On).expect("room");
+        m.set("host-a", S, &bare, false, How::On, 0).expect("room");
         let later = pane(3, 3, "c-one", "");
-        assert_eq!(m.set("host-a", S, &later, false, How::On), Ok(Now::On));
+        assert_eq!(m.set("host-a", S, &later, false, How::On, 0), Ok(Now::On));
         assert_eq!(m.list(), [w("host-a", 3), conv("c-one")]);
-        assert_eq!(m.set("host-a", S, &later, false, How::Off), Ok(Now::Off));
+        assert_eq!(m.set("host-a", S, &later, false, How::Off, 0), Ok(Now::Off));
         assert!(m.list().is_empty(), "{:?}", m.list());
     }
 
@@ -438,36 +542,39 @@ mod tests {
         // one window mark (all in window 1) and a conversation each: two left
         for i in 0..MOST - 3 {
             let p = pane(1, 1, &format!("c{i}"), "");
-            m.set("host-a", S, &p, false, How::On).expect("room");
+            m.set("host-a", S, &p, false, How::On, 0).expect("room");
         }
         assert_eq!(m.list().len(), MOST - 2);
         // an on needs room for both its marks, and full is said marked or not
         let one_more = pane(1, 1, "c-past", "");
-        assert_eq!(m.set("host-a", S, &one_more, false, How::On), Ok(Now::On));
+        assert_eq!(
+            m.set("host-a", S, &one_more, false, How::On, 0),
+            Ok(Now::On)
+        );
         assert_eq!(m.list().len(), MOST - 1);
         assert_eq!(
-            m.set("host-a", S, &pane(2, 2, "c-new", ""), false, How::On),
+            m.set("host-a", S, &pane(2, 2, "c-new", ""), false, How::On, 0),
             Err(Full)
         );
-        assert_eq!(m.set("host-a", S, &one_more, false, How::On), Err(Full));
+        assert_eq!(m.set("host-a", S, &one_more, false, How::On, 0), Err(Full));
         // a file of more is read up to the bound
         let mut text = format!("{HEADER}\n");
         for i in 0..MOST + 5 {
             text.push_str(&format!("c:x{i}\n"));
         }
         let mut back = Marks::default();
-        back.parse(&text);
+        back.parse(&text, 0);
         assert_eq!(back.list().len(), MOST);
     }
 
     #[test]
     fn a_window_mark_ends_with_its_server() {
         let mut m = Marks::load(None);
-        m.set("host-a", S, &pane(3, 3, "", ""), false, How::On)
+        m.set("host-a", S, &pane(3, 3, "", ""), false, How::On, 0)
             .expect("room");
-        m.set("host-b", S, &pane(3, 3, "", ""), false, How::On)
+        m.set("host-b", S, &pane(3, 3, "", ""), false, How::On, 0)
             .expect("room");
-        m.set("host-a", S, &pane(1, 1, "c-one", ""), false, How::On)
+        m.set("host-a", S, &pane(1, 1, "c-one", ""), false, How::On, 0)
             .expect("room");
         let _ = m.take_write();
         m.server_seen("host-a", Some(S));
@@ -490,11 +597,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("daneel").join(FILE);
         let mut m = Marks::load(Some(file.clone()));
-        m.set("host-a", S, &pane(1, 1, "c-one", ""), false, How::On)
+        m.set("host-a", S, &pane(1, 1, "c-one", ""), false, How::On, 0)
             .expect("room");
-        m.set("host-a", S, &pane(2, 2, "", "o_two"), false, How::On)
+        m.set("host-a", S, &pane(2, 2, "", "o_two"), false, How::On, 0)
             .expect("room");
-        m.set("host-b", (12, 345), &pane(3, 3, "", ""), false, How::On)
+        m.set("host-b", (12, 345), &pane(3, 3, "", ""), false, How::On, 0)
             .expect("room");
         let w = m.take_write().expect("a change");
         assert!(m.take_write().is_none(), "written once");
@@ -502,7 +609,7 @@ mod tests {
         let text = std::fs::read_to_string(&file).expect("read");
         assert_eq!(
             text,
-            "daneel-private 1\nc:c-one\nw:host-a 7-9 1\no:o_two\nw:host-a 7-9 2\nw:host-b 12-345 3\n"
+            "daneel-private 1\nc:c-one 0\nw:host-a 7-9 1\no:o_two 0\nw:host-a 7-9 2\nw:host-b 12-345 3\n"
         );
         assert!(!text.contains("NAME-CANARY"));
         use std::os::unix::fs::PermissionsExt;
@@ -512,7 +619,7 @@ mod tests {
         assert_eq!(back.list(), m.list());
         // foreign lines are left out, a foreign header is no file of ours
         let mut odd = Marks::default();
-        odd.parse("daneel-private 1\nc:\nc:-lead\nx:abc\nw:Host 1-2 3\nw:host-a 1-2\nw:host-a 1-2 3 4\nw:host-a 1 3\nc:ok\nc:ok\n");
+        odd.parse("daneel-private 1\nc:\nc:-lead\nx:abc\nw:Host 1-2 3\nw:host-a 1-2\nw:host-a 1-2 3 4\nw:host-a 1 3\nc:ok\nc:ok\n", 0);
         assert_eq!(
             odd.list(),
             [Mark::Conversation {
@@ -521,7 +628,7 @@ mod tests {
             }]
         );
         let mut other = Marks::default();
-        other.parse("daneel-private 2\nc:ok\n");
+        other.parse("daneel-private 2\nc:ok\n", 0);
         assert!(other.list().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -535,5 +642,79 @@ mod tests {
         assert!(group_private(&groups, None), "not known: private");
         assert!(!group_private(&[], None));
         assert!(!group_private(&[], Some("secret")));
+    }
+
+    /// A conversation mark is seen when a poll shows its conversation (written again at most once a day), and ends when none has for
+    /// EXPIRE_AFTER; a window mark never ends by time (its server does that); how many ended is counted for the log.
+    #[test]
+    fn a_conversation_not_seen_for_90_days_expires() {
+        let day = 86_400;
+        let mut m = Marks::load(None);
+        m.set("host-a", S, &pane(1, 1, "c-old", ""), false, How::On, 0)
+            .expect("room");
+        m.set("host-a", S, &pane(2, 2, "c-live", ""), false, How::On, 0)
+            .expect("room");
+        let g = m.generation();
+        // shown within a day of its last time: nothing to write
+        m.seen(&[pane(2, 2, "c-live", "")], day / 2);
+        assert_eq!(m.generation(), g);
+        m.seen(&[pane(2, 2, "c-live", "")], 80 * day);
+        assert_ne!(m.generation(), g, "seen again after a day: written");
+        let g = m.generation();
+        m.expire(90 * day);
+        assert_eq!(m.take_expired(), 0, "90 days to the second: kept");
+        m.expire(90 * day + 1);
+        assert_eq!(m.take_expired(), 1);
+        assert!(!m.has_conversation("claude", "c-old"));
+        assert!(m.has_conversation("claude", "c-live"));
+        assert!(
+            m.has_window("host-a", S, Some(1)),
+            "a window mark is not ended by time"
+        );
+        assert_ne!(m.generation(), g);
+        m.expire(171 * day);
+        assert_eq!(m.take_expired(), 1, "c-live, last seen on day 80");
+        // the seen time goes to the file and comes back
+        let mut back = Marks::default();
+        back.parse(
+            "daneel-private 1\nc:a 5\no:b 6\nc:none\nc:bad x\nw:host-a 7-9 1\n",
+            99,
+        );
+        assert_eq!(
+            back.listed(),
+            [
+                ("c:a".to_owned(), Some(5)),
+                ("o:b".to_owned(), Some(6)),
+                ("c:none".to_owned(), Some(99)),
+                ("w:host-a 7-9 1".to_owned(), None),
+            ]
+        );
+        assert_eq!(
+            back.text(),
+            "daneel-private 1\nc:a 5\no:b 6\nc:none 99\nw:host-a 7-9 1\n"
+        );
+    }
+
+    /// `daneel private list` shows each mark as a line, and `off MARK` takes that one off (an ended conversation's too).
+    #[test]
+    fn a_mark_is_listed_and_taken_off_by_its_line() {
+        let mut m = Marks::load(None);
+        m.set("host-a", S, &pane(1, 1, "c-one", ""), false, How::On, 3)
+            .expect("room");
+        assert_eq!(
+            m.listed(),
+            [
+                ("c:c-one".to_owned(), Some(3)),
+                ("w:host-a 7-9 1".to_owned(), None)
+            ]
+        );
+        let g = m.generation();
+        assert!(!m.forget("c:c-two"));
+        assert!(!m.forget("c:"));
+        assert_eq!(m.generation(), g);
+        assert!(m.forget("c:c-one"));
+        assert!(m.forget("w:host-a 7-9 1"));
+        assert!(m.listed().is_empty());
+        assert_ne!(m.generation(), g);
     }
 }

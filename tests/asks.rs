@@ -1422,12 +1422,19 @@ fn a_mark_survives_a_service_restart() {
         "host-a",
         &["display-message", "-p", "-t", "main:0", "#{window_id}"],
     );
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text:?}");
+    assert_eq!(lines[0], "daneel-private 1");
+    // the conversation's mark with the time a poll last showed it
+    assert!(
+        lines[1]
+            .strip_prefix("c:c-priv-mark ")
+            .is_some_and(|t| t.parse::<i64>().is_ok()),
+        "{text:?}"
+    );
     assert_eq!(
-        text,
-        format!(
-            "daneel-private 1\nc:c-priv-mark\nw:host-a {a_server} {}\n",
-            window.trim_start_matches('@')
-        )
+        lines[2],
+        format!("w:host-a {a_server} {}", window.trim_start_matches('@'))
     );
     let withheld = |what: &str| {
         daneel_lab::until(
@@ -1599,6 +1606,17 @@ fn only_a_shell_pane_takes_a_mark_off() {
     let shell = shell_pane(&l);
     let a0 = pane_id(&l, "host-a", "main:0").to_string();
     let a_server = server(&l, "host-a");
+    l.h.tmux(
+        "host-a",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            "main:0",
+            "@claude_session",
+            "c-priv-off",
+        ],
+    );
     l.set_state("host-a", "blocked:permission");
     let _service = l.service();
     l.wait("every host", |v| served(v) && ok(v, "host-c"));
@@ -1633,6 +1651,12 @@ fn only_a_shell_pane_takes_a_mark_off() {
         &["display-message", "-p", "-t", &reviewer, "#{window_id}"],
     );
     for (pane, args) in [
+        (Some(reviewer.as_str()), vec!["private", "list"]),
+        (None, vec!["private", "list"]),
+        (
+            Some(reviewer.as_str()),
+            vec!["private", "off", "c:c-priv-off"],
+        ),
         (
             Some(reviewer.as_str()),
             vec!["private", "host-a", a_server.as_str(), a0.as_str(), "off"],
@@ -1657,14 +1681,47 @@ fn only_a_shell_pane_takes_a_mark_off() {
     assert_eq!(rc, Some(0), "{v}");
     let (list, private) = asks_from(&l, Some(&reviewer));
     assert_eq!((hosts_of(&list), private), (vec!["host-a".to_owned()], 0));
+    // the shell's pane lists the marks and takes them off by their lines, as an ended conversation's would be
+    let (rc, v) = from_pane(
+        &l,
+        Some(&reviewer),
+        &["private", "host-a", &a_server, &a0, "on"],
+    );
+    assert_eq!(rc, Some(0), "{v}");
+    let listing = in_pane(&l, Some(&shell), &["private", "list"])
+        .output()
+        .expect("spawn");
+    let listed = String::from_utf8(listing.stdout).expect("utf-8");
+    let window = l.h.tmux(
+        "host-a",
+        &["display-message", "-p", "-t", "main:0", "#{window_id}"],
+    );
+    let tab = format!("w:host-a {a_server} {}", window.trim_start_matches('@'));
+    assert_eq!(listed, format!("c:c-priv-off\n{tab}\n"));
+    for mark in ["c:c-priv-off", tab.as_str()] {
+        let (rc, v) = from_pane(&l, Some(&shell), &["private", "off", mark]);
+        assert_eq!(rc, Some(0), "{mark}: {v}");
+    }
+    let (rc, v) = from_pane(&l, Some(&shell), &["private", "off", "c:c-priv-off"]);
+    assert_eq!((rc, code(&v)), (Some(2), Some("usage")), "{v}");
+    let (rc, v) = from_pane(&l, Some(&shell), &["private", "list"]);
+    assert_eq!(rc, Some(0), "{v}");
+    assert_eq!(
+        v.get("data")
+            .and_then(|d| d.get("marks"))
+            .and_then(Value::as_array)
+            .map(<[Value]>::len),
+        Some(0),
+        "{v}"
+    );
     // a change of the marks is logged without host, pane or id
     let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
     let marked: Vec<Value> = log_events(&log, "private.marked");
-    assert_eq!(marked.len(), 2, "{log}");
+    assert_eq!(marked.len(), 5, "{log}");
     for m in &marked {
         let k = m.get("k").expect("fields").to_string();
         assert!(
-            !k.contains("host") && !k.contains(&a0) && !k.contains("pane"),
+            !k.contains("host") && !k.contains(&a0) && !k.contains("pane") && !k.contains("c-priv"),
             "{k}"
         );
     }
