@@ -204,12 +204,12 @@ impl Inbox {
     /// A host's answer: what asks opens or stays, what no longer does closes. Whether anything kept changed (the file is then written again).
     pub(crate) fn see(&mut self, host: &str, r: &Reply, now: i64) -> (Vec<Event>, bool) {
         let server = r.server.as_ref().map(|s| (s.pid, s.start_time));
-        self.see_panes(host, server, &r.panes, now)
+        self.see_panes(host, server, &r.panes, r.rejected > 0, now)
     }
 
     /// No terminal server runs on the host: every ask of its last one has ended.
     pub(crate) fn server_down(&mut self, host: &str, now: i64) -> (Vec<Event>, bool) {
-        self.see_panes(host, None, &[], now)
+        self.see_panes(host, None, &[], false, now)
     }
 
     fn see_panes(
@@ -217,6 +217,8 @@ impl Inbox {
         host: &str,
         server: Option<(u32, u64)>,
         panes: &[daneel_proto::Pane],
+        // lines were left out of the answer (a bad line, past MAX_PANES): a pane it lacks may be there still (ended.rs does the same)
+        partial: bool,
         now: i64,
     ) -> (Vec<Event>, bool) {
         let mut events = Vec::new();
@@ -272,6 +274,8 @@ impl Inbox {
                 return true;
             } else if panes.iter().any(|p| p.pane_id == a.pane) {
                 "left"
+            } else if partial {
+                return true;
             } else {
                 "gone"
             };
@@ -655,6 +659,31 @@ mod tests {
         let (ev, _) = i.server_down("host-a", 4);
         assert!(matches!(ev[..], [Event::Closed { why: "server", .. }]));
         assert!(i.open().is_empty());
+    }
+
+    /// An answer with lines left out (a bad line, past MAX_PANES) proves nothing of the panes it lacks: their asks stay, with their number.
+    #[test]
+    fn a_partial_answer_closes_only_what_it_shows() {
+        let mut i = Inbox::load(None, &[]);
+        i.see("host-a", &reply(7, vec![pane(1, "ask"), pane(2, "ask")]), 1);
+        let mut partial = reply(7, vec![pane(2, "busy")]);
+        partial.rejected = 1;
+        let (ev, _) = i.see("host-a", &partial, 2);
+        assert_eq!(
+            ev,
+            [Event::Closed {
+                pane: 2,
+                why: "left",
+                open_s: 1
+            }]
+        );
+        assert_eq!(panes(&i), [("host-a", 1, "other")]);
+        assert_eq!(i.open()[0].id, 1);
+        // another server, partial or not, closes it
+        let mut other = reply(8, vec![]);
+        other.rejected = 1;
+        let (ev, _) = i.see("host-a", &other, 3);
+        assert!(matches!(ev[..], [Event::Closed { why: "server", .. }]));
     }
 
     #[test]
