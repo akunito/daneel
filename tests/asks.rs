@@ -140,6 +140,21 @@ fn an_ask_stays_until_its_pane_no_longer_asks() {
             .mode();
         assert_eq!(mode & 0o777, 0o600);
     }
+    // the file is written after the list shows the change (outside the inbox's lock): a kill now could leave host-a's closed ask in it, to
+    // come back stale and close at the first poll (3 of 20 slow rounds, 2026-12-26). Here the kill waits for the write.
+    daneel_lab::until(
+        "host-a's ask out of the file",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            if text.contains("\thost-b\t") && !text.contains("\thost-a\t") {
+                Ok(())
+            } else {
+                Err(text)
+            }
+        },
+    );
     drop(service);
     keep_log(&mut log);
     let frozen = l.h.freeze_tmux("host-b");
