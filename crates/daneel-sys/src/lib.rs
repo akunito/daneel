@@ -364,6 +364,20 @@ pub fn nudge(pid: u32) {
     }
 }
 
+/// SIGTERM to one process of this user's, by its number: for one that this process did not start and cannot wait for (ssh's master of a
+/// shared connection, which ssh started in the background). A number can be another process's once that one is gone: callers send it only
+/// seconds after they read the number, and only a process of this user's can receive it.
+pub fn terminate(pid: u32) {
+    let Ok(pid) = c_int::try_from(pid) else {
+        return;
+    };
+    // 0 and -1 would be this process's own group and every process there is.
+    if pid > 1 {
+        // SAFETY: kill takes no pointers.
+        unsafe { kill(pid, c_int::from(SIGTERM)) };
+    }
+}
+
 /// SIGKILL to every process of the group a `new_session` program leads. Only while that program has not been waited for: afterwards its number can be another's.
 pub fn kill_group(leader: u32) {
     let Ok(pid) = c_int::try_from(leader) else {

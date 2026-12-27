@@ -1948,3 +1948,70 @@ fn a_failed_call_beside_a_poll_leaves_the_poll_alone() {
         "no poll was held beside the usage ask: this tested nothing"
     );
 }
+
+/// A stopped master whose last call never ends is ended once a call's deadline has passed: before, every timeout left one more ssh here and
+/// one more sshd session on the host, for good (audit of the stop, measured: alive 42 s later). host-a's usage command never answers; the
+/// call times out, the master is stopped, and its process is gone within the deadline and a little.
+#[test]
+fn a_stopped_connection_whose_call_never_ends_is_ended() {
+    let Some(l) = Lab::new("stopend", r#"{"interval_ms":500,"timeout_ms":1500}"#) else {
+        return;
+    };
+    let d = l.h.path("host-a");
+    let mark = d.join("usage-asked");
+    std::fs::create_dir(d.join("bin2")).expect("mkdir bin2");
+    // usage: says so, then nothing for 30 s (its sshd session stays: the remote command is still there)
+    let wrapper = format!(
+        "#!/bin/sh\ncase \" $SSH_ORIGINAL_COMMAND \" in\n*' usage '*) : >'{m}'; exec sleep 30 ;;\nesac\nexec '{real}' \"$@\"\n",
+        m = mark.display(),
+        real = d.join("bin/daneel-agent").display()
+    );
+    daneel_lab::write_program(&d.join("bin2/daneel-agent"), &wrapper);
+    force_command(
+        &l,
+        "host-a",
+        &format!("PATH={}/bin:", d.display()),
+        &format!("PATH={}/bin2:", d.display()),
+    );
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let sockets = control_sockets(&l, "host-a");
+    assert_eq!(sockets.len(), 1, "no shared connection: this tests nothing");
+    let said = Command::new("ssh")
+        .args(["-F", "/dev/null", "-O", "check", "-S"])
+        .arg(&sockets[0])
+        .arg("x")
+        .output()
+        .expect("ssh -O check");
+    let said = String::from_utf8_lossy(&said.stderr).into_owned();
+    let pid = said
+        .split("(pid=")
+        .nth(1)
+        .and_then(|s| s.split(')').next())
+        .expect("the master's pid")
+        .to_owned();
+    let alive = || {
+        Command::new("kill")
+            .args(["-0", &pid])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    let t = Instant::now();
+    while !mark.exists() {
+        assert!(
+            t.elapsed() < Duration::from_secs(30),
+            "the usage ask never came"
+        );
+        std::thread::sleep(Duration::from_millis(50)); // sleep: between two looks
+    }
+    // the call's deadline (1.5 s), then the stop, then the deadline and 2 s: gone well before the remote command ends at 30 s
+    let t = Instant::now();
+    while alive() {
+        assert!(
+            t.elapsed() < Duration::from_secs(12),
+            "the stopped master {pid} still runs {:?} after the usage ask",
+            t.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(100)); // sleep: between two looks
+    }
+}

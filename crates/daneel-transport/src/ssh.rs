@@ -295,10 +295,36 @@ impl<'a> Ssh<'a> {
 
     pub fn retire(&self, host: &Host) {
         if self.control_dir.is_some() {
-            let mut c = self.command(host);
-            c.args(["-O", "stop", "--"]).arg(&host.ssh);
-            let _ = run(&mut c, Duration::from_millis(500), 4096);
+            self.stop(host);
         }
+    }
+
+    /// `-O stop`: the master takes no new call, those on it end as they would, and it exits after the last. A call whose remote command never
+    /// ends (a host without `timeout`, a hang outside its limit) would keep it, and its sshd session, for good: one more at every renewal or
+    /// timeout (audit, measured: alive 42 s later with the command still running). So its pid, read before the stop, gets SIGTERM once a call's
+    /// deadline has passed: by then every call that was on it has given up on its own. Only in a process that lives that long (the service);
+    /// a CLI that exits first leaves it as before. Whether the stop was answered.
+    fn stop(&self, host: &Host) -> bool {
+        let mut c = self.command(host);
+        c.args(["-O", "check", "--"]).arg(&host.ssh);
+        let pid = run(&mut c, Duration::from_millis(500), 4096)
+            .ok()
+            .filter(|f| f.status.success())
+            .and_then(|f| master_pid(&f.stderr));
+        let mut c = self.command(host);
+        c.args(["-O", "stop", "--"]).arg(&host.ssh);
+        let stopped =
+            run(&mut c, Duration::from_millis(500), 4096).is_ok_and(|f| f.status.success());
+        if let (true, Some(pid)) = (stopped, pid) {
+            let after = self.config.poll_timeout + Duration::from_secs(2);
+            let _ = std::thread::Builder::new()
+                .name("ssh-stopped".into())
+                .spawn(move || {
+                    std::thread::sleep(after); // sleep: until every call on the stopped master has met its deadline
+                    daneel_sys::terminate(pid);
+                });
+        }
+        stopped
     }
 
     /// The shared connection takes no new call (`-O stop`): calls still on it end as they would, the next call makes a new one. Before, a
@@ -314,11 +340,7 @@ impl<'a> Ssh<'a> {
         let Some(socket) = self.socket(host) else {
             return;
         };
-        let mut c = self.command(host);
-        c.args(["-O", "stop", "--"]).arg(&host.ssh);
-        let stopped =
-            run(&mut c, Duration::from_millis(500), 4096).is_ok_and(|f| f.status.success());
-        if !stopped {
+        if !self.stop(host) {
             let _ = std::fs::remove_file(&socket);
         }
         self.note_answer(&socket, false);
@@ -335,6 +357,13 @@ impl<'a> Ssh<'a> {
         // A connection that is stuck does not obey; without its socket it is no longer used, and its keepalive ends it.
         let _ = std::fs::remove_file(socket);
     }
+}
+
+/// The master's pid from `-O check`'s "Master running (pid=N)" (ssh writes it on stderr, ending `\r\n`: measured, OpenSSH 10.5p1).
+fn master_pid(said: &[u8]) -> Option<u32> {
+    let s = std::str::from_utf8(said).ok()?;
+    let rest = &s[s.find("(pid=")? + 5..];
+    rest[..rest.find(')')?].parse().ok()
 }
 
 /// ssh's output to this terminal, without what osc::Strip takes out; a chunk at a time, as it comes.
@@ -1816,6 +1845,18 @@ mod offered_tests {
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
+
+    /// `-O check`'s line, as OpenSSH 10.5p1 writes it on stderr (with `\r\n`), and what is not one.
+    #[test]
+    fn the_masters_pid_is_read_from_its_check() {
+        assert_eq!(master_pid(b"Master running (pid=4242)\r\n"), Some(4242));
+        assert_eq!(
+            master_pid(b"Control socket connect(/x): No such file or directory\r\n"),
+            None
+        );
+        assert_eq!(master_pid(b"Master running (pid=)\r\n"), None);
+        assert_eq!(master_pid(b"Master running (pid=12"), None);
+    }
 
     /// A connection is renewed past its age, and when its time lies after now (a clock set back); one whose time cannot be read is kept.
     #[test]
