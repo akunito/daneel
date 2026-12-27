@@ -3209,9 +3209,14 @@ EOF
     # form, the marks' states; 2026-12-27, 3.8a, laptop): 1.134, 1.135 and 1.140 in three runs, the flag ignored 1.327 to 1.334; 48 pills
     # with a line hidden 1.233 to 1.237.
     pairs "rem rtall rem remheavy rown remhidden"
-    within rem rem rtall 1150 || { echo "$t: 40 remote pills take ${perfBest[rem.rem]} instructions, $(ratio "${perfBest[rem.rem]}" "${perfBest[rem.rtall]}") times the bar without them (${perfBest[rem.rtall]}), over 1.150" >&2; exit 1; }
-    if within rem remheavy rtall 1150; then echo "$t: the remote bound does not see the line flag ignored: $(ratio "${perfBest[rem.remheavy]}" "${perfBest[rem.rtall]}") times, within 1.150" >&2; exit 1; fi
-    echo "$t: 40 remote pills at bar.rows_max 12: a redraw ${perfBest[rem.rem]} instructions, $(ratio "${perfBest[rem.rem]}" "${perfBest[rem.rtall]}") times the same bar without them (bound 1.150; the line flag ignored $(ratio "${perfBest[rem.remheavy]}" "${perfBest[rem.rtall]}"), red against it), $(ratio "${perfBest[rem.rem]}" "${perfBest[rem.rown]}") times tmux's own"
+    # The bound is absolute since 2026-12-27 (coordinator, after B3's re-audit): the instructions the 40 pills ADD to the same bar, a pill,
+    # at most 300 thousand. A ratio against the bar without them grew with every cut of that bar and would go red in an unrelated land.
+    # Measured from the three runs above: 247, 249 and 259 thousand a pill; the line flag ignored about 600 thousand, red against it.
+    # The ratio stays printed, with no verdict.
+    perPill() { local x=${perfBest[rem.$1]} y=${perfBest[rem.rtall]}; echo $(((x - y) / 40)); }
+    [ "$(perPill rem)" -le 300000 ] || { echo "$t: 40 remote pills add $(perPill rem) instructions a pill to the bar without them, over 300000" >&2; exit 1; }
+    if [ "$(perPill remheavy)" -le 300000 ]; then echo "$t: the remote bound does not see the line flag ignored: $(perPill remheavy) a pill, within 300000" >&2; exit 1; fi
+    echo "$t: 40 remote pills at bar.rows_max 12: a redraw ${perfBest[rem.rem]} instructions, $(perPill rem) added a pill (bound 300000; the line flag ignored $(perPill remheavy), red against it); $(ratio "${perfBest[rem.rem]}" "${perfBest[rem.rtall]}") times the same bar without them (no verdict), $(ratio "${perfBest[rem.rem]}" "${perfBest[rem.rown]}") times tmux's own"
     # with a line of them hidden: the same 42 pills drawn and ▼ coloured by the states under it (the local tabs' walk of the mark and the
     # remote lines' formats): no bound, said
     echo "$t: 48 remote pills, a line of them hidden: $(ratio "${perfBest[rem.remhidden]}" "${perfBest[rem.rtall]}") times the same bar without them (no bound)"
