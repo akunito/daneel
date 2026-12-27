@@ -4,12 +4,18 @@
 set -eu
 map=docs/features.md
 bad=0
+# The table's rows, read once; matched with case, not `| grep -q`: a grep -q that stops reading made the writer before it print "write
+# error: Broken pipe" dozens of times in every commit hook as the table grew.
+rows=$(grep '^| ' "$map")
 # shellcheck disable=SC2013 # ids are single words
 for id in $(sed -n 's/^        id: "\([a-z_.]*\)",$/\1/p' crates/daneel-core/src/action.rs); do
-	grep '^| ' "$map" | grep -qF "\`$id\`" || {
+	case $rows in
+	*"\`$id\`"*) ;;
+	*)
 		echo "check-feature-map: the action $id has no row in $map" >&2
 		bad=1
-	}
+		;;
+	esac
 done
 # Every path of the table exists.
 # shellcheck disable=SC2016 # the backticks are Markdown's, not the shell's
@@ -35,6 +41,6 @@ awk -F'|' '/^\|---/ { rows = 1; next } rows && /^\| / { print $7 }' "$map" | whi
 			;;
 		esac
 	done
-done | grep -q bad && bad=1
+done | grep bad >/dev/null && bad=1
 [ "$bad" = 0 ] || exit 1
 echo "check-feature-map: ok"
