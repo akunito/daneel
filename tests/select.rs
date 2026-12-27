@@ -665,3 +665,59 @@ fn a_chosen_pill_shows_over_the_picture() {
         now == before
     });
 }
+
+/// Two Ctrl+clicks sent back to back, the first one's write of DANEEL_SEL slowed: neither is lost. Each click's `daneel select` reads the
+/// variable, changes this client's records and writes them; if the second click's run could read before the first one's write, the first
+/// write would take the second's pill out (the coordinator's reading of two red runs at a load of 30 to 40). The binding's run-shell without
+/// -b holds the client's queue, so the second waits (select.nix `act`): this measures that it does. The slowing is in the tmux that the first
+/// run calls, before its `set-environment`, so the window between its read and its write is 1.5 s (red with `run-shell -b`, measured).
+#[test]
+fn two_quick_clicks_while_the_first_is_slow_are_both_kept() {
+    let Some(d) = tabs("selquick") else {
+        return;
+    };
+    let c = client(&d);
+    let real = d.here.ok(&["show-options", "-gqv", "@daneel_select_cmd"]);
+    let root = d.here.root();
+    let (mark, slowed) = (root.join("first"), root.join("slowed"));
+    std::fs::create_dir_all(root.join("slow/bin")).expect("mkdir");
+    let program = |path: &std::path::Path, text: String| daneel_lab::write_program(path, &text);
+    let select = root.join("slow/select");
+    program(
+        &select,
+        format!(
+            "#!/bin/sh\nif [ ! -e '{m}' ]; then : >'{m}'; SLOW_WRITE=1; export SLOW_WRITE; fi\nREAL_TMUX=$(command -v tmux); export REAL_TMUX\nPATH='{bin}':$PATH exec {real} \"$@\"\n",
+            m = mark.display(),
+            bin = root.join("slow/bin").display(),
+            real = real.trim()
+        ),
+    );
+    program(
+        &root.join("slow/bin/tmux"),
+        format!(
+            "#!/bin/sh\nif [ -n \"${{SLOW_WRITE:-}}\" ]; then case \" $* \" in *' set-environment '*) : >'{s}'; sleep 1.5 ;; esac; fi\nexec \"$REAL_TMUX\" \"$@\"\n",
+            s = slowed.display()
+        ),
+    );
+    d.here.ok(&[
+        "set-option",
+        "-g",
+        "@daneel_select_cmd",
+        select.to_str().expect("utf-8"),
+    ]);
+    // one write of the terminal: both presses reach tmux at once, the second while the first's select waits to write
+    let both = format!(
+        "{}{}",
+        bytes(CTRL, d.at("bravo")),
+        bytes(CTRL, d.at("echo"))
+    );
+    send(&d, "lab:0", &both);
+    wait_chosen(&d, &c, "bravo echo");
+    assert!(
+        slowed.exists(),
+        "the first click's write was not slowed: this tested nothing"
+    );
+    // a late write would undo one of them
+    std::thread::sleep(std::time::Duration::from_secs(2)); // sleep: longer than the slowed write
+    assert_eq!(chosen(&d, &c).trim(), "bravo echo");
+}
