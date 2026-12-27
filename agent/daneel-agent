@@ -128,15 +128,23 @@ fail() {
 }
 
 # tq_both / tq_quiet / tq_err TMUX-ARGUMENT...: tmux run with its output in a file, then that file printed: a frozen server keeps a killed
-# client's stdout and stderr open (tests/tmux_facts.rs), so `$($limit tmux …)` never ended and the verb a person started hung for good
-# (tests/agent.rs a_frozen_server_holds_up_no_verb_a_person_starts). The exit status is tmux's. tq_quiet drops the errors; tq_err sends
-# tmux's output to fd 3 (the client) and prints only its errors.
+# client's stdout open (tests/tmux_facts.rs; its stderr not: measured on 3.8a, ended in 0.3 s), so `$($limit tmux …)` never ended and the
+# verb a person started hung for good (tests/agent.rs a_frozen_server_holds_up_no_verb_a_person_starts). The exit status is tmux's.
+# tq_quiet drops the errors; tq_err sends tmux's output to fd 3 (the client) and prints only its errors. Where no temporary file can be made
+# the old form runs (straight into the caller's $()): a frozen server then holds it, as before, but the verb still works on a live one.
 # shellcheck disable=SC2086 # $limit is a command and its arguments
 # shellcheck disable=SC2329 # the verbs on_server runs call it
 tq_run() {
 	tq_how=$1
 	shift
-	tq_f=$(mktemp) || return 125
+	if ! tq_f=$(mktemp 2>/dev/null); then
+		case $tq_how in
+		both) $limit tmux "$@" 2>&1 ;;
+		quiet) $limit tmux "$@" 2>/dev/null ;;
+		err) $limit tmux "$@" 2>&1 >&3 ;;
+		esac
+		return
+	fi
 	case $tq_how in
 	both) $limit tmux "$@" >"$tq_f" 2>&1 ;;
 	quiet) $limit tmux "$@" >"$tq_f" 2>/dev/null ;;

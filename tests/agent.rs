@@ -3768,6 +3768,7 @@ fn a_frozen_server_holds_up_no_verb_a_person_starts() {
     let server = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
     let pane = s.ok(&["display-message", "-p", "-t", "lab:0", "#{pane_id}"]);
     let pane = pane.trim_start_matches('%');
+    let window = s.ok(&["display-message", "-p", "-t", "lab:0", "#{window_id}"]);
     let pid = s.ok(&["display-message", "-p", "#{pid}"]);
     let kill = |sig: &str| {
         let st = Command::new("kill").args([sig, &pid]).status();
@@ -3779,14 +3780,14 @@ fn a_frozen_server_holds_up_no_verb_a_person_starts() {
         vec!["unseen", &server, pane, "sleep"],
         vec!["rename", &server, pane, "a-name"],
         vec!["retitle", &server, pane, "a-title"],
-        vec!["unrename", &server, pane, "@0", "left", "old", "1"],
+        vec!["unrename", &server, pane, &window, "left", "old", "on"],
         vec!["close", &server, "_dnl_1"],
         // history is left out: its limit is 50 s on purpose (a whole history over a slow link), so it ends, only later than this bound
         vec![
-            "new-check",
+            "new",
             &server,
             home.to_str().expect("utf-8"),
-            "sh",
+            "shell",
             "n",
             NONCE,
         ],
@@ -3822,8 +3823,19 @@ fn a_frozen_server_holds_up_no_verb_a_person_starts() {
         let took = t.elapsed();
         kill("-CONT");
         let st = st.expect("spawn agent");
-        if took >= std::time::Duration::from_secs(5) || st.code() == Some(137) {
-            slow.push(format!("{} {took:?} {st:?}", v[0]));
+        // each must have reached tmux and given up on it: an answer before that (a refused argument) would test nothing (audit). close
+        // says no_server: an empty answer is a server that is not there, for it (close_on).
+        let said = std::fs::read_to_string(&out).unwrap_or_default();
+        let want = if v[0] == "close" {
+            "ERR no_server"
+        } else {
+            "ERR tmux_timeout"
+        };
+        if took >= std::time::Duration::from_secs(5)
+            || st.code() == Some(137)
+            || !said.starts_with(want)
+        {
+            slow.push(format!("{} {took:?} {st:?} {said:?}", v[0]));
         }
     }
     assert!(slow.is_empty(), "held up by a frozen server: {slow:#?}");
