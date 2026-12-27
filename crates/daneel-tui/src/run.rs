@@ -1,6 +1,6 @@
 use crate::model::{Own, Panel, Peek, Then, Undo};
 use daneel_client::panel::Answer;
-use daneel_client::{InboxReader, Waiting, own, panel_now};
+use daneel_client::{InboxReader, Waiting, own, panel_now, panel_rows};
 use daneel_core::config::Config;
 use daneel_core::{Code, Error};
 use daneel_i18n::errors;
@@ -58,6 +58,7 @@ fn configure(panel: &mut Panel, config: &Config) {
     panel.continues = config.sync_command.is_some();
     panel.preview_lines = usize::from(config.open.preview_lines);
     panel.show_shells(config.open.show_shells);
+    panel.ask_text = config.open.ask_text;
     panel.groups_on(config.open.groups);
     panel.streamed(
         config
@@ -359,7 +360,8 @@ pub fn run(
         // the last tags read: a read that fails or is slow keeps them (no folder comes and goes); none before the first
         let mut tags: Option<daneel_client::group::Tags> = None;
         loop {
-            let mut answer = panel_now(&config, &runtime);
+            // the panel's own list: with panel.ask_text the asking rows' questions
+            let mut answer = panel_rows(&config, &runtime, config.open.ask_text);
             // Which of the two has the old one?
             if answer == Answer::OtherConfig
                 && let Some(c) = reload().filter(|c| *c != config)
@@ -370,7 +372,7 @@ pub fn run(
                     return;
                 }
                 config = c;
-                answer = panel_now(&config, &runtime);
+                answer = panel_rows(&config, &runtime, config.open.ask_text);
             }
             // empty, with nothing read, under a configuration with no inbox
             let waiting = inbox.waiting(&config);

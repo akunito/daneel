@@ -911,6 +911,7 @@ fn far_sessions_are_read_by_checked_keys() {
         group_said: false,
         usage: crate::panel::Usage::None,
         review: None,
+        question: None,
         session: "main".into(),
         window: 3,
         pane_id: 7,

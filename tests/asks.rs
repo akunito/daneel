@@ -2094,3 +2094,103 @@ fn a_wait_right_after_a_prompt_never_takes_last_turns_done() {
     let after = l.calls("host-a") - polls;
     assert!((1..=2).contains(&after), "{after} polls after the set");
 }
+
+/// End to end through the lab (real sshd, the repo's agent, the service): a pane asks with a question that holds a token. With
+/// panel.ask_text (the asker's own configuration) `daneel asks --json` gives it in `question`, the token taken out where the snapshot arrived
+/// (the transport's redaction, on the service's path), `ls --json` too, and the plain line says it after the fixed words. The same service
+/// asked by a CLI whose setting is off (another configuration file, the same hash): `question` null, the text nowhere in `asks` or `ls`.
+/// Answered, with the option left behind by a hook that did not clear it: no question for a pane that no longer asks.
+#[test]
+fn asks_give_the_question_only_with_the_setting() {
+    const ON: &str = r#","panel":{"ask_text":true}"#;
+    let Some(l) = Lab::with("askq", r#"{"interval_ms":500}"#, &[], |_| ON.to_owned()) else {
+        return;
+    };
+    std::fs::create_dir_all(l.h.path("c2/daneel")).expect("mkdir");
+    let with_on = std::fs::read_to_string(l.h.path("c/daneel/config.json")).expect("read");
+    assert!(with_on.contains(ON), "{with_on}");
+    std::fs::write(l.h.path("c2/daneel/config.json"), with_on.replace(ON, "")).expect("write");
+    let off = |args: &[&str]| {
+        l.daneel(args)
+            .env("XDG_CONFIG_HOME", l.h.path("c2"))
+            .output()
+            .expect("spawn")
+    };
+    let _service = l.service();
+    l.wait("both hosts", served);
+    l.h.tmux(
+        "host-a",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            "main:0",
+            "@claude_q",
+            "Allow Bash: export API_TOKEN=hunter2 && curl https://example.org",
+        ],
+    );
+    l.set_state("host-a", "blocked:permission");
+    let list = wait_asks(&l, "the ask with its question", |v| {
+        v.len() == 1 && v[0].get("question").and_then(Value::as_str).is_some()
+    });
+    let q = field(&list[0], "question")
+        .as_str()
+        .expect("text")
+        .to_owned();
+    assert!(
+        q.starts_with("Allow Bash: export API_TOKEN=") && !q.contains("hunter2"),
+        "{q}"
+    );
+    let line =
+        String::from_utf8(l.daneel(&["asks"]).output().expect("spawn").stdout).expect("utf-8");
+    assert!(
+        line.contains(" question: Allow Bash: export API_TOKEN=") && !line.contains("hunter2"),
+        "{line}"
+    );
+    let pane_of = |v: &Value| {
+        host(v, "host-a")
+            .and_then(|h| h.get("panes"))
+            .and_then(Value::as_array)
+            .and_then(|p| p.first())
+            .cloned()
+            .unwrap_or_else(|| panic!("{v}"))
+    };
+    let (_, v) = l.ls();
+    assert_eq!(
+        pane_of(&v).get("question").and_then(Value::as_str),
+        Some(q.as_str()),
+        "{v}"
+    );
+    assert!(!v.to_string().contains("hunter2"), "{v}");
+    // the setting off: the same service, nothing of it
+    let (rc, v) = envelope(&off(&["--json", "asks"]));
+    assert_eq!(rc, Some(0), "{v}");
+    let a = v
+        .get("data")
+        .and_then(|d| d.get("asks"))
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .cloned()
+        .unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(a.get("question"), Some(&Value::Null), "{v}");
+    assert!(!v.to_string().contains("Allow Bash"), "{v}");
+    let plain = String::from_utf8(off(&["asks"]).stdout).expect("utf-8");
+    assert!(
+        plain.contains("permission") && !plain.contains("question"),
+        "{plain}"
+    );
+    let (_, v) = envelope(&off(&["--json", "ls"]));
+    assert!(
+        !v.to_string().contains("Allow Bash")
+            && pane_of(v.get("data").expect("data"))
+                .get("question")
+                .is_none(),
+        "{v}"
+    );
+    // answered, @claude_q left as it was: the ask closes, and no pane has a question
+    l.set_state("host-a", "busy");
+    wait_asks(&l, "answered", |v| v.is_empty());
+    let (_, v) = l.ls();
+    assert_eq!(pane_of(&v).get("question"), Some(&Value::Null), "{v}");
+    assert!(!v.to_string().contains("Allow Bash"), "{v}");
+}

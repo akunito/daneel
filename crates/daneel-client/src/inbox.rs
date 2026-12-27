@@ -1295,6 +1295,44 @@ mod tests {
         }
     }
 
+    /// An asking pane's question (snapshot5) is conversation text, which section 1 never carries: the report of a pane with one is
+    /// byte for byte the report of the same pane without, with the window's name on or off.
+    #[test]
+    fn a_question_changes_nothing_of_the_report() {
+        let asking = pane(7, "main", "blocked:permission", "conversation-id-123");
+        let asked = daneel_proto::Pane {
+            question: Some("Allow Bash: rm -rf /srv/projects/private-repo?".to_owned()),
+            ..asking.clone()
+        };
+        for report_window in [false, true] {
+            let body = |p: &daneel_proto::Pane| {
+                let (_d, mut r) = rids(&format!("inbox-question-{report_window}"));
+                let reply = Reply {
+                    panes: vec![p.clone()],
+                    ..reply()
+                };
+                let (list, _, left_out) = sessions(
+                    &on(report_window),
+                    &reply,
+                    &[],
+                    &mut r,
+                    &mut Vec::new(),
+                    150,
+                    &mut || Ok(spell(&[3; 16])),
+                );
+                assert_eq!(left_out, None);
+                assert_eq!(list.len(), 1);
+                report("host-a", 180, None, &list)
+            };
+            let (without, with) = (body(&asking), body(&asked));
+            assert_eq!(without, with);
+            assert!(
+                !with.contains("Allow") && !with.contains("private-repo"),
+                "{with}"
+            );
+        }
+    }
+
     #[test]
     fn a_pane_without_an_id_waits_and_says_so() {
         let (_d, mut r) = rids("inbox-unwritten");

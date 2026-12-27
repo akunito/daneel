@@ -42,14 +42,15 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
             unanswered_since: None,
         })
         .collect();
-    let mut r = render(&rows, Source::Hosts);
+    let mut r = render(&rows, Source::Hosts, config.open.ask_text);
     // what a running service last cut of the bar: it knows that, whoever was asked for the panes
     let budget = runtime.and_then(|rt| crate::service::budget(config, rt));
     r.push_data("bar_budget", crate::status::Cut::json(budget));
     Ok(r)
 }
 
-pub(crate) fn render(rows: &[Row], source: Source) -> Report {
+/// `ask_text`: panel.ask_text of the asker, which says whether each pane gets `question` (pane_json).
+pub(crate) fn render(rows: &[Row], source: Source, ask_text: bool) -> Report {
     let mut text = String::new();
     let mut hosts = Vec::with_capacity(rows.len());
     let mut total = Counts::default();
@@ -76,7 +77,7 @@ pub(crate) fn render(rows: &[Row], source: Source) -> Report {
             }
             describe(&mut text, row.host, r);
         }
-        hosts.push(Value::Object(host_json(row, true)));
+        hosts.push(Value::Object(host_json(row, true, ask_text)));
     }
     let data = Value::object([
         ("source", Value::from(source.name())),
@@ -91,7 +92,7 @@ pub(crate) fn render(rows: &[Row], source: Source) -> Report {
 }
 
 /// `counts`: they take a while where there are very many panes.
-pub(crate) fn host_json(row: &Row, counts: bool) -> Vec<(String, Value)> {
+pub(crate) fn host_json(row: &Row, counts: bool, ask_text: bool) -> Vec<(String, Value)> {
     let mut o = vec![
         ("host".to_owned(), Value::from(row.host)),
         ("ok".to_owned(), Value::Bool(row.error.is_none())),
@@ -122,7 +123,12 @@ pub(crate) fn host_json(row: &Row, counts: bool) -> Vec<(String, Value)> {
             ("agent".to_owned(), Value::from(r.agent.version.as_str())),
             (
                 "panes".to_owned(),
-                Value::Array(r.panes.iter().map(|p| pane_json(p, &row.snoozed)).collect()),
+                Value::Array(
+                    r.panes
+                        .iter()
+                        .map(|p| pane_json(p, &row.snoozed, ask_text))
+                        .collect(),
+                ),
             ),
         ]);
         if counts {
@@ -192,8 +198,9 @@ fn server_json(s: &Server) -> Value {
     ])
 }
 
-/// `snoozed`: when its snooze ends (Unix time), 0 when none holds it (the panel's rows say it so too; hand check, 2026-12-14).
-pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)]) -> Value {
+/// `snoozed`: when its snooze ends (Unix time), 0 when none holds it (the panel's rows say it so too; hand check, 2026-12-14). `ask_text`
+/// (panel.ask_text): the pane gets `question`, its agent's question (`question_of`), null when none; without it no such key, and the text nowhere.
+pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)], ask_text: bool) -> Value {
     let until = snoozed.iter().find(|z| z.0 == p.pane_id).map_or(0, |z| z.1);
     let state = AgentState::from_wire(&p.state);
     let shown = believe(p);
@@ -244,7 +251,23 @@ pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)]) -> Value {
         let named = Some(g.as_str()).filter(|g| crate::group::name_ok(g));
         o.push(("group".to_owned(), named.map_or(Value::Null, Value::from)));
     }
+    if ask_text && let Value::Object(o) = &mut v {
+        o.push((
+            "question".to_owned(),
+            question_of(p).map_or(Value::Null, Value::from),
+        ));
+    }
     v
+}
+
+/// The question a pane's agent asks (snapshot5), only while the pane asks as believe judges it: a question kept beside a working state (an
+/// agent of another make) or an ended agent's is none. Conversation text, redacted where the snapshot arrived (daneel-transport); shown only
+/// with panel.ask_text, never logged, never in the inbox report.
+pub fn question_of(p: &Pane) -> Option<&str> {
+    match believe(p).state {
+        Some(AgentState::Blocked(_)) => p.question.as_deref(),
+        _ => None,
+    }
 }
 
 /// The panes of a list (`Report::json`) as lines to pick from: host, pane id, state, session:window, window name and path, separated by tabs. No field can
@@ -320,7 +343,7 @@ mod tests {
                 asleep_since: None,
                 unanswered_since: None,
             };
-            let v = render(&[row], Source::Hosts).json;
+            let v = render(&[row], Source::Hosts, false).json;
             let data = v.get("data").expect("data").clone();
             let pane = data
                 .get("hosts")
@@ -403,7 +426,7 @@ mod tests {
             unanswered_since: None,
         };
         let counts = |rows: &[Row]| {
-            let v = render(rows, Source::Service).json;
+            let v = render(rows, Source::Service, false).json;
             let data = v.get("data").expect("data").clone();
             let get = |c: &Value, k: &str| c.get(k).and_then(Value::as_i64);
             let total = data.get("counts").expect("counts").clone();
@@ -436,7 +459,7 @@ mod tests {
             [Some(0), Some(2), Some(0), Some(2), Some(1)]
         );
         // and each pane says whether, and until when
-        let v = render(&[row(1)], Source::Service).json;
+        let v = render(&[row(1)], Source::Service, false).json;
         let panes = v
             .get("data")
             .and_then(|d| d.get("hosts"))
@@ -447,5 +470,69 @@ mod tests {
             .expect("panes");
         let of = |i: usize| panes[i].get("snoozed").and_then(Value::as_i64);
         assert_eq!((of(0), of(1), of(2)), (Some(1005), Some(0), Some(0)));
+    }
+
+    /// `ls --json` gives an asking pane's question only with panel.ask_text: off, no `question` key at all, the text nowhere in the
+    /// answer; on, the question of a pane that asks and null for every other (a working pane's stale question never, an ended agent's never).
+    #[test]
+    fn ls_gives_the_question_only_with_the_setting() {
+        const Q: &str = "Allow Bash: rm -rf build?";
+        // the pane's own shell in front of one whose start command names no agent: an agent that ended
+        let line = |id: u32, state: &str, command: &str| {
+            let pane = format!("%{id}");
+            let (start, own) = if command == "zsh" {
+                ("0", "1")
+            } else {
+                ("1", "-")
+            };
+            let f = [
+                "s", "1", "@7", &pane, "w", command, state, "", "", "1", "1", "0", "17", "/tmp/x",
+                "t", "0", start, own, "", Q,
+            ];
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        };
+        let text = format!(
+            "DANEEL 1 0 hello,snapshot5 UP 42 99 3.8a\n{}\n{}\n{}\nEND n\n",
+            line(5, "blocked:permission", "claude"),
+            line(6, "busy", "claude"),
+            line(7, "ask", "zsh")
+        );
+        let reply = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        assert!(reply.panes.iter().all(|p| p.question.as_deref() == Some(Q)));
+        let row = Row {
+            host: "host-a",
+            error: None,
+            reply: Some(&reply),
+            age: Some(Duration::ZERO),
+            snoozed: Vec::new(),
+            since: &[],
+            asleep_since: None,
+            unanswered_since: None,
+        };
+        let panes = |on: bool| {
+            let v = render(std::slice::from_ref(&row), Source::Service, on).json;
+            let panes = v
+                .get("data")
+                .and_then(|d| d.get("hosts"))
+                .and_then(|h| h.as_array())
+                .and_then(|h| h.first())
+                .and_then(|h| h.get("panes"))
+                .and_then(|p| p.as_array())
+                .expect("panes")
+                .to_vec();
+            (v.to_string(), panes)
+        };
+        let (all, off) = panes(false);
+        assert!(!all.contains(Q), "{all}");
+        assert!(off.iter().all(|p| p.get("question").is_none()), "{all}");
+        let (_, on) = panes(true);
+        let q = |i: usize| on[i].get("question").cloned();
+        assert_eq!(q(0), Some(Value::from(Q)));
+        assert_eq!(
+            q(1),
+            Some(Value::Null),
+            "a working pane's question is stale"
+        );
+        assert_eq!(q(2), Some(Value::Null), "an ended agent asks nothing");
     }
 }

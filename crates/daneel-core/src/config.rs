@@ -92,6 +92,9 @@ pub struct OnOpen {
     pub show_shells: bool,
     /// `panel.groups`: the rows of a group stand under its folder.
     pub groups: bool,
+    /// `panel.ask_text`: an asking row shows its agent's question, and `daneel asks` and `ls --json` give it. Off by default: conversation
+    /// text on more screens is the owner's choice. The asker sends it with its request, so the service needs no reload for it.
+    pub ask_text: bool,
 }
 
 impl std::hash::Hash for OnOpen {
@@ -832,6 +835,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         palette_history: pv.bool("palette_history")?.unwrap_or(true),
         show_shells: t.table("panel")?.bool("show_shells")?.unwrap_or(false),
         groups: t.table("panel")?.bool("groups")?.unwrap_or(true),
+        ask_text: t.table("panel")?.bool("ask_text")?.unwrap_or(false),
     };
 
     let mut hosts = Vec::new();

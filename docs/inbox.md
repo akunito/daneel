@@ -24,7 +24,7 @@ Only Daneel's service sends it; the bar, the panel and the CLI never call the se
 - `order`: the id of the order last pasted into this session (or cut off on its way there), from the service's own records.
 - `project`, and `projects:[…]` (the whole list): only with `inbox.report_project = true` (off by default), words of this machine's own project list (section 2), never a folder's name.
 - `window`: only with `inbox.report_window = true` (off by default): the window's name, cleaned, at most 64 characters.
-- **Never**: a path, a pane or window title, the screen or its history, a command, the text of a question, the conversation's id, a pane number.
+- **Never**: a path, a pane or window title, the screen or its history, a command, the text of a question (not with `panel.ask_text` either, which shows it on this machine's panel only), the conversation's id, a pane number.
 
 **The random id** is made by the machine's own Daneel service once the pane's conversation id is set, kept on the pane (`@daneel_rid`) and in the service's own file `$XDG_STATE_HOME/daneel/rids` (0600, written and synced the moment it is made). A restart never makes a second one; a continued or moved conversation keeps its id, a fork gets a new one; two panes of one conversation: the older keeps it, the newer gets a new one. `inbox.new_rid_each_start = true` gives a new id at each start. Other machines see the id through Daneel's snapshot (an opt-in verb that old clients never ask), so no update has to land on all machines at once.
 

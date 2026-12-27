@@ -192,6 +192,9 @@ pub struct PaneRow {
     /// The reviewer's note on its open ask (`daneel review`, asks.rs), passed by `review_refused` again here; drawn labelled as a review,
     /// never as the agent's words.
     pub review: Option<String>,
+    /// Its agent's question (snapshot5), sent only to a panel whose panel.ask_text is on and only while the pane asks (`list::question_of`);
+    /// as the screen may draw it (`asks::question_shown`), made once for each answer of the service. The view draws it on an asking row only.
+    pub question: Option<String>,
 }
 
 /// What the panel says of a row's use: the share of its Claude session in what all of this machine's sessions used, weighted by token kind and
@@ -265,12 +268,14 @@ impl HostPanes {
 /// The second says whether what is known about the host still holds.
 /// The third: the panes of it that are snoozed, and until when (Unix time).
 /// With `stale_ms` and `stale_counts`, so that the panel judges a silent host as the service does.
+/// `ask_text`: the panel asked with panel.ask_text on, and each pane gets its question (`list::pane_json`).
 pub(crate) fn to_wire<'a>(
     rows: impl Iterator<Item = (Row<'a>, bool, Vec<(u32, i64)>, Option<i64>)>,
     stale: Stale,
+    ask_text: bool,
 ) -> Value {
     let hosts = rows.map(|(row, current, snoozed, down)| {
-        let mut o = host_json(&row, false);
+        let mut o = host_json(&row, false, ask_text);
         if !snoozed.is_empty()
             && let Some((_, Value::Array(panes))) = o.iter_mut().find(|(k, _)| k == "panes")
         {
@@ -599,6 +604,10 @@ fn pane(v: &Value) -> Option<PaneRow> {
         group_said: v.get("group").is_some(),
         usage: Usage::from_wire(v.get("use")),
         review: text(v, "review").filter(|r| crate::asks::review_refused(r).is_none()),
+        question: v
+            .get("question")
+            .and_then(Value::as_str)
+            .and_then(crate::asks::question_shown),
     })
 }
 
@@ -687,7 +696,12 @@ mod tests {
             unanswered_since: Some(7),
             since: &[],
         };
-        let wire = to_wire([(row, true, vec![], None)].into_iter(), Stale::DEFAULT).to_string();
+        let wire = to_wire(
+            [(row, true, vec![], None)].into_iter(),
+            Stale::DEFAULT,
+            false,
+        )
+        .to_string();
         let v = daneel_json::parse(&wire).expect("JSON");
         let Some(Answer::Hosts(h)) = from_wire(&v) else {
             panic!("{wire}");
@@ -752,7 +766,7 @@ mod tests {
             (row(Some(&e), None), false, vec![], None),
             (row(None, None), false, vec![], None),
         ];
-        let wire = to_wire(rows.into_iter(), Stale::DEFAULT).to_string();
+        let wire = to_wire(rows.into_iter(), Stale::DEFAULT, false).to_string();
         let v = daneel_json::parse(&wire).expect("JSON");
         let Some(Answer::Hosts(hosts)) = from_wire(&v) else {
             panic!("{wire}");
@@ -772,6 +786,7 @@ mod tests {
         let wire = to_wire(
             [(row(Some(&auth), None), true, vec![], None)].into_iter(),
             Stale::DEFAULT,
+            false,
         )
         .to_string();
         let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
@@ -788,6 +803,7 @@ mod tests {
             let wire = to_wire(
                 [(row(Some(e), None), true, vec![], None)].into_iter(),
                 Stale::DEFAULT,
+                false,
             )
             .to_string();
             let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON"))
@@ -840,6 +856,7 @@ mod tests {
         let wire = to_wire(
             [(row(Some(&e), Some(&reply)), true, vec![], None)].into_iter(),
             short,
+            false,
         )
         .to_string();
         let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
@@ -854,6 +871,7 @@ mod tests {
         let wire = to_wire(
             [(row(Some(&e), Some(&reply)), true, vec![], None)].into_iter(),
             off,
+            false,
         )
         .to_string();
         let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
@@ -890,6 +908,7 @@ mod tests {
             group_said: false,
             usage: Usage::None,
             review: None,
+            question: None,
             session: "s".into(),
             window: 0,
             pane_id: 1,
@@ -928,7 +947,11 @@ mod tests {
             asleep_since: None,
             unanswered_since: None,
         };
-        let wire = to_wire([(sent, true, vec![], None)].into_iter(), Stale::DEFAULT);
+        let wire = to_wire(
+            [(sent, true, vec![], None)].into_iter(),
+            Stale::DEFAULT,
+            false,
+        );
         let Some(Answer::Hosts(h)) = from_wire(&wire) else {
             panic!("{wire}");
         };
@@ -956,6 +979,7 @@ mod tests {
             group_said: false,
             usage: Usage::None,
             review: None,
+            question: None,
             session: "s".into(),
             window: 0,
             pane_id: 1,
@@ -1050,7 +1074,7 @@ mod tests {
                 question: None,
                 group: None,
             };
-            super::pane(&crate::list::pane_json(&p, &[]))
+            super::pane(&crate::list::pane_json(&p, &[], false))
                 .expect("a pane")
                 .claude_session
         };
@@ -1110,7 +1134,11 @@ mod tests {
             asleep_since: None,
             unanswered_since: None,
         };
-        let mut wire = to_wire([(row, true, vec![], None)].into_iter(), Stale::DEFAULT);
+        let mut wire = to_wire(
+            [(row, true, vec![], None)].into_iter(),
+            Stale::DEFAULT,
+            false,
+        );
         let Some(Answer::Hosts(h)) = from_wire(&wire) else {
             panic!("{wire}");
         };
@@ -1171,6 +1199,7 @@ mod tests {
                 )]
                 .into_iter(),
                 Stale::DEFAULT,
+                false,
             );
             let Value::Object(mut e) = item("host-a", id) else {
                 panic!("an object");

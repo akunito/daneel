@@ -3604,7 +3604,7 @@ fn list(a: &Args) -> Result<Output, Error> {
     let runtime = runtime();
     let cached = runtime
         .as_deref()
-        .and_then(|r| daneel_client::cached(&config, r));
+        .and_then(|r| daneel_client::cached_with(&config, r, config.open.ask_text));
     let report = match cached {
         Some(r) => r,
         None => daneel_client::list(&config, runtime.as_deref())?,

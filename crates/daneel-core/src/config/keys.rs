@@ -276,6 +276,15 @@ pub const ALL: &[Key] = &[
         &daneel_i18n::keys::PANEL_GROUPS,
     ),
     key(
+        "panel.ask_text",
+        Bool,
+        Some("false"),
+        None,
+        Shared,
+        Open,
+        &daneel_i18n::keys::PANEL_ASK_TEXT,
+    ),
+    key(
         "panel.keys.open",
         Keys,
         None,

@@ -1161,6 +1161,21 @@ fn shells_in_the_panel_are_a_setting() {
     assert!(cfg(r#"{"panel":{"show_shells":1}}"#).is_err());
 }
 
+/// An asking pane's question is drawn only with panel.ask_text, off by default (conversation text on more screens is the owner's
+/// choice); a boolean, as the other panel switches.
+#[test]
+fn the_question_on_screen_is_a_setting_off_by_default() {
+    assert!(!cfg("{}").expect("valid").open.ask_text);
+    assert!(
+        cfg(r#"{"panel":{"ask_text":true}}"#)
+            .expect("valid")
+            .open
+            .ask_text
+    );
+    assert!(cfg(r#"{"panel":{"ask_text":"yes"}}"#).is_err());
+    assert!(cfg(r#"{"panel":{"ask_text":1}}"#).is_err());
+}
+
 /// reconnect.min_s is seconds with a fraction, kept as whole milliseconds; the shortest wait cannot be longer than the longest.
 #[test]
 fn reconnect_takes_seconds_with_a_fraction() {

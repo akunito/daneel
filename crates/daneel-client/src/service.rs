@@ -35,6 +35,22 @@ fn request(verb: &str, config: &Config) -> String {
     format!("{verb} {:016x}\n", h.finish())
 }
 
+/// What a request adds after its own words when the asker's panel.ask_text is on: `ls`, `panel` and `asks` then give each asking
+/// pane's question. The setting is the asker's, read when its command starts (OnOpen): the service needs no reload for it. A service of
+/// before takes `ls` and `panel` so as another configuration (`ls`: the hosts are asked directly; the panel: other_config) and `asks` with
+/// no caller, never with the question.
+const ASK_TEXT: &str = "ask_text";
+
+/// A request line, and the same with ASK_TEXT when `on`.
+fn request_q(verb: &str, config: &Config, on: bool) -> String {
+    let r = request(verb, config);
+    if on {
+        format!("{} {ASK_TEXT}\n", r.trim_end())
+    } else {
+        r
+    }
+}
+
 /// Longer than any request: a snooze line is about 105 bytes with a host name of 32 bytes (`check_name`'s limit); a toast's text is at most
 /// 48 cells (4 bytes each at most) and a subject, after the verb, its hash, a client and a kind; a review is at most 200 characters (4 bytes
 /// each at most) after the verb, its hash, a host and three numbers (`review_in`).
@@ -1669,7 +1685,7 @@ fn pressed_in(
     let Some(client) = crate::own::active_client(config) else {
         return "no client".to_owned();
     };
-    let wire = parse_bytes(panel_text(config, hosts, states, toasting).as_bytes()).ok();
+    let wire = parse_bytes(panel_text(config, hosts, states, toasting, false).as_bytes()).ok();
     let Some(panel::Answer::Hosts(rows)) = wire.as_ref().and_then(panel::from_wire) else {
         return "no panel".to_owned();
     };
@@ -2452,12 +2468,40 @@ fn asks_in(
     args: &str,
 ) -> String {
     let mut f = args.split(' ');
-    let caller = match (f.next(), f.next(), f.next()) {
-        (Some(pid), Some(pane), None) => caller_in(pid, pane),
-        _ => None,
+    let (caller, ask_text) = match (f.next(), f.next(), f.next(), f.next()) {
+        (Some(pid), Some(pane), None, _) => (caller_in(pid, pane), false),
+        (Some(pid), Some(pane), Some(ASK_TEXT), None) => (caller_in(pid, pane), true),
+        _ => (None, false),
     };
     let withhold = withheld(config, place(hosts, states, caller));
-    lock(&toasting.asks).wire(stale_after(config), since_boot(), withhold)
+    // before the inbox's lock: it is never taken under a host's
+    let questions = if ask_text {
+        questions(hosts, states)
+    } else {
+        Vec::new()
+    };
+    lock(&toasting.asks).wire_with(stale_after(config), since_boot(), withhold, &questions)
+}
+
+/// Every asking pane's question in the hosts' last answers (`list::question_of`), by host, server and pane, for `daneel asks` with panel.ask_text.
+fn questions(hosts: &[&Host], states: &[Mutex<State>]) -> Vec<crate::asks::Reviewed> {
+    let mut out = Vec::new();
+    for (h, s) in hosts.iter().zip(states) {
+        let held = lock(s);
+        let Some((r, _)) = &held.last else { continue };
+        let Some(server) = &r.server else { continue };
+        for p in &r.panes {
+            if let Some(q) = crate::list::question_of(p) {
+                out.push((
+                    h.name.clone(),
+                    (server.pid, server.start_time),
+                    p.pane_id,
+                    q.to_owned(),
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// How long a host may go unanswered before what it showed is stale: three polls missed, and never less than 5 s (a poll may take a few
@@ -3096,13 +3140,16 @@ fn answer(
     peer.set_write_timeout(Some(PEER_TIMEOUT))?;
     let mut got = String::new();
     BufReader::new((&peer).take(MAX_REQUEST)).read_line(&mut got)?;
+    let mut ask_text = false;
     match got {
         g if g == request("ls", config) => {}
+        g if g == request_q("ls", config, true) => ask_text = true,
         g if g == request("status", config) => {
             return peer.write_all(status_now(config, hosts, states, 0, None).0.as_bytes());
         }
-        g if g == request("panel", config) => {
-            let text = panel_text(config, hosts, states, toasting);
+        g if g == request("panel", config) || g == request_q("panel", config, true) => {
+            let on = g.ends_with(&format!(" {ASK_TEXT}\n"));
+            let text = panel_text(config, hosts, states, toasting, on);
             return peer.write_all(text.as_bytes());
         }
         // `daneel asks`, `daneel wait`: with the caller, or without from a CLI of before (asks_in)
@@ -3250,7 +3297,7 @@ fn answer(
             .zip(&held)
             .map(|(h, s)| row(h, s, now))
             .collect();
-        let mut r = render(&rows, Source::Service);
+        let mut r = render(&rows, Source::Service, ask_text);
         r.push_data("bar_budget", status::Cut::json(Some(*lock(&toasting.cut))));
         r
     };
@@ -3789,11 +3836,14 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
     }
 }
 
+/// `ask_text`: the panel asked with panel.ask_text on (ASK_TEXT), and each asking pane gets its question. Anything else that reads this
+/// answer (a notification's button) asks without.
 fn panel_text(
     config: &Config,
     hosts: &[&Host],
     states: &[Mutex<State>],
     toasting: &Toasting,
+    ask_text: bool,
 ) -> String {
     let (now, limit) = (since_boot(), age_limit(config));
     // before the hosts' states: the inbox's lock is never taken under one
@@ -3814,7 +3864,7 @@ fn panel_text(
             .collect();
         (row(h, s, now), s.is_current(now, limit), snoozed, s.down)
     });
-    let mut wire = panel::to_wire(rows, crate::Stale::of(config));
+    let mut wire = panel::to_wire(rows, crate::Stale::of(config), ask_text);
     let missed = lock(&toasting.missed).to_json(|name| {
         let i = hosts.iter().position(|h| h.name == name)?;
         held[i].last.as_ref().map(|(r, _)| r)
@@ -3889,7 +3939,13 @@ pub(crate) fn budget(config: &Config, runtime: &Path) -> Option<status::Cut> {
 
 /// `ls` from a running service; `None` when there is none, or it does not answer as expected, and the hosts have to be asked directly.
 pub fn cached(config: &Config, runtime: &Path) -> Option<Report> {
-    Report::from_wire(parse_bytes(&ask("ls", config, runtime, PEER_TIMEOUT).ok()?).ok()?)
+    cached_with(config, runtime, false)
+}
+
+/// As `cached`, for `daneel ls`: with panel.ask_text each asking pane has its question.
+pub fn cached_with(config: &Config, runtime: &Path, ask_text: bool) -> Option<Report> {
+    let line = request_q("ls", config, ask_text);
+    Report::from_wire(parse_bytes(&ask_line(&line, runtime, PEER_TIMEOUT).ok()?).ok()?)
 }
 
 /// `daneel asks`: the open asks of the running service, oldest first, the id its next one gets, and how many private ones it left out for
@@ -3903,12 +3959,25 @@ pub fn asks_now(
         || ("-".to_owned(), "-".to_owned()),
         |(p, a)| (p.to_string(), a.to_string()),
     );
-    let line = format!("{} {pid} {at}\n", request("asks", config).trim_end());
+    // panel.ask_text: each ask's question (ASK_TEXT); without it the service gives none, and none from an answer is kept (a service that
+    // gives it anyway)
+    let on = config.open.ask_text;
+    let line = format!(
+        "{} {pid} {at}{}{}\n",
+        request("asks", config).trim_end(),
+        if on { " " } else { "" },
+        if on { ASK_TEXT } else { "" }
+    );
     match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
         Ok(b) => parse_bytes(&b)
             .ok()
             .and_then(|v| {
-                let (asks, next) = crate::asks::from_wire(&v)?;
+                let (mut asks, next) = crate::asks::from_wire(&v)?;
+                if !on {
+                    for a in &mut asks {
+                        a.question = None;
+                    }
+                }
                 let private = crate::asks::private_of(&v);
                 Some(crate::asks::Listing {
                     asks,
@@ -4187,9 +4256,16 @@ pub fn private_forget_now(
 
 /// What the panel shows, from a running service. It never asks the hosts: somebody is looking.
 pub fn panel_now(config: &Config, runtime: &Path) -> panel::Answer {
+    panel_rows(config, runtime, false)
+}
+
+/// As `panel_now`, for the panel's own list: with panel.ask_text each asking row has its question. The palette, the bar's menus and every
+/// other reader ask without (`panel_now`).
+pub fn panel_rows(config: &Config, runtime: &Path, ask_text: bool) -> panel::Answer {
     use std::io::ErrorKind::{ConnectionRefused, NotFound};
     // Nobody is kept waiting by it, and another peer may hold up the service for as long as it may take itself.
-    match ask("panel", config, runtime, 4 * PEER_TIMEOUT) {
+    let line = request_q("panel", config, ask_text);
+    match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
         Ok(b) if b.is_empty() => panel::Answer::OtherVersion,
         Ok(b) => parse_bytes(&b)
             .ok()
@@ -4666,6 +4742,7 @@ mod tests {
             group_said: false,
             usage: crate::panel::Usage::None,
             review: None,
+            question: None,
             session: "s".into(),
             window: 1,
             pane_id: 4,
@@ -5709,6 +5786,113 @@ mod tests {
         );
     }
 
+    /// The asking panes' questions go out on the socket only to a request that says ASK_TEXT (the asker's panel.ask_text): `panel`,
+    /// `ls` and `asks` alike; without it no answer holds the text (the negative), and a working pane's question never goes out. The
+    /// notification's buttons read the panel's answer without it.
+    #[test]
+    fn the_socket_gives_a_question_only_when_asked_for_it() {
+        use std::os::unix::net::UnixStream;
+        const Q: &str = "Allow Bash: cargo test --workspace?";
+        const STALE: &str = "a question left behind";
+        let (config, host) = missed_config();
+        let line = |pane: &str, state: &str, question: &str| {
+            let f = [
+                "s", "3", "@7", pane, "w", "claude", state, "", "", "1", "1", "0", "17", "/tmp",
+                "t", "0", "1", "-", "", question,
+            ];
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        };
+        let text = format!(
+            "DANEEL 1 0 hello,snapshot5 UP 42 99 3.8a\n{}\n{}\nEND n\n",
+            line("%5", "blocked:permission", Q),
+            line("%6", "busy", STALE)
+        );
+        let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let toasting = Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
+            usage: Mutex::default(),
+            asks: Mutex::default(),
+            asks_written: Mutex::default(),
+            private_written: Mutex::default(),
+            remote: Mutex::new(None),
+        };
+        lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
+        let states = [Mutex::new(State {
+            last: Some((r, since_boot())),
+            ..State::default()
+        })];
+        let changed = Changed::default();
+        let said = |l: String| {
+            let (a, b) = UnixStream::pair().expect("pair");
+            (&a).write_all(l.as_bytes()).expect("write");
+            a.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            answer(
+                b,
+                &config,
+                "",
+                &[&host],
+                &states,
+                &changed,
+                &toasting,
+                &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
+            )
+            .expect("answered");
+            let mut out = String::new();
+            let mut a = a;
+            let _ = a.read_to_string(&mut out);
+            out
+        };
+        let asks = |on: bool| {
+            let tail = if on { " ask_text" } else { "" };
+            said(format!(
+                "{} - -{tail}\n",
+                request("asks", &config).trim_end()
+            ))
+        };
+        for (what, off, on) in [
+            (
+                "panel",
+                said(request("panel", &config)),
+                said(request_q("panel", &config, true)),
+            ),
+            (
+                "ls",
+                said(request("ls", &config)),
+                said(request_q("ls", &config, true)),
+            ),
+            ("asks", asks(false), asks(true)),
+        ] {
+            assert!(off.len() > 20 && on.len() > 20, "{what}: {off:?} {on:?}");
+            assert!(!off.contains(Q), "{what}: {off}");
+            // `asks` says `"question":null` for each ask; the others have no such key at all
+            let key = if what == "asks" {
+                off.matches("\"question\"").count() != off.matches("\"question\":null").count()
+            } else {
+                off.contains("question")
+            };
+            assert!(!key, "{what}: {off}");
+            assert!(on.contains(Q), "{what}: {on}");
+            assert!(!on.contains(STALE) && !off.contains(STALE), "{what}: {on}");
+        }
+        // the panel's rows: the asking one has it
+        let v = daneel_json::parse(&said(request_q("panel", &config, true))).expect("JSON");
+        let Some(panel::Answer::Hosts(h)) = panel::from_wire(&v) else {
+            panic!("{v}");
+        };
+        let q: Vec<Option<&str>> = h[0].panes.iter().map(|p| p.question.as_deref()).collect();
+        assert_eq!(q, [Some(Q), None]);
+        // a notification's button reads the panel's answer without the question
+        assert!(!panel_text(&config, &[&host], &states, &toasting, false).contains(Q));
+    }
+
     /// `daneel wait state`'s request: the pane's judged state on the server asked for, its host's freshness by the asks' rule, and the poll
     /// numbers, all from the host's state. A pane not in the answer, or asked on another server, is not found (partial when lines were left
     /// out); a host that answered no terminal server runs has none, its answer of before notwithstanding; a host answered a minute ago is
@@ -6333,7 +6517,7 @@ mod tests {
         };
         lock(&toasting.missed).add_all(entry_of_item(&item(5), 700));
         lock(&toasting.missed).add_all(entry_of_item(&item(6), 710));
-        let m = missed_of(&panel_text(&config, &[&host], &states, &toasting));
+        let m = missed_of(&panel_text(&config, &[&host], &states, &toasting, false));
         // newest first; pane 5 still asks, pane 6 is not there
         assert_eq!(
             m.iter()
@@ -6343,13 +6527,13 @@ mod tests {
         );
         // answered: it stays, with its state now
         lock(&states[0]).last = Some((reply(42, 99, "busy"), since_boot()));
-        let m = missed_of(&panel_text(&config, &[&host], &states, &toasting));
+        let m = missed_of(&panel_text(&config, &[&host], &states, &toasting, false));
         assert_eq!(m[1].now, "working");
         // the panel showed these two; a third was made meanwhile
         let shown: Vec<u64> = m.iter().map(|m| m.id).collect();
         lock(&toasting.missed).add_all(entry_of_item(&item(7), 720));
         lock(&toasting.missed).clear(&shown);
-        let m = missed_of(&panel_text(&config, &[&host], &states, &toasting));
+        let m = missed_of(&panel_text(&config, &[&host], &states, &toasting, false));
         assert_eq!(m.iter().map(|m| m.pane).collect::<Vec<_>>(), [7]);
     }
 

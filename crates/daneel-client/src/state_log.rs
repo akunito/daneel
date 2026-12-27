@@ -352,7 +352,8 @@ mod tests {
             dead: false,
             agent_start: Some(false),
             front_alone: None,
-            question: None,
+            // an asking pane's question is conversation text: never in the state log, as no name is
+            question: Some(HOSTILE.to_owned()),
             group: None,
         }
     }

@@ -1255,6 +1255,7 @@ mod tests {
             group_said: false,
             usage: crate::panel::Usage::None,
             review: None,
+            question: None,
             session: "s".into(),
             window: 1,
             pane_id: 1,

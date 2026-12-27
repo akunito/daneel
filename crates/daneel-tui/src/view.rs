@@ -116,6 +116,43 @@ fn mark(p: &PaneRow) -> (&'static str, Style) {
 /// Room for what a pane says, and then for where it is too.
 const WIDE: usize = 64;
 const WIDER: usize = 100;
+/// The columns a question keeps beside the `⑂` note before the note gives way (`after_words`): less says too little of what is asked.
+const QUESTION_LEAST: usize = 12;
+
+/// What follows a row's words (and its review): its agent's question, dim, cut with `…` by the room left before the age and the use
+/// cells, then the `⑂` note (same.rs), whole or not at all. Both fit, or the note keeps its room where the question still has QUESTION_LEAST
+/// columns (or all of its own, when shorter); else the question alone, since it is what the row asks of the person (`daneel asks` has it
+/// whole), and the note only where no question fits. Measured in the frame's cells (`columns`): a wide character is two. Nothing allocated.
+fn after_words(
+    f: &mut Frame,
+    y: usize,
+    after: usize,
+    end: usize,
+    question: Option<&str>,
+    note: Option<&str>,
+) {
+    let room = end.saturating_sub(after + 2);
+    let note_w = note.map_or(0, |n| columns(n) + 2);
+    let fits = |n: &str| columns(n) <= room;
+    let Some(q) = question else {
+        if let Some(n) = note.filter(|n| fits(n)) {
+            f.put(after + 2, y, n, faint_style(), room);
+        }
+        return;
+    };
+    let need = columns(q).min(QUESTION_LEAST);
+    if note.is_some() && room >= need + note_w {
+        let at = f.put(after + 2, y, q, faint_style(), room - note_w);
+        if let Some(n) = note {
+            f.put(at + 2, y, n, faint_style(), note_w - 2);
+        }
+    } else if room >= need {
+        f.put(after + 2, y, q, faint_style(), room);
+    } else if let Some(n) = note.filter(|n| fits(n)) {
+        f.put(after + 2, y, n, faint_style(), room);
+    }
+}
+
 /// A row's use (`3h  12%  24h   8%`, usage.rs in the client) comes in at 80 columns, before the row's age, and only in a panel where some row
 /// has numbers (this machine's service reads its transcripts). Under 80 it drops whole: the words keep the room.
 const USAGE_WIDE: usize = 80;
@@ -1650,13 +1687,8 @@ impl Panel {
                     after = f.put(after + 2, y, &said, faint(own_style()), room);
                 }
             }
-            // two agents in one folder (same.rs): whole or not at all, as the review
-            if let Some(n) = self.same_note(at) {
-                let room = end.saturating_sub(after + 2);
-                if columns(n) <= room {
-                    f.put(after + 2, y, n, faint_style(), room);
-                }
-            }
+            // the agent's question (panel.ask_text), then two agents in one folder (same.rs)
+            after_words(f, y, after, end, self.question(p), self.same_note(at));
         }
         if let Some(t) = age.filter(|_| w > 30) {
             let room = if away { columns(&t) } else { age_width() };
@@ -1720,17 +1752,22 @@ impl Panel {
         }
         let w = f.width();
         let after = f.put(4, y, &what, faint_style(), w.saturating_sub(4));
-        if let Some(n) = self.same_note(at) {
-            let room = w.saturating_sub(after + 2);
-            if columns(n) <= room {
-                f.put(after + 2, y, n, faint_style(), room);
-            }
-        }
+        after_words(f, y, after, w, self.question(p), self.same_note(at));
     }
 
     /// The row's `⑂` note, as the last answer made it.
     fn same_note(&self, at: (usize, usize)) -> Option<&str> {
         self.same.get(at.0)?.get(at.1)?.as_deref()
+    }
+
+    /// The question its agent asks, on an asking row with panel.ask_text only: a question on a row of another state is never drawn
+    /// (the service sends none then, and an answer that holds one anyway is not believed). Made once for each answer (`PaneRow::question`).
+    fn question<'p>(&self, p: &'p PaneRow) -> Option<&'p str> {
+        p.question.as_deref().filter(|_| {
+            self.ask_text
+                && !p.ended()
+                && matches!(p.state, Some(daneel_core::state::AgentState::Blocked(_)))
+        })
     }
 
     /// Since the last output.
@@ -2870,7 +2907,7 @@ fn tail(s: &str, max: usize) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{MenuPlace, menu_place};
+    use super::{MenuPlace, faint_style, menu_place};
     use crate::model::{Own, Panel};
     use daneel_client::panel::from_wire;
     use daneel_core::keymap::Keymap;
@@ -5054,6 +5091,201 @@ mod tests {
         let mut p = with(&answer);
         let t = text(&mut p, 160, 24);
         assert!(!t.contains("review:") && !t.contains("52;c"), "{t}");
+    }
+
+    /// An agent's row with the question its agent asks, in a folder of its own.
+    fn asked(id: u32, state: &str, question: &str) -> String {
+        titled(id, "s", state, "t")
+            .replace(
+                r#""activity":5"#,
+                &format!(
+                    r#""activity":5,"question":{}"#,
+                    daneel_json::Value::from(question)
+                ),
+            )
+            .replace("/srv/x", &format!("/srv/{id}"))
+    }
+
+    /// The frame's line of that row (its window's name, not the preview's).
+    fn line_of(p: &mut Panel, w: usize, name: &str) -> Vec<char> {
+        let f = p.render(w, 24);
+        (0..f.height())
+            .map(|y| f.row(y).iter().map(|c| c.ch).collect::<Vec<char>>())
+            .find(|l| {
+                let s: String = l.iter().collect();
+                s.contains(&format!(" {name} ")) && !s.contains("preview")
+            })
+            .unwrap_or_else(|| panic!("no row of {name}"))
+    }
+
+    /// With panel.ask_text an asking row draws its agent's question dim after its words, whole or cut with `…` by the row's room,
+    /// never over the age (the row's last columns are the same with it and without, at every width); text tmux would read as a format is
+    /// drawn as text and a control character as U+FFFD; a working row with a question (an answer that should not hold one) never draws it.
+    /// Off, the default, no question text reaches the frame at any width (the negative).
+    #[test]
+    fn an_asking_row_shows_its_question_with_the_setting() {
+        const Q: &str = "Allow Bash: rm -rf build #[fg=red]#{pid} \u{1b}[31m and then the tests of every crate in the workspace?";
+        const SHOWN: &str = "Allow Bash: rm -rf build #[fg=red]#{pid} \u{fffd}[31m and then the tests of every crate in the workspace?";
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[
+                    asked(1, r#""blocked""#, Q),
+                    asked(2, r#""working""#, "STALE question of before")
+                ]
+            )
+        );
+        let mut p = with(&answer);
+        assert!(!p.ask_text, "off by default");
+        let mut off = Vec::new();
+        for w in [45, 50, 64, 80, 100, 120, 160, 200, 240] {
+            let t = text(&mut p, w, 24);
+            assert!(
+                !t.contains("Allow")
+                    && !t.contains("STALE")
+                    && !t.contains("#[fg")
+                    && !t.contains('\u{fffd}'),
+                "{w}:\n{t}"
+            );
+            if w >= 64 {
+                off.push((w, line_of(&mut p, w, "w1")));
+            }
+        }
+        p.ask_text = true;
+        let t = text(&mut p, 240, 24);
+        let one: String = line_of(&mut p, 240, "w1").iter().collect();
+        assert!(one.contains("asks") && one.contains(SHOWN), "{t}");
+        assert!(!t.contains("STALE"), "a working row's question:\n{t}");
+        // dim: the faint style, not the words'
+        let f = p.render(240, 24);
+        let y = (0..f.height())
+            .find(|&y| {
+                f.row(y)
+                    .iter()
+                    .map(|c| c.ch)
+                    .collect::<String>()
+                    .contains("Allow Bash")
+            })
+            .expect("the row");
+        let line: Vec<char> = f.row(y).iter().map(|c| c.ch).collect();
+        let at = line
+            .windows(5)
+            .position(|w| w.iter().collect::<String>() == "Allow")
+            .expect("the question");
+        // (on the selection's paper: the first row is selected)
+        assert_eq!(f.row(y)[at].style.fg, faint_style().fg);
+        let words = line
+            .windows(4)
+            .position(|w| w.iter().collect::<String>() == "asks")
+            .expect("the words");
+        assert_ne!(f.row(y)[at].style, f.row(y)[words].style);
+        // never over the age; whole, or cut with `…`
+        let mut cut = 0;
+        for (w, before) in &off {
+            let now = line_of(&mut p, *w, "w1");
+            assert_eq!(now[w - 6..], before[w - 6..], "the age at {w}");
+            let s: String = now.iter().collect();
+            if !s.contains(SHOWN) {
+                cut += 1;
+                assert!(s.contains("Allow") && s.contains('…'), "{w}: {s}");
+            }
+        }
+        assert!(
+            cut > 0 && cut < off.len(),
+            "cut at some widths, whole at others"
+        );
+    }
+
+    /// A question of wide characters is measured as the frame measures them, two cells each: cut, it never splits one, never runs
+    /// into the age, and the `…` is in the row's room.
+    #[test]
+    fn a_wide_question_is_measured_in_cells() {
+        const Q: &str = "\u{3053}\u{306e}\u{30d5}\u{30a1}\u{30a4}\u{30eb}\u{3092}\u{524a}\u{9664}\u{3057}\u{3066}\u{3082}\u{3088}\u{308d}\u{3057}\u{3044}\u{3067}\u{3059}\u{304b}\u{ff1f}\u{8a31}\u{53ef}\u{304c}\u{5fc5}\u{8981}\u{3067}\u{3059}";
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[asked(1, r#""blocked""#, Q)])
+        );
+        let mut p = with(&answer);
+        let mut before = Vec::new();
+        for w in 64..=160 {
+            before.push(line_of(&mut p, w, "w1"));
+        }
+        p.ask_text = true;
+        let mut whole = false;
+        for (i, w) in (64..=160).enumerate() {
+            let now = line_of(&mut p, w, "w1");
+            assert_eq!(now[w - 6..], before[i][w - 6..], "the age at {w}");
+            let first = Q.chars().next().expect("a character");
+            let Some(start) = now.iter().position(|&c| c == first) else {
+                continue;
+            };
+            // each wide character is followed by its second cell
+            let mut k = start;
+            while k < now.len() && now[k] != '…' && now[k] != ' ' {
+                assert!(
+                    daneel_term::columns(&now[k].to_string()) == 2 && now.get(k + 1) == Some(&'\0'),
+                    "{w}: a split character at {k}: {:?}",
+                    now.iter().collect::<String>()
+                );
+                k += 2;
+            }
+            let s: String = now.iter().filter(|&&c| c != '\0').collect();
+            whole |= s.contains(Q);
+        }
+        assert!(whole, "whole at some width");
+    }
+
+    /// The question beside the `⑂` note of two agents in one folder: both where they fit; the note keeps its room while the
+    /// question still has 12 columns; narrower, the question alone (cut), never the note cut; under 56 columns, on the row's second line.
+    #[test]
+    fn a_question_and_the_same_folder_note_share_the_row() {
+        const Q: &str = "Allow Bash: cargo build --release in this folder and then run every test?";
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[
+                    asked(1, r#""blocked""#, Q).replace("/srv/1", "/srv/same"),
+                    asked(2, r#""working""#, "x").replace("/srv/2", "/srv/same")
+                ]
+            )
+        );
+        let mut p = with(&answer);
+        p.ask_text = true;
+        let (mut both, mut alone) = (false, false);
+        for w in 64..=240 {
+            let s: String = line_of(&mut p, w, "w1").iter().collect();
+            let note = s.contains('⑂');
+            let question = s.contains("Allow");
+            if note {
+                assert!(s.contains("⑂ same folder as"), "a cut note at {w}: {s}");
+            }
+            both |= note && question;
+            alone |= question && !note;
+            // where the note is, the question before it has at least 12 columns, or is whole
+            if note && question {
+                let q = s
+                    .split("Allow")
+                    .nth(1)
+                    .and_then(|r| r.split('⑂').next())
+                    .expect("text");
+                assert!(
+                    daneel_term::columns(q.trim_end()) + 5 >= 12 || s.contains(Q),
+                    "{w}: {s}"
+                );
+            }
+        }
+        assert!(
+            both && alone,
+            "both at some widths, the question alone at others"
+        );
+        let t = text(&mut p, 50, 24);
+        let at = t.lines().position(|l| l.contains("w1")).expect("the row");
+        let second = t.lines().nth(at + 1).expect("its second line");
+        assert!(second.contains("Allow") && second.contains('…'), "{t}");
     }
 
     /// Board 48: a stale host's row says `· stale` after its words, where the right edge does not.

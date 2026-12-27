@@ -35,6 +35,8 @@ const ID_MOST: u64 = i64::MAX as u64;
 const CONVERSATION_MOST: usize = 128;
 /// A review is at most this many characters (`daneel review`).
 pub const REVIEW_MOST: usize = 200;
+/// An agent's question as shown, at most (the agent cuts it there, daneel_proto again).
+pub const QUESTION_MOST: usize = 120;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Ask {
@@ -165,6 +167,28 @@ pub fn review_refused(text: &str) -> Option<&'static str> {
         return Some("the review holds a character that draws as nothing (a filler)");
     }
     None
+}
+
+/// An agent's question as the panel and `daneel asks` show it: the wire cleaned it already (daneel_proto), and here again, since the
+/// service's answer is a second door: what docs/inbox.md's title rule refuses (`order::text_rule`: controls, bidirectional and zero-width
+/// format characters, variation selectors) and the fillers that draw as nothing become U+FFFD, any other blank a space; blanks at its ends
+/// dropped, at most QUESTION_MOST characters. Cleaned, not refused as a review is: it is the agent's text, and a part of it still says what it
+/// asks. Format text (`#[fg=red]`, `#{pid}`) is only text: nothing here goes into a format string. `None`: nothing left.
+pub fn question_shown(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len().min(4 * QUESTION_MOST));
+    for c in s.trim().chars().take(QUESTION_MOST) {
+        out.push(if c.is_whitespace() {
+            ' '
+        } else if daneel_proto::order::text_rule(c.encode_utf8(&mut [0; 4]), true)
+            && !blank_filler(c)
+        {
+            c
+        } else {
+            '\u{fffd}'
+        });
+    }
+    out.truncate(out.trim_end().len());
+    (!out.is_empty()).then_some(out)
 }
 
 /// The default-ignorable fillers that draw as nothing and are no format character (so `text_rule` passes them): the combining grapheme
@@ -730,7 +754,20 @@ impl Inbox {
     /// The socket's answer: `{"asks":[…],"next":N,"private":N}`, oldest first. An ask is stale when its host has not answered since this service
     /// started, or not within `stale_after` by the boot clock (`boot`: `since_boot()` now, which counts a suspend). `withhold`: the private
     /// asks are left out, and `private` counts them; else it is 0.
+    #[cfg(test)]
     pub(crate) fn wire(&self, stale_after: Duration, boot: Duration, withhold: bool) -> String {
+        self.wire_with(stale_after, boot, withhold, &[])
+    }
+
+    /// As `wire`, each ask with `question`: its pane's question as the host's last answer has it (`questions`, by host, server and pane: the
+    /// asker's panel.ask_text, collected by the service only then), null for none. The inbox never keeps one: not in its file, not in an Ask.
+    pub(crate) fn wire_with(
+        &self,
+        stale_after: Duration,
+        boot: Duration,
+        withhold: bool,
+        questions: &[Reviewed],
+    ) -> String {
         let mut private = 0;
         let asks: Vec<Value> = self
             .open
@@ -753,7 +790,18 @@ impl Inbox {
                 } else {
                     a.id
                 };
-                ask_value(a, id, since, since.is_none_or(|e| e > stale_after), doubted)
+                let question = questions
+                    .iter()
+                    .find(|q| q.0 == a.host && q.1 == a.server && q.2 == a.pane)
+                    .map(|q| q.3.as_str());
+                ask_value(
+                    a,
+                    id,
+                    since,
+                    since.is_none_or(|e| e > stale_after),
+                    doubted,
+                    question,
+                )
             })
             .collect();
         let mut s = Value::object([
@@ -771,7 +819,14 @@ impl Inbox {
     }
 }
 
-fn ask_value(a: &Ask, id: u64, answered: Option<Duration>, stale: bool, doubted: bool) -> Value {
+fn ask_value(
+    a: &Ask,
+    id: u64,
+    answered: Option<Duration>,
+    stale: bool,
+    doubted: bool,
+    question: Option<&str>,
+) -> Value {
     Value::object([
         ("id", Value::Int(id as i64)),
         ("host", Value::from(a.host.as_str())),
@@ -813,6 +868,7 @@ fn ask_value(a: &Ask, id: u64, answered: Option<Duration>, stale: bool, doubted:
                 Value::from(a.review.as_str())
             },
         ),
+        ("question", question.map_or(Value::Null, Value::from)),
     ])
 }
 
@@ -836,6 +892,8 @@ pub struct Listed {
     pub doubted: bool,
     /// The reviewer's note on it (`daneel review`), not the agent's words; checked by `review_refused` again as it comes.
     pub review: Option<String>,
+    /// Its agent's question, `question_shown` again as it comes; none unless the asker's panel.ask_text is on (`service::asks_now`).
+    pub question: Option<String>,
 }
 
 impl Listed {
@@ -860,14 +918,16 @@ impl Listed {
             ("stale", Value::Bool(self.stale)),
             ("doubted", Value::Bool(self.doubted)),
             ("review", opt(&self.review)),
+            ("question", opt(&self.question)),
         ])
     }
 
     /// One line: host, server, pane (what `daneel open` and `daneel snooze` take), kind, age, seen or unseen, fresh or stale, doubted or -;
-    /// then, when it has one, `review:` and the review, to the end of the line.
+    /// then, when it has one, `question:` and its agent's question (after the fixed words, so that each keeps its place for a script); then,
+    /// when it has one, `review:` and the review, to the end of the line.
     pub fn line(&self, now: i64) -> String {
         format!(
-            "{} {} {} {} {} {} {} {}{}{}\n",
+            "{} {} {} {} {} {} {} {}{}{}{}{}\n",
             self.host,
             self.server,
             self.pane,
@@ -876,6 +936,12 @@ impl Listed {
             if self.seen { "seen" } else { "unseen" },
             if self.stale { "stale" } else { "fresh" },
             if self.doubted { "doubted" } else { "-" },
+            if self.question.is_some() {
+                " question: "
+            } else {
+                ""
+            },
+            self.question.as_deref().unwrap_or(""),
             if self.review.is_some() {
                 " review: "
             } else {
@@ -938,6 +1004,10 @@ pub(crate) fn from_wire(v: &Value) -> Option<(Vec<Listed>, u64)> {
             stale: a.get("stale").and_then(Value::as_bool).unwrap_or(false),
             doubted: a.get("doubted").and_then(Value::as_bool).unwrap_or(false),
             review: text("review").filter(|r| review_refused(r).is_none()),
+            question: a
+                .get("question")
+                .and_then(Value::as_str)
+                .and_then(question_shown),
         });
     }
     Some((out, next))
@@ -1531,7 +1601,8 @@ mod tests {
                 "answered_s",
                 "stale",
                 "doubted",
-                "review"
+                "review",
+                "question"
             ]
         );
         assert!(from_wire(&daneel_json::parse("{}").expect("JSON")).is_none());
@@ -1867,6 +1938,114 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An agent's question as shown: what a terminal would act on (escape, bell, bidi override, zero-width, a filler, a variation
+    /// selector) is U+FFFD, a tab or a line separator a blank; format text stays text; a wide question keeps its characters (the frame
+    /// measures them); blanks at the ends go; at most QUESTION_MOST characters; nothing left is none.
+    #[test]
+    fn a_question_is_shown_as_text() {
+        assert_eq!(
+            question_shown("  Allow Bash: #[fg=red]#{pid}?  ").as_deref(),
+            Some("Allow Bash: #[fg=red]#{pid}?")
+        );
+        let hostile = question_shown(
+            "a\u{1b}[31mb\u{7}c\u{202e}d\u{200b}e\u{3164}f\u{fe00}g\th\u{2028}i\u{9b}j",
+        )
+        .expect("text");
+        assert_eq!(
+            hostile,
+            "a\u{fffd}[31mb\u{fffd}c\u{fffd}d\u{fffd}e\u{fffd}f\u{fffd}g h i\u{fffd}j"
+        );
+        assert!(!hostile.chars().any(char::is_control), "{hostile:?}");
+        assert_eq!(
+            question_shown(
+                "\u{8a31}\u{53ef}\u{3057}\u{307e}\u{3059}\u{304b}\u{ff1f} \u{2764}\u{fe0f}"
+            )
+            .as_deref(),
+            Some("\u{8a31}\u{53ef}\u{3057}\u{307e}\u{3059}\u{304b}\u{ff1f} \u{2764}\u{fe0f}")
+        );
+        let long = question_shown(&"x".repeat(300)).expect("text");
+        assert_eq!(long.chars().count(), QUESTION_MOST);
+        assert_eq!(question_shown(" \t "), None);
+        assert_eq!(question_shown(""), None);
+    }
+
+    /// `daneel asks` with the questions the service collected: each ask its own pane's (host, server and pane all match), null for
+    /// the others; `--json`'s `question` and the line's `question:` after the fixed words, before the review. Without them (the setting off)
+    /// every ask's `question` is null and no line says one. A hostile one from the socket is shown cleaned.
+    #[test]
+    fn asks_carry_their_question_when_given() {
+        let mut i = Inbox::load(None, &[]);
+        i.see(
+            "host-a",
+            &reply(
+                7,
+                vec![
+                    pane(1, "blocked:permission"),
+                    pane(2, "ask"),
+                    pane(3, "ask"),
+                ],
+            ),
+            50,
+        );
+        i.review("host-a", 2, "fine");
+        let questions = [
+            (
+                "host-a".to_owned(),
+                (7, 9),
+                1,
+                "Allow Bash: cargo test?".to_owned(),
+            ),
+            ("host-a".to_owned(), (7, 9), 2, "Which file?".to_owned()),
+            // another server's pane 3, and another host's: not these asks'
+            ("host-a".to_owned(), (8, 9), 3, "old server".to_owned()),
+            ("host-b".to_owned(), (7, 9), 3, "other host".to_owned()),
+        ];
+        let listed = |q: &[Reviewed]| {
+            let v = daneel_json::parse(
+                i.wire_with(Duration::from_secs(60), Duration::from_secs(50), false, q)
+                    .trim_end(),
+            )
+            .expect("JSON");
+            from_wire(&v).expect("asks").0
+        };
+        let l = listed(&questions);
+        let q: Vec<Option<&str>> = l.iter().map(|a| a.question.as_deref()).collect();
+        assert_eq!(
+            q,
+            [Some("Allow Bash: cargo test?"), Some("Which file?"), None]
+        );
+        assert_eq!(
+            l[0].line(50),
+            "host-a 7-9 1 permission 0s unseen fresh - question: Allow Bash: cargo test?\n"
+        );
+        assert_eq!(
+            l[1].line(50),
+            "host-a 7-9 2 other 0s unseen fresh - question: Which file? review: fine\n"
+        );
+        assert_eq!(l[2].line(50), "host-a 7-9 3 other 0s unseen fresh -\n");
+        assert_eq!(
+            l[0].json(50).get("question").and_then(Value::as_str),
+            Some("Allow Bash: cargo test?")
+        );
+        assert_eq!(l[2].json(50).get("question"), Some(&Value::Null));
+        // the setting off: none collected, none said
+        let off = listed(&[]);
+        assert!(off.iter().all(|a| a.question.is_none()));
+        assert!(
+            off.iter()
+                .all(|a| a.json(50).get("question") == Some(&Value::Null))
+        );
+        assert!(off.iter().all(|a| !a.line(50).contains("question")));
+        let v = daneel_json::parse(
+            r#"{"next":2,"asks":[{"id":1,"host":"h","server":"1-2","pane":1,"kind":"other","since":1,"seen":false,"question":"a\u001b]52;c;eA==\u0007"}]}"#,
+        )
+        .expect("JSON");
+        assert_eq!(
+            from_wire(&v).expect("asks").0[0].question.as_deref(),
+            Some("a\u{fffd}]52;c;eA==\u{fffd}")
+        );
+    }
+
     /// The panel's rows: the review on its host's pane, of the server the rows were made of; none on another host or server.
     #[test]
     fn the_panels_rows_get_the_review_of_their_ask() {
@@ -1905,6 +2084,7 @@ mod tests {
             stale: false,
             doubted: false,
             review: None,
+            question: None,
         };
         let calls = Cell::new(0);
         let answers = |n: usize| {
@@ -2213,6 +2393,7 @@ mod tests {
             stale: false,
             doubted: false,
             review: None,
+            question: None,
         };
         let calls = Cell::new(0);
         let got = wait(
@@ -2256,6 +2437,7 @@ mod tests {
             stale: false,
             doubted: false,
             review: None,
+            question: None,
         };
         let calls = Cell::new(0);
         let got = wait(

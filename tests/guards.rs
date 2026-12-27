@@ -2361,3 +2361,135 @@ fn the_wall_time_count_sees_a_new_bound() {
         );
     }
 }
+
+/// An asking pane's question is conversation text. It is read (the field, `list::question_of`, `asks::question_shown`) only where it
+/// is parsed, redacted, sent on the socket to an asker that asked for it, or drawn; never in a log, the inbox report, a toast or a
+/// notification, whose files are not in the list. Each file with its count of reads in its product code (a crate's tests/, a `*_tests.rs`
+/// file and a src file after its test module are tests): one more read anywhere is a question for the next session.
+const QUESTION_READERS: [(&str, usize); 6] = [
+    ("crates/daneel-transport/src/lib.rs", 2),
+    ("crates/daneel-client/src/list.rs", 3),
+    ("crates/daneel-client/src/asks.rs", 5),
+    ("crates/daneel-client/src/panel.rs", 1),
+    ("crates/daneel-client/src/service.rs", 2),
+    ("crates/daneel-tui/src/view.rs", 3),
+];
+
+/// The reads of the question in a file's product code, and what is wrong with their number, if anything.
+fn question_reads(file: &str, text: &str) -> Option<String> {
+    if file.contains("/tests/") || file.ends_with("_tests.rs") {
+        return None;
+    }
+    let product = text
+        .match_indices("\n#[cfg(test)]\n")
+        .find(|(i, m)| {
+            let next = text[i + m.len()..].lines().next().unwrap_or("");
+            next.starts_with("mod ")
+                || next.starts_with("pub mod ")
+                || next.starts_with("pub(crate) mod ")
+        })
+        .map_or(text, |(i, _)| &text[..i]);
+    let ident = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut n = 0;
+    for l in product
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+    {
+        for (word, dot) in [
+            (".question", true),
+            ("question_of(", false),
+            ("question_shown", false),
+        ] {
+            for (i, _) in l.match_indices(word) {
+                let after = l[i + word.len()..].chars().next();
+                let before = l[..i].chars().next_back();
+                let edge_before = dot || !ident(before);
+                let edge_after = word.ends_with('(') || !ident(after);
+                n += usize::from(edge_before && edge_after);
+            }
+        }
+    }
+    let allowed = QUESTION_READERS
+        .iter()
+        .find(|a| a.0 == file)
+        .map_or(0, |a| a.1);
+    match n.cmp(&allowed) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(format!(
+            "{file}: {n} reads of an ask's question, {allowed} allowed: conversation text is never logged, reported, toasted or notified"
+        )),
+        std::cmp::Ordering::Less => Some(format!(
+            "{file}: only {n} reads left: write that into QUESTION_READERS"
+        )),
+    }
+}
+
+#[test]
+fn the_question_is_read_only_where_it_is_shown() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut wrong = Vec::new();
+    let mut found = 0;
+    for f in &files {
+        let name = f
+            .strip_prefix(&root)
+            .expect("under the root")
+            .to_str()
+            .expect("a name");
+        found += usize::from(QUESTION_READERS.iter().any(|a| a.0 == name));
+        wrong.extend(question_reads(
+            name,
+            &std::fs::read_to_string(f).expect("read"),
+        ));
+    }
+    assert_eq!(
+        found,
+        QUESTION_READERS.len(),
+        "a file of QUESTION_READERS is gone"
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// It can fail: each spelling in a log's file, one too many and one too few where some are allowed; not in tests, a comment, another word.
+#[test]
+fn the_question_guard_sees_each_read() {
+    let log = "crates/daneel-client/src/state_log.rs";
+    for l in [
+        "    let q = p.question.as_deref();",
+        "    if let Some(q) = crate::list::question_of(p) {",
+        "    .and_then(crate::asks::question_shown)",
+        "    write(&a.question);",
+    ] {
+        assert!(
+            question_reads(log, l).is_some_and(|w| w.contains("never logged")),
+            "{l}"
+        );
+        let tested = format!("fn a() {{}}\n#[cfg(test)]\nmod tests {{\n{l}\n}}");
+        assert_eq!(question_reads(log, &tested), None, "{l}");
+        assert_eq!(question_reads("crates/daneel-client/tests/x.rs", l), None);
+        assert_eq!(
+            question_reads("crates/daneel-client/src/x_tests.rs", l),
+            None
+        );
+        assert_eq!(question_reads(log, &format!("// {l}")), None);
+    }
+    for l in [
+        "    self.questions.len()",
+        "    blocked:question",
+        "    fn questioned() {}",
+        "    let kind = \"question\";",
+    ] {
+        assert_eq!(question_reads(log, l), None, "{l}");
+    }
+    let list = "crates/daneel-client/src/list.rs";
+    assert!(question_reads(list, "p.question p.question").is_some_and(|w| w.contains("only 2")));
+    assert!(
+        question_reads(list, "p.question p.question p.question p.question")
+            .is_some_and(|w| w.contains("4 reads"))
+    );
+    assert_eq!(
+        question_reads(list, "p.question p.question p.question"),
+        None
+    );
+}

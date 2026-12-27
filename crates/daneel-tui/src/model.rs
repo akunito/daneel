@@ -388,6 +388,8 @@ pub struct Panel {
     pub(crate) preview_lines: usize,
     /// `panel.show_shells`: panes with no agent are rows too.
     pub(crate) show_shells: bool,
+    /// `panel.ask_text`: an asking row draws its agent's question. Off, none is drawn, and the service is not asked for any.
+    pub(crate) ask_text: bool,
     /// The hosts whose agent is sent along with every call (`deliver = "streamed"`): their panes cannot open in a tab (board 44).
     pub(crate) streamed: Vec<String>,
     /// The hosts of `sync = false`: none of their sessions is moved, so Continue here is not offered for them, not even dim.
@@ -500,6 +502,7 @@ impl Panel {
             snooze_minutes: 15,
             preview_lines: 6,
             show_shells: false,
+            ask_text: false,
             streamed: Vec::new(),
             unsynced: Vec::new(),
             utc_offset: 0,
