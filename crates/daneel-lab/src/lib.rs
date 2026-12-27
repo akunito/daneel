@@ -237,7 +237,8 @@ pub(crate) fn sweep(base: &Path, left_for: std::time::Duration) {
         return;
     };
     let entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    let kept: Vec<PathBuf> = entries
+    // by the folder's name: a pointer written canonical (/private/tmp on macOS, as adopt makes it) names the same folder (audit)
+    let kept: Vec<std::ffi::OsString> = entries
         .iter()
         .filter(|p| {
             p.file_name()
@@ -245,29 +246,49 @@ pub(crate) fn sweep(base: &Path, left_for: std::time::Duration) {
                 .is_some_and(|n| n.starts_with("daneel-lab-current"))
         })
         .filter_map(|p| std::fs::read_to_string(p).ok())
-        .map(|t| PathBuf::from(t.trim()))
+        .filter_map(|t| Path::new(t.trim()).file_name().map(ToOwned::to_owned))
         .collect();
     for dir in entries {
-        if !dir.is_dir() || kept.contains(&dir) {
+        let Some(name) = dir.file_name() else {
+            continue;
+        };
+        if !dir.is_dir() || dir.is_symlink() || kept.iter().any(|k| k == name) {
             continue;
         }
         let lock = std::fs::File::open(dir.join(".run")).ok();
         let gone = match &lock {
             Some(f) => f.try_lock().is_ok(),
+            // only a lab root, of now (`short`) or of before (`<name>-<pid>`): the base holds cargo targets and agents' TMPDIRs too, which
+            // a 48 h rule on the top folder's time would delete under a live build (audit)
+            None if !lab_root_name(name) => false,
             None => std::fs::metadata(&dir)
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|t| t.elapsed().ok())
                 .is_some_and(|age| age > left_for),
         };
+        // Drop's own way: tmux's sockets only, and the folder kept when a server is not stopped (without its socket it could not be found
+        // again: the audit found the first version removing it all the same)
         if gone {
-            let r = LabRoot(dir.clone(), None);
-            let _ = r.sh(r#"for s in $(find "$DANEEL_LAB_ROOT" -type s); do dtl_stop "$s" 2>/dev/null || :; done"#);
-            let _ = std::fs::remove_dir_all(&dir);
-            drop(r);
+            drop(LabRoot(dir, None));
         }
         drop(lock);
     }
+}
+
+/// A lab root's name: `abc-0f3a9c` (`short`), or `<name>-<pid>` of the roots before it.
+fn lab_root_name(name: &std::ffi::OsStr) -> bool {
+    let Some(n) = name.to_str() else {
+        return false;
+    };
+    let Some((head, tail)) = n.rsplit_once('-') else {
+        return false;
+    };
+    let short = tail.len() == 6
+        && tail.bytes().all(|b| b.is_ascii_hexdigit())
+        && (1..=3).contains(&head.len());
+    let old = !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit());
+    (short || old) && head.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// A lab root's last part: the name's first 3 characters (to tell roots apart by eye) and 6 hex digits of the whole name and the process:
@@ -303,7 +324,10 @@ impl LabRoot {
         drop(live);
         static SWEPT: std::sync::Once = std::sync::Once::new();
         if let Some(base) = root.parent() {
-            SWEPT.call_once(|| sweep(base, LEFT_FOR));
+            // a panic in the sweep (a spawn refused under load) would poison the Once and every later new() of this binary (audit)
+            SWEPT.call_once(|| {
+                let _ = std::panic::catch_unwind(|| sweep(base, LEFT_FOR));
+            });
         }
         let held = hold(&root);
         LabRoot(root, held)
@@ -718,7 +742,9 @@ mod roots {
                 .is_ok_and(|o| o.status.success())
         };
         assert!(alive(), "no server on {sock}");
-        let fresh = base.join("fresh");
+        let fresh = base.join("fre-0a1b2c");
+        let target = base.join("b2-target");
+        std::fs::create_dir_all(&target).expect("mkdir");
         std::fs::create_dir_all(&fresh).expect("mkdir");
         let kept = base.join("kept-up");
         std::fs::create_dir_all(&kept).expect("mkdir");
@@ -741,6 +767,16 @@ mod roots {
         // past the limit (here 0): a folder without .run goes; up's lab stays
         sweep(&base, std::time::Duration::ZERO);
         assert!(!fresh.exists() && kept.is_dir());
+        // what is no lab root (a cargo target, an agent's TMPDIR) is never the sweep's, whatever its age
+        assert!(target.is_dir(), "a folder that is no lab root went");
+        assert!(
+            super::lab_root_name("abc-0f3a9c".as_ref())
+                && super::lab_root_name("linebash-682838".as_ref())
+        );
+        assert!(
+            !super::lab_root_name("b2-target".as_ref())
+                && !super::lab_root_name("fk-claude".as_ref())
+        );
     }
 
     /// Every test's control dir leaves room for ssh's socket: the longest names in use and longer, two names apart, the root in /tmp/dt-<uid>.
