@@ -15,6 +15,7 @@ mod choose;
 mod choose_tests;
 mod cursor;
 mod erase;
+mod find;
 mod fix;
 #[cfg(test)]
 mod folders_tests;

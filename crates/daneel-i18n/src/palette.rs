@@ -76,6 +76,26 @@ crate::texts! {
     /// {0}: the host
     NEW_SESSION_ON_HOST = "New session on {0}", "Nueva sesión en {0}", "Nowa sesja na {0}";
 
+    /// the palette's entry that searches the text of every host's conversations
+    FIND_IN_CONVERSATIONS = "Find in conversations…";
+    /// the title of the palette while it finds in conversations
+    FIND_TITLE = "find in conversations";
+    /// under the field, before anything is found
+    FIND_HINT = "every word in one message, case ignored; none: every conversation";
+    /// while the hosts are asked
+    SEARCHING = "searching…";
+    /// Esc while searching: the answer is dropped when it comes
+    SEARCH_CANCELLED = "search cancelled";
+    /// {0}: how many conversations were found
+    FOUND_COUNT = "{0} found";
+    /// a found conversation's tail: {0} the host whose pane holds it, {1} the pane
+    LIVE_ON = "live · {0} %{1}";
+    /// the footer's hint of Enter when it searches
+    SEARCH = "search";
+    /// the footer's hint of Enter when it opens what is selected
+    FIND_OPEN = "open";
+    /// the footer's hint of Esc while searching
+    CANCEL = "cancel";
     @plural HOSTS_NOT_READ "under 'nothing matches': {0} hosts the service has not read yet, where a session may be" = ["{0} host not read yet", "{0} hosts not read yet"], ["{0} equipo aún sin leer", "{0} equipos aún sin leer"], ["{0} komputer jeszcze nieodczytany", "{0} komputery jeszcze nieodczytane", "{0} komputerów jeszcze nieodczytanych"];
     @plural HEALTH_OK "a host's row, at its right: it answers, with {0} panes" = ["answers · {0} pane", "answers · {0} panes"], ["responde · {0} panel", "responde · {0} paneles"], ["odpowiada · {0} panel", "odpowiada · {0} panele", "odpowiada · {0} paneli"];
 }

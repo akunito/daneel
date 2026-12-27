@@ -420,6 +420,13 @@ pub static ACTIONS: &[Action] = &[
         panel: true,
     },
     Action {
+        id: "session.find",
+        args: &["words?"],
+        risk: Risk::None,
+        summary: "the conversations of every host that hold some words, newest first",
+        panel: false,
+    },
+    Action {
         id: "session.list",
         args: &[],
         risk: Risk::None,

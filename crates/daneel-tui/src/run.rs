@@ -1147,6 +1147,9 @@ fn history_file(config: &Config) -> Option<std::path::PathBuf> {
     crate::recent::path().filter(|_| config.open.palette_history)
 }
 
+/// A search's number and its answer (palette::Then::Find).
+type Found = (u64, Result<daneel_client::find::Search, Error>);
+
 /// `daneel palette`, until somebody closes it or picks something. `Some`: the panel that is to take its place, for the caller to start once the
 /// terminal is let go of.
 pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Error> {
@@ -1160,6 +1163,10 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
     let mut p = Palette::new(uses, keys, config.self_name.clone(), home, unix_now());
     let mut terminal = Terminal::open().map_err(failed)?;
     let news: Arc<Mutex<Option<Answer>>> = Arc::default();
+    // Find in conversations' answers and Continue here's lease, each from a thread of its own, wake the loop through the same pipe
+    let found_wake = waker.try_clone().map_err(failed)?;
+    let found: Arc<Mutex<Option<Found>>> = Arc::default();
+    let mut asked: Asked<Result<own::Continued, Cow<'static, str>>> = Asked(None);
     let (slot, here, runtime) = (news.clone(), config.clone(), runtime.to_owned());
     // Never joined: it may be waiting for an answer when this ends.
     aside(move || {
@@ -1209,6 +1216,42 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                 Event::Key(k) => match p.key(k) {
                     Then::Stay => {}
                     Then::Close => return Ok(None),
+                    // off the drawing thread: the hosts take up to the transport's deadline; Esc drops the answer (`found`)
+                    Then::Find { words, ask } => {
+                        let (config, slot) = (config.clone(), found.clone());
+                        let started = found_wake.try_clone().map_err(|e| e.to_string()).and_then(
+                            |mut wake| {
+                                aside(move || {
+                                    let got = daneel_client::find::search(&config, &words);
+                                    *lock(&slot) = Some((ask, got));
+                                    let _ = wake.write_all(&[0]);
+                                })
+                                .map_err(|e| e.said_bare().to_string())
+                            },
+                        );
+                        if let Err(why) = started {
+                            p.found(ask, Err(Error::new(Code::Spawn, why)), &hosts);
+                        }
+                    }
+                    Then::Run(Run::Find, id) => {
+                        save(&mut p, &id);
+                        p.begin_find(daneel_client::utc_offset());
+                    }
+                    // the lease is asked off the drawing thread, as the panel's Continue here (up to 10 s), then the tab opened
+                    Then::Run(Run::Continue { host, id, path }, _) => {
+                        let config = config.clone();
+                        let ask = move || own::continue_ask(&config, &host, &id, &path, None);
+                        match found_wake
+                            .try_clone()
+                            .map_err(|e| e.to_string())
+                            .and_then(|w| {
+                                asked.start(ask, w).map_err(|e| e.said_bare().to_string())
+                            }) {
+                            Ok(true) => p.say(daneel_i18n::panel::ASKING_THE_LEASE.get()),
+                            Ok(false) => p.say(daneel_i18n::panel::ONE_CONTINUE.get()),
+                            Err(why) => p.say(&why),
+                        }
+                    }
                     Then::Run(run, id) => {
                         let done = match &run {
                             Run::Panel { .. } | Run::New(_) | Run::Settings | Run::SendFile => {
@@ -1220,6 +1263,8 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                             Run::Show { host, server, pane } => {
                                 own::show(config, host, *server, *pane)
                             }
+                            // taken above
+                            Run::Find | Run::Continue { .. } => continue,
                         };
                         match done {
                             Ok(()) => {
@@ -1236,6 +1281,15 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                 Event::Ready => {
                     if !matches!(woken.read(&mut [0; 16]), Ok(1..)) {
                         return Err(Error::new(Code::Unknown, "internal error"));
+                    }
+                    if let Some((ask, got)) = lock(&found).take() {
+                        p.found(ask, got, &hosts);
+                    }
+                    if let Some(got) = asked.take() {
+                        match got.and_then(|c| own::continue_open(config, &c)) {
+                            Ok(()) => return Ok(None),
+                            Err(why) => p.say(&why),
+                        }
                     }
                     // Every half second: made anew only when it says something else.
                     match lock(&news).take() {

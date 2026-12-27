@@ -3,6 +3,7 @@
 
 use crate::cursor::Cursor;
 use crate::erase::erase;
+use crate::find::{Finding, Step};
 use crate::fuzzy::{score, whole};
 use crate::recent::Uses;
 use daneel_client::menu::{HostState, state_of};
@@ -63,6 +64,14 @@ pub enum Run {
         server: ServerId,
         pane: i64,
     },
+    /// Find in conversations…: the palette takes words in place of its list (find.rs).
+    Find,
+    /// A found conversation that no pane holds: Continue here, as the panel's ended list does (the lease asked off the drawing thread).
+    Continue {
+        host: String,
+        id: daneel_client::SessionId,
+        path: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -71,14 +80,20 @@ pub enum Then {
     Close,
     /// The selected one, by its id, for `Uses`.
     Run(Run, String),
+    /// Find in conversations: search every host for these words off the drawing thread, and hand the answer to `found` with `ask`.
+    Find {
+        words: Vec<String>,
+        ask: u64,
+    },
 }
 
 /// Daneel's own, in the order the board's key list has them: id (`:` and a state for the panel's), label, what it runs.
-const ACTIONS: [(&str, &daneel_i18n::T, &str); 10] = [
+const ACTIONS: [(&str, &daneel_i18n::T, &str); 11] = [
     ("client.next", &t::NEXT_THAT_NEEDS_YOU, ""),
     ("client.back", &t::BACK_TO_PREVIOUS, ""),
     ("panel.show", &t::DANEEL_PANEL_ACTION, ""),
     ("session.new", &t::NEW_SESSION, ""),
+    ("session.find", &t::FIND_IN_CONVERSATIONS, ""),
     ("file.send", &t::SEND_A_FILE, ""),
     ("settings.show", &t::SETTINGS, ""),
     ("panel.state", &t::PANEL_ASKS, "asks"),
@@ -108,7 +123,8 @@ pub(crate) struct Item {
     /// A tab without an agent: listed when something is typed, or after `#`.
     pub(crate) tab: bool,
     /// An action listed only when something is typed, after `>` or when used lately: Send a file… (in the first screen it pushed every
-    /// pane out of it).
+    /// pane out of it), Find in conversations… (an eleventh action there pushed the first pane out of a 90% popup of an 80x24 client:
+    /// tests/open.rs the_palette_finds_and_goes, 2026-12-27).
     typed: bool,
     /// Where the name ends in the label, in characters: what comes after it (the pane's number, where two read alike, and the state) is not cut.
     name_end: usize,
@@ -194,6 +210,8 @@ pub struct Palette {
     taken: bool,
     styled: Vec<(char, Style)>,
     right: String,
+    /// Find in conversations, while it is on: it takes the keys and the frame.
+    find: Option<Finding>,
 }
 
 const MAX_NEEDLE: usize = 64;
@@ -206,23 +224,23 @@ const fn ink(fg: u32) -> Style {
     }
 }
 
-const fn bold(s: Style) -> Style {
+pub(crate) const fn bold(s: Style) -> Style {
     Style { attrs: BOLD, ..s }
 }
 
-fn text_style() -> Style {
+pub(crate) fn text_style() -> Style {
     ink(theme::text())
 }
-fn dim_style() -> Style {
+pub(crate) fn dim_style() -> Style {
     ink(theme::dim())
 }
-fn ui_style() -> Style {
+pub(crate) fn ui_style() -> Style {
     ink(theme::ui())
 }
 fn rule_style() -> Style {
     ink(theme::line())
 }
-fn trouble_style() -> Style {
+pub(crate) fn trouble_style() -> Style {
     ink(theme::error())
 }
 fn matched_style() -> Style {
@@ -268,6 +286,7 @@ impl Palette {
             unread: 0,
             styled: Vec::new(),
             right: String::new(),
+            find: None,
         };
         p.build(&[]);
         p
@@ -282,6 +301,9 @@ impl Palette {
 
     /// Every item anew, from what the service says now; the selected one stays selected where it still is.
     pub fn news(&mut self, hosts: &[HostPanes]) {
+        if let Some(f) = &mut self.find {
+            f.news(hosts);
+        }
         self.unread = daneel_client::panel::not_read(hosts);
         self.no_hosts = daneel_client::panel::unread(hosts);
         self.build(hosts);
@@ -299,6 +321,7 @@ impl Palette {
                 "client.next" => (Run::Next, id.to_owned()),
                 "client.back" => (Run::Back, id.to_owned()),
                 "session.new" => (Run::New(None), id.to_owned()),
+                "session.find" => (Run::Find, id.to_owned()),
                 "file.send" => (Run::SendFile, id.to_owned()),
                 "settings.show" => (Run::Settings, id.to_owned()),
                 _ if state.is_empty() => (
@@ -342,7 +365,7 @@ impl Palette {
                 lately: false,
                 also: Default::default(),
                 tab: false,
-                typed: id == "file.send",
+                typed: matches!(id, "file.send" | "session.find"),
                 of: String::new(),
                 name_end: usize::MAX,
             });
@@ -711,6 +734,9 @@ impl Palette {
     }
 
     pub fn paste(&mut self, text: &str) {
+        if let Some(f) = &mut self.find {
+            return f.paste(text);
+        }
         let before = self.needle.len();
         for c in text.chars().filter(|c| !c.is_control()) {
             if self.needle.len() >= MAX_NEEDLE {
@@ -732,6 +758,14 @@ impl Palette {
 
     pub fn key(&mut self, k: Key) -> Then {
         self.said = None;
+        if let Some(f) = &mut self.find {
+            return match f.key(k) {
+                Step::Stay => Then::Stay,
+                Step::Close => Then::Close,
+                Step::Ask(words, ask) => Then::Find { words, ask },
+                Step::Go(run) => Then::Run(run, "session.find".to_owned()),
+            };
+        }
         match k {
             Key::Esc | Key::Ctrl('c') => return Then::Close,
             Key::Tab | Key::Enter if self.selected().is_some() && self.cur.takes_slid() => {
@@ -798,6 +832,29 @@ impl Palette {
         self.said = Some(what.to_owned());
     }
 
+    /// Find in conversations… was chosen: the palette takes words for it from now on. `offset`: seconds east of UTC, for the times.
+    pub fn begin_find(&mut self, offset: i64) {
+        self.said = None;
+        self.find = Some(Finding::new(self.own.clone(), self.now, offset));
+    }
+
+    /// The answer of search `ask` (`Then::Find`), with the service's panes for which is live; dropped when it was cancelled.
+    pub fn found(
+        &mut self,
+        ask: u64,
+        got: Result<daneel_client::find::Search, daneel_core::Error>,
+        hosts: &[HostPanes],
+    ) {
+        if let Some(f) = &mut self.find {
+            f.found(ask, got, hosts);
+        }
+    }
+
+    /// Whether a search is in flight.
+    pub fn searching(&self) -> bool {
+        self.find.as_ref().is_some_and(Finding::searching)
+    }
+
     /// One more use of it, now; what is to be saved.
     pub fn used(&mut self, id: &str) -> &Uses {
         self.uses.bump(id, self.now);
@@ -807,6 +864,9 @@ impl Palette {
     pub fn render(&mut self, w: usize, h: usize) -> Frame {
         if crate::view::too_small(w, h) {
             return crate::view::small(w, h);
+        }
+        if let Some(find) = &mut self.find {
+            return find.render(w, h, self.said.as_deref());
         }
         let mut f = Frame::new(w, h);
         for y in 0..h {
@@ -1140,14 +1200,14 @@ fn cut(text: &mut Vec<(char, Style)>, room: usize, style: Style) {
     }
 }
 
-fn rule(f: &mut Frame, y: usize) {
+pub(crate) fn rule(f: &mut Frame, y: usize) {
     for x in 0..f.width() {
         f.put(x, y, "─", rule_style(), 1);
     }
 }
 
 /// The end of a text, in so many columns.
-fn tail(s: &str, max: usize) -> &str {
+pub(crate) fn tail(s: &str, max: usize) -> &str {
     let mut at = s.len();
     let mut used = 0;
     for (i, c) in s.char_indices().rev() {
@@ -1161,7 +1221,7 @@ fn tail(s: &str, max: usize) -> &str {
 }
 
 /// Over this line and the next, by words; what does not fit ends in the frame's `…`.
-fn wrap(f: &mut Frame, x: usize, y: usize, text: &str, style: Style) {
+pub(crate) fn wrap(f: &mut Frame, x: usize, y: usize, text: &str, style: Style) {
     let w = f.width().saturating_sub(1);
     let mut cut = 0;
     let mut used = x;
@@ -2335,5 +2395,269 @@ mod tests {
             seen.contains("closest # host-a 1 zoomed  session"),
             "{seen}"
         );
+    }
+
+    // Find in conversations (find.rs): the list from a search, what was not read, Enter's choice, Esc while searching.
+
+    const LIVE_ID: &str = "0a000001-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    const ENDED_ID: &str = "0a000002-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    const HERE_ID: &str = "0a000003-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+
+    /// host-a's pane 4 holds LIVE_ID.
+    fn live_hosts() -> Vec<HostPanes> {
+        let all = format!(
+            r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[{{"session":"s","window":1,"pane_id":4,"window_name":"api","command":"claude","state":"working","path":"/h/x","title":"t","activity":5,"claude_session":"{LIVE_ID}"}}]}}]}}"#
+        );
+        match from_wire(&daneel_json::parse(&all).expect("JSON")) {
+            Some(Answer::Hosts(h)) => h,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn hit(id: &str, time: &str, folder: &str, context: &str) -> daneel_proto::Found {
+        daneel_proto::Found {
+            session: id.to_owned(),
+            time: time.to_owned(),
+            folder: folder.to_owned(),
+            context: context.to_owned(),
+        }
+    }
+
+    type Got = (
+        String,
+        Result<daneel_transport::find::Finds, daneel_core::Error>,
+    );
+
+    fn got(host: &str, found: Vec<daneel_proto::Found>, cut: bool) -> Got {
+        (
+            host.to_owned(),
+            Ok(daneel_transport::find::Finds { found, cut }),
+        )
+    }
+
+    /// The palette in Find in conversations, `words` typed and searched, the answer `per` in.
+    fn finding(words: &str, per: Vec<Got>) -> Palette {
+        let mut p = palette("", r#""working""#);
+        p.news(&live_hosts());
+        p.begin_find(0);
+        typed(&mut p, words);
+        let Then::Find { ask, .. } = p.key(Key::Enter) else {
+            panic!("no search asked");
+        };
+        p.found(ask, Ok(daneel_client::find::merge(per)), &live_hosts());
+        p
+    }
+
+    /// The entry is found by typing (not on the first screen, where it pushed a pane out), and Enter on it turns the palette into the search.
+    #[test]
+    fn find_in_conversations_is_an_entry() {
+        let mut p = palette("", r#""working""#);
+        assert!(!labels(&p).contains(&"Find in conversations…"));
+        typed(&mut p, "find in conv");
+        assert_eq!(
+            p.key(Key::Enter),
+            Then::Run(Run::Find, "session.find".to_owned())
+        );
+        p.begin_find(0);
+        typed(&mut p, "parked  test");
+        assert_eq!(
+            p.key(Key::Enter),
+            Then::Find {
+                words: vec!["parked".to_owned(), "test".to_owned()],
+                ask: 1
+            }
+        );
+        assert!(p.searching());
+        assert!(text(&p.render(100, 30)).contains("searching…"));
+    }
+
+    /// Rows: host, time, the folder's name, the context, and at the right live or Continue here; a cut host is said under them.
+    #[test]
+    fn the_found_list_says_each_and_what_was_not_read() {
+        let mut p = finding(
+            "parked",
+            vec![
+                got(
+                    "host-c",
+                    vec![hit(
+                        ENDED_ID,
+                        "2027-01-15T08:00:00Z",
+                        "/w/api",
+                        "the parked host is tried again",
+                    )],
+                    false,
+                ),
+                got(
+                    "host-b",
+                    vec![hit(
+                        LIVE_ID,
+                        "2027-01-15T09:00:00Z",
+                        "/w/mobile",
+                        "a parked build",
+                    )],
+                    true,
+                ),
+            ],
+        );
+        let seen = text(&p.render(100, 30));
+        let line = |w: &str| {
+            seen.lines()
+                .find(|l| l.contains(w))
+                .unwrap_or_else(|| panic!("{w}: {seen}"))
+                .to_owned()
+        };
+        // newest first; NOW is 2027-01-15 08:00 UTC
+        assert!(seen.find("mobile") < seen.find("api"), "{seen}");
+        let live = line("mobile");
+        assert!(
+            live.contains("host-b  09:00  mobile  a parked build"),
+            "{live}"
+        );
+        assert!(live.trim_end().ends_with("live · host-a %4"), "{live}");
+        let ended = line("the parked host");
+        assert!(ended.contains("host-c  08:00  api"), "{ended}");
+        assert!(ended.trim_end().ends_with("Continue here"), "{ended}");
+        assert!(seen.contains("not all of host-b was read"), "{seen}");
+        assert!(seen.contains("2 found"), "{seen}");
+        assert!(!seen.contains("nothing found"), "{seen}");
+    }
+
+    /// None found, one host cut and one failed: what was not read is said, never "nothing found" alone; all read and none: nothing found.
+    #[test]
+    fn none_found_over_a_cut_is_never_nothing_found() {
+        let failed: Got = (
+            "host-c".to_owned(),
+            Err(daneel_core::Error::new(
+                daneel_core::Code::HostTimeout,
+                "the host did not answer in time",
+            )),
+        );
+        let mut p = finding(
+            "nobody",
+            vec![
+                got("host-a", vec![], false),
+                got("host-b", vec![], true),
+                failed,
+            ],
+        );
+        let seen = text(&p.render(100, 30));
+        assert!(
+            seen.contains("nothing found in what was read; not read: part of host-b, host-c"),
+            "{seen}"
+        );
+        assert!(
+            seen.contains("host-c  -  the host did not answer in time"),
+            "{seen}"
+        );
+        assert!(!seen.lines().any(|l| l.trim() == "nothing found"), "{seen}");
+        let mut p = finding("nobody", vec![got("host-a", vec![], false)]);
+        let seen = text(&p.render(100, 30));
+        assert!(seen.lines().any(|l| l.trim() == "nothing found"), "{seen}");
+    }
+
+    /// Enter on one a pane holds goes to that pane, as a row; on another, Continue here; this machine's own that no pane holds is here already.
+    #[test]
+    fn enter_goes_to_the_live_pane_or_continues_here() {
+        let mut p = finding(
+            "parked",
+            vec![
+                got(
+                    "host-b",
+                    vec![hit(LIVE_ID, "2027-01-15T09:00:00Z", "/w/mobile", "x")],
+                    false,
+                ),
+                got(
+                    "host-b",
+                    vec![hit(ENDED_ID, "2027-01-15T08:00:00Z", "/w/api", "y")],
+                    false,
+                ),
+                got(
+                    "host-a",
+                    vec![hit(HERE_ID, "2027-01-15T07:00:00Z", "/w/here", "z")],
+                    false,
+                ),
+            ],
+        );
+        assert_eq!(
+            p.key(Key::Enter),
+            Then::Run(
+                Run::Show {
+                    host: "host-a".to_owned(),
+                    server: ServerId {
+                        pid: 7,
+                        start_time: 9
+                    },
+                    pane: 4
+                },
+                "session.find".to_owned()
+            )
+        );
+        p.key(Key::Down);
+        assert_eq!(
+            p.key(Key::Enter),
+            Then::Run(
+                Run::Continue {
+                    host: "host-b".to_owned(),
+                    id: daneel_client::SessionId::parse(ENDED_ID).expect("an id"),
+                    path: "/w/api".to_owned()
+                },
+                "session.find".to_owned()
+            )
+        );
+        p.key(Key::Down);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        assert!(text(&p.render(100, 30)).contains("it is here already"));
+    }
+
+    /// Esc while searching drops the answer when it comes and the palette stays; Esc then closes. Keys go on meanwhile.
+    #[test]
+    fn esc_while_searching_drops_the_answer() {
+        let mut p = palette("", r#""working""#);
+        p.begin_find(0);
+        typed(&mut p, "parked");
+        let Then::Find { ask, .. } = p.key(Key::Enter) else {
+            panic!("no search asked");
+        };
+        assert_eq!(p.key(Key::Esc), Then::Stay);
+        assert!(!p.searching());
+        assert!(text(&p.render(100, 30)).contains("search cancelled"));
+        let late = vec![got(
+            "host-a",
+            vec![hit(ENDED_ID, "", "/w/api", "late")],
+            false,
+        )];
+        p.found(ask, Ok(daneel_client::find::merge(late)), &[]);
+        let seen = text(&p.render(100, 30));
+        assert!(!seen.contains("late"), "{seen}");
+        typed(&mut p, "x");
+        assert_eq!(p.key(Key::Esc), Then::Close);
+    }
+
+    /// Foreign text: a control or format character of a folder or context never reaches the screen, and a wide one takes two columns, as the
+    /// frame measures it: the tail stays whole at the row's end.
+    #[test]
+    fn foreign_text_goes_through_the_cells() {
+        let mut p = finding(
+            "parked",
+            vec![got(
+                "host-b",
+                vec![hit(
+                    ENDED_ID,
+                    "2027-01-15T08:00:00Z",
+                    "/w/北京\u{202e}x",
+                    &format!("parked 北京北京 \u{202e}evil\u{200b} {}", "長".repeat(80)),
+                )],
+                false,
+            )],
+        );
+        let f = p.render(80, 30);
+        let row = (0..f.height())
+            .map(|y| f.row(y))
+            .find(|r| r.iter().any(|c| c.ch == '北'))
+            .expect("the row");
+        assert!(!row.iter().any(|c| c.ch == '\u{202e}' || c.ch == '\u{200b}'));
+        let line: String = row.iter().map(|c| c.ch).filter(|&c| c != '\0').collect();
+        assert!(line.trim_end().ends_with("Continue here"), "{line}");
+        assert_eq!(row.len(), 80);
     }
 }

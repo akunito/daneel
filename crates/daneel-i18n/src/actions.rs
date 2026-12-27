@@ -74,6 +74,8 @@ crate::texts! {
     /// view only: i types into it
     PANEL_VIEW = "a view of the pane whose keys reach nothing there (i types into it)", "una vista del panel donde tus teclas no llegan (con i escribes en él)", "widok panelu: klawisze do niego nie docierają (klawisz i: pisanie w nim)";
     PANEL_WAKE = "wake the pane's host (not planned)";
+    /// drawn: under the palette's list, when this action is selected
+    SESSION_FIND = "the conversations of every host that hold some words, newest first";
     SESSION_LIST = "list the tmux panes of every host", "listar los paneles de tmux de cada equipo", "wypisz panele tmux każdego komputera";
     /// the New session dialog
     /// drawn: under the palette's list, when this action is selected
@@ -139,6 +141,7 @@ pub static BY_ACTION: &[(&str, &crate::T)] = &[
     ("panel.up", &PANEL_UP),
     ("panel.view", &PANEL_VIEW),
     ("panel.wake", &PANEL_WAKE),
+    ("session.find", &SESSION_FIND),
     ("session.list", &SESSION_LIST),
     ("session.new", &SESSION_NEW),
     ("settings.show", &SETTINGS_SHOW),
