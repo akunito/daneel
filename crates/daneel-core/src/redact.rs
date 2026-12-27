@@ -47,6 +47,8 @@ pub struct Redactor {
     in_key: Option<u32>,
     /// What came before BEGIN on its line (`-` in a diff, `keys/id_rsa:` from grep, a gutter): each line of the block has it too.
     key_prefix: Vec<u8>,
+    /// The line before said that its value follows.
+    next: Option<(Next, &'static str)>,
     plain: Vec<u8>,
     at: Vec<u32>,
     spans: Vec<(u32, u32, &'static str)>,
@@ -665,8 +667,129 @@ const TRIGGER: [bool; 256] = {
     t
 };
 
+/// Where a value is that its own line only announces.
+#[derive(Clone, Copy)]
+enum Next {
+    /// The next line, after a shell's `\\`.
+    Line,
+    /// Every line indented deeper than this: a YAML block (`|`, `>-`).
+    Deeper(usize),
+}
+
+/// The length of a line number with its frame, as editors and grep show lines (`  12 │`, `12→`, `12:`, `12<tab>`), 0 for none.
+fn line_number(l: &[u8]) -> usize {
+    let count =
+        |from: usize, f: fn(&u8) -> bool| from + l[from..].iter().take_while(|c| f(c)).count();
+    let digits = count(0, |c| *c == b' ');
+    let end = count(digits, u8::is_ascii_digit);
+    if end == digits {
+        return 0;
+    }
+    if l.get(end) == Some(&b'\t') {
+        return end + 1;
+    }
+    let frame = count(end, |c| *c == b' ');
+    match l.get(frame) {
+        Some(b'|' | b':') => frame + 1,
+        Some(0xc0..) => count(frame + 1, |c| (0x80..0xc0).contains(c)),
+        _ => 0,
+    }
+}
+
+/// How deep a line's text stands, after a line number: blanks, a list's `- `, a diff's or a mail's sign.
+fn indent(l: &[u8]) -> usize {
+    l[line_number(l)..]
+        .iter()
+        .take_while(|c| matches!(c, b' ' | b'\t' | b'-' | b'+' | b'>'))
+        .count()
+}
+
+/// Whether the value at `s` only says that it follows, and how: `\\` before the line's end, or for a name's value (`yaml`: where the name is) a
+/// block's `|`, `>-`, `|2`, with a comment or not.
+fn follows(p: &[u8], s: usize, yaml: Option<usize>) -> Option<Next> {
+    let to_end = |at: usize| {
+        let at = at
+            + p[at..]
+                .iter()
+                .take_while(|c| matches!(c, b' ' | b'\t'))
+                .count();
+        matches!(p.get(at), None | Some(b'\n' | b'#'))
+    };
+    match (p.get(s)?, yaml) {
+        (b'\\', _) if to_end(s + 1) && p.get(s + 1) != Some(&b'#') => Some(Next::Line),
+        (b'|' | b'>', Some(name)) => {
+            let sign = p[s + 1..]
+                .iter()
+                .take(2)
+                .take_while(|c| matches!(c, b'+' | b'-' | b'0'..=b'9'))
+                .count();
+            let after = s + 1 + sign;
+            if !to_end(after) || p.get(after) == Some(&b'#') {
+                return None;
+            }
+            let start = p[..name]
+                .iter()
+                .rposition(|c| *c == b'\n')
+                .map_or(0, |i| i + 1);
+            Some(Next::Deeper(indent(&p[start..])))
+        }
+        _ => None,
+    }
+}
+
+/// The text of the line `l` that belongs to a value that follows: its start and end in it (empty for a blank line); `None`: it is another's.
+fn continued(l: &[u8], next: Next) -> Option<(usize, usize)> {
+    let end = l.trim_ascii_end().len();
+    let start = line_number(l) + indent(l);
+    match next {
+        // a frame with nothing after it is a blank line
+        Next::Deeper(depth) if start < end && indent(l) <= depth => None,
+        Next::Deeper(_) => Some((start.min(end), end)),
+        Next::Line => {
+            let start = l.len() - l.trim_ascii_start().len();
+            Some((start.min(end), end))
+        }
+    }
+}
+
+/// The reference at `s` (`$X`, `${…}`, `$(…)`): its end, and the default in it that is a value (`${X:-secret}`). Not longer than 256 bytes, so
+/// that a line of openings stays linear.
+fn reference(p: &[u8], s: usize) -> Option<(usize, Option<(usize, usize)>)> {
+    let (open, close) = match (p.get(s)?, p.get(s + 1)?) {
+        (b'$', b'{') => (b'{', b'}'),
+        (b'$', b'(') => (b'(', b')'),
+        (b'$', c) if c.is_ascii_alphanumeric() || *c == b'_' => {
+            let name = p[s + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
+                .count();
+            return Some((s + 1 + name, None));
+        }
+        _ => return None,
+    };
+    let mut depth = 0usize;
+    let len = p[s..].iter().take(256).position(|c| {
+        depth += usize::from(*c == open);
+        depth -= usize::from(*c == close && depth > 0);
+        *c == close && depth == 0
+    })?;
+    let end = s + len + 1;
+    let name = p[s + 2..end]
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
+        .count();
+    let mut d = s + 2 + name;
+    d += usize::from(p[d] == b':');
+    let default = (open == b'{' && name > 0 && matches!(p[d], b'-' | b'='))
+        .then_some((d + 1, end - 1))
+        .filter(|(a, b)| a < b && !not_a_value(&p[*a..*b]));
+    Some((end, default))
+}
+
 /// `p` may be several lines (`around`): a line's end ends a bare value, but a value may stand on the line after its name.
-fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
+/// Returned: what a value at the end of the last line says of the lines after `p`.
+fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) -> Option<(Next, &'static str)> {
+    let mut pending = None;
     let mut push = |s: usize, e: usize, k| {
         if e > s {
             out.push((s as u32, e as u32, k));
@@ -678,6 +801,23 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
     let mut line: Option<(usize, usize)> = None;
     // up to here all is taken
     let mut taken = 0;
+    // the first `,` or `}` after the value last looked at that had a quoted name
+    let mut stop: Option<usize> = None;
+    // the value at $s only says that it follows: its lines are taken
+    macro_rules! followed {
+        ($s:expr, $yaml:expr, $kind:expr) => {
+            if let Some(next) = follows(p, $s, $yaml) {
+                match take_next(p, $s, next, |a, b| push(a, b, $kind)) {
+                    Ok(end) => taken = end,
+                    Err(()) => {
+                        taken = n;
+                        pending = Some((next, $kind));
+                    }
+                }
+                continue;
+            }
+        };
+    }
     // `-pSECRET` is a password only after mysql's name.
     let mut mysql: Option<bool> = None;
     let mut jwt_end = 0;
@@ -733,6 +873,7 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
             && matches!(p[i + 6], b' ' | b'\t')
         {
             let s = skip_blanks(p, i + 7);
+            followed!(s, None, "bearer");
             let e = ends.bare(p, s);
             if e - s >= 8 {
                 push(s, e, "bearer");
@@ -754,6 +895,7 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
                 } else {
                     (s, "authorization")
                 };
+                followed!(s, None, kind);
                 let e = ends.bare(p, s);
                 if e - s >= 8 {
                     push(s, e, kind);
@@ -774,6 +916,7 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
                 None
             };
             if let Some(s) = user {
+                followed!(s, None, "password");
                 let (s, e, _) = ends.value(p, s);
                 if let Some(colon) = p[s..e].iter().position(|&c| c == b':')
                     && !not_a_value(&p[s + colon + 1..e])
@@ -792,7 +935,10 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
                     && p[e] == b' '
                     && let Some(kind) = secret_name(&p[i + 2..e])
                 {
-                    let (s, e, quoted) = ends.value(p, skip_blanks(p, e));
+                    let at = skip_blanks(p, e);
+                    followed!(at, None, kind);
+                    let (s, e, quoted) = ends.value(p, at);
+                    beside(p, &mut ends, (s, e, quoted), true, |a, b| push(a, b, kind));
                     let v = &p[s..e];
                     if if quoted {
                         !not_a_whole_value(v)
@@ -875,7 +1021,10 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
             let said = kind == "password" || kind == "secret";
             let strong = said || kind == "token";
             let s = skip_blanks(p, i + 1);
+            followed!(s, (c == b':').then_some(j), kind);
+            let word = c == b'=' && !spaced && !quoted_name && s == i + 1;
             let (s, e, quoted) = ends.value(p, s);
+            beside(p, &mut ends, (s, e, quoted), word, |a, b| push(a, b, kind));
             if quoted {
                 let v = &p[s..e];
                 let shell = c == b'=' && !spaced && !quoted_name;
@@ -897,9 +1046,38 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
                     last
                 }
             };
-            if c == b':' && ends.goes_on(p, run, last) {
+            // In JSON (a quoted name) such a value, a number or `null`, ends at `,` or `}`.
+            let last = if quoted_name {
+                let at = match stop {
+                    Some(at) if s <= at => at,
+                    _ => p[s..]
+                        .iter()
+                        .position(|c| matches!(c, b',' | b'}'))
+                        .map_or(n, |k| s + k),
+                };
+                stop = Some(at);
+                last.min(at)
+            } else {
+                last
+            };
+            let more = if quoted_name {
+                last > run.end && !p[run.end..last].trim_ascii().is_empty()
+            } else {
+                ends.goes_on(p, run, last)
+            };
+            // `password = a b`, blanks round `=`: the same, unless it is code
+            let plain = |rest: &[u8]| {
+                !rest.iter().any(|c| {
+                    matches!(
+                        c,
+                        b'(' | b')' | b'{' | b'}' | b'[' | b']' | b';' | b'=' | b'"' | b'\''
+                    )
+                }) && !names_a_secret(&p[s..run.trim.max(s)])
+            };
+            let set = c == b'=' && spaced && s > i + 1;
+            if (c == b':' || set) && more {
                 let rest = &p[s..last];
-                if !is_reference(rest) && !typed(rest) {
+                if !is_reference(rest) && !typed(rest) && (c == b':' || plain(rest)) {
                     push(s, last, kind);
                     taken = last;
                     continue;
@@ -922,6 +1100,90 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
             if shell || credential || (strong && len >= 4 && !code) {
                 push(s, e, kind);
             }
+        }
+    }
+    pending
+}
+
+/// What stands beside a reference in a value, which itself is none: its default, and in a shell's word what follows it or its quotes
+/// (`${X:-secret}`, `"$X"secret`).
+fn beside(
+    p: &[u8],
+    ends: &mut Ends,
+    (s, e, quoted): (usize, usize, bool),
+    word: bool,
+    mut push: impl FnMut(usize, usize),
+) {
+    let Some((end, default)) = reference(p, s) else {
+        return;
+    };
+    if quoted && end != e {
+        return;
+    }
+    if let Some((a, b)) = default {
+        push(a, b);
+    }
+    let t = end + usize::from(quoted);
+    if !word || quoted && !matches!(p.get(e), Some(b'"' | b'\'')) {
+        return;
+    }
+    match p.get(t) {
+        Some(b'"' | b'\'') => {
+            let (a, b, _) = ends.value(p, t);
+            if p.get(b) == p.get(t)
+                && !p[a..b]
+                    .iter()
+                    .any(|c| matches!(c, b' ' | b'\t' | b'\n' | b'$'))
+            {
+                push(a, b);
+            }
+        }
+        Some(c)
+            if !matches!(
+                c,
+                b' ' | b'\t'
+                    | b'\n'
+                    | b'$'
+                    | b','
+                    | b')'
+                    | b']'
+                    | b'}'
+                    | b';'
+                    | b'&'
+                    | b'|'
+                    | b'`'
+                    | b'\\'
+            ) =>
+        {
+            let run = ends.run(p, t);
+            push(t, run.trim.max(t));
+        }
+        _ => {}
+    }
+}
+
+/// Takes the lines after the one of `s` that `next` says are the value; `Err`: the text ends before them.
+fn take_next(
+    p: &[u8],
+    s: usize,
+    next: Next,
+    mut push: impl FnMut(usize, usize),
+) -> Result<usize, ()> {
+    let eol = |at: usize| p[at..].iter().position(|c| *c == b'\n').map(|i| at + i);
+    let mut end = eol(s).ok_or(())?;
+    loop {
+        let line = end + 1;
+        let stop = eol(line).unwrap_or(p.len());
+        let Some((a, b)) = continued(&p[line..stop], next) else {
+            return Ok(end);
+        };
+        push(line + a, line + b);
+        end = stop;
+        if matches!(next, Next::Line) {
+            return Ok(end);
+        }
+        if end == p.len() {
+            return Err(());
         }
     }
 }
@@ -1026,6 +1288,18 @@ fn key_marks(p: &[u8], from: usize, loose: bool, mut each: impl FnMut(KeyMark) -
     }
 }
 
+/// The length of a blank that is not ASCII at the start of `b` (U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000), else 0.
+fn wide_blank(b: &[u8]) -> usize {
+    match b {
+        [0xc2, 0x85 | 0xa0, ..] => 2,
+        [0xe1, 0x9a, 0x80, ..]
+        | [0xe2, 0x80, 0x80..=0x8a | 0xa8 | 0xa9 | 0xaf, ..]
+        | [0xe2, 0x81, 0x9f, ..]
+        | [0xe3, 0x80, 0x80, ..] => 3,
+        _ => 0,
+    }
+}
+
 /// The private key blocks of a text whose lines may be joined into one, or broken in the middle of a header: read without blanks, drawn lines and
 /// what `unquoted` takes out. One without its end runs to the text's, one without its header from the text's start; `in_key`: a header stands
 /// before the text.
@@ -1035,10 +1309,18 @@ fn key_blocks(p: &[u8], in_key: bool) -> Vec<(usize, usize)> {
     let mut i = 0;
     while i < plain.len() {
         match plain[i] {
-            b' ' | b'\t' | b'\n' | b'\r' | b'|' => i += 1,
+            // with what the next line starts with before its text
+            b'\n' => {
+                i += 1;
+                i += line_number(&plain[i..]);
+                while matches!(plain.get(i), Some(b' ' | b'\t' | b'>' | b'+')) {
+                    i += 1;
+                }
+            }
+            b' ' | b'\t' | b'\r' | b'|' => i += 1,
             // U+2500 to U+257F
             0xe2 if matches!(plain.get(i + 1..i + 3), Some([0x94 | 0x95, _])) => i += 3,
-            0xc2 if plain.get(i + 1) == Some(&0xa0) => i += 2,
+            _ if wide_blank(&plain[i..]) > 0 => i += wide_blank(&plain[i..]),
             c => {
                 tight.push(c);
                 at.push(from[i] as usize);
@@ -1425,6 +1707,7 @@ impl Redactor {
             redact,
             in_key: None,
             key_prefix: Vec::new(),
+            next: None,
             plain: Vec::new(),
             at: Vec::new(),
             spans: Vec::new(),
@@ -1486,7 +1769,6 @@ impl Redactor {
                     Some(e) => {
                         self.in_key = None;
                         self.spans.push((0, e as u32, "private_key"));
-                        self.found.add("private_key");
                         from = e;
                     }
                     None if lines < KEY_LINES
@@ -1502,7 +1784,6 @@ impl Redactor {
             // A BEGIN opens a block only at the end of what its line says, as a key file has it (after a gutter, before a frame); in code and in
             // grep's output it is a word like any other. With its END on the same line (a JSON string) it is one span.
             let mut open: Option<(usize, usize)> = None;
-            let mut blocks = 0;
             let found = &mut self.spans;
             key_marks(p, from, false, |m| {
                 match (m.begin, open) {
@@ -1510,7 +1791,6 @@ impl Redactor {
                     (true, _) => {}
                     (false, Some((b, _))) => {
                         found.push((b as u32, m.end as u32, "private_key"));
-                        blocks += 1;
                         open = None;
                     }
                     (false, None) => {}
@@ -1525,20 +1805,32 @@ impl Redactor {
                     self.in_key = Some(0);
                     self.key_prefix.clear();
                     self.key_prefix.extend_from_slice(&p[..b]);
-                    blocks += 1;
                 }
             }
-            for _ in 0..blocks {
-                self.found.add("private_key");
-            }
             let fixed = self.spans.len();
-            spans(p, &mut self.spans);
-            // Inside a key block nothing else is looked for.
+            // the value that the line before announced
+            if let Some((next, kind)) = self.next.take()
+                && let Some((s, e)) = continued(p, next)
+            {
+                if e > s {
+                    self.spans.push((s as u32, e as u32, kind));
+                }
+                if matches!(next, Next::Deeper(_)) {
+                    self.next = Some((next, kind));
+                }
+            }
+            let pending = spans(p, &mut self.spans);
+            self.next = self.next.or(pending);
+            // Inside a key block nothing else is looked for: the string that holds it has no mark of its own for what it has after the END (`\\n`).
+            // A value that starts before the block stays, and the block becomes a part of it.
             if fixed > 0 {
                 let (blocks, rest) = self.spans.split_at(fixed);
                 let mut kept: Vec<(u32, u32, &'static str)> = Vec::new();
                 for s in rest {
-                    if !blocks.iter().any(|b| s.0 < b.1 && b.0 < s.1) {
+                    if !blocks
+                        .iter()
+                        .any(|b| s.0 < b.1 && b.0 <= s.0 && s.1 <= b.1 + 4)
+                    {
                         kept.push(*s);
                     }
                 }
@@ -1559,8 +1851,8 @@ impl Redactor {
                 }
             }
             self.spans.truncate(w);
-            for s in &self.spans {
-                if s.2 != "private_key" {
+            for key in [true, false] {
+                for s in self.spans.iter().filter(|s| (s.2 == "private_key") == key) {
                     self.found.add(s.2);
                 }
             }
@@ -2054,6 +2346,151 @@ mod tests {
         );
     }
 
+    /// A value whose line only says that it follows: YAML's blocks (every deeper line), a shell's continued line (the next one). In an export,
+    /// line by line, and round a word (third audit, each shown in clear before).
+    #[test]
+    fn a_value_on_the_lines_after_goes_too() {
+        let mut wrong = Vec::new();
+        for (t, want) in [
+            (
+                "a:\n  password: |\n    correct horse\n\n    battery\n  user: bob\n",
+                "a:\n  password: |\n    «redacted:password»\n\n    «redacted:password»\n  user: bob\n",
+            ),
+            (
+                "- token: >-\n    abc def\n  name: x\n",
+                "- token: >-\n    «redacted:token»\n  name: x\n",
+            ),
+            (
+                "  9 │ secret: |2-  # why\n 10 │   hunter2\n 11 │ user: bob\n",
+                "  9 │ secret: |2-  # why\n 10 │   «redacted:secret»\n 11 │ user: bob\n",
+            ),
+            (
+                "+password: |\n+  hunter2\n+user: bob\n",
+                "+password: |\n+  «redacted:password»\n+user: bob\n",
+            ),
+            (
+                "tool --password \\\n  hunter2\nnext line\n",
+                "tool --password \\\n  «redacted:password»\nnext line\n",
+            ),
+            (
+                "curl -H Authorization: Bearer \\\n  abcdefgh\nnext\n",
+                "curl -H Authorization: Bearer \\\n  «redacted:bearer»\nnext\n",
+            ),
+            (
+                "API_TOKEN=\\\nhunter2\nnext\n",
+                "API_TOKEN=\\\n«redacted:token»\nnext\n",
+            ),
+        ] {
+            if text(t) != want {
+                wrong.push(format!("{t}: {}", text(t)));
+            }
+            let whole = format!("{t}zebra");
+            let shown = around(&whole, whole.len() - 5, Cuts::default(), 400);
+            for w in ["horse", "battery", "abc", "hunter2"] {
+                if shown.contains(w) {
+                    wrong.push(format!("{t} round a word: {shown}"));
+                }
+            }
+            assert!(shown.ends_with("zebra") && !shown.contains('\n'), "{shown}");
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        // a key in such a block is a key block, as before
+        let t =
+            format!("tls_private_key: |\n  {BEGIN}\n  MIIEowIBAAKCAQEAq9\n  {END}\nuser: bob\n");
+        assert_eq!(
+            text(&t),
+            "tls_private_key: |\n  «redacted:private_key»\n«redacted:private_key»\nuser: bob\n"
+        );
+    }
+
+    /// The third audit's others: a value's line that ends in a key's header, blanks round `=`, a string that goes on behind a reference, a
+    /// reference's default; and what follows an unquoted value in one line of JSON stays.
+    #[test]
+    fn values_beside_references_and_headers() {
+        let mut wrong = Vec::new();
+        for (line, want) in [
+            (
+                "password: a b private-lines: 3",
+                "password: «redacted:password»",
+            ),
+            ("password = a b", "password = «redacted:password»"),
+            (
+                "PASSWORD=\"$X\"secret run",
+                "PASSWORD=\"$X\"«redacted:password» run",
+            ),
+            (
+                "PASSWORD=\"$X\"'secret' run",
+                "PASSWORD=\"$X\"'«redacted:password»' run",
+            ),
+            (
+                "PASSWORD=${X}secret run",
+                "PASSWORD=${X}«redacted:password» run",
+            ),
+            (
+                "PASSWORD=${X:-secret} run",
+                "PASSWORD=${X:-«redacted:password»} run",
+            ),
+            (
+                "PASSWORD=\"${X:-a b}\" run",
+                "PASSWORD=\"${X:-«redacted:password»}\" run",
+            ),
+            (
+                "tool --password ${X-secret} run",
+                "tool --password ${X-«redacted:password»} run",
+            ),
+            (
+                "password: ${X:-secret}",
+                "password: ${X:-«redacted:password»}",
+            ),
+            (
+                r#"{"token": abc def, "name": "bob"}"#,
+                r#"{"token": «redacted:token», "name": "bob"}"#,
+            ),
+        ] {
+            if text(line) != want {
+                wrong.push(format!("{line}: {}", text(line)));
+            }
+        }
+        for line in [
+            r#"{"refresh_token": null, "name": "bob"}"#,
+            r#"{"token": true, "n": [1, 2], "name": "bob"}"#,
+            "PASSWORD=$X run",
+            "PASSWORD=$(pass show it) run",
+            "PASSWORD=${X:-$Y} run",
+            "TOKEN=${X:-} run",
+            "let password = read_line(input).trim();",
+            "password = hashed_password if ok",
+            "foo(password=\"$X\")",
+        ] {
+            if text(line) != line {
+                wrong.push(format!("{line}: {}", text(line)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A header that a quote mark, a diff's sign, a line number or a wide blank breaks.
+    #[test]
+    fn a_header_broken_by_what_a_line_starts_with() {
+        let pk = ["PRIVATE", "KEY"].join(" ");
+        let header = format!("-----BEGIN RSA {pk}-----");
+        for by in [
+            "\n> ",
+            "\n+",
+            "\n  12→",
+            "\n 12 │ ",
+            "\n12:",
+            "\u{2003}",
+            "\u{3000}",
+            "\n> > ",
+        ] {
+            for i in 6..header.len() - 5 {
+                let t = format!("a {}{by}{}\nMIIEowIB zebra", &header[..i], &header[i..]);
+                assert_eq!(key_start(&t), Some(2), "{t}");
+            }
+        }
+    }
+
     /// The header forms in lines, as an export has them: any case, ssh.com's four dashes. A header that only code names is text, as before.
     #[test]
     fn a_key_block_of_any_case_goes_from_its_lines() {
@@ -2295,6 +2732,10 @@ mod tests {
         let size = 1 << 20;
         let base =
             time(&"words and more ".repeat(size / 15)).max(std::time::Duration::from_millis(5));
+        // Measured: about 2× at most; quadratic was 10 000× (44 s against 3 ms).
+        let linear = |unit: &str, took: std::time::Duration| {
+            assert!(took < base * 40, "{unit:?}: {took:?} against {base:?}");
+        };
         for unit in [
             "A_TOKEN=",
             "A_TOKEN=\"",
@@ -2321,10 +2762,33 @@ mod tests {
             "token:a ",
             "\\\\\\\\",
             "a\u{200b}",
+            "token = a ",
+            "token = str ",
+            "PASSWORD=$X\"",
+            "PASSWORD=\"$X\"'",
+            "PASSWORD=${X:-a",
+            "PASSWORD=$(",
+            "\"token\":a ",
+            "\"token\":str ",
+            "\"token\":str, ",
+            "password: | ",
+            "password: |",
+            "--password \\ ",
         ] {
-            let took = time(&unit.repeat(size / unit.len()));
-            // Measured: about 2× at most; quadratic was 10 000× (44 s against 3 ms).
-            assert!(took < base * 40, "{unit:?}: {took:?} against {base:?}");
+            linear(unit, time(&unit.repeat(size / unit.len())));
+        }
+        // several lines at once, as `around` has them
+        for unit in [
+            "token: |\n",
+            "token: |\n  a\n",
+            "token: \\\n",
+            "token:\n",
+            "a\ntoken: str",
+        ] {
+            let many = unit.repeat(size / unit.len());
+            let t = std::time::Instant::now();
+            spans(many.as_bytes(), &mut Vec::new());
+            linear(unit, t.elapsed());
         }
     }
 
