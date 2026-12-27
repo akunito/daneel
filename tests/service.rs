@@ -1726,6 +1726,8 @@ fn a_shared_connection_whose_agent_is_gone_is_renewed_at_once() {
     };
     let _s = l.service();
     l.wait("both hosts", served);
+    // the old connection must be a shared one, or this tests nothing (a long lab root once made the control dir too long: no sharing)
+    assert_eq!(control_sockets(&l, "host-a").len(), 1);
     let d = l.h.path("host-a");
     std::fs::create_dir(d.join("bin2")).expect("mkdir bin2");
     std::fs::copy(d.join("bin/daneel-agent"), d.join("bin2/daneel-agent")).expect("copy the agent");

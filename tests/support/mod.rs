@@ -38,6 +38,9 @@ impl Lab {
         );
         daneel_lab::write_program(&ssh, &script);
         std::fs::create_dir_all(h.path("c/daneel")).expect("mkdir");
+        // The service shares one connection a host only when its control dir (runtime/daneel/c) leaves room for ssh's socket name, 40 bytes on
+        // Linux (transport ssh.rs `control_dir`): with a test name past about 7 characters it shares none. A test of the shared connection asserts
+        // that its socket is there (tests/service.rs control_sockets); without that a long name once made such a test pass testing nothing.
         let config = format!(
             r#"{{"hosts":{{"host-a":{{}},"host-b":{{}}}},"ssh":{{"config":"{}","program":"{}"}},"poll":{poll}{}}}"#,
             h.ssh_config().display(),

@@ -26,7 +26,7 @@ pub(crate) const MAX_ANSWER: usize = 4 << 20;
 /// connection is authenticated, and polls keep a shared connection alive for ever: after a deploy of the host the service went on with the agent of
 /// before (measured 27 Dec on a polling machine: over a connection up since the deploy `usage` gave 2 lines, over a new one 19), and once that path
 /// is collected every call over it fails. Renewed at this age, and at once when a call over it finds no agent (`call`). Cost: one new connection a
-/// host every 15 minutes, its handshake measured in the lab test `a_shared_connection_is_renewed_at_its_age`.
+/// host every 15 minutes (the lab test `a_shared_connection_is_renewed_at_its_age` prints how long a renewing poll took).
 const RENEW_AFTER: Duration = Duration::from_secs(15 * 60);
 
 pub(crate) struct Ssh<'a> {
@@ -163,23 +163,27 @@ impl<'a> Ssh<'a> {
                 Error::new(Code::ConfigRead, format!("cannot use {key}: {e}")).at("ssh.identity"),
             );
         }
-        // A shared connection that was there before this call: its forced command is the one of when it was made (RENEW_AFTER).
+        // A shared connection that was there before this call: its forced command is the one of when it was made (RENEW_AFTER). A streamed host's
+        // agent comes with every call. Only a verb that reads is made again: one that acts must never run twice (none of them comes here today).
+        let reads = matches!(verb, "hello" | "usage") || verb.starts_with("snapshot");
         let shared = match self.socket(host) {
-            Some(s) if self.role == Role::Ctl => match std::fs::symlink_metadata(&s) {
-                Ok(m) => {
-                    if older_than(m.modified().ok(), SystemTime::now(), RENEW_AFTER) {
-                        self.retire(host);
-                        false
-                    } else {
-                        true
+            Some(s) if self.role == Role::Ctl && !host.streamed => {
+                match std::fs::symlink_metadata(&s) {
+                    Ok(m) => {
+                        if older_than(m.modified().ok(), SystemTime::now(), RENEW_AFTER) {
+                            self.retire(host);
+                            false
+                        } else {
+                            true
+                        }
                     }
+                    Err(_) => false,
                 }
-                Err(_) => false,
-            },
+            }
             _ => false,
         };
         let (answer, gone) = self.call_once(host, verb);
-        if shared && gone {
+        if shared && gone && reads {
             // the program that connection runs is gone (a deploy collected it): the next call makes a new connection, and the host is not called down for it
             self.retire(host);
             return self.call_once(host, verb).0;
@@ -1063,10 +1067,10 @@ fn no_agent(f: &Finished) -> bool {
     matches!(f.status.code(), Some(126 | 127)) || !f.stdout.windows(7).any(|w| w == b"DANEEL ")
 }
 
-/// Whether a time is more than `age` before `now`; a time that cannot be read, or one after now (a clock set back), is not.
+/// Whether a connection made at `t` is past `age` at `now`; one whose time cannot be read is not, one made after now (the clock was set back) is:
+/// renewing costs a handshake, keeping it could keep the old agent for as long as the clock went back.
 fn older_than(t: Option<SystemTime>, now: SystemTime, age: Duration) -> bool {
-    t.and_then(|t| now.duration_since(t).ok())
-        .is_some_and(|d| d > age)
+    t.is_some_and(|t| now.duration_since(t).map_or(true, |d| d > age))
 }
 
 /// A fault with something to do says where in the configuration, for `--json` (`error.path`); the text says it once (`Error`'s Display
@@ -1744,14 +1748,14 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
 
-    /// A connection is renewed past its age; one whose time cannot be read, or lies after now (a clock set back), is kept.
+    /// A connection is renewed past its age, and when its time lies after now (a clock set back); one whose time cannot be read is kept.
     #[test]
     fn a_connection_is_old_past_its_age_only() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
         let at = |s: u64| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(s));
         assert!(older_than(at(10_000 - 901), now, Duration::from_secs(900)));
         assert!(!older_than(at(10_000 - 900), now, Duration::from_secs(900)));
-        assert!(!older_than(at(10_000 + 60), now, Duration::from_secs(900)));
+        assert!(older_than(at(10_000 + 60), now, Duration::from_secs(900)));
         assert!(!older_than(None, now, Duration::from_secs(900)));
     }
 

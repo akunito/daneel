@@ -213,7 +213,11 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
                         tmux_risk(&s.version)
                     );
                 }
-                let service_agent = heard_agent(&host.name).filter(|v| *v != r.agent.version);
+                // a local or streamed host's agent is this program's own, sent with each call: nothing to renew there
+                let service_agent = (!host.local && !host.streamed)
+                    .then(|| heard_agent(&host.name))
+                    .flatten()
+                    .filter(|v| *v != r.agent.version);
                 if let Some(old) = &service_agent {
                     let _ = writeln!(
                         text,
