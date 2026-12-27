@@ -303,15 +303,24 @@ impl<'a> Ssh<'a> {
 
     /// The shared connection takes no new call (`-O stop`): calls still on it end as they would, the next call makes a new one. Before, a
     /// timeout ran `-O exit`, which ended every call on it: a usage ask that timed out killed the poll running beside it (backlog, 26 Dec).
-    /// A connection that is stuck does not answer the stop either: its socket goes, and its keepalive ends it.
+    /// A stop that worked has unlinked the socket itself; only when it did not (a stuck master does not answer) is the socket removed here, so
+    /// that a master another thread made meanwhile keeps its own. A stuck master then lives until its keepalive ends it (a dead network:
+    /// about 10 s) or its last session ends. A doctor's check keeps tearing its own down (its master must not outlive it).
     fn give_up(&self, host: &Host) {
+        if self.role == Role::Check {
+            self.disconnect(host);
+            return;
+        }
         let Some(socket) = self.socket(host) else {
             return;
         };
         let mut c = self.command(host);
         c.args(["-O", "stop", "--"]).arg(&host.ssh);
-        let _ = run(&mut c, Duration::from_millis(500), 4096);
-        let _ = std::fs::remove_file(&socket);
+        let stopped =
+            run(&mut c, Duration::from_millis(500), 4096).is_ok_and(|f| f.status.success());
+        if !stopped {
+            let _ = std::fs::remove_file(&socket);
+        }
         self.note_answer(&socket, false);
     }
 

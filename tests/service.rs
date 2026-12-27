@@ -1898,12 +1898,15 @@ fn a_failed_call_beside_a_poll_leaves_the_poll_alone() {
         return;
     };
     let d = l.h.path("host-a");
-    let mark = d.join("usage-asked");
+    let (mark, held) = (d.join("usage-asked"), d.join("poll-held"));
     std::fs::create_dir(d.join("bin2")).expect("mkdir bin2");
-    // usage: say so, wait a second, then more than any answer may be; a snapshot asked after that mark: held 3 s, then answered
+    // usage: say so, wait (5 s at most) until a poll is held on the connection, then more than any answer may be; a snapshot asked after
+    // the mark: says it is held, held 3 s, then answered. So a poll is surely on the connection when the usage call fails (audit: under load
+    // the held poll could start after the flood, and the test pass without testing anything).
     let wrapper = format!(
-        "#!/bin/sh\ncase \" $SSH_ORIGINAL_COMMAND \" in\n*' usage '*) : >'{m}'; sleep 1; head -c 5000000 /dev/zero | tr '\\0' x; exit 0 ;;\n*' snapshot'*) [ -e '{m}' ] && sleep 3 ;;\nesac\nexec '{real}' \"$@\"\n",
+        "#!/bin/sh\ncase \" $SSH_ORIGINAL_COMMAND \" in\n*' usage '*) : >'{m}'; i=0; while [ ! -e '{h}' ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; sleep 0.3; head -c 5000000 /dev/zero | tr '\\0' x; exit 0 ;;\n*' snapshot'*) [ -e '{m}' ] && : >'{h}' && sleep 3 ;;\nesac\nexec '{real}' \"$@\"\n",
         m = mark.display(),
+        h = held.display(),
         real = d.join("bin/daneel-agent").display()
     );
     daneel_lab::write_program(&d.join("bin2/daneel-agent"), &wrapper);
@@ -1930,7 +1933,7 @@ fn a_failed_call_beside_a_poll_leaves_the_poll_alone() {
         assert!(ok(&v, "host-a"), "{v}");
         std::thread::sleep(Duration::from_millis(50)); // sleep: between two looks
     }
-    // the flood comes a second after the mark and the held poll ends 3 s after it: host-a stays answered the whole time and after
+    // the flood comes while a poll is held, and that poll ends 3 s after it began: host-a stays answered the whole time and after
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(6) {
         let (_, v) = l.ls();
@@ -1940,4 +1943,8 @@ fn a_failed_call_beside_a_poll_leaves_the_poll_alone() {
         );
         std::thread::sleep(Duration::from_millis(50)); // sleep: between two looks
     }
+    assert!(
+        held.exists(),
+        "no poll was held beside the usage ask: this tested nothing"
+    );
 }
