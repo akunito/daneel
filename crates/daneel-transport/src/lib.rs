@@ -35,18 +35,25 @@ const AGENT_SOURCE: &str = include_str!("../../../agent/daneel-agent");
 const AGENT_VERSION_LINE: &str =
     concat!("\nDANEEL_AGENT_VERSION=", env!("CARGO_PKG_VERSION"), "\n");
 
-/// The agent with this build's version in it, as flake.nix puts it into the installed one; made once.
+/// The agent with this build's version in it, as flake.nix puts it into the installed one, and without its comment lines; made once.
+/// It is one argument (`sh -c`), and Linux takes at most 128 KiB in one (MAX_ARG_STRLEN, E2BIG past it): whole it is over that, and half of
+/// it is comments. Every line that begins with `# ` is one, in awk's programs too; a text with such a line would lose it.
 fn agent() -> &'static str {
     static A: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    if daneel_proto::VERSION == env!("CARGO_PKG_VERSION") {
-        return AGENT_SOURCE;
-    }
     A.get_or_init(|| {
-        AGENT_SOURCE.replacen(
+        let source = AGENT_SOURCE.replacen(
             AGENT_VERSION_LINE,
             &format!("\nDANEEL_AGENT_VERSION={}\n", daneel_proto::VERSION),
             1,
-        )
+        );
+        let mut out = String::with_capacity(source.len());
+        for line in source.split_inclusive('\n') {
+            let text = line.trim_start();
+            if !text.starts_with("# ") && text.trim_end() != "#" {
+                out.push_str(line);
+            }
+        }
+        out
     })
 }
 
@@ -602,6 +609,22 @@ mod snapshot_tests {
 
 #[cfg(test)]
 mod version_tests {
+    /// Linux refuses one argument of 128 KiB and more: this machine's own panes would be gone. Some room is left, so that this is red first.
+    #[test]
+    fn the_agent_fits_in_one_argument() {
+        let a = super::agent();
+        assert!(a.len() < 120 * 1024, "{} bytes", a.len());
+        // a comment after a line that goes on ends that line: without it the next one would be joined to it
+        let mut before = "";
+        for l in super::AGENT_SOURCE.lines() {
+            assert!(
+                !(l.trim_start().starts_with('#') && before.ends_with('\\')),
+                "{l}"
+            );
+            before = l;
+        }
+    }
+
     /// The line the version goes into is there, once: else the agent would say 0.0.0 whatever the build.
     #[test]
     fn the_agent_has_its_version_line_once() {
