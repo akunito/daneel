@@ -66,11 +66,16 @@ impl<'a> Agents<'a> {
         }
     }
 
-    /// A host's panes: `snapshot4` where its agent offered it (snapshot3's and each window's group), `snapshot3` where it offered that (and
+    /// A host's panes: `snapshot5` where its agent offered it (snapshot4's and an asking pane's question), `snapshot4` where it offered that
+    /// (snapshot3's and each window's group), `snapshot3` where it offered that (and
     /// whether a shell in front is the pane's own), `snapshot2` (a pane's death
     /// and an agent in its start command, for daneel-core's believe), or `snapshot` from an agent of before, whose panes then say neither.
     pub fn snapshot(&self, host: &Host) -> Result<Reply, Error> {
-        snapshot_with(&self.old, &host.name, |verb| self.ask(host, verb))
+        let mut r = snapshot_with(&self.old, &host.name, |verb| self.ask(host, verb));
+        if let Ok(r) = &mut r {
+            redact_questions(r);
+        }
+        r
     }
 
     pub fn ask(&self, host: &Host, verb: &str) -> Result<Reply, Error> {
@@ -97,21 +102,75 @@ impl<'a> Agents<'a> {
     }
 }
 
+/// A question is conversation text, and a permission's can carry a command's secret (`export API_TOKEN=…`): what looks secret is taken out here,
+/// where every snapshot arrives, before anything shows or keeps it. A cut question lost its last word before (daneel_proto). From a private key's
+/// header on nothing is kept: its lines are one here, which the redactor, made for lines, reads as code that names a header.
+fn redact_questions(r: &mut Reply) {
+    let mut out = Vec::new();
+    for p in &mut r.panes {
+        let Some(q) = &p.question else { continue };
+        out.clear();
+        let key = private_key(q);
+        daneel_core::redact::Redactor::new(daneel_core::redact::Keep::Text, true)
+            .line(&q.as_bytes()[..key.unwrap_or(q.len())], &mut out);
+        if key.is_some() {
+            out.extend_from_slice(" «redacted:private_key»".as_bytes());
+        }
+        p.question =
+            Some(String::from_utf8_lossy(&out).trim().to_owned()).filter(|q| !q.is_empty());
+    }
+}
+
+/// Where a private key's header starts, its dashes included: `-----BEGIN … PRIVATE KEY`, `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY`. Read without
+/// blanks and U+FFFD: a line break inside the header is one of them by now.
+fn private_key(q: &str) -> Option<usize> {
+    let (start, end) = find_loose(q, "--BEGIN")?;
+    find_loose(&q[end..], "PRIVATEKEY")?;
+    Some(
+        q[..start]
+            .trim_end_matches(|c| c == '-' || between(c))
+            .len(),
+    )
+}
+
+fn between(c: char) -> bool {
+    c.is_whitespace() || c == '\u{fffd}'
+}
+
+/// The first `needle` (ASCII) in `q` whatever `between` characters stand inside it: its start and end.
+fn find_loose(q: &str, needle: &str) -> Option<(usize, usize)> {
+    q.char_indices()
+        .filter(|(_, c)| needle.starts_with(*c))
+        .find_map(|(start, _)| {
+            let mut left = q[start..].char_indices().filter(|(_, c)| !between(*c));
+            let mut end = start;
+            for n in needle.chars() {
+                let (i, c) = left.next()?;
+                if c != n {
+                    return None;
+                }
+                end = start + i + 1;
+            }
+            Some((start, end))
+        })
+}
+
 /// An agent of before refuses a verb it does not know so, on a login of the user's and on the polling key's forced command alike.
 fn unknown_verb(e: &Error) -> bool {
     e.code == daneel_core::Code::AgentError && e.message == "the agent reported: unknown_verb"
 }
 
 /// Which snapshot verb a host's agent takes, as learned from its answers: hosts that refused `snapshot2` (an agent of before), and hosts whose
-/// last answer offered `snapshot3`, and `snapshot4` (the windows' groups).
+/// last answer offered `snapshot3`, `snapshot4` (the windows' groups) and `snapshot5` (an asking pane's question).
 #[derive(Default)]
 struct Verbs {
     refused2: Vec<String>,
     offers3: Vec<String>,
     offers4: Vec<String>,
+    offers5: Vec<String>,
 }
 
-/// The newest snapshot a host's agent takes: `snapshot4`, else `snapshot3`, once an answer offered it (the first poll of a new agent asks `snapshot2`, which
+/// The newest snapshot a host's agent takes: `snapshot5`, else `snapshot4`, else `snapshot3`, once an answer offered it (the first poll of a new agent asks `snapshot2`, which
 /// every agent of believable states answers), back to `snapshot2` when it is refused (an agent put back), and `snapshot` for an agent of before.
 fn snapshot_with(
     old: &std::sync::Mutex<Verbs>,
@@ -127,9 +186,16 @@ fn snapshot_with(
         if let Ok(r) = r {
             let mut v = lock();
             let Verbs {
-                offers3, offers4, ..
+                offers3,
+                offers4,
+                offers5,
+                ..
             } = &mut *v;
-            for (verb, list) in [("snapshot3", offers3), ("snapshot4", offers4)] {
+            for (verb, list) in [
+                ("snapshot3", offers3),
+                ("snapshot4", offers4),
+                ("snapshot5", offers5),
+            ] {
                 let had = list.iter().position(|h| h == host);
                 match (r.agent.can(verb), had) {
                     (true, None) => list.push(host.to_owned()),
@@ -141,6 +207,15 @@ fn snapshot_with(
             }
         }
     };
+    if lock().offers5.iter().any(|h| h == host) {
+        match ask("snapshot5") {
+            Err(e) if unknown_verb(&e) => lock().offers5.retain(|h| h != host),
+            r => {
+                learn(&r);
+                return r;
+            }
+        }
+    }
     if lock().offers4.iter().any(|h| h == host) {
         match ask("snapshot4") {
             Err(e) if unknown_verb(&e) => lock().offers4.retain(|h| h != host),
@@ -294,6 +369,191 @@ mod snapshot_tests {
         assert_eq!(
             (e.code, asked.borrow().clone()),
             (daneel_core::Code::HostTimeout, vec!["snapshot3".to_owned()])
+        );
+    }
+
+    /// A question that names a secret has it taken out where the snapshot arrives; one that holds none is kept as it is; a pane with none stays so.
+    #[test]
+    fn a_question_has_its_secrets_taken_out() {
+        let mut r = reply("hello,snapshot5");
+        let pane = |q: Option<&str>| daneel_proto::Pane {
+            session: "s".into(),
+            window_index: 0,
+            window_id: 1,
+            pane_id: 2,
+            window_name: "w".into(),
+            command: "claude".into(),
+            state: "ask".into(),
+            claude_session: String::new(),
+            opencode_session: String::new(),
+            window_active: true,
+            pane_active: true,
+            attached: 1,
+            activity: 0,
+            path: "/".into(),
+            title: String::new(),
+            dead: false,
+            agent_start: Some(true),
+            front_alone: None,
+            group: None,
+            question: q.map(str::to_owned),
+        };
+        r.as_mut().expect("reply").panes = vec![
+            pane(Some("Allow Bash: export API_TOKEN=hunter2 && curl x")),
+            pane(Some(
+                "Allow Bash: git push ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            )),
+            pane(Some("Allow Read: src/main.rs?")),
+            pane(None),
+        ];
+        let mut r = r.expect("reply");
+        redact_questions(&mut r);
+        let q: Vec<_> = r.panes.iter().map(|p| p.question.clone()).collect();
+        let joined = format!("{q:?}");
+        assert!(
+            !joined.contains("hunter2") && !joined.contains("ghp_abcdef"),
+            "{joined}"
+        );
+        assert!(
+            q[0].as_deref().is_some_and(
+                |s| s.starts_with("Allow Bash: export API_TOKEN=") && s.contains("redacted")
+            ),
+            "{q:?}"
+        );
+        assert_eq!(q[2].as_deref(), Some("Allow Read: src/main.rs?"));
+        assert_eq!(q[3], None);
+    }
+
+    /// A question as the wire brings it (cut at 120 characters with the agent's mark when it was longer), parsed and redacted.
+    fn arrived(q: &str) -> Option<String> {
+        let mut sent: String = q
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(120)
+            .collect();
+        if q.chars().count() > 120 {
+            sent.push('\u{1}');
+        }
+        let pane = [
+            "s", "0", "@1", "%2", "w", "claude", "ask", "", "", "1", "1", "1", "0", "/", "", "0",
+            "1", "-", "", &sent,
+        ]
+        .join("\u{1f}");
+        let text = format!("DANEEL 1 0 hello,snapshot5 UP 1 2 3.8a\nPn\u{1f}{pane}\nEND n\n");
+        let mut r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        assert_eq!((r.panes.len(), r.rejected), (1, 0));
+        redact_questions(&mut r);
+        r.panes.pop().and_then(|p| p.question)
+    }
+
+    /// A secret that straddles the cut: wherever the cut falls in it, no part of it is left, though the part alone is under the length or
+    /// without the `@host` that the redactor's patterns ask for. A question that fits keeps its words.
+    #[test]
+    fn a_secret_at_the_cut_leaves_no_part() {
+        for secret in [
+            "ghp_Zq9Zq9Zq9Zq9Zq9Zq9Zq9Zq9Zq9Zq9Zq9Zq9",
+            "https://deploy:Zq9Zq9Zq9Zq9Zq9@host-a/x",
+            "eyJZq9Zq9Zq9Zq9.Zq9Zq9Zq9Zq9.Zq9Zq9Zq9",
+            "AKIAZQ9ZQ9ZQ9ZQ9ZQ9Z",
+        ] {
+            for lead in 60..120 {
+                let q = format!("{} {secret} tail", "\u{e9}".repeat(lead));
+                let left = arrived(&q).expect("the words before it");
+                assert!(
+                    !left.contains("Zq9") && !left.contains("ZQ9"),
+                    "{lead}: {left}"
+                );
+                assert!(left.starts_with(&"\u{e9}".repeat(lead)), "{lead}: {left}");
+            }
+        }
+        assert_eq!(
+            arrived("Allow Read: src/main.rs?").as_deref(),
+            Some("Allow Read: src/main.rs?")
+        );
+        assert_eq!(arrived(&"x".repeat(300)), None);
+    }
+
+    /// A private key in a question: from its header on nothing is shown, however the hook joined its lines, with its header broken by a line
+    /// break, wherever the cut falls. A public key and a certificate are kept.
+    #[test]
+    fn a_question_ends_where_a_private_key_starts() {
+        const BODY: &str = "MIIEowIBAAKCAQEAq9 xGd0b1Q8wZ";
+        let pk = concat!("PRIVATE", " KEY");
+        for header in [
+            format!("-----BEGIN {pk}-----"),
+            format!("-----BEGIN OPENSSH {pk}-----"),
+            format!("-----BEGIN PGP {pk} BLOCK-----"),
+            format!("---- BEGIN SSH2 ENCRYPTED {pk} ----"),
+        ] {
+            let mut all = vec![header.clone()];
+            for i in 1..header.len() {
+                all.push(format!("{}\n{}", &header[..i], &header[i..]));
+                all.push(format!("{}\r\n{}", &header[..i], &header[i..]));
+                all.push(format!("{}\u{200b}{}", &header[..i], &header[i..]));
+            }
+            for h in all {
+                for join in ["\n", " ", "\\n", ""] {
+                    let q = arrived(&format!("Write: {h}{join}{BODY}{join}{BODY}"));
+                    assert_eq!(
+                        q.as_deref(),
+                        Some("Write: \u{ab}redacted:private_key\u{bb}"),
+                        "{h:?} {join:?}"
+                    );
+                }
+            }
+            for lead in 40..125 {
+                let q = arrived(&format!("{} {header}\n{BODY}", "x".repeat(lead)));
+                assert!(
+                    q.as_deref()
+                        .is_none_or(|q| !q.contains("MII") && !q.contains("xGd")),
+                    "{lead}: {q:?}"
+                );
+            }
+        }
+        for kept in [
+            "Write: -----BEGIN PUBLIC KEY----- MIIB",
+            "Write: -----BEGIN CERTIFICATE----- MIIB",
+            concat!("Explain BEGIN and PRIVATE", " KEY?"),
+        ] {
+            assert_eq!(arrived(kept).as_deref(), Some(kept));
+        }
+    }
+
+    /// An agent that offers snapshot5 (the question): asked it from the poll after its offer; put back to one without it, snapshot5 is refused and
+    /// snapshot4 asked in the same poll, then snapshot4. Negative: an agent offering only snapshot4 is never asked snapshot5.
+    #[test]
+    fn an_agent_that_offers_snapshot5_is_asked_it() {
+        let old = std::sync::Mutex::new(Verbs::default());
+        let asked = RefCell::new(Vec::new());
+        let ask = |offers: &'static str, refuses5: bool| {
+            let asked = &asked;
+            move |verb: &str| {
+                asked.borrow_mut().push(verb.to_owned());
+                if verb == "snapshot5" && refuses5 {
+                    return refused();
+                }
+                reply(offers)
+            }
+        };
+        let five = "hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5";
+        for _ in 0..3 {
+            assert!(snapshot_with(&old, "host-a", ask(five, false)).is_ok());
+        }
+        assert_eq!(*asked.borrow(), ["snapshot2", "snapshot5", "snapshot5"]);
+        asked.borrow_mut().clear();
+        let four = "hello,snapshot,snapshot2,snapshot3,snapshot4";
+        assert!(snapshot_with(&old, "host-a", ask(four, true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", ask(four, true)).is_ok());
+        assert_eq!(*asked.borrow(), ["snapshot5", "snapshot4", "snapshot4"]);
+        let only4 = std::sync::Mutex::new(Verbs::default());
+        asked.borrow_mut().clear();
+        for _ in 0..3 {
+            assert!(snapshot_with(&only4, "host-b", ask(four, false)).is_ok());
+        }
+        assert!(
+            !asked.borrow().iter().any(|v| v == "snapshot5"),
+            "{:?}",
+            asked.borrow()
         );
     }
 

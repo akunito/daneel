@@ -1047,6 +1047,7 @@ mod tests {
                 dead: false,
                 agent_start: None,
                 front_alone: None,
+                question: None,
                 group: None,
             };
             super::pane(&crate::list::pane_json(&p, &[]))

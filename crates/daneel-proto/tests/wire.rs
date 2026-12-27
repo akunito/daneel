@@ -350,16 +350,120 @@ fn snapshot2_lines_add_a_dead_pane_and_the_start_flag() {
     assert_eq!(more(&["1", "1"]), (Some((true, Some(true))), 0));
     assert_eq!(more(&["0", "0"]), (Some((false, Some(false))), 0));
     assert_eq!(more(&["0", "1"]), (Some((false, Some(true))), 0));
-    // the negatives: one field more alone, five more (three are snapshot3's, four snapshot4's), a flag of another form
+    // the negatives: one field more alone, six more (three are snapshot3's, four snapshot4's, five snapshot5's), a flag of another form
     for bad in [
         &["1"][..],
-        &["1", "1", "1", "x", "1"],
+        &["1", "1", "1", "x", "1", "y"],
         &["2", "0"],
         &["0", "x"],
         &["", "1"],
     ] {
         assert_eq!(more(bad), (None, 1), "{bad:?}");
     }
+}
+
+/// `snapshot5`'s P lines: snapshot4's and the question an asking pane's agent wrote: cleaned as every text field (control characters, invisible
+/// ones), blanks at its ends dropped, at most 120 characters; empty is none. Before snapshot5 there is none.
+#[test]
+fn snapshot5_lines_add_the_question() {
+    let q = |extra: &[&str]| {
+        let l = format!("P{N}\u{1f}{}\n", [&GOOD[..], extra].concat().join("\u{1f}"));
+        let mut r = read(format!("{HEAD}{l}END {N}\n").as_bytes()).expect("parses");
+        (r.panes.pop().map(|p| (p.group, p.question)), r.rejected)
+    };
+    assert_eq!(
+        q(&["0", "1", "-", "g"]),
+        (Some((Some("g".into()), None)), 0)
+    );
+    assert_eq!(
+        q(&["0", "1", "-", "", "  Allow Bash: rm -rf build?  "]),
+        (
+            Some((
+                Some(String::new()),
+                Some("Allow Bash: rm -rf build?".into())
+            )),
+            0
+        )
+    );
+    assert_eq!(
+        q(&["0", "1", "-", "", ""]),
+        (Some((Some(String::new()), None)), 0)
+    );
+    // what a terminal would act on is never passed as it is: escapes, a bell, a bidi override, a line separator
+    let (p, _) = q(&["0", "1", "-", "", "a\u{1b}[31mb\u{7}c\u{202e}d\u{2028}e"]);
+    let text = p.and_then(|(_, q)| q).expect("a question");
+    assert!(
+        !text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{202e}' | '\u{2028}')),
+        "{text:?}"
+    );
+    // tmux format text is just text here
+    assert_eq!(
+        q(&["0", "1", "-", "", "#[fg=red]#{pane_id}"])
+            .0
+            .and_then(|(_, q)| q)
+            .as_deref(),
+        Some("#[fg=red]#{pane_id}")
+    );
+    let long = "x".repeat(300);
+    assert_eq!(
+        q(&["0", "1", "-", "", &long])
+            .0
+            .and_then(|(_, q)| q)
+            .map(|s| s.chars().count()),
+        None,
+        "one long word, cut: nothing whole is left"
+    );
+}
+
+/// A question cut at its bound loses its last word, which may be half a token that no pattern of the redactor knows: cut by the agent (its
+/// mark, QUESTION_CUT, never shown) or here, where an agent did not cut it. A word ends at a blank or a wide script's punctuation. Whole
+/// questions keep every word; one of exactly the bound may have been cut by the hook that wrote it, so it counts as cut.
+#[test]
+fn a_cut_question_loses_its_partial_word() {
+    let q = |text: &str| {
+        let l = format!(
+            "P{N}\u{1f}{}\n",
+            [&GOOD[..], &["0", "1", "-", "", text]]
+                .concat()
+                .join("\u{1f}")
+        );
+        let mut r = read(format!("{HEAD}{l}END {N}\n").as_bytes()).expect("parses");
+        assert_eq!(r.rejected, 0);
+        r.panes.pop().and_then(|p| p.question)
+    };
+    // the agent's cut, wherever it fell (its bound is in cells, so a wide text is cut under 120 characters)
+    assert_eq!(q("push ghp_abc\u{1}").as_deref(), Some("push"));
+    assert_eq!(q("push it \u{1}").as_deref(), Some("push it"));
+    assert_eq!(q("push it").as_deref(), Some("push it"));
+    assert_eq!(q("oneword\u{1}"), None);
+    assert_eq!(q("\u{1}"), None);
+    // only the last character is the mark
+    assert_eq!(q("a\u{1}b c").as_deref(), Some("a\u{fffd}b c"));
+    // cut here
+    let fill = |n: usize, tail: &str| format!("{}{tail}", "ab ".repeat(n));
+    assert_eq!(
+        q(&fill(38, "secrethalf and more")).as_deref(),
+        Some(fill(38, "").trim_end())
+    );
+    assert_eq!(q(&fill(38, "xxxxx")).as_deref(), Some(&*fill(38, "xxxxx")));
+    assert_eq!(
+        q(&fill(38, "xxxxxx")).as_deref(),
+        Some(fill(38, "").trim_end()),
+        "exactly the bound"
+    );
+    // blanks at the ends are not a cut
+    let blanks = format!("  {}{}", fill(38, "xxxxx"), " ".repeat(40));
+    assert_eq!(q(&blanks).as_deref(), Some(&*fill(38, "xxxxx")));
+    // multi-byte: cut between characters, a wide sentence at its punctuation, one without any gone
+    let wide = "\u{8a31}\u{53ef}\u{3002}\u{5b9f}\u{884c}\u{1}";
+    assert_eq!(q(wide).as_deref(), Some("\u{8a31}\u{53ef}\u{3002}"));
+    assert_eq!(
+        q(&"\u{e9}\u{1f600} ".repeat(60)).as_deref(),
+        Some("\u{e9}\u{1f600} ".repeat(40).trim_end())
+    );
+    assert_eq!(q(&"\u{8a31}".repeat(200)), None);
 }
 
 /// The `usage` verb's lines: a lowercase UUID and two sums, the 3 h one no larger than the 24 h one; any other shape is rejected whole and

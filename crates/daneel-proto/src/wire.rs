@@ -1,4 +1,4 @@
-use crate::{FIELDS, PROTO, US};
+use crate::{FIELDS, PROTO, QUESTION_CUT, QUESTION_MOST, US};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
@@ -51,6 +51,10 @@ pub struct Pane {
     /// `snapshot4` (GROUP_FIELD): the window's group as the agent's tmux holds it, empty for none; `None` from the snapshots before, which do
     /// not say. Cleaned as every text field; the name rule is the client's (group.rs).
     pub group: Option<String>,
+    /// `snapshot5` (QUESTION_TAIL): the question an asking pane's agent wrote into `@claude_q`, one cleaned line of at most 120 characters, whole
+    /// words; `None` when empty (no question, or the pane does not ask) and from the snapshots before. Conversation text: shown only where the client's setting
+    /// says so, never logged, never in the inbox report.
+    pub question: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,21 +254,24 @@ fn pane(line: &str) -> Option<Pane> {
         agent_start: None,
         front_alone: None,
         group: None,
+        question: None,
     };
-    // `snapshot`'s 15 fields, `snapshot2`'s two more, `snapshot3`'s three more or `snapshot4`'s four more; any other count is no record
-    match (f.next(), f.next(), f.next(), f.next(), f.next()) {
+    // `snapshot`'s 15 fields, `snapshot2`'s two more, `snapshot3`'s three more, `snapshot4`'s four more or `snapshot5`'s five more; any other count is
+    // no record
+    match (f.next(), f.next(), f.next(), f.next(), f.next(), f.next()) {
         (None, ..) => Some(pane),
         (Some(dead), Some(start), None, ..) => Some(Pane {
             dead: flag(dead)?,
             agent_start: Some(flag(start)?),
             ..pane
         }),
-        (Some(dead), Some(start), Some(own), group, None) => Some(Pane {
+        (Some(dead), Some(start), Some(own), group, question, None) => Some(Pane {
             dead: flag(dead)?,
             agent_start: Some(flag(start)?),
             front_alone: if own == "-" { None } else { Some(flag(own)?) },
             // Some(""): snapshot4 said no group; None: a snapshot that does not say
             group: group.map(clean),
+            question: question.map(question_text).filter(|q| !q.is_empty()),
             ..pane
         }),
         _ => None,
@@ -275,6 +282,35 @@ const _: () = assert!(
     FIELDS.len() == 15,
     "pane() reads exactly the fields the agent sends"
 );
+
+/// A question as the row may show it: cleaned as every text field, blanks at its ends dropped, at most QUESTION_MOST characters (the agent cuts it
+/// there; an agent of another make may not). A cut one loses its last word before anything looks for secrets in it: half a token is under the
+/// length, or without the `@host`, that the patterns ask for. One of exactly the bound counts as cut, by the hook that wrote it.
+fn question_text(s: &str) -> String {
+    let (s, marked) = match s.strip_suffix(QUESTION_CUT) {
+        Some(s) => (s, true),
+        None => (s, false),
+    };
+    let text = clean(s);
+    let text = if marked {
+        text.trim_start()
+    } else {
+        text.trim()
+    };
+    let mut kept = match text.char_indices().nth(QUESTION_MOST) {
+        Some((i, _)) => text.get(..i).unwrap_or(""),
+        None => text,
+    };
+    if marked || kept.chars().count() == QUESTION_MOST {
+        kept = kept.trim_end_matches(|c| !ends_word(c));
+    }
+    kept.trim_end().to_owned()
+}
+
+/// A blank, or the punctuation of the scripts that are written without blanks.
+fn ends_word(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '、' | '。' | '，' | '！' | '？' | '：' | '；')
+}
 
 /// Plain decimal digits only (`str::parse` also takes a leading `+`).
 fn uint(s: &str) -> Option<u64> {

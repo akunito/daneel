@@ -289,7 +289,13 @@ fn frozen_server_is_given_up_on() {
         assert!(st.expect("spawn kill").success());
     };
     let out = s.root().join("out");
-    for verb in ["snapshot", "snapshot2", "snapshot3", "snapshot4"] {
+    for verb in [
+        "snapshot",
+        "snapshot2",
+        "snapshot3",
+        "snapshot4",
+        "snapshot5",
+    ] {
         kill("-STOP");
         let t = std::time::Instant::now();
         // To a file: the frozen server holds the output open (tests/tmux_facts.rs).
@@ -381,6 +387,11 @@ fn forced_command_allows_only_the_verbs() {
         // the windows' groups too: a label as a window's name, which the key lists already
         assert_eq!(
             forced(shell, &format!("daneel-agent snapshot4 {NONCE}")),
+            Ok(1)
+        );
+        // and an asking pane's question, which the key's own answer carries (the client decides whether it shows)
+        assert_eq!(
+            forced(shell, &format!("daneel-agent snapshot5 {NONCE}")),
             Ok(1)
         );
         assert_eq!(
@@ -617,7 +628,7 @@ fn the_forced_key_never_exports() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | usage) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -628,7 +639,7 @@ fn the_forced_key_never_exports() {
         &copy,
         text.replace(
             list,
-            "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | history) ;;",
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | history) ;;",
         )
         .replace(
             last,
@@ -1130,7 +1141,7 @@ fn the_forced_key_never_makes_a_window() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | usage) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -2240,7 +2251,7 @@ fn the_forced_key_never_marks_or_renames() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | usage) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -3636,4 +3647,111 @@ fn usage_says_each_sessions_use_from_the_services_file() {
         }
         std::fs::remove_dir_all(&home).expect("rm");
     }
+}
+
+/// `snapshot5`: an asking pane's question from `@claude_q`, control characters as blanks (no line of its own, no escape), tmux format text as it
+/// is, at most 120 characters; nothing for a pane that does not ask (a question its hook left behind), nothing from `snapshot4`.
+#[test]
+fn an_asking_panes_question_comes_with_snapshot5() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("question");
+    s.ok(&["new-window", "-t", "lab:"]);
+    settle(&s);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:0",
+        "@claude",
+        "blocked:permission",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:0",
+        "@claude_q",
+        "  Allow Bash:\u{7} rm\u{1b}[31m -rf\nP\u{1f}x build? #[fg=red]#{pid} ",
+    ]);
+    s.ok(&["set-option", "-p", "-t", "lab:1", "@claude", "busy"]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:1",
+        "@claude_q",
+        "left behind",
+    ]);
+    let ask = |verb: &str| {
+        let mut all = Vec::new();
+        for shell in shells() {
+            for locale in ["C", "C.UTF-8"] {
+                let o = run(shell, s.sock(), &[verb], locale);
+                assert!(
+                    o.status.success() && o.stderr.is_empty(),
+                    "{shell} {locale}: {o:?}"
+                );
+                assert_eq!(
+                    o.stdout.iter().filter(|b| **b == b'\n').count(),
+                    4,
+                    "header, two panes, END: {o:?}"
+                );
+                let r = read(&o.stdout).unwrap_or_else(|e| panic!("{shell} {locale}: {e}: {o:?}"));
+                assert_eq!(r.rejected, 0, "{r:#?}");
+                all.push(
+                    r.panes
+                        .iter()
+                        .map(|p| p.question.clone())
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+        all.dedup();
+        assert_eq!(all.len(), 1, "every shell and locale the same: {all:?}");
+        all.remove(0)
+    };
+    assert_eq!(
+        ask("snapshot5"),
+        [
+            Some("Allow Bash:  rm [31m -rf P x build? #[fg=red]#{pid}".to_owned()),
+            None
+        ]
+    );
+    assert_eq!(ask("snapshot4"), [None, None]);
+    s.ok(&["set-option", "-p", "-t", "lab:0", "@claude", "ask"]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:0",
+        "@claude_q",
+        &"y".repeat(300),
+    ]);
+    // one long word, cut: nothing whole is left of it
+    assert_eq!(ask("snapshot5"), [None, None]);
+    // cut at 120 cells: the word at the cut goes (it may be half a token), and the client knows of a cut under 120 characters too; one that
+    // fits is whole
+    for (q, shown) in [
+        (format!("{}token", "ab ".repeat(39)), "ab ".repeat(39)),
+        (
+            format!("{}yes", "ab ".repeat(38)),
+            format!("{}yes", "ab ".repeat(38)),
+        ),
+        (
+            format!("{} \u{53ef}\u{53ef}half", "\u{8a31}".repeat(58)),
+            "\u{8a31}".repeat(58),
+        ),
+        (
+            format!("{} \u{53ef}", "\u{8a31}".repeat(58)),
+            format!("{} \u{53ef}", "\u{8a31}".repeat(58)),
+        ),
+    ] {
+        s.ok(&["set-option", "-p", "-t", "lab:0", "@claude_q", &q]);
+        assert_eq!(ask("snapshot5"), [Some(shown.trim_end().to_owned()), None]);
+    }
+    // a pane that no longer asks: its question is not sent, whatever the option still holds
+    s.ok(&["set-option", "-p", "-t", "lab:0", "@claude", "done"]);
+    assert_eq!(ask("snapshot5"), [None, None]);
 }

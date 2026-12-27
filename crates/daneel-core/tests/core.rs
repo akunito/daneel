@@ -486,6 +486,7 @@ fn pane(id: u32, state: &str) -> Pane {
         dead: false,
         agent_start: None,
         front_alone: None,
+        question: None,
         group: None,
     }
 }
@@ -590,6 +591,7 @@ fn a_wrapper_keeps_its_state_unconfirmed() {
 fn a_wrapper_scripts_shell_is_not_an_ended_agent() {
     let with = |command: &str, own: Option<bool>| Pane {
         front_alone: own,
+        question: None,
         group: None,
         ..seen(command, "ask", false, false)
     };
@@ -2036,4 +2038,20 @@ fn only_known_hook_words_are_logged_as_themselves() {
         "blocked"
     );
     assert_eq!(AgentState::Working.full_name(), "working");
+}
+
+/// The agent sends a pane's question only while its `@claude` matches daneel-proto's ASKING: exactly the words whose state is Blocked.
+#[test]
+fn the_asking_words_are_the_blocked_ones() {
+    use daneel_core::state::{AgentState, WIRE};
+    assert_eq!(daneel_proto::ASKING, "^(ask|blocked(:[a-z]+)?)$");
+    let asking = |w: &str| {
+        w == "ask"
+            || w == "blocked"
+            || w.strip_prefix("blocked:")
+                .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_lowercase()))
+    };
+    for (w, st) in WIRE {
+        assert_eq!(asking(w), matches!(st, AgentState::Blocked(_)), "{w}");
+    }
 }

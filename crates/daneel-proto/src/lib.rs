@@ -39,7 +39,7 @@ pub const PROTO: u32 = 1;
 
 /// What the agent says it can do, in its hello. A client reads these and ignores the ones it does not know: one more never breaks an older
 /// client (wire.rs header). `new` (board 46) is over the user's own login only, never the forced key.
-pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,snapshot3,snapshot4,usage,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put";
+pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5,usage,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put";
 
 /// Field separator. tmux prints it raw only with `-u` or a UTF-8 locale: in the C locale it becomes `_` (measured on 3.7b), so the agent always passes `-u`.
 pub const US: char = '\u{1f}';
@@ -95,6 +95,22 @@ pub const AGENT_START: &str = "#{?#{m/r:(^|[^a-zA-Z0-9_.-]|\\\\[nt])(claude|open
 /// control character becomes `%`, which that rule refuses (not `_` as in the other fields, which would make a refused name a good one, the
 /// tab in another folder elsewhere than on its own machine: audit); measured on 3.8a, `a\001b\037c\177d` comes as `a%b%c%d`.
 pub const GROUP_FIELD: &str = "@daneel_group";
+
+/// `snapshot5`'s field after snapshot4's: the question an asking pane's agent wrote, one short line its hook keeps in `@claude_q` and clears with the ask.
+/// Sent only while `@claude` is one of ASKING's words (an option left behind by a hook that did not clear it never shows on a pane that no longer
+/// asks), at most QUESTION_MOST cells (tmux's `=120`), control characters as blanks, QUESTION_CUT after it when it was
+/// longer. Conversation text: the client shows it only where its setting says so (off by default), never logs it, never puts it in the inbox report.
+pub const QUESTION_FIELD: &str = "@claude_q";
+
+/// The most of a question that is sent (cells, as tmux counts) and kept (characters).
+pub const QUESTION_MOST: usize = 120;
+
+/// What the agent puts after a question it cut: no question can hold it, its own control characters are blanks by then. The reader cannot tell by
+/// itself: tmux cuts by cells, so a wide text is cut under 120 characters. It drops the last word then, which may be half a token.
+pub const QUESTION_CUT: char = '\u{1}';
+
+/// The `@claude` words of a pane that asks (daneel-core's WIRE: every word whose state is Blocked; a test there holds the two together).
+pub const ASKING: &str = "^(ask|blocked(:[a-z]+)?)$";
 
 pub const FRONT_ASKED: &str =
     "#{&&:#{@claude},#{!:#{m/r:^(claude|opencode|bwrap)$,#{pane_current_command}}}}";
