@@ -61,9 +61,18 @@ let
   # never cut).
   isG = "#{&&:#{&&:#{==:#{@daneel_gi},#{s/^g//:mouse_status_range}},#{!=:#{@daneel_ghc},0}},#{&&:#{@daneel_gct},#{==:#{@daneel_ghl},${mouseLine}}}}";
   ofG = val: "#{W:#{?${isG},${val},}}";
-  # what is hovered: a cut pill's window, a cut side name's or folded entry's range and line, else nothing
+  # Another machine's session (crates/daneel-client/src/remote.rs, range o<I>, a full match): its name, DANEEL_HV_RN, is
+  # `#{q/h:DANEEL_RMT_N<I>}`, set by the move before the key is read (a format cannot build a variable's name). Its room as its pill has it
+  # (remote.rs pill): the cell less its ends and mark, 4, and from a cell of 17 the machine chip, 11; the pill cuts a column before its room
+  # (`=/n-1/…`) and draws no name under 2. Its column, as bar.nix @daneel_gcol counts a tab's, from the layout's ` o<I>=COL` (DANEEL_RMT_G).
+  onRemote = "#{m/r:^o[0-9]+$,#{mouse_status_range}}";
+  rRoom = "#{?#{e|>=|:${c},17},${e "-" c "15"},${e "-" c "4"}}";
+  rW = "#{w:#{E:DANEEL_HV_RN}}";
+  rCol = "#{s/^.* #{mouse_status_range}=//;s/ .*$//:DANEEL_RMT_G}";
+  remoteCut = "#{&&:#{&&:#{@daneel_gcell},#{m:* #{mouse_status_range}=*,#{DANEEL_RMT_G}}},#{?#{e|<|:${rRoom},2},1,#{e|>=|:${rW},${rRoom}}}}";
+  # what is hovered: a cut pill's window, a cut side name's or folded entry's range and line, a cut remote pill's range and line, else nothing
   key = "#{?#{==:#{mouse_status_range},window},#{?${pillCut},#{window_id},},#{?${onSide},#{?${groupCut},#{mouse_status_range}:${mouseLine},},"
-    + "#{?#{m/r:^g[0-9]+$,#{mouse_status_range}},#{?${ofG "#{?#{@daneel_gm},1,}"},#{mouse_status_range}:e:${mouseLine},},}}}";
+    + "#{?#{m/r:^g[0-9]+$,#{mouse_status_range}},#{?${ofG "#{?#{@daneel_gm},1,}"},#{mouse_status_range}:e:${mouseLine},},#{?${onRemote},#{?${remoteCut},#{mouse_status_range}:${mouseLine},},}}}}";
   # where the pointer is, as far as a change of it may change the key
   at = "#{mouse_status_line}:#{mouse_status_range}:#{window_id}";
   # A pill or a folded entry at column `col`, whose text is `need` columns wider than its cell: from its own cell to the right as far as needed
@@ -82,6 +91,8 @@ let
   ];
   # a pill's text: " INDEX NAME "
   pill = lib.concatStringsSep " ; " ([ (unset "G") ] ++ span "#{@daneel_gcol}" (e "-" (e "+" nameW (e "+" "3" "#{w:window_index}")) c));
+  # a remote pill's hover text: " NAME " (its machine chip is left out, as a view tab's is)
+  remote = lib.concatStringsSep " ; " ([ (unset "G") ] ++ span rCol (e "-" (e "+" rW "2") c));
   # an entry's: " ▸ NAME TABS "
   entry = lib.concatStringsSep " ; " ([ (set "G" "2") ] ++ span (ofG "#{@daneel_ghc}") (e "-" (e "+" (ofG (e "+" "#{w:#{q/h:@daneel_group}}" "#{w:@daneel_gct}")) "5") c));
   # A side name: "▾ NAME " over the side column, the blank after it and the leftmost pill, and m cells more to the right.
@@ -102,7 +113,13 @@ let
   back = ''set-environment -ghF DANEEL_HV_TABH "#{@daneel_tab_hidden}" ; set-environment -ghF DANEEL_HV_HEAD "#{@daneel_ghead}"'';
   # hidden: DANEEL_HV_T is what the hover's formats ask
   off = "${others} ; ${unset "T"} ; ${unset "KEY"}";
-  apply = "${off} ; ${set "KEY" key} ; if -F \"${v "KEY"}\" { ${set "C" "#{client_name}"} ; ${set "LINE" mouseLine} ; if -F \"#{==:#{mouse_status_range},window}\" { ${pill} } { if -F \"${onSide}\" { ${side} } { ${entry} } } ; ${on} } { ${unset "C"} ; ${back} }";
+  # The line's remote pills are drawn by its hover text (remote.rs hoverable, by the status line's own DANEEL_RMT_S<k>: remote.rs `shown`)
+  # whatever is hovered on it: a pill of this machine covers them too. Which text, the picture's or the cells', as that line's own; the line
+  # a number.
+  # (under a full match of the line's number, as the wheel's S values: the value is expanded again where it is drawn; checks.tmux-bar's
+  # foreign-text guard)
+  hoverText = ''if -F "#{m/r:^[0-9]+$,${v "LINE"}}" { ${set "V" "##{?##{client_picture},##{E:DANEEL_RMT_W${v "LINE"}},##{E:DANEEL_RMT_V${v "LINE"}}}"} }'';
+  apply = "${off} ; ${set "KEY" key} ; if -F \"${v "KEY"}\" { ${set "C" "#{client_name}"} ; ${set "LINE" mouseLine} ; ${hoverText} ; if -F \"#{==:#{mouse_status_range},window}\" { ${pill} } { if -F \"${onSide}\" { ${side} } { if -F \"${onRemote}\" { ${remote} } { ${entry} } } } ; ${on} } { ${unset "C"} ; ${back} }";
   # pointer gone, or what is under it changed by other means (the wheel, a press that is not on a tab, a drag lifted, a layout's hook): hidden,
   # and the next move looks again
   # The client that showed it gets its status drawn here: MouseLeaveStatus is dispatched by patch 0002 without the status redraw a bound key
@@ -131,13 +148,15 @@ let
   head = "#{?${coveredE},#{?#{==:g#{@daneel_gi}:e:#{@daneel_ghl},${v "KEY"}},${lead}${groupRange}#[fg=${text}]#[bg=${panel}]"
     + "#{p/${v "S"}/:#{?#{e|<|:${v "S"},#{w:${entryText}}},#{=/#{e|-|:${v "S"},1}/…:${entryText}},${entryText}}}#[norange]#[fg=default]#[bg=default],"
     + "#{?${leftE},${lead},}},#{E:@daneel_ghead}}";
-  vars = [ "AT" "KEY" "C" "G" "LINE" "COL" "N" "I" "K" "R" "B" "S" "F" "T" "M" "ON" ];
+  vars = [ "AT" "KEY" "C" "G" "LINE" "COL" "N" "I" "K" "R" "B" "S" "F" "T" "M" "ON" "RN" "V" ];
+  # the hovered remote pill's name, cut to its hover text's columns as slowName cuts a tab's
+  rName = n: let x = "#{E:DANEEL_HV_RN}"; cut = "#{?#{e|<|:${n},#{w:${x}}},#{=/#{e|-|:${n},1}/…:${x}},${x}}"; in "${cut}#{p/#{e|-|:${n},#{w:${cut}}}/:}";
   # Run by run-shell -C ("#{@daneel_hv_bind}": its text as it is, parsed once). DANEEL_HV_ON says which of the two ran last, first of all: on
   # a stock tmux the rest of the list ends at the unbind, and the service, which compares it with bar.hover, would run it at every push.
   bind = lib.concatStringsSep " ; " ([
     "set-environment -gh DANEEL_HV_ON 1"
     "unbind -q -n MouseLeaveStatus"
-    ''bind -n MouseMoveStatus { if -F "#{!=:${v "AT"},${at}}" { ${set "AT" at} ; if -F "#{!=:${v "KEY"},${key}}" { ${apply} } } }''
+    ''bind -n MouseMoveStatus { if -F "#{!=:${v "AT"},${at}}" { ${set "AT" at} ; if -F "${onRemote}" { ${set "RN" "##{q/h:DANEEL_RMT_N#{s/^o//:mouse_status_range}}"} } ; if -F "#{!=:${v "KEY"},${key}}" { ${apply} } } }''
     "bind -n MouseMoveStatusDefault { ${reset} }"
     "bind -n MouseLeaveStatus { ${reset} }"
   ] ++ hookLines);
@@ -157,6 +176,7 @@ in
     ''set -g @daneel_hv_tab "${tab}"''
     ''set -g @daneel_hv_head "${head}"''
     ''set -g @daneel_hv_text "#[fg=${text}]#[bg=${panel}]#[nobold] #{window_index} ${slowName (e "-" (v "S") (e "+" "3" "#{w:window_index}"))} #[fg=default]#[bg=default]"''
+    ''set -g @daneel_hv_rtext "#[fg=${text}]#[bg=${panel}]#[nobold] ${rName (e "-" (v "S") "2")} #[fg=default]#[bg=default]"''
     ''set -g @daneel_hv_gpre "${onGround}${wholeLine} ${groupRange}#[fg=${text}]#[bg=${panel}]▾ ${gName (e "-" (v "S") "2")}#[norange]#[fg=default]${onGround}"''
     "set -g @daneel_hv_bind { ${bind} }"
     "set -g @daneel_hv_unbind { ${unbind} }"
@@ -166,6 +186,6 @@ in
   ];
   # (the keys are undone by bar.nix, where they are still Daneel's)
   undo = map (h: "set-hook -gu '${h}[17]'") allHooks
-    ++ [ (lib.concatMapStringsSep " ; " (n: "set -gu @daneel_hv${lib.optionalString (n != "") "_${n}"}") [ "" "tab" "head" "text" "gpre" "bind" "unbind" ]) ]
+    ++ [ (lib.concatMapStringsSep " ; " (n: "set -gu @daneel_hv${lib.optionalString (n != "") "_${n}"}") [ "" "tab" "head" "text" "rtext" "gpre" "bind" "unbind" ]) ]
     ++ map (n: "set-environment -gu DANEEL_HV_${n}") (vars ++ [ "TABH" "HEAD" ]);
 }

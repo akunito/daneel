@@ -412,12 +412,14 @@ let
   # the marks of the lines scrolled away, clickable, coloured by the most urgent state in them
   # Worked out as it is drawn, from the tabs on the hidden lines: the wheel moves the lines with no program, and a mark of the layout's was
   # stale until the next run (up to status-interval after two notches in a second). One loop a mark that is shown, none while nothing is hidden.
-  markColour = hiddenOn: "#{s/^.*_ask_.*z$/${asks}/;s/^.*_error_.*z$/${error}/;s/^.*_done_.*z$/${done}/;s/^.*_busy_.*z$/${working}/;s/^.*z$/${dim}/:#{W:#{?${hiddenOn},_${state}_,}}z}";
+  # Other machines' sessions on those lines by the layout's formats (DANEEL_RMT_UA, _UB: a line's states where it is above or under the
+  # lines shown, read against @daneel_bar_top as drawn, under the service's lease; remote.rs).
+  markColour = hiddenOn: far: "#{s/^.*_ask_.*z$/${asks}/;s/^.*_error_.*z$/${error}/;s/^.*_done_.*z$/${done}/;s/^.*_busy_.*z$/${working}/;s/^.*z$/${dim}/:#{W:#{?${hiddenOn},_${state}_,}}#{E:${far}}z}";
   above = "#{&&:#{!=:#{@daneel_gline},},#{e|<|:#{@daneel_gline},#{@daneel_bar_top}}}";
   under = "#{e|>=|:#{@daneel_gline},#{e|+|:#{@daneel_bar_top},#{@daneel_gshown}}}";
   below = "#{e|-|:#{e|-|:#{@daneel_glines},#{@daneel_bar_top}},#{@daneel_gshown}}";
-  marks = "#{?#{@daneel_ghidden_any},#{?#{e|>|:#{@daneel_bar_top},0},#[range=user|scroll-u]#[fg=${markColour above}]▲#{@daneel_bar_top}#[norange] ,}"
-    + "#{?#{e|>|:${below},0},#[range=user|scroll-d]#[fg=${markColour under}]▼${below}#[norange] ,},}";
+  marks = "#{?#{@daneel_ghidden_any},#{?#{e|>|:#{@daneel_bar_top},0},#[range=user|scroll-u]#[fg=${markColour above "DANEEL_RMT_UA"}]▲#{@daneel_bar_top}#[norange] ,}"
+    + "#{?#{e|>|:${below},0},#[range=user|scroll-d]#[fg=${markColour under "DANEEL_RMT_UB"}]▼${below}#[norange] ,},}";
   # " 12 selected · esc ·", a blank before it
   selectedCols = 20;
   # On the hosts line, before the counts: what was at the end of the first line. Room: the counts, the chips (or the words that stand for them
@@ -507,11 +509,14 @@ let
     ++ map (k: ''set -F @daneel_gr${toString k} "#{?#{m:* #{@daneel_l${toString k}} *,#{@daneel_grem}},1,}"'') (lib.range 0 (tabLines - 1))
     # (each under a full match of its line's number: the value is expanded again where it is drawn, and @daneel_l<k> is an option anything
     # on the server can set; checks.tmux-bar's foreign-text guard)
-    ++ [ ''if -F "#{DANEEL_RMT_S0}" { ${lib.concatMapStringsSep " ; " (k: let l = "@daneel_l${toString k}"; in ''if -F "#{m/r:^[0-9]+$,#{${l}}}" { set-environment -hF DANEEL_RMT_S${toString k} "##{E:DANEEL_RMT_X#{${l}}}" }'') (lib.range 0 (tabLines - 1))} }'' ]
+    # (the form of remote.rs `shown`: the hover text where this client hovers on that line, else the picture's or the cells' text)
+    ++ [ ''if -F "#{DANEEL_RMT_S0}" { ${lib.concatMapStringsSep " ; " (k: let l = "@daneel_l${toString k}"; in ''if -F "#{m/r:^[0-9]+$,#{${l}}}" { set-environment -hF DANEEL_RMT_S${toString k} "${rmtShown "#{${l}}"}" }'') (lib.range 0 (tabLines - 1))} }'' ]
     # the picture moves with the lines: drawn by the layout, so a program runs for a notch only where there is a picture
     # (coalesced: a burst of notches lays out once or twice, the last position last)
     # not with the bar going off (the undo unsets @daneel_rows before these keys): `sh -c " wheel"` fails, and tmux shows that in the pane
     ++ [ ''if -F "#{&&:#{client_picture},#{@daneel_rows}}" { run-shell -b "#{@daneel_rows} wheel" }'' ]);
+  rmtShown = l: let f = "##{?##{client_picture},##{E:DANEEL_RMT_P${l}},##{E:DANEEL_RMT_X${l}}}"; in
+    "##{?##{DANEEL_HV_T},##{?##{&&:##{==:##{client_name},##{DANEEL_HV_C}},##{==:##{DANEEL_HV_LINE},${l}}},##{E:DANEEL_HV_V},${f}},${f}}";
   scrollUp = scrolled "#{?#{e|>|:#{@daneel_bar_top},0},#{e|-|:#{@daneel_bar_top},1},0}";
   scrollDown = scrolled "#{?#{e|<|:#{@daneel_bar_top},#{e|-|:#{@daneel_glines},#{@daneel_gshown}}},#{e|+|:#{@daneel_bar_top},1},#{@daneel_bar_top}}";
   wheel = lib.concatMap (to: [
@@ -821,8 +826,8 @@ let
       ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") ([ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ] ++ gridSession)}}"''
       ''run-shell -C "#{S:#{W:${lib.concatMapStrings (o: "set -wqu -t '#{window_id}' @${o} ; ") gridWindow}}}"''
       # other machines' sessions (remote.rs): the service's names, the layout's lines in each session
-      (lib.concatMapStringsSep " ; " (v: "set-environment -gu ${v}") ([ "DANEEL_RMT" ] ++ lib.concatMap (i: [ "DANEEL_RMT_N${toString i}" "DANEEL_RMT_M${toString i}" ]) (lib.range 0 127)))
-      ''run-shell -C "#{S:${lib.concatMapStrings (v: "set-environment -u -t '#{session_id}' ${v} ; ") ([ "DANEEL_RMT_H" ] ++ map (l: "DANEEL_RMT_X${toString l}") (lib.range 0 63) ++ map (k: "DANEEL_RMT_S${toString k}") (lib.range 0 (tabLines - 1)))}}"''
+      (lib.concatMapStringsSep " ; " (v: "set-environment -gu ${v}") ([ "DANEEL_RMT" "DANEEL_RMT_FC" ] ++ lib.concatMap (i: map (x: "DANEEL_RMT_${x}${toString i}") [ "N" "M" "U" ]) (lib.range 0 127)))
+      ''run-shell -C "#{S:${lib.concatMapStrings (v: "set-environment -u -t '#{session_id}' ${v} ; ") ([ "DANEEL_RMT_H" "DANEEL_RMT_G" "DANEEL_RMT_UA" "DANEEL_RMT_UB" ] ++ lib.concatMap (l: map (x: "DANEEL_RMT_${x}${toString l}") [ "X" "P" "V" "W" ]) (lib.range 0 63) ++ map (k: "DANEEL_RMT_S${toString k}") (lib.range 0 (tabLines - 1)))}}"''
     ];
   # Shown is seen: what a client is shown of here, the done of each pane on screen is idle (the active one alone in a zoomed window). crates/daneel-client's SEEN_HOOKS (bar.rs says what each
   # hook catches and what it costs; a Rust test holds the file equal to it, tests/bar.rs drives it), one set-hook a line.

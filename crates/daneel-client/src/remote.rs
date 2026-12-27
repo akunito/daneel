@@ -2,13 +2,17 @@
 //! layout (bar_layout.rs) places them and writes each layout line's text, and a press runs `daneel bar open I`, which reads them back.
 //!
 //! What the service pushes: `DANEEL_RMT`, records `␞I␟HOST␟SERVER␟PANE␟GROUP␟REACHED` in its hosts' order and a last `␞+␟N` for the sessions
-//! past `MAX`; `DANEEL_RMT_N<I>` the session's window name and `DANEEL_RMT_M<I>` its mark, both read by the drawn text alone (a name through
-//! `q/h`, a mark styled here in the bar's theme), so that a change of either runs no layout. I is 0 to `MAX - 1`, kept for a session while it
-//! lives and never given to another in the push that freed it: a press names the session that was drawn.
+//! past `MAX`; `DANEEL_RMT_N<I>` the session's window name, `DANEEL_RMT_M<I>` its mark and `DANEEL_RMT_U<I>` its state's word (`urgent`), all
+//! read by the drawn text alone (a name through `q/h`, a mark styled here in the bar's theme), so that a change of any runs no layout. I is 0
+//! to `MAX - 1`, kept for a session while it lives and never given to another in the push that freed it: a press names the session that was
+//! drawn.
 //!
 //! What the layout writes, in each session's hidden environment: `DANEEL_RMT_X<L>`, the text of layout line L's remote pills (L under
-//! grid::REMOTE_LINES), `DANEEL_RMT_S<k>` = `#{E:DANEEL_RMT_X<L>}` for the line that status line k shows (the wheel sets them again with
-//! `@daneel_l<k>`: a format cannot build a variable's name), and `DANEEL_RMT_H`, what it wrote last (`HASH:LINES`).
+//! grid::REMOTE_LINES) as cells paint them, `_P<L>` the same where the picture is under them, `_V<L>` and `_W<L>` both for the client that
+//! hovers on that line (`hoverable`); `DANEEL_RMT_S<k>`, which of them status line k draws of the line it shows (`shown`; the wheel sets
+//! them again with `@daneel_l<k>`: a format cannot build a variable's name); `DANEEL_RMT_G`, ` o<I>=COL`
+//! of each pill drawn (the hover's columns); `DANEEL_RMT_UA` and `_UB`, formats of the states on the lines above and under those shown (the
+//! marks' colours); and `DANEEL_RMT_H`, what it wrote last (`HASH:LINES`).
 //!
 //! An X line is a format with strftime (measured on 3.8a by the plan's audit: `LIT1%Y` drew `LIT12026`): it holds only ids, numbers, the
 //! theme's colours, `group::name_ok` text and a checked alias, each `#` and `%` doubled all the same, and at most `X_MAX` bytes.
@@ -25,6 +29,20 @@ pub const RECORDS_MAX: usize = 12 * 1024;
 /// The bytes of an X line: whole lines go through strftime's buffer of 8192 (bar.nix: a status format with a % past 8191 bytes is drawn
 /// empty, measured on 3.8a), and a pill is about 500 with its chosen test.
 pub const X_MAX: usize = 6 * 1024;
+/// The bytes of each marks' format (`DANEEL_RMT_UA`, `_UB`), read by `#{E:}` in the hosts line's mark colour and so under strftime's 8192
+/// (its `%s`: the lease): about 6.3 KB at remote::MAX sessions on grid::REMOTE_LINES lines (the audit of B3's sum), which the cap leaves
+/// whole.
+pub const U_MAX: usize = 7 * 1024;
+/// Whether a marks' format `f` takes one more line's states `ids` under `U_MAX`, with the line's test and the lease's wrapper (160 bytes).
+pub fn marks_room(f: &str, ids: &str) -> bool {
+    f.len() + ids.len() + 160 <= U_MAX
+}
+
+/// The bytes of a line's hover text (`_V<L>`, `_W<L>`), read by `#{E:}` as an X line is and so under the same buffer: about 200 bytes a pill
+/// more than its X line. Writing X, P, V and W a line costs the layout little: checks.tmux-bar's wall time (2026-12-27, 3.8a, laptop, best/
+/// median of ten) 17.4/18.1 ms at 30 tabs without pills, 18.9/19.2 with 40, 18.6/18.8 with a name changed each run (24.7/25.4 under load),
+/// within the plan's 15 to 27.
+pub const V_MAX: usize = 7 * 1024 + 512;
 
 /// A record of `DANEEL_RMT`, checked: what a press does with it goes into a tmux format (own.rs view_of) and a command's argv.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,7 +226,8 @@ pub fn fitted(out: &mut String, text: &str, cols: usize) {
 }
 
 /// The bar's colours a remote pill is drawn in (`@daneel_rpaint`, bar.nix): the pill's paper, its ink, the ink of a machine not reached, the
-/// machine chip's ink and paper, and a chosen pill's paper and ink (a chosen tab's in cells). Each `#rrggbb`, else no pill is drawn.
+/// machine chip's ink and paper, and a chosen pill's paper and ink (a chosen tab's in cells). Each `#rrggbb`, else no pill is drawn. With
+/// `with_groups`, the line's ground and the group colours and their tints of `@daneel_pic` (picture.rs COLOURS), for a pill of a group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Paint<'a> {
     pub pill: &'a str,
@@ -217,19 +236,23 @@ pub struct Paint<'a> {
     pub host: &'a str,
     pub tag: &'a str,
     pub chosen: &'a str,
-    pub chosen_text: &'a str,
+    /// The theme's ground (`@daneel_rpaint`'s last word): a chosen pill's ink, a filled pill's ink and a pill's paper on a tinted line.
+    pub ground: &'a str,
+    /// The eight group colours, then their eight tints; none: every pill is drawn as one of no group.
+    pub groups: Option<[&'a str; 16]>,
+}
+
+/// lower case: an X line is a format, and `#D…` or `#F…` would be tmux's pane id or window flags there
+fn colour_ok(c: &str) -> bool {
+    c.len() == 7
+        && c.starts_with('#')
+        && c[1..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 impl<'a> Paint<'a> {
     pub fn of(s: &'a str) -> Option<Paint<'a>> {
-        // lower case: an X line is a format, and `#D…` or `#F…` would be tmux's pane id or window flags there
-        let ok = |c: &str| {
-            c.len() == 7
-                && c.starts_with('#')
-                && c[1..]
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        };
         let mut f = s.split(' ');
         let p = Paint {
             pill: f.next()?,
@@ -238,20 +261,81 @@ impl<'a> Paint<'a> {
             host: f.next()?,
             tag: f.next()?,
             chosen: f.next()?,
-            chosen_text: f.next()?,
+            ground: f.next()?,
+            groups: None,
         };
-        [
-            p.pill,
-            p.text,
-            p.dim,
-            p.host,
-            p.tag,
-            p.chosen,
-            p.chosen_text,
-        ]
-        .into_iter()
-        .all(ok)
-        .then_some(p)
+        [p.pill, p.text, p.dim, p.host, p.tag, p.chosen, p.ground]
+            .into_iter()
+            .all(colour_ok)
+            .then_some(p)
+    }
+
+    /// The group colours of `@daneel_pic` (status, pill, ground, current, 8 groups, 8 tints, …), each checked as the pill's own; any word that
+    /// is not one leaves the pills without them.
+    pub fn with_groups(mut self, pic: &'a str) -> Paint<'a> {
+        let words: Vec<&str> = pic.split(' ').filter(|w| !w.is_empty()).collect();
+        if words.len() != crate::picture::COLOURS || !words[4..20].iter().all(|c| colour_ok(c)) {
+            return self;
+        }
+        let mut g = [""; 16];
+        g.copy_from_slice(&words[4..20]);
+        self.groups = Some(g);
+        self
+    }
+}
+
+/// How one pill is painted in cells, as bar.nix paints a tab of this machine in its place (`groupedAs`: of no group; of a group, its caps in
+/// the group's colour where bar.pill.style is border, its paper `ground` on a tinted line; filled with the group's colour where it is fill, its
+/// ink and marks then `ground`). `ground`: the line's tint under its blank and its ends, where the line is a group's and tinted; none: the
+/// line's own, as a pill of no group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look<'a> {
+    pub paper: &'a str,
+    pub caps: &'a str,
+    pub ink: &'a str,
+    pub ground: Option<&'a str>,
+    pub filled: bool,
+}
+
+impl<'a> Look<'a> {
+    pub fn plain(p: &Paint<'a>) -> Look<'a> {
+        Look {
+            paper: p.pill,
+            caps: p.pill,
+            ink: p.text,
+            ground: None,
+            filled: false,
+        }
+    }
+
+    /// A pill of colour `slot` (1 to 8; 0: in no group), `style` being bar.pill.style as pushed (unset: neutral) and `tinted`
+    /// bar.group.background (unset: on).
+    pub fn of(p: &Paint<'a>, slot: u8, style: &str, tinted: bool) -> Look<'a> {
+        let (Some(g), Some(s)) = (
+            p.groups,
+            usize::from(slot).checked_sub(1).filter(|&s| s < 8),
+        ) else {
+            return Look::plain(p);
+        };
+        let ground = tinted.then_some(g[8 + s]);
+        if style == "fill" {
+            return Look {
+                paper: g[s],
+                caps: g[s],
+                ink: p.ground,
+                ground,
+                filled: true,
+            };
+        }
+        // on a group's tinted line `ground`, not `pill`, which hardly shows there (bar.nix `tinted`)
+        let paper = if tinted { p.ground } else { p.pill };
+        Look {
+            paper,
+            caps: if style == "border" { g[s] } else { paper },
+            ink: p.text,
+            ground,
+            filled: false,
+        }
     }
 }
 
@@ -263,25 +347,55 @@ const CHIP: u16 = 11;
 /// A pill's ends and its mark's two columns.
 const FIXED: u16 = 4;
 
-/// One pill, `cell` columns, after the blank before it: `#[range=user|o<I>]`, never the drag's `l`/`r` (drag.nix matches `[lr][0-9]*`). Its
-/// paper is a plain colour on every client: the picture draws no remote pill yet. `label`: the machine's alias or name.
+/// One pill, `cell` columns, after the blank before it: `#[range=user|o<I>]`, never the drag's `l`/`r` (drag.nix matches `[lr][0-9]*`).
+/// `label`: the machine's alias or name. `pic`: the text for a client with the picture under it (picture.rs draws the pill's round ends, paper
+/// and contour, bar_layout.rs `shapes`): no paper and blank ends, as bar.nix's `picPaper` and `capOf` leave a tab's there; else the cells paint
+/// it all in `look`.
 /// Chosen by the client it is drawn for (select.rs `~` records, one test of its key against DANEEL_SEL): its body in the chosen paper and ink,
 /// its ends as they are. The paper and ink are chosen once and pushed as the default, which the chip's end and the name take (`default`), and
 /// popped before the right end, which is drawn on the line's ground again (measured on 3.8a: `#[push-default]` after a `#{?…}` of two
 /// styles, then `bg=default` is the pushed paper, `fg=default` the pushed ink, and after `#[pop-default]` `bg=default` the line's).
-pub fn pill(out: &mut String, r: &Record, cell: u16, label: &str, p: &Paint, bare: bool) {
-    let (l, rc) = if bare { (' ', ' ') } else { (LEFT, RIGHT) };
+#[allow(
+    clippy::too_many_arguments,
+    reason = "what a pill is drawn from, each its own"
+)]
+pub fn pill(
+    out: &mut String,
+    r: &Record,
+    cell: u16,
+    label: &str,
+    name: &str,
+    p: &Paint,
+    look: &Look,
+    bare: bool,
+    pic: bool,
+) {
+    let (l, rc) = if bare || pic {
+        (' ', ' ')
+    } else {
+        (LEFT, RIGHT)
+    };
     let id = r.id;
-    let ink = if r.reached { p.text } else { p.dim };
+    let ground = match look.ground {
+        Some(g) if !pic => {
+            let _ = write!(out, "#[bg={g}]");
+            g
+        }
+        _ => "default",
+    };
+    let ink = if r.reached { look.ink } else { p.dim };
+    let (paper, cp, ct) = if pic {
+        ("default", "default", p.chosen)
+    } else {
+        (look.paper, p.chosen, p.ground)
+    };
     let _ = write!(
         out,
-        " #[range=user|o{id}]#[fg={pill}]#[bg=default]{l}#{{?#{{m:* #{{client_name}}~{host}/{server}/{pane} *,#{{DANEEL_SEL}}}},#[fg={ct}]#[bg={cp}],#[fg={ink}]#[bg={pill}]}}#[push-default]",
-        pill = p.pill,
+        " #[range=user|o{id}]#[fg={caps}]#[bg={ground}]{l}#{{?#{{m:* #{{client_name}}~{host}/{server}/{pane} *,#{{DANEEL_SEL}}}},#[fg={ct}]#[bg={cp}],#[fg={ink}]#[bg={paper}]}}#[push-default]",
+        caps = look.caps,
         host = r.host,
         server = r.server,
         pane = r.pane,
-        ct = p.chosen_text,
-        cp = p.chosen,
     );
     let chip = cell >= CHIP + FIXED + 2;
     if chip {
@@ -297,28 +411,60 @@ pub fn pill(out: &mut String, r: &Record, cell: u16, label: &str, p: &Paint, bar
     let n = cell.saturating_sub(FIXED + if chip { CHIP } else { 0 });
     out.push_str("#[fg=default]");
     if n >= 2 {
-        // tmux cuts the name, so its width is tmux's own; q/h: a name is drawn, never read as a style or a format (the plan's audit, 3.8a)
+        // tmux cuts the name, so its width is tmux's own; q/h: a name is drawn, never read as a style or a format (the plan's audit, 3.8a).
+        // `p/` pads by the text as q/h left it, a `#` doubled counted twice, where `=/…/` and `w:` count it once (measured on 3.8a by the
+        // audit of B3: `abcdefg#`, `abcdefgh` and `##` padded to 9 drew 8, 9 and 7 columns): the pad is the room and the `#`s that `=` keeps
+        // (`hashes`), worked out here from the name as the layout read it, so a frame pays no second lookup of it
         let _ = write!(
             out,
-            "#{{p/{n}/:#{{=/{}/…:#{{q/h:DANEEL_RMT_N{id}}}}}}}",
+            "#{{p/{}/:#{{=/{}/…:#{{q/h:DANEEL_RMT_N{id}}}}}}}",
+            n + hashes(name, n - 1),
             n - 1
         );
     } else {
         out.extend(std::iter::repeat_n(' ', usize::from(n)));
     }
+    if look.filled {
+        // in `ground` on the group's colour, as a filled tab's marks (bar.nix markLooks g): the service's colours taken out of the mark, its
+        // ask plate kept; read raw, never expanded (measured on 3.8a: `#{s/.\[fg=[^]]*\]//:…}` of `x#[fg=#aabbcc]!` is `x!`)
+        let _ = write!(out, "#{{s/.\\[fg=[^]]*\\]//:DANEEL_RMT_M{id}}}");
+    } else {
+        let _ = write!(out, "#{{E:DANEEL_RMT_M{id}}}");
+    }
     let _ = write!(
         out,
-        "#{{E:DANEEL_RMT_M{id}}}#[nobold]#[pop-default]#[fg={0}]#[bg=default]{rc}#[norange]",
-        p.pill
+        "#[nobold]#[pop-default]#[fg={0}]#[bg={ground}]{rc}#[norange]",
+        look.caps
     );
 }
 
+/// The `#`s of `name` that tmux's `=/cols/…` keeps: all of them where the name is at most `cols` columns, else those of the part it keeps
+/// (a `#` one column, as `=` counts it after q/h). The columns before a `#` are Daneel's per-character widths (daneel_term), not tmux's: an
+/// emoji sequence (ZWJ, a flag, a skin tone) right before a `#` near the cut may count differently there and move the cut by one (audit of
+/// B3, NIT B; not measured).
+pub fn hashes(name: &str, cols: u16) -> u16 {
+    let (mut used, mut kept) = (0usize, 0u16);
+    for c in name.chars() {
+        used += daneel_term::columns(c.encode_utf8(&mut [0; 4]));
+        if used > usize::from(cols) {
+            break;
+        }
+        kept += u16::from(c == '#');
+    }
+    kept
+}
+
 /// The cell that stands for the sessions not drawn: `+N`, a click on it opens the panel (`user|daneel`, as the counts).
-pub fn more(out: &mut String, n: u16, cell: u16, p: &Paint, bare: bool) {
-    let (l, r) = if bare { (' ', ' ') } else { (LEFT, RIGHT) };
+pub fn more(out: &mut String, n: u16, cell: u16, p: &Paint, bare: bool, pic: bool) {
+    let (l, r) = if bare || pic {
+        (' ', ' ')
+    } else {
+        (LEFT, RIGHT)
+    };
+    let paper = if pic { "default" } else { p.pill };
     let _ = write!(
         out,
-        " #[range=user|daneel]#[fg={0}]#[bg=default]{l}#[bg={0}]#[fg={1}]",
+        " #[range=user|daneel]#[fg={0}]#[bg=default]{l}#[bg={paper}]#[fg={1}]",
         p.pill, p.text
     );
     let said = format!("+{n}");
@@ -326,9 +472,10 @@ pub fn more(out: &mut String, n: u16, cell: u16, p: &Paint, bare: bool) {
     let _ = write!(out, "#[fg={0}]#[bg=default]{r}#[norange]", p.pill);
 }
 
-/// A block's name where its first line starts (the side column, `cols` columns after the line's first blank) or a header line's.
-pub fn named(out: &mut String, name: &str, cols: u16, p: &Paint, header: bool) {
-    let _ = write!(out, "#[fg={}]", p.dim);
+/// A block's name where its first line starts (the side column, `cols` columns after the line's first blank) or a header line's, in `colour`
+/// (its group's, or the dim of a machine's block).
+pub fn named(out: &mut String, name: &str, cols: u16, colour: &str, header: bool) {
+    let _ = write!(out, "#[fg={colour}]");
     if header {
         out.push_str(" #[bold]▾ ");
         escaped(out, name);
@@ -340,6 +487,38 @@ pub fn named(out: &mut String, name: &str, cols: u16, p: &Paint, header: bool) {
         out.extend(std::iter::repeat_n(' ', usize::from(cols)));
     }
     out.push_str("#[fg=default]");
+}
+
+/// What status line k draws of layout line `l` (`DANEEL_RMT_S<k>`, bar.nix remoteOf reads it by `#{E:}`; the wheel writes the same, bar.nix
+/// `rmtShown`): the line's hover text where this client hovers on it (hover.nix DANEEL_HV_V, which names the picture's or the cells'), else
+/// the picture's text or the cells'. Here and not in the status lines: their bytes are scanned on every line of every frame (bar.nix,
+/// checks.tmux-bar's count), these only where another machine's pills are.
+pub fn shown(l: u16) -> String {
+    let f = format!("#{{?#{{client_picture}},#{{E:DANEEL_RMT_P{l}}},#{{E:DANEEL_RMT_X{l}}}}}");
+    format!(
+        "#{{?#{{DANEEL_HV_T}},#{{?#{{&&:#{{==:#{{client_name}},#{{DANEEL_HV_C}}}},#{{==:#{{DANEEL_HV_LINE}},{l}}}}},#{{E:DANEEL_HV_V}},{f}}},{f}}}"
+    )
+}
+
+/// One pill of a line's hover text (`DANEEL_RMT_V<L>` and `_W<L>`, drawn instead of the X or P text on the line the hovering client hovers,
+/// hover.nix): the hovered pill (`DANEEL_HV_KEY` `o<I>:<L>`) is the whole name, `@daneel_hv_rtext` in its range; one inside the columns the
+/// hover covers (`DANEEL_HV_F` to `_T`, cells' columns as bar.nix `@daneel_gcol` counts them: `col`) is not drawn but for the blank of a line's
+/// first (`lead`), as hover.nix draws a covered tab of this machine; any other as it is (`text`, which starts with its blank). `ground`: what
+/// `text` paints its blank in (`#[bg=…]`, or nothing).
+pub fn hoverable(
+    out: &mut String,
+    id: u8,
+    line: u16,
+    col: u16,
+    lead: bool,
+    ground: &str,
+    text: &str,
+) {
+    let lead = if lead { " " } else { "" };
+    let _ = write!(
+        out,
+        "#{{?#{{==:#{{DANEEL_HV_KEY}},o{id}:{line}}},{ground} #[range=user|o{id}]#{{E:@daneel_hv_rtext}}#[norange],#{{?#{{&&:#{{e|>=|:{col},#{{DANEEL_HV_F}}}},#{{e|<|:{col},#{{DANEEL_HV_T}}}}}},{ground}{lead},{text}}}}}"
+    );
 }
 
 /// FNV-1a: the same from every build.
@@ -365,7 +544,29 @@ pub struct Session {
     pub name: String,
     /// Its mark, styled (`mark`).
     pub mark: String,
+    /// Its state as the marks of the lines scrolled away read it (`urgent`).
+    pub urgent: Option<&'static str>,
     pub reached: bool,
+}
+
+/// A state as bar.nix's `markColour` reads one, `_ask_`, `_error_`, `_done_` or `_busy_` (`DANEEL_RMT_U<I>`: the layout's per-line formats put
+/// the hidden lines' together, beside the tabs' own); none where idle or where its machine is not reached (P1's audit, LOW 3: not reached is not
+/// counted). A snoozed ask is an ask, as a tab of this machine's state is.
+pub fn urgent(
+    state: Option<daneel_core::state::AgentState>,
+    reached: bool,
+) -> Option<&'static str> {
+    use daneel_core::state::AgentState as S;
+    if !reached {
+        return None;
+    }
+    match state? {
+        S::Blocked(_) => Some("_ask_"),
+        S::Error => Some("_error_"),
+        S::Done => Some("_done_"),
+        S::Working => Some("_busy_"),
+        S::Idle => None,
+    }
 }
 
 /// The mark of a state, two columns whatever it is (bar.nix markChain and dimChain, in the colours of the running theme, as the counts are):
@@ -417,11 +618,16 @@ pub struct Pushed {
     records: String,
     names: Vec<Option<String>>,
     marks: Vec<Option<String>>,
+    urgent: Vec<Option<&'static str>>,
     /// Nothing pushed yet: the first push sets everything, as a service before may have left its own.
     started: bool,
     /// The next push sets again every value it holds (`renew`).
     renewing: bool,
 }
+
+/// The I of the sessions that a folded entry or a group's header counts (` 3 7 `, global and hidden), as the last layout wrote them
+/// (bar_layout.rs): a change of one's state lays out again, so that the count says it at once (the plan's §4; the audit of B3, MEDIUM 1).
+pub const COUNTED: &str = "DANEEL_RMT_FC";
 
 /// What a push changes: the commands, in lists under `bar::ARGV_MAX`, and whether the layout runs (records changed) or the bar is only
 /// drawn again (a name or a mark).
@@ -461,6 +667,7 @@ impl Pushed {
         let mut records = String::new();
         let mut names: Vec<Option<String>> = vec![None; MAX];
         let mut marks: Vec<Option<String>> = vec![None; MAX];
+        let mut urgent: Vec<Option<&'static str>> = vec![None; MAX];
         let mut more = 0usize;
         for n in now {
             let id = match ids
@@ -497,6 +704,7 @@ impl Pushed {
             records.push_str(&one);
             names[usize::from(id)] = Some(n.name.clone());
             marks[usize::from(id)] = Some(n.mark.clone());
+            urgent[usize::from(id)] = n.urgent;
         }
         if more > 0 {
             let _ = write!(records, "␞+␟{more}");
@@ -504,6 +712,7 @@ impl Pushed {
         if self.names.is_empty() {
             self.names = vec![None; MAX];
             self.marks = vec![None; MAX];
+            self.urgent = vec![None; MAX];
         }
         let set = |c: &mut Change, var: String, v: &Option<String>| {
             c.commands.push(match v {
@@ -511,13 +720,41 @@ impl Pushed {
                 None => vec!["set-environment".into(), "-gu".into(), var],
             });
         };
+        // the I whose state changed, for the layout of what counts them (`COUNTED`)
+        let mut counted = String::new();
         for i in 0..MAX {
             if !self.started || names[i] != self.names[i] || (renew && names[i].is_some()) {
                 set(&mut change, format!("DANEEL_RMT_N{i}"), &names[i]);
+                // a name with `#` is padded by the layout (`pill`, `hashes`): its change lays out, a change of any other does not
+                let hash = |n: &Option<String>| n.as_deref().is_some_and(|n| n.contains('#'));
+                change.layout |= self.started
+                    && names[i] != self.names[i]
+                    && (hash(&names[i]) || hash(&self.names[i]));
             }
             if !self.started || marks[i] != self.marks[i] || (renew && marks[i].is_some()) {
                 set(&mut change, format!("DANEEL_RMT_M{i}"), &marks[i]);
             }
+            // a state alone runs no layout either, the marks' formats read it as they are drawn, but where a folded entry or a header counts
+            // that session (`COUNTED`, the last layout's)
+            if !self.started || urgent[i] != self.urgent[i] || (renew && urgent[i].is_some()) {
+                set(
+                    &mut change,
+                    format!("DANEEL_RMT_U{i}"),
+                    &urgent[i].map(str::to_owned),
+                );
+                if self.started && urgent[i] != self.urgent[i] {
+                    let _ = write!(counted, "{}{i}", if counted.is_empty() { "" } else { "|" });
+                }
+            }
+        }
+        let counted_at = change.commands.len();
+        if !counted.is_empty() {
+            change.commands.push(vec![
+                "if-shell".to_owned(),
+                "-F".to_owned(),
+                format!("#{{&&:#{{@daneel_rows}},#{{m/r: ({counted}) ,#{{{COUNTED}}}}}}}"),
+                "run-shell -b \"#{@daneel_rows}\"".to_owned(),
+            ]);
         }
         // the records last: a layout that reads them finds their names
         if !self.started || records != self.records {
@@ -531,11 +768,16 @@ impl Pushed {
         if !self.started && records.is_empty() && self.records.is_empty() {
             change.layout = false;
         }
+        // a layout that runs anyway counts them too
+        if change.layout && !counted.is_empty() {
+            change.commands.remove(counted_at);
+        }
         self.started = true;
         self.ids = ids;
         self.records = records;
         self.names = names;
         self.marks = marks;
+        self.urgent = urgent;
         change
     }
 }
@@ -574,6 +816,7 @@ mod tests {
             group: group.map(str::to_owned),
             name: format!("w{pane}"),
             mark: "  ".to_owned(),
+            urgent: None,
             reached: true,
         }
     }
@@ -697,7 +940,7 @@ mod tests {
         let mut p = Pushed::default();
         let c = p.change(&[]);
         assert!(
-            !c.layout && c.commands.len() == 2 * MAX + 1,
+            !c.layout && c.commands.len() == 3 * MAX + 1,
             "{}",
             c.commands.len()
         );
@@ -812,7 +1055,17 @@ mod tests {
     fn a_pill_has_its_range_name_and_mark() {
         let p = Paint::of(PAINT).expect("paint");
         let mut s = String::new();
-        pill(&mut s, &rec(7, true), 24, "host-b", &p, false);
+        pill(
+            &mut s,
+            &rec(7, true),
+            24,
+            "host-b",
+            "w7",
+            &p,
+            &Look::plain(&p),
+            false,
+            false,
+        );
         assert!(s.starts_with(" #[range=user|o7]"), "{s}");
         assert!(s.contains("#{p/9/:#{=/8/…:#{q/h:DANEEL_RMT_N7}}}"), "{s}");
         assert!(s.contains("#{E:DANEEL_RMT_M7}"), "{s}");
@@ -820,7 +1073,17 @@ mod tests {
         assert!(s.ends_with("#[norange]"), "{s}");
         assert!(!s.contains('%'));
         let mut dim = String::new();
-        pill(&mut dim, &rec(7, false), 24, "host-b", &p, false);
+        pill(
+            &mut dim,
+            &rec(7, false),
+            24,
+            "host-b",
+            "w7",
+            &p,
+            &Look::plain(&p),
+            false,
+            false,
+        );
         assert!(dim.contains(",#[fg=#333333]#[bg=#111111]}"), "{dim}");
         assert!(Paint::of("#111111 #222222 #333333 #444444 #555555 #666666").is_none());
         assert!(Paint::of("#111111 #222222 #333333 #444444 #555555 #666666 #77777g").is_none());
@@ -835,7 +1098,17 @@ mod tests {
     fn a_pill_is_drawn_chosen_by_its_own_key() {
         let p = Paint::of(PAINT).expect("paint");
         let mut s = String::new();
-        pill(&mut s, &rec(7, true), 24, "host-b", &p, false);
+        pill(
+            &mut s,
+            &rec(7, true),
+            24,
+            "host-b",
+            "w7",
+            &p,
+            &Look::plain(&p),
+            false,
+            false,
+        );
         let test = "#{?#{m:* #{client_name}~host-b/100-200/7 *,#{DANEEL_SEL}},#[fg=#777777]#[bg=#666666],#[fg=#222222]#[bg=#111111]}#[push-default]";
         assert_eq!(s.matches(test).count(), 1, "{s}");
         assert_eq!(s.matches("#{?").count(), 1, "one test a pill: {s}");
@@ -854,6 +1127,269 @@ mod tests {
         );
         assert!(body.contains("#[fg=default]"), "{body}");
         assert_eq!(key(&rec(7, true)), "host-b/100-200/7");
+    }
+
+    /// `@daneel_pic` of the test: colour i is `#iiiiii`; group colour 1 is `#040404`, its tint `#0c0c0c`.
+    fn pic() -> String {
+        (0..crate::picture::COLOURS)
+            .map(|i| format!("#{i:02x}{i:02x}{i:02x}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// A pill of a group draws in its group's colour as a tab of that group does (bar.nix groupedAs): border, its caps; fill, its paper, its
+    /// ink and marks `ground` (the service's colours taken out of the mark); on a tinted line its paper `ground` and the tint under its blank
+    /// and ends. Of no group, in the form off, or without the colours: as before. Negative: with the slot not looked up (every pill plain) the
+    /// border, fill and tint cases fail.
+    #[test]
+    fn a_pill_of_a_group_takes_its_groups_look() {
+        let pic = pic();
+        let bare = Paint::of(PAINT).expect("paint");
+        let p = bare.with_groups(&pic);
+        assert!(p.groups.is_some());
+        let plain = Look::plain(&p);
+        assert_eq!(Look::of(&p, 0, "fill", true), plain);
+        assert_eq!(Look::of(&bare, 1, "fill", true), plain);
+        assert_eq!(Look::of(&p, 9, "border", false), plain);
+        let border = Look::of(&p, 1, "border", false);
+        assert_eq!(
+            (border.caps, border.paper, border.ground),
+            ("#040404", "#111111", None)
+        );
+        let tinted = Look::of(&p, 1, "neutral", true);
+        assert_eq!(
+            (tinted.caps, tinted.paper, tinted.ground),
+            ("#777777", "#777777", Some("#0c0c0c"))
+        );
+        let fill = Look::of(&p, 2, "fill", true);
+        assert_eq!(
+            (fill.paper, fill.caps, fill.ink, fill.filled),
+            ("#050505", "#050505", "#777777", true)
+        );
+        let mut s = String::new();
+        pill(
+            &mut s,
+            &rec(7, true),
+            24,
+            "host-b",
+            "w7",
+            &p,
+            &fill,
+            false,
+            false,
+        );
+        assert!(s.starts_with("#[bg=#0d0d0d] #[range=user|o7]"), "{s}");
+        assert!(s.contains(",#[fg=#777777]#[bg=#050505]}"), "{s}");
+        assert!(
+            s.contains("#{s/.\\[fg=[^]]*\\]//:DANEEL_RMT_M7}") && !s.contains("#{E:DANEEL_RMT_M7}"),
+            "{s}"
+        );
+        assert!(
+            s.ends_with("#[fg=#050505]#[bg=#0d0d0d]\u{e0b4}#[norange]"),
+            "{s}"
+        );
+        // a group's colours that are not the theme's own form are none
+        let bad = pic.replacen("#040404", "#04040G", 1);
+        assert_eq!(bare.with_groups(&bad).groups, None);
+        assert_eq!(bare.with_groups("#000000").groups, None);
+    }
+
+    /// Where the picture is under the bar, the pill's text leaves it the paper and the round ends, as bar.nix's picPaper and capOf leave a
+    /// tab's: blank ends, `default` paper, chosen in the chosen ink on it; the chip and the name stay. Negative: the cells' text has the ends
+    /// and the paper.
+    #[test]
+    fn a_pill_over_the_picture_leaves_it_paper_and_ends() {
+        let pic = pic();
+        let p = Paint::of(PAINT).expect("paint").with_groups(&pic);
+        let look = Look::of(&p, 1, "border", true);
+        let (mut cells, mut over) = (String::new(), String::new());
+        pill(
+            &mut cells,
+            &rec(7, true),
+            24,
+            "host-b",
+            "w7",
+            &p,
+            &look,
+            false,
+            false,
+        );
+        pill(
+            &mut over,
+            &rec(7, true),
+            24,
+            "host-b",
+            "w7",
+            &p,
+            &look,
+            false,
+            true,
+        );
+        assert!(
+            cells.contains('\u{e0b6}') && cells.contains('\u{e0b4}') && cells.contains("#0c0c0c"),
+            "{cells}"
+        );
+        // the chip keeps its own ends
+        assert_eq!(over.matches('\u{e0b6}').count(), 1, "{over}");
+        assert_eq!(over.matches('\u{e0b4}').count(), 1, "{over}");
+        assert!(
+            !over.contains("#0c0c0c") && !over.contains("#[bg=#777777]"),
+            "{over}"
+        );
+        assert!(
+            over.contains(",#[fg=#666666]#[bg=default],#[fg=#222222]#[bg=default]}"),
+            "{over}"
+        );
+        assert!(
+            over.contains("host-b  ") && over.contains("#{q/h:DANEEL_RMT_N7}"),
+            "{over}"
+        );
+        let mut more_over = String::new();
+        more(&mut more_over, 3, 24, &p, false, true);
+        assert!(
+            !more_over.contains('\u{e0b6}') && more_over.contains("#[bg=default]#[fg="),
+            "{more_over}"
+        );
+    }
+
+    /// The hover text of a pill: the hovered one, by its I and line, is the whole name in its range; one inside the hover's columns is not
+    /// drawn but for a line's first blank; else the pill as it is.
+    #[test]
+    fn a_hover_text_draws_the_hovered_whole_and_leaves_out_what_it_covers() {
+        let mut s = String::new();
+        hoverable(&mut s, 3, 5, 41, true, "#[bg=#0c0c0c]", "PILL");
+        assert_eq!(
+            s,
+            "#{?#{==:#{DANEEL_HV_KEY},o3:5},#[bg=#0c0c0c] #[range=user|o3]#{E:@daneel_hv_rtext}#[norange],#{?#{&&:#{e|>=|:41,#{DANEEL_HV_F}},#{e|<|:41,#{DANEEL_HV_T}}},#[bg=#0c0c0c] ,PILL}}"
+        );
+        s.clear();
+        hoverable(&mut s, 3, 5, 41, false, "", "PILL");
+        assert!(s.contains("#{DANEEL_HV_T}}},,PILL}}"), "{s}");
+    }
+
+    /// A state is the marks' word only from a machine reached, an ask snoozed or not; idle is none.
+    #[test]
+    fn a_state_is_the_marks_word_where_its_machine_is_reached() {
+        use daneel_core::state::{AgentState as S, Block};
+        assert_eq!(
+            urgent(Some(S::Blocked(Block::Unspecified)), true),
+            Some("_ask_")
+        );
+        assert_eq!(urgent(Some(S::Error), true), Some("_error_"));
+        assert_eq!(urgent(Some(S::Done), true), Some("_done_"));
+        assert_eq!(urgent(Some(S::Working), true), Some("_busy_"));
+        assert_eq!(urgent(Some(S::Idle), true), None);
+        assert_eq!(urgent(None, true), None);
+        assert_eq!(urgent(Some(S::Error), false), None);
+        // pushed as its own variable, and a change of it alone runs no layout
+        let mut p = Pushed::default();
+        let mut a = session("host-b", 1, None);
+        p.change(std::slice::from_ref(&a));
+        a.urgent = Some("_ask_");
+        let c = p.change(std::slice::from_ref(&a));
+        assert!(!c.layout);
+        let set = vec![
+            "set-environment".to_owned(),
+            "-gh".to_owned(),
+            "DANEEL_RMT_U0".to_owned(),
+            "_ask_".to_owned(),
+        ];
+        assert_eq!(c.commands[0], set);
+        a.urgent = None;
+        let c = p.change(std::slice::from_ref(&a));
+        assert_eq!(
+            c.commands[0],
+            [
+                "set-environment".to_owned(),
+                "-gu".to_owned(),
+                "DANEEL_RMT_U0".to_owned()
+            ]
+        );
+    }
+
+    /// A state change lays out where a folded entry or a header counts that session, by the last layout's list (`COUNTED`), in tmux and in
+    /// the same push: no read of the service's (the audit of B3, MEDIUM 1; plan §4). Where nothing counts it, still no layout; where the records
+    /// change, the one layout of the push. A name with `#` lays out too (its pad is the layout's), a name without one does not. Negative: with
+    /// the test of `COUNTED` left out of the push a state change of a folded group's session waited for the next layout (up to a
+    /// status-interval), and this test fails on the commands.
+    #[test]
+    fn a_counted_state_lays_out_and_a_name_with_a_hash_too() {
+        let mut p = Pushed::default();
+        let (mut a, mut b) = (
+            session("host-b", 1, Some("ops")),
+            session("host-b", 2, None),
+        );
+        p.change(&[a.clone(), b.clone()]);
+        a.urgent = Some("_ask_");
+        b.urgent = Some("_busy_");
+        let c = p.change(&[a.clone(), b.clone()]);
+        assert!(!c.layout);
+        assert_eq!(
+            c.commands.last().map(Vec::as_slice),
+            Some(
+                [
+                    "if-shell".to_owned(),
+                    "-F".to_owned(),
+                    format!("#{{&&:#{{@daneel_rows}},#{{m/r: (0|1) ,#{{{COUNTED}}}}}}}"),
+                    "run-shell -b \"#{@daneel_rows}\"".to_owned(),
+                ]
+                .as_slice()
+            )
+        );
+        // with the records' layout, no second one
+        a.group = Some("web".to_owned());
+        a.urgent = None;
+        let c = p.change(&[a.clone(), b.clone()]);
+        assert!(
+            c.layout && c.commands.iter().all(|x| x[0] != "if-shell"),
+            "{c:?}"
+        );
+        // a name: with a `#` in it, before or after, a layout; else none
+        for (name, lays_out) in [
+            ("plain", false),
+            ("PR #42", true),
+            ("other", true),
+            ("again", false),
+        ] {
+            a.name = name.to_owned();
+            let c = p.change(&[a.clone(), b.clone()]);
+            assert_eq!(c.layout, lays_out, "{name}");
+        }
+    }
+
+    /// A name with `#` is padded to its cell's columns as one without: `p/` counts a `#` doubled by q/h twice, so its pad is the room and the
+    /// `#`s that `=` keeps (the audit of B3, MEDIUM 2: `abcdefg#` and `##` in a room of 9 drew 8 and 7 columns). Negative: with the pad the room
+    /// alone (B1's), `abcdefg#` and `##` get `p/9/` and this test fails.
+    #[test]
+    fn a_name_with_hashes_is_padded_to_its_cell() {
+        let p = Paint::of(PAINT).expect("paint");
+        // a cell of 13: no machine chip, a room of 9, cut at 8
+        let pad = |name: &str| {
+            let mut s = String::new();
+            pill(
+                &mut s,
+                &rec(7, true),
+                13,
+                "host-b",
+                name,
+                &p,
+                &Look::plain(&p),
+                false,
+                false,
+            );
+            let rest = &s[s.find("#{p/").expect("a pad") + 4..];
+            rest[..rest.find('/').expect("its end")].to_owned()
+        };
+        assert_eq!(pad("abcdefgh"), "9");
+        assert_eq!(pad("abcdefg#"), "10");
+        assert_eq!(pad("##"), "11");
+        // cut: only the `#`s before the cut
+        assert_eq!(pad("abcdefgh#ij"), "9");
+        assert_eq!(pad("a#cdefgh#ij"), "10");
+        // a wide character counts two, as tmux's `=` counts it
+        assert_eq!(hashes("日本語#x", 8), 1);
+        assert_eq!(hashes("日本語日#x", 8), 0);
+        assert_eq!(hashes("", 8), 0);
     }
 
     /// A selection's key passes only whole, each part a record's (a forged one in DANEEL_SEL is nothing).

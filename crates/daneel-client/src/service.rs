@@ -1149,6 +1149,7 @@ fn remote_sessions(
                     snoozed.iter().any(|z| z.0 == p.pane_id),
                     reached,
                 ),
+                urgent: crate::remote::urgent(shown.state, reached),
                 reached,
             });
         }
@@ -1282,8 +1283,8 @@ fn keep_bar(
             now.1.counts = status::counts(c, config.bar.counts_fixed, bold);
         }
         // No poll of their own: the rows the hosts already answered with. A records' change lays out (15 to 27 ms, measured by the plan on
-        // 3.8a); a name or a mark alone is drawn again, by `show` where it runs now anyway (73 to 90 M instructions a redraw, at most once a
-        // poll). A push that failed is pushed whole at the next wake.
+        // 3.8a; about 19 with 40 pills, remote.rs V_MAX); a name or a mark alone is drawn again, by `show` where it runs now anyway (73 to
+        // 90 M instructions a redraw, at most once a poll). A push that failed is pushed whole at the next wake.
         let renewing = renewed.elapsed() >= bar::RENEW;
         let showing = shown.as_ref() != Some(&now) || renewing;
         // renewed as `show`'s values are: a new server or a bar off and on has none of them (remote.rs `renew`)

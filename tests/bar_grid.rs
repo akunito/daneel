@@ -3262,6 +3262,420 @@ fn a_remote_pill_is_inert_in_a_drag() {
     assert!(all.lines().all(|l| l == "|"), "{all}");
 }
 
+/// Sessions of host-b pushed as the service pushes them, each `(name, group, state)` in that order (a state the marks' word, remote.rs
+/// `urgent`, or empty), its lease ten minutes ahead.
+fn push_sessions(d: &Desk, sessions: &[(&str, &str, &str)]) {
+    let mut records = String::new();
+    for (i, (name, group, state)) in sessions.iter().enumerate() {
+        records.push_str(&format!("␞{i}␟host-b␟100-200␟{i}␟{group}␟1"));
+        d.here
+            .ok(&["set-environment", "-gh", &format!("DANEEL_RMT_N{i}"), name]);
+        d.here
+            .ok(&["set-environment", "-gh", &format!("DANEEL_RMT_M{i}"), "  "]);
+        if !state.is_empty() {
+            d.here
+                .ok(&["set-environment", "-gh", &format!("DANEEL_RMT_U{i}"), state]);
+        }
+    }
+    d.here.ok(&[
+        "set-environment",
+        "-gh",
+        "DANEEL_UNTIL",
+        &(unix() + 600).to_string(),
+    ]);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_RMT", &records]);
+}
+
+/// The geometry's entries of other machines' pills, `(line, column)`: those past every window's id (bar_layout.rs: the highest, plus one,
+/// plus the record's I), in I's order; and the entry of a window by its id.
+fn far_cells(d: &Desk) -> (Vec<(usize, usize)>, String) {
+    let geometry = d.here.ok(&["show-options", "-v", "@daneel_ggeom"]);
+    let windows = d.here.ok(&["list-windows", "-F", "#{s/@//:window_id}"]);
+    let highest: u32 = windows
+        .lines()
+        .filter_map(|w| w.trim().parse().ok())
+        .max()
+        .expect("a window");
+    let far = geometry
+        .split(' ')
+        .skip(1)
+        .filter_map(|p| {
+            let f: Vec<&str> = p.trim_start_matches('@').split(':').collect();
+            let id: u32 = f[0].parse().ok()?;
+            (id > highest).then(|| (f[1].parse().expect("line"), f[2].parse().expect("column")))
+        })
+        .collect();
+    (far, geometry)
+}
+
+/// The cell (counted from 0) where the geometry's entry `(line, column)` begins, on the screen as captured at 120 x 40, and that row.
+fn cell_of(d: &Desk, (line, col): (usize, usize)) -> (usize, usize) {
+    let seen = d.out.ok(&["capture-pane", "-p", "-N", "-t", "lab:0"]);
+    let first = seen
+        .lines()
+        .position(|l| l.contains("0 shell"))
+        .expect("the first line");
+    (col, first + line)
+}
+
+/// Where the bar has its picture, another machine's pill of a group is in it as that group's tab beside it is: in the geometry with an id
+/// past every window's, its cells leaving it their paper and ends, and in the frame its middle, its contour and its round end's corner the
+/// same as the tab's, unlike the bare line after it. Negative: with picture.rs `shapes` given no remote pill (NO_FAR in bar_layout.rs) the
+/// frame has the line's block there and this test fails on the middle (red, measured once).
+#[test]
+fn a_remote_pill_is_in_the_picture_with_its_groups_contour() {
+    if !draws_pictures() {
+        return;
+    }
+    let Some(d) = grid("rmtpicture", &[("alpha", "api")]) else {
+        return;
+    };
+    picture(&d);
+    push_sessions(&d, &[("rm-api", "api", "")]);
+    lay_out(&d);
+    d.out
+        .wait(&SEE, |t| t.contains("rm-api") && t.contains("1 alpha"));
+    let (far, geometry) = far_cells(&d);
+    assert_eq!(far.len(), 1, "{geometry}");
+    let alpha = id(&d, "alpha");
+    let mine = geometry
+        .split(' ')
+        .find_map(|p| p.strip_prefix(&format!("{alpha}:")))
+        .expect("alpha's entry");
+    let f: Vec<usize> = mine
+        .split(':')
+        .map(|v| v.parse().expect("a number"))
+        .collect();
+    let (tab, pill) = (cell_of(&d, (f[0], f[1])), cell_of(&d, far[0]));
+    assert_eq!(tab.1, pill.1, "on api's line: {geometry}");
+    // the cells leave the paper and the ends to the picture, as a tab's do (its name's: the machine chip has a paper of its own, as a view tab's)
+    assert_eq!(
+        painted(&d, &[(pill.0 + 1, pill.1 + 1), (pill.0 + 13, pill.1 + 1)]),
+        [false, false]
+    );
+    let status: usize = d
+        .here
+        .ok(&["show-options", "-v", "status"])
+        .trim()
+        .parse()
+        .expect("lines");
+    daneel_lab::until(
+        "the remote pill is the tab's look in the picture",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(50),
+        || {
+            let f = frame(&d);
+            let (cw, ch) = (f.width / 120, f.height / status);
+            let top = (pill.1 - (40 - status)) * ch;
+            let at = |x: usize, dx: usize, y: usize| f.at(x * cw + dx, top + y);
+            // the middle of each, a corner of each round end, and the contour above the middle
+            let tab_ = [
+                at(tab.0 + 4, cw / 2, ch / 2),
+                at(tab.0, 1, 2),
+                at(tab.0 + 4, cw / 2, 2),
+            ];
+            let far_ = [
+                at(pill.0 + 12, cw / 2, ch / 2),
+                at(pill.0, 1, 2),
+                at(pill.0 + 12, cw / 2, 2),
+            ];
+            let bare = at(118, cw / 2, ch / 2);
+            if tab_ == far_ && far_[0] != bare && far_[0] != far_[1] {
+                Ok(())
+            } else {
+                Err(format!(
+                    "tab {tab_:?}, remote {far_:?}, the bare line {bare}"
+                ))
+            }
+        },
+    );
+}
+
+/// Resting on a cut remote name shows it whole over the pill after it, and the pill after that stays where it was; off the bar, as before;
+/// on an uncut one nothing. Negative: without hover.nix's remote key (`onRemote` taken out of `key`) the name stays cut (red, measured once).
+#[test]
+fn a_cut_remote_name_is_shown_whole_where_the_pointer_rests() {
+    let Some(d) = hover_grid("rmthover", &[]) else {
+        return;
+    };
+    let long = "a-remote-session-name-far-longer-than-its-cell";
+    push_sessions(
+        &d,
+        &[
+            (long, "", ""),
+            ("rm-two", "", ""),
+            ("rm-three", "", ""),
+            ("rm-four", "", ""),
+        ],
+    );
+    lay_out(&d);
+    let pills = |t: &str| {
+        t.lines()
+            .filter(|l| l.contains("rm-") || l.contains("a-remote-"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let before = d
+        .out
+        .wait(&SEE, |t| t.contains("rm-four") && t.contains("a-remote-"));
+    assert!(!before.contains(long), "cut: {before}");
+    let three = column_of(&before, "rm-three");
+    let (x, y) = d.at("a-remote-");
+    rest(&d, (x + 3, y), "a-remote-");
+    let shown = d.out.wait(&SEE, |t| t.contains(long));
+    assert!(
+        !shown.contains("rm-two"),
+        "the next pill is under it:\n{shown}"
+    );
+    assert_eq!(column_of(&shown, "rm-three"), three, "{shown}");
+    assert_eq!(
+        column_of(&shown, "rm-four"),
+        column_of(&before, "rm-four"),
+        "{shown}"
+    );
+    // a pane: as it was
+    rest(&d, (5, 5), long);
+    d.out.wait(&SEE, |t| pills(t) == pills(&before));
+    // an uncut one: nothing, once the move has reached the server
+    let (x, y) = d.at("rm-three");
+    rest(&d, (x + 3, y), "rm-three");
+    d.here
+        .wait(&["display-message", "-p", "#{DANEEL_HV_AT}"], |v| {
+            v.trim().contains(":o2:")
+        });
+    assert_eq!(hover_var(&d, "T"), "");
+    assert_eq!(pills(&d.out.ok(&SEE)), pills(&before));
+}
+
+/// A tab's hover and a remote pill's cover each other on their line (the audit of B3, LOW 4): resting on the cut name of api's first tab shows
+/// it whole over bravo and the remote pill after it, the long remote pill after those staying where it was; resting on that remote pill, the
+/// line's last cell, shows its name whole leftwards over the remote pill and bravo, the first tab staying where it was. Negative: with the
+/// covered remote pills drawn all the same (remote.rs `hoverable` taken out of the hover text) the first case shows `rm-near` beside the whole
+/// name (red, measured once).
+#[test]
+fn a_tabs_hover_and_a_remote_pills_cover_each_other() {
+    let long = format!("{LONG}-and-some-more-yet");
+    let Some(d) = hover_grid("rmthovermix", &[(long.as_str(), "api"), ("bravo", "api")]) else {
+        return;
+    };
+    let far = "a-remote-session-name-far-longer-than-its-cell-and-more";
+    push_sessions(&d, &[("rm-near", "api", ""), (far, "api", "")]);
+    lay_out(&d);
+    let before = d.out.wait(&SEE, |t| {
+        t.contains("rm-near") && t.contains("a-remote-") && t.contains("2 bravo")
+    });
+    let row = |t: &str, text: &str| {
+        t.lines()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} is not on the screen:\n{t}"))
+    };
+    assert!(
+        row(&before, "a-name-that") == row(&before, "a-remote-")
+            && row(&before, "rm-near") == row(&before, "2 bravo"),
+        "the four on one line:\n{before}"
+    );
+    let (tab, remote) = (
+        column_of(&before, "a-name-that"),
+        column_of(&before, "a-remote-"),
+    );
+    let (x, y) = d.at("a-name-that");
+    rest(&d, (x + 3, y), "a-name-that");
+    let shown = d.out.wait(&SEE, |t| t.contains(long.as_str()));
+    assert!(
+        !shown.contains("2 bravo") && !shown.contains("rm-near"),
+        "under the tab's name:\n{shown}"
+    );
+    assert_eq!(column_of(&shown, "a-remote-"), remote, "{shown}");
+    rest(&d, (5, 5), &long);
+    d.out
+        .wait(&SEE, |t| t.contains("rm-near") && t.contains("2 bravo"));
+    let (x, y) = d.at("a-remote-");
+    rest(&d, (x + 3, y), "a-remote-");
+    let shown = d.out.wait(&SEE, |t| t.contains(far));
+    assert!(
+        !shown.contains("2 bravo") && !shown.contains("rm-near"),
+        "under the remote name:\n{shown}"
+    );
+    assert_eq!(column_of(&shown, "a-name-that"), tab, "{shown}");
+    rest(&d, (5, 5), far);
+    d.out
+        .wait(&SEE, |t| t.contains("rm-near") && t.contains("2 bravo"));
+}
+
+/// The names `abcdefg#` and `##` take their cells' columns as any other (the audit of B3, MEDIUM 2: `p/` counts a `#` doubled by q/h twice):
+/// each remote pill begins where the geometry says, the ones after them too. Negative: with B1's pad (remote.rs `hashes` 0) the pill after
+/// `abcdefg#` begins a column early, those after `##` three (red, measured once: all three were told).
+#[test]
+fn remote_names_with_hashes_keep_their_columns() {
+    let Some(d) = grid("rmthash", &[]) else {
+        return;
+    };
+    push_sessions(
+        &d,
+        &[
+            ("abcdefg#", "", ""),
+            ("##", "", ""),
+            ("plain", "", ""),
+            ("last", "", ""),
+        ],
+    );
+    lay_out(&d);
+    d.out
+        .wait(&SEE, |t| t.contains("abcdefg#") && t.contains("last"));
+    daneel_lab::until(
+        "every remote pill begins at its geometry's column",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(100),
+        || {
+            let (far, geometry) = far_cells(&d);
+            let seen = d.out.ok(&["capture-pane", "-p", "-N", "-t", "lab:0"]);
+            let rows: Vec<Vec<char>> = seen.lines().map(|l| l.chars().collect()).collect();
+            let bad: Vec<(usize, usize)> = far
+                .iter()
+                .map(|&entry| cell_of(&d, entry))
+                // its left end there and its blank before it (the machine chip's own end is the column after it: a pill one column early
+                // would show that one there)
+                .filter(|&(x, y)| {
+                    let at = |c: usize| rows.get(y).and_then(|r| r.get(c)).copied();
+                    at(x) != Some('\u{e0b6}') || at(x - 1) != Some(' ')
+                })
+                .collect();
+            if far.len() == 4 && bad.is_empty() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "not at their columns: {bad:?} of {geometry}\n{seen}"
+                ))
+            }
+        },
+    );
+}
+
+/// What a test reads of a pill's cells: the ink of its left end, its paper, the ground of the blank before it.
+type Cells = (u32, u32, u32);
+
+/// A remote pill of a group draws in that group's colour as its tab does: bar.pill.style border, its end in the ink of alpha's end; fill, its
+/// paper alpha's; on the group's tinted line the blank before it the line's tint; one of no group as before. Negative: with the slot not
+/// looked up (remote.rs `Look::of` plain) the border case fails (red, measured once).
+#[test]
+fn a_grouped_remote_pill_draws_in_its_groups_colour() {
+    let Some(d) = grid("rmtgroup", &[("alpha", "api")]) else {
+        return;
+    };
+    let alpha = id(&d, "alpha");
+    let style = |s: &str| {
+        d.here
+            .ok(&["set-environment", "-gh", "DANEEL_PILL_STYLE", s]);
+    };
+    style("border");
+    push_sessions(&d, &[("rm-api", "api", ""), ("rm-none", "", "")]);
+    lay_out(&d);
+    d.out
+        .wait(&SEE, |t| t.contains("rm-api") && t.contains("rm-none"));
+    // (the end's ink, the paper `paper` cells in, the blank before it) of the cell that begins at a geometry entry: a remote pill's paper
+    // after its machine chip (remote.rs: its end, the chip's 11 columns)
+    let looks = |entry: (usize, usize), paper: usize| {
+        let seen = d.out.ok(&["capture-pane", "-p", "-e", "-N", "-t", "lab:0"]);
+        let rows = daneel_lab::parse_capture(&seen, 120, 40);
+        let (x, y) = cell_of(&d, entry);
+        let row = &rows[y];
+        (
+            row[x].style.fg,
+            row[x + paper].style.bg,
+            row[x - 1].style.bg,
+        )
+    };
+    let tab_entry = |d: &Desk| {
+        let (_, geometry) = far_cells(d);
+        let mine = geometry
+            .split(' ')
+            .find_map(|p| p.strip_prefix(&format!("{alpha}:")))
+            .expect("alpha's entry")
+            .to_owned();
+        let f: Vec<usize> = mine
+            .split(':')
+            .map(|v| v.parse().expect("a number"))
+            .collect();
+        (f[0], f[1])
+    };
+    let check = |what: &str, pick: &dyn Fn(Cells, Cells, Cells) -> bool| {
+        daneel_lab::until(
+            what,
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(100),
+            || {
+                let (far, _) = far_cells(&d);
+                let (tab, api, none) = (
+                    looks(tab_entry(&d), 3),
+                    looks(far[0], 12),
+                    looks(far[1], 12),
+                );
+                if pick(tab, api, none) {
+                    Ok(())
+                } else {
+                    Err(format!("alpha {tab:?}, rm-api {api:?}, rm-none {none:?}"))
+                }
+            },
+        );
+    };
+    check(
+        "border: the ends in the group's colour, the blank on its tint",
+        &|tab, api, none| api.0 == tab.0 && api.0 != none.0 && api.2 == tab.2 && api.2 != none.2,
+    );
+    style("fill");
+    lay_out(&d);
+    check(
+        "fill: the paper in the group's colour",
+        &|tab, api, none| api.1 == tab.1 && api.1 != none.1,
+    );
+}
+
+/// The mark of the lines under the ones shown takes its colour from the most urgent session there, another machine's too: an ask on a remote
+/// line out of sight makes ▼ the asks' colour, and with the ask gone it is dim again, with no layout between (a state is a variable the mark
+/// reads). Negative: without DANEEL_RMT_UB read in bar.nix's markColour ▼ stays dim (red, measured once).
+#[test]
+fn a_scrolled_mark_takes_its_colour_from_a_hidden_remote_ask() {
+    let Some(d) = grid("rmtmarks", &[]) else {
+        return;
+    };
+    push_remote(&d, 30);
+    lay_out(&d);
+    d.out
+        .wait(&SEE, |t| t.contains("rm-12") && t.contains("▼5"));
+    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    let mark = || {
+        let seen = d.out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+        let rows = daneel_lab::parse_capture(&seen, 120, 40);
+        rows.iter()
+            .find_map(|row| row.iter().find(|c| c.ch == '▼').map(|c| c.style.fg))
+    };
+    let shows = |what: &str, want: u32| {
+        // a variable alone redraws nothing
+        d.here.ok(&["refresh-client", "-S", "-t", client.trim()]);
+        daneel_lab::until(
+            what,
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(100),
+            || match mark() {
+                Some(got) if got == want => Ok(()),
+                got => Err(format!("▼ in {got:?}, want {want}")),
+            },
+        );
+    };
+    let (asks, dim) = (
+        ink_of(daneel_core::theme::ASKS),
+        ink_of(daneel_core::theme::DIM),
+    );
+    shows("▼ dim with nothing urgent", dim);
+    // rm-26 is on the eighth line of host-b's, out of sight
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_RMT_U25", "_ask_"]);
+    shows("▼ in the asks' colour", asks);
+    d.here.ok(&["set-environment", "-gu", "DANEEL_RMT_U25"]);
+    shows("▼ dim again", dim);
+}
+
 /// A desk on the lab's host `here`, whose tmux the service pushes into (tmux.push), with host-a and host-b over the lab's ssh, each a
 /// session of an agent: host-a's `logs`, host-b's `dbx`. The desk is a host of the lab and not a server of its own: the lab's tmux refuses
 /// any server outside its root, and what the desk runs (the layout, `bar open`, a view) reads the lab's configuration and reaches its ssh.

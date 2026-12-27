@@ -14,13 +14,15 @@
 //! `@daneel_gcur` (the current window it was laid out for), `@daneel_gcell`, `@daneel_gcols`, `@daneel_gside`, `@daneel_gheads` (the layout
 //! lines with a header or folded entries, ` 0 3 `), `@daneel_gh0`..`gh11` (the line shown there is one of them), `@daneel_ghidden_any`,
 //! `@daneel_gdrop` (`drop_zones`), and `status`. `gcols` is for the picture. No state of a hidden line: the bar's marks take their colour from the tabs as they are drawn, as
-//! the wheel runs no layout.
+//! the wheel runs no layout; other machines' sessions by the formats it writes (remote.rs `DANEEL_RMT_UA`, `_UB`), which read the states the
+//! service pushes and the wheel's place as they are drawn.
 //!
 //! For the server: `@daneel_gauto`, the group colours given by themselves (`group::KEPT`), and `@daneel_status_room` (`ROOM`).
 //!
 //! The geometry handover, for a picture drawn under the text: `@daneel_ggeom` = `1` then, for each pill, ` @ID:LINE:COL:WIDTH:SLOT`:
 //! layout line (its status line is that less `@daneel_bar_top`, which the wheel changes without a layout), column on screen, cell width,
-//! colour slot (0: none). No state either.
+//! colour slot (0: none). No state either. Other machines' pills come after the tabs', their ids past every window's: the highest window id,
+//! plus one, plus the record's I (remote.rs).
 
 use crate::grid::{self, Form, Group, Input, Layout, Remote, Tab};
 use crate::group::{Looks, name_ok};
@@ -164,13 +166,25 @@ pub fn read_args(nonce: &str) -> Vec<String> {
     }
     // the session's own variable (remote.rs): what the layout wrote of other machines' pills
     session.push_str("\t#{DANEEL_RMT_H}");
+    let mut options = format!(
+        "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{{ROOM}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}\t#{{DANEEL_SEL}}\t#{{?#{{DND_L}},#{{DND_C}},}}\t#{{DND_S}}\t#{{DANEEL_UNTIL}}\t#{{DANEEL_ALIASES}}\t#{{@daneel_rpaint}}\t#{{DANEEL_RMT}}\t",
+        crate::group::KEPT
+    );
+    // each remote session's state (remote.rs `urgent`), for a group's counts as of this layout; its name as pushed, for the pad of a name with
+    // `#` (remote.rs `hashes`; a name has no ␟ nor a control character, remote.rs `pushed_name`); and the sessions those counts take
+    // (remote.rs `COUNTED`)
+    for i in 0..crate::remote::MAX {
+        let _ = write!(options, "#{{DANEEL_RMT_U{i}}}␟");
+    }
+    options.push('\t');
+    for i in 0..crate::remote::MAX {
+        let _ = write!(options, "#{{DANEEL_RMT_N{i}}}␟");
+    }
+    let _ = write!(options, "\t#{{{}}}", crate::remote::COUNTED);
     vec![
         s("display-message"),
         s("-p"),
-        format!(
-            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{{ROOM}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}\t#{{DANEEL_SEL}}\t#{{?#{{DND_L}},#{{DND_C}},}}\t#{{DND_S}}\t#{{DANEEL_UNTIL}}\t#{{DANEEL_ALIASES}}\t#{{@daneel_rpaint}}\t#{{DANEEL_RMT}}",
-            crate::group::KEPT
-        ),
+        options,
         s(";"),
         s("list-clients"),
         s("-F"),
@@ -268,6 +282,14 @@ struct Read<'a> {
     aliases: &'a str,
     rpaint: Option<crate::remote::Paint<'a>>,
     bare: bool,
+    /// bar.pill.style and bar.group.background as pushed, for remote pills' looks (remote.rs `Look`).
+    style: &'a str,
+    tinted: bool,
+    /// Each remote session's state word by its I (remote.rs `urgent`), empty where none; its name as pushed.
+    urgent: Vec<&'a str>,
+    names: Vec<&'a str>,
+    /// What `remote::COUNTED` holds.
+    counted: &'a str,
     /// The room is to be asked: unknown, and `bar.rows_max` over what a stock server draws.
     tries: bool,
     clients: Vec<Client<'a>>,
@@ -314,12 +336,17 @@ fn parse<'a>(out: &'a str, nonce: &str, now: u64) -> Read<'a> {
                 (read.at, read.settings, read.kept) = (at, settings, kept);
                 let [colours, style, tinted, border, sent, selected, holder, held] = fields(&mut f);
                 (read.holder, read.held) = (holder, held);
-                let [until, aliases, rpaint, rmt] = fields(&mut f);
+                let [until, aliases, rpaint, rmt, urgent, names, counted] = fields(&mut f);
                 if until.parse::<u64>().is_ok_and(|u| now < u) {
                     (read.remote, read.remote_more) = crate::remote::records(rmt);
+                    read.urgent = urgent.split('␟').collect();
+                    read.names = names.split('␟').collect();
                 }
-                (read.aliases, read.rpaint) = (aliases, crate::remote::Paint::of(rpaint));
+                read.counted = counted;
+                read.aliases = aliases;
+                read.rpaint = crate::remote::Paint::of(rpaint).map(|p| p.with_groups(colours));
                 read.bare = style == "bare";
+                (read.style, read.tinted) = (style, tinted != "0");
                 read.paint = crate::picture::Paint::of(colours, style, tinted, border);
                 read.sent = sent;
                 read.selected = selected;
@@ -584,7 +611,22 @@ fn plan_sized(
             names.push(w.group);
         }
     }
+    // a group only other machines have takes its colour after this machine's, kept as theirs are: a remote pill draws in its group's
+    for r in &read.remote {
+        if let Some(g) = r.group
+            && !names.contains(&g)
+        {
+            names.push(g);
+        }
+    }
     let colours = crate::group::slots(&names, looks, read.kept);
+    let slot_of = |name: &str| {
+        names
+            .iter()
+            .zip(&colours)
+            .find(|n| *n.0 == name)
+            .map_or(0, |n| *n.1)
+    };
     let mut kept = String::new();
     for (name, slot) in names.iter().zip(&colours) {
         if looks.of(name).slot == 0 {
@@ -614,6 +656,8 @@ fn plan_sized(
     };
     let mut done = HashSet::new();
     let mut placed: HashSet<&str> = HashSet::new();
+    // the remote sessions a folded entry or a header counts, of every session's layout (remote.rs `COUNTED`)
+    let mut far_counted: Vec<u8> = Vec::new();
     for first in &read.sessions {
         let k = key(first);
         if !done.insert(k.clone()) {
@@ -683,12 +727,18 @@ fn plan_sized(
         }
         let current = mine.iter().map(|&i| &read.windows[i]).find(|w| w.active);
         let top: u16 = session.now[S_TOP].parse().unwrap_or(0);
-        let far = Far::of(&read, session.id, &groups, &|host| {
-            clients().all(|c| {
-                let mut records = read.hidden.split('␞');
-                records.any(|r| r.split_once(' ') == Some((c.key, host)))
-            })
-        });
+        let far = Far::of(
+            &read,
+            session.id,
+            &groups,
+            &|host| {
+                clients().all(|c| {
+                    let mut records = read.hidden.split('␞');
+                    records.any(|r| r.split_once(' ') == Some((c.key, host)))
+                })
+            },
+            &slot_of,
+        );
         layout.compute(&Input {
             // every pill has one blank column before it
             width: last.width.saturating_sub(1),
@@ -702,6 +752,25 @@ fn plan_sized(
             remote: &far.input,
             blocks: &far.widths,
         });
+        // a group's other machines' sessions are counted with its tabs (a header's and a folded entry's counts, and the entry's width)
+        if !far.records.is_empty() {
+            for b in &mut layout.groups {
+                let name = tabs[b.first_tab as usize].group.unwrap_or("");
+                if b.folded || read.form == Form::Header {
+                    for (r, input) in far.records.iter().zip(&far.input) {
+                        if *input == Remote::Group(name) && !far_counted.contains(&r.id) {
+                            far_counted.push(r.id);
+                        }
+                    }
+                }
+                let (n, c) = far.counted(name, &read.urgent);
+                b.tabs += n;
+                b.counts.blocked += usize::from(c[0]);
+                b.counts.error += usize::from(c[1]);
+                b.counts.done += usize::from(c[2]);
+                b.counts.working += usize::from(c[3]);
+            }
+        }
         // a tab switch brings the current tab's line into view; else the wheel's place stays
         let id = current.map_or("", |w| w.id);
         if session.now[S_CUR] != id
@@ -768,6 +837,26 @@ fn plan_sized(
                 p.width,
                 p.slot
             );
+        }
+        // other machines' pills (remote.rs), with ids past every window's: the highest window id and one, and its record's I
+        let base = read
+            .windows
+            .iter()
+            .filter_map(|w| w.id.trim_start_matches('@').parse::<u32>().ok())
+            .max()
+            .map_or(0, |m| m + 1);
+        for (i, at) in layout.remote.iter().enumerate() {
+            if let (true, Some(r)) = (at.shown, far.records.get(i)) {
+                let _ = write!(
+                    geometry,
+                    " @{}:{}:{}:{}:{}",
+                    base + u32::from(r.id),
+                    at.line,
+                    at.col + 1,
+                    layout.cell,
+                    far.slots.get(i).copied().unwrap_or(0)
+                );
+            }
         }
         let line = |k: u16| number(layout.top + k);
         let headed = |x: &grid::Line| {
@@ -921,11 +1010,12 @@ fn plan_sized(
                     })
                 };
                 // no record anywhere: nothing is parsed
-                let chosen = if read.selected.is_empty() {
-                    Vec::new()
+                let sel = if read.selected.is_empty() {
+                    crate::select::Selection::default()
                 } else {
-                    crate::select::parse(read.selected, c.name).chosen
+                    crate::select::parse(read.selected, c.name)
                 };
+                let chosen = &sel.chosen;
                 let held = (read.holder == c.name)
                     .then(|| read.held.trim_start_matches('@').parse().ok())
                     .flatten();
@@ -941,6 +1031,13 @@ fn plan_sized(
                         lifted: held == Some(id),
                     }
                 };
+                let far_chosen = |i: usize| {
+                    !sel.remote.is_empty()
+                        && far
+                            .records
+                            .get(i)
+                            .is_some_and(|r| sel.remote.contains(&crate::remote::key(r)))
+                };
                 crate::picture::shapes(
                     &layout,
                     read.form,
@@ -948,6 +1045,12 @@ fn plan_sized(
                     current,
                     &hides,
                     &flags,
+                    &crate::picture::Far {
+                        slots: &far.slots,
+                        blocks: &far.blocks,
+                        more: far.more(&layout, &read).1.map(usize::from),
+                        chosen: &far_chosen,
+                    },
                     &mut shapes,
                 );
                 let frame = crate::picture::Frame {
@@ -998,6 +1101,21 @@ fn plan_sized(
             }
         }
     }
+    far_counted.sort_unstable();
+    let mut said = String::new();
+    for id in &far_counted {
+        let _ = write!(said, " {id}");
+    }
+    if !said.is_empty() {
+        said.push(' ');
+    }
+    if said != read.counted {
+        commands.push(if said.is_empty() {
+            words(&["set-environment", "-gu", crate::remote::COUNTED])
+        } else {
+            words(&["set-environment", "-gh", crate::remote::COUNTED, &said])
+        });
+    }
     commands.append(&mut over);
     // one command to `lists`, which never splits it: see `ROOM`
     if let Some((id, status)) = probe {
@@ -1030,6 +1148,9 @@ struct Far<'a> {
     widths: Vec<u16>,
     /// Each block's name as its line shows it: a group's, or its machine's alias.
     names: Vec<&'a str>,
+    /// The colour slot of each record (its group's, the server's colours: `group::slots`; 0: in no group) and of each block (0: a machine's).
+    slots: Vec<u8>,
+    blocks: Vec<u8>,
 }
 
 /// A view's target, `HOST/SERVER/PANE`, is that session's.
@@ -1058,6 +1179,7 @@ impl<'a> Far<'a> {
         session: &str,
         groups: &[Group<'a>],
         hidden: &dyn Fn(&str) -> bool,
+        slot_of: &dyn Fn(&str) -> u8,
     ) -> Far<'a> {
         use crate::blocks::{Block as B, Held, blocks};
         let mut far = Far {
@@ -1065,6 +1187,8 @@ impl<'a> Far<'a> {
             input: Vec::new(),
             widths: Vec::new(),
             names: Vec::new(),
+            slots: Vec::new(),
+            blocks: Vec::new(),
         };
         if read.rpaint.is_none() {
             return far;
@@ -1097,11 +1221,17 @@ impl<'a> Far<'a> {
             blocks(None, &local, &held)
         };
         let rest = &order[local.len().min(order.len())..];
+        // the form off has no groups: no colour either
+        let slot = |g: Option<&str>| g.filter(|_| read.form != Form::Off).map_or(0, slot_of);
         for b in rest {
             let name = match *b {
                 B::Group(g) => g,
                 B::Machine(h) => label(read.aliases, held[h].host),
             };
+            far.blocks.push(match *b {
+                B::Group(g) => slot(Some(g)),
+                B::Machine(_) => 0,
+            });
             far.names.push(name);
             far.widths
                 .push(daneel_term::columns(name).min(usize::from(u16::MAX)) as u16);
@@ -1120,18 +1250,34 @@ impl<'a> Far<'a> {
                 }
             };
             far.input.push(joins);
+            far.slots.push(slot(r.group));
         }
         far
     }
 
-    /// Each layout line's text of remote pills, under grid::REMOTE_LINES and remote::X_MAX bytes.
-    fn lines(&self, layout: &Layout, read: &Read) -> Lines {
-        use crate::remote;
-        let mut out = Lines::default();
-        let Some(p) = read.rpaint.filter(|_| !self.records.is_empty()) else {
-            return out;
-        };
-        // the `+N`: the grid's for its lines, and the service's for the sessions past remote::MAX
+    /// Of a group of this session: its other machines' sessions, and how many of them ask, failed, are done and work as of this layout (the
+    /// service's states, remote.rs `urgent`): a header and a folded group's entry count them with its tabs (the plan's folded counts).
+    fn counted(&self, group: &str, urgent: &[&str]) -> (u16, [u16; 4]) {
+        let (mut n, mut c) = (0u16, [0u16; 4]);
+        for (r, input) in self.records.iter().zip(&self.input) {
+            if *input != Remote::Group(group) {
+                continue;
+            }
+            n += 1;
+            let at = match urgent.get(usize::from(r.id)).copied() {
+                Some("_ask_") => 0,
+                Some("_error_") => 1,
+                Some("_done_") => 2,
+                Some("_busy_") => 3,
+                _ => continue,
+            };
+            c[at] += 1;
+        }
+        (n, c)
+    }
+
+    /// The `+N` and the session whose pill says it: the grid's for its lines, and the service's for the sessions past remote::MAX.
+    fn more(&self, layout: &Layout, read: &Read) -> (u16, Option<u16>) {
         let (mut more, mut more_at) = (layout.remote_more, layout.more_at);
         if read.remote_more > 0 {
             if more_at.is_none() {
@@ -1143,78 +1289,212 @@ impl<'a> Far<'a> {
             }
             more = more.saturating_add(read.remote_more);
         }
+        (more, more_at)
+    }
+
+    /// Each layout line's texts of remote pills (remote.rs: the cells', the picture's and their two hover texts), under grid::REMOTE_LINES and
+    /// remote::X_MAX bytes; the hover's columns; the marks' formats of the states on hidden lines.
+    fn lines(&self, layout: &Layout, read: &Read) -> Lines {
+        use crate::remote;
+        let mut out = Lines::default();
+        let Some(p) = read.rpaint.filter(|_| !self.records.is_empty()) else {
+            return out;
+        };
+        let (more, more_at) = self.more(layout, read);
+        let looks: Vec<remote::Look> = self
+            .slots
+            .iter()
+            .map(|&s| remote::Look::of(&p, s, read.style, read.tinted))
+            .collect();
+        let colour = |slot: u8| {
+            p.groups
+                .zip(usize::from(slot).checked_sub(1).filter(|&s| s < 8))
+                .map_or(p.dim, |(g, s)| g[s])
+        };
+        let total = layout.lines.len() as u16;
         let mut piece = String::new();
+        let mut shown_ids = String::new();
         for (l, line) in (0..grid::REMOTE_LINES).zip(&layout.lines) {
-            let mut x = String::new();
-            if let grid::Holds::RemoteHeader { block } = line.holds {
-                let name = self.names.get(usize::from(block)).copied().unwrap_or("");
-                remote::named(&mut x, name, 0, &p, true);
+            // X, P, V, W
+            let mut x: [String; 4] = Default::default();
+            let (block, header) = match line.holds {
+                grid::Holds::Remote { block } => (Some(block), false),
+                grid::Holds::RemoteHeader { block } => (Some(block), true),
+                _ => (None, false),
+            };
+            let bslot = block
+                .and_then(|b| self.blocks.get(usize::from(b)))
+                .copied()
+                .unwrap_or(0);
+            if block.is_some() && bslot > 0 {
+                // a group's line, its tint across it in cells, as bar.nix `wholeLine` (the picture draws it there)
+                if let Some(t) = remote::Look::of(&p, bslot, read.style, read.tinted).ground {
+                    for k in [0, 2] {
+                        let _ = write!(x[k], "#[fill={t}]#[bg={t}]");
+                    }
+                }
+            }
+            if header {
+                let name = block
+                    .and_then(|b| self.names.get(usize::from(b)))
+                    .copied()
+                    .unwrap_or("");
+                for one in &mut x {
+                    remote::named(one, name, 0, colour(bslot), true);
+                }
                 out.x.push((l, x));
                 continue;
             }
             let mut any = false;
+            let mut full = [false; 2];
+            shown_ids.clear();
             for (i, at) in layout.remote.iter().enumerate() {
                 if !at.shown || at.line != l {
                     continue;
                 }
-                if !any && !line.local && layout.side > 0 {
+                let first = !any;
+                if first && !line.local && layout.side > 0 {
                     // the line's first blank and the side column, as bar.nix `pre` draws them before a line's first pill
-                    x.push(' ');
-                    match line.side {
-                        grid::SideName::Remote(b) => {
-                            let name = self.names.get(usize::from(b)).copied().unwrap_or("");
-                            remote::named(&mut x, name, layout.side - 1, &p, false);
+                    for one in &mut x {
+                        one.push(' ');
+                        match line.side {
+                            grid::SideName::Remote(b) => {
+                                let name = self.names.get(usize::from(b)).copied().unwrap_or("");
+                                remote::named(one, name, layout.side - 1, colour(bslot), false);
+                            }
+                            _ => one.extend(std::iter::repeat_n(' ', usize::from(layout.side - 1))),
                         }
-                        _ => x.extend(std::iter::repeat_n(' ', usize::from(layout.side - 1))),
                     }
                 }
                 any = true;
-                piece.clear();
                 let r = self.records[i];
-                if more_at == Some(i as u16) {
-                    remote::more(&mut piece, more, layout.cell, &p, read.bare);
-                } else {
-                    let name = label(read.aliases, r.host);
-                    remote::pill(&mut piece, r, layout.cell, name, &p, read.bare);
+                let look = looks.get(i).copied().unwrap_or(remote::Look::plain(&p));
+                let col = at.col + 1;
+                for pic in [false, true] {
+                    let k = usize::from(pic);
+                    if full[k] {
+                        continue;
+                    }
+                    piece.clear();
+                    if more_at == Some(i as u16) {
+                        remote::more(&mut piece, more, layout.cell, &p, read.bare, pic);
+                    } else {
+                        let name = label(read.aliases, r.host);
+                        let window = read.names.get(usize::from(r.id)).copied().unwrap_or("");
+                        remote::pill(
+                            &mut piece,
+                            r,
+                            layout.cell,
+                            name,
+                            window,
+                            &p,
+                            &look,
+                            read.bare,
+                            pic,
+                        );
+                    }
+                    let ground = match look.ground {
+                        Some(g) if !pic && more_at != Some(i as u16) => format!("#[bg={g}]"),
+                        _ => String::new(),
+                    };
+                    let hover_at = x[2 + k].len();
+                    remote::hoverable(
+                        &mut x[2 + k],
+                        r.id,
+                        l,
+                        col,
+                        first && !line.local,
+                        &ground,
+                        &piece,
+                    );
+                    if x[k].len() + piece.len() > remote::X_MAX || x[2 + k].len() > remote::V_MAX {
+                        x[2 + k].truncate(hover_at);
+                        full[k] = true;
+                        continue;
+                    }
+                    x[k].push_str(&piece);
                 }
-                if x.len() + piece.len() > remote::X_MAX {
+                if full[0] {
                     break;
                 }
-                x.push_str(&piece);
+                let _ = write!(out.g, " o{}={col}", r.id);
+                if more_at != Some(i as u16) {
+                    let _ = write!(shown_ids, "#{{DANEEL_RMT_U{}}}", r.id);
+                }
             }
-            if any {
-                out.x.push((l, x));
+            if !any {
+                continue;
+            }
+            // the states of this line where it is scrolled away (bar.nix markColour), only where it can be: nothing is hidden on a bar
+            // of all its lines, a line above the last screenful is never under the lines shown, nor one in the first above them
+            if !shown_ids.is_empty() && total > layout.rows {
+                // the lease's wrapper and the line's test fit with room (`U_MAX`); past it a line's states are not read
+                let room = |f: &String| remote::marks_room(f, &shown_ids);
+                if l < total - layout.rows && room(&out.ua) {
+                    let _ = write!(
+                        out.ua,
+                        "#{{?#{{e|<|:{l},#{{@daneel_bar_top}}}},{shown_ids},}}"
+                    );
+                }
+                if l >= layout.rows && room(&out.ub) {
+                    let _ = write!(
+                        out.ub,
+                        "#{{?#{{e|>=|:{l},#{{e|+|:#{{@daneel_bar_top}},#{{@daneel_gshown}}}}}},{shown_ids},}}"
+                    );
+                }
+            }
+            out.x.push((l, x));
+        }
+        if !out.g.is_empty() {
+            out.g.push(' ');
+        }
+        // under the service's lease, as the pills (a format read by #{E:} goes through strftime: `%s`)
+        for f in [&mut out.ua, &mut out.ub] {
+            if !f.is_empty() {
+                *f = format!("#{{?#{{e|<|:%s,#{{DANEEL_UNTIL}}}},{f},}}");
             }
         }
         out
     }
 }
 
-/// What a session's variables hold of remote pills (remote.rs): each line's text, by its layout line.
+/// What a session's variables hold of remote pills (remote.rs): each line's four texts by its layout line, the hover's columns and the marks'
+/// formats.
 #[derive(Default)]
 struct Lines {
-    x: Vec<(u16, String)>,
+    x: Vec<(u16, [String; 4])>,
+    g: String,
+    ua: String,
+    ub: String,
 }
+
+/// The four texts of a layout line, by their variables' letters (remote.rs).
+const FORMS: [char; 4] = ['X', 'P', 'V', 'W'];
 
 impl Lines {
     /// The writes to `s`'s own variables where they differ from what it holds (`DANEEL_RMT_H`): the lines, the twelve the status lines show
-    /// from `top`, and the mark.
+    /// from `top`, the hover's columns, the marks' formats and the mark.
     fn write(&self, commands: &mut Vec<Vec<String>>, s: &Session, top: u16) -> bool {
         let lines = self.x.last().map_or(0, |(l, _)| l + 1);
         let shown: Vec<String> = if self.x.is_empty() {
             Vec::new()
         } else {
             (0..grid::ROWS_MAX)
-                .map(|k| format!("#{{E:DANEEL_RMT_X{}}}", top + k))
+                .map(|k| crate::remote::shown(top + k))
                 .collect()
         };
         let mark = if self.x.is_empty() {
             String::new()
         } else {
-            let mut parts: Vec<&str> = self.x.iter().map(|(_, x)| x.as_str()).collect();
+            let mut parts: Vec<&str> = self
+                .x
+                .iter()
+                .flat_map(|(_, x)| x.iter().map(String::as_str))
+                .collect();
             parts.extend(shown.iter().map(String::as_str));
             let at: Vec<String> = self.x.iter().map(|(l, _)| l.to_string()).collect();
             parts.extend(at.iter().map(String::as_str));
+            parts.extend([self.g.as_str(), self.ua.as_str(), self.ub.as_str()]);
             format!("{:016x}:{lines}", crate::remote::hash(&parts))
         };
         if s.remote == mark {
@@ -1233,13 +1513,15 @@ impl Lines {
             .unwrap_or(0)
             .min(grid::REMOTE_LINES);
         for l in 0..lines.max(before) {
-            let v = self
-                .x
-                .iter()
-                .find(|(at, _)| *at == l)
-                .map(|(_, x)| x.as_str());
+            let v = self.x.iter().find(|(at, _)| *at == l).map(|(_, x)| x);
             if v.is_some() || l < before {
-                set(commands, format!("DANEEL_RMT_X{l}"), v);
+                for (k, form) in FORMS.iter().enumerate() {
+                    set(
+                        commands,
+                        format!("DANEEL_RMT_{form}{l}"),
+                        v.map(|x| x[k].as_str()),
+                    );
+                }
             }
         }
         for k in 0..grid::ROWS_MAX {
@@ -1247,6 +1529,13 @@ impl Lines {
                 commands,
                 format!("DANEEL_RMT_S{k}"),
                 shown.get(usize::from(k)).map(String::as_str),
+            );
+        }
+        for (name, v) in [("G", &self.g), ("UA", &self.ua), ("UB", &self.ub)] {
+            set(
+                commands,
+                format!("DANEEL_RMT_{name}"),
+                (!v.is_empty()).then_some(v.as_str()),
             );
         }
         set(
@@ -2581,7 +2870,8 @@ mod tests {
         commands
             .iter()
             .flat_map(|c| c.split(|w| w == ";"))
-            .filter(|c| c[0] == "set-environment")
+            // the session's own: not the server's (remote::COUNTED, `-g`)
+            .filter(|c| c[0] == "set-environment" && !c[1].starts_with("-g"))
             .map(|c| {
                 if c[1] == "-u" {
                     ((c[3].clone(), c[4].clone()), String::new())
@@ -2637,8 +2927,28 @@ mod tests {
         // the machine not reached: its name dim
         assert!(x2.contains(",#[fg=#333333]#[bg=#111111]}"), "{x2}");
         assert!(x1.contains(",#[fg=#222222]#[bg=#111111]}"), "{x1}");
-        assert_eq!(at("DANEEL_RMT_S0").as_deref(), Some("#{E:DANEEL_RMT_X0}"));
-        assert_eq!(at("DANEEL_RMT_S11").as_deref(), Some("#{E:DANEEL_RMT_X11}"));
+        assert_eq!(at("DANEEL_RMT_S0"), Some(crate::remote::shown(0)));
+        assert_eq!(at("DANEEL_RMT_S11"), Some(crate::remote::shown(11)));
+        assert!(
+            crate::remote::shown(5)
+                .ends_with(",#{?#{client_picture},#{E:DANEEL_RMT_P5},#{E:DANEEL_RMT_X5}}}")
+        );
+        // the picture's text and both hover texts beside the cells', and the hover's columns
+        for form in ["P", "V", "W"] {
+            assert!(
+                at(&format!("DANEEL_RMT_{form}1")).is_some_and(|t| t.contains("#[range=user|o0]")),
+                "{form}"
+            );
+        }
+        assert!(
+            at("DANEEL_RMT_V2").is_some_and(|t| t.contains("o1:2},")),
+            "{env:?}"
+        );
+        let g = at("DANEEL_RMT_G").expect("columns");
+        assert!(
+            g.starts_with(" o0=") && g.contains(" o1=") && g.ends_with(' '),
+            "{g}"
+        );
         assert!(at("DANEEL_RMT_H").is_some_and(|h| h.ends_with(":3")));
         let w = written(&options_of(&c));
         assert_eq!(value(&w, "$0", "@daneel_grem"), " 1 2 ");
@@ -2747,11 +3057,246 @@ mod tests {
         assert_eq!(
             env.get(&("$0".to_owned(), "DANEEL_RMT_S0".to_owned()))
                 .map(String::as_str),
-            Some("#{E:DANEEL_RMT_X1}")
+            Some(crate::remote::shown(1).as_str())
         );
         let w = written(&options_of(&c));
         assert_eq!(value(&w, "$0", "@daneel_gr0"), "1");
         assert_eq!(value(&w, "$0", "@daneel_gr1"), "1");
+    }
+
+    /// The read's `O` line with its field `n` (0: the `O`) as `v`.
+    fn o_field(out: &str, n: usize, v: &str) -> String {
+        out.lines()
+            .map(|l| {
+                if l.starts_with("O\t") {
+                    let mut f: Vec<&str> = l.split('\t').collect();
+                    if f.len() <= n {
+                        f.resize(n + 1, "");
+                    }
+                    f[n] = v;
+                    format!("{}\n", f.join("\t"))
+                } else {
+                    format!("{l}\n")
+                }
+            })
+            .collect()
+    }
+
+    /// `@daneel_pic` of the tests: colour i is `#iiiiii` (group colour 1 `#040404`, its tint `#0c0c0c`).
+    fn pic_colours() -> String {
+        (0..crate::picture::COLOURS)
+            .map(|i| format!("#{i:02x}{i:02x}{i:02x}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The O line's fields that matter here.
+    const O_COLOURS: usize = 10;
+    const O_STYLE: usize = 11;
+    const O_TINTED: usize = 12;
+    const O_URGENT: usize = 22;
+    const O_NAMES: usize = 23;
+    const O_COUNTED: usize = 24;
+
+    /// Other machines' pills are in the picture's geometry after the tabs, with ids past every window's (the highest, plus one, plus the
+    /// record's I), each with its cell and its group's colour slot: a group only another machine has takes a colour of its own, kept as the
+    /// others are; a machine's block none. Negative: without them the geometry has the tabs alone (the picture's test in bar_grid.rs).
+    #[test]
+    fn remote_pills_are_in_the_geometry_past_the_window_ids() {
+        let windows = [(0, 0, true, "", ""), (4, 1, false, "", "")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let out = o_field(
+            &remoted(&base, NOW + 30, "", TWO, &[], ""),
+            O_COLOURS,
+            &pic_colours(),
+        );
+        let c = plan_at(&out, NONCE, &Looks::default(), NOW);
+        let w = written(&options_of(&c));
+        let geometry = value(&w, "$0", "@daneel_ggeom");
+        let far: Vec<Vec<&str>> = geometry
+            .split(' ')
+            .filter(|p| p.starts_with("@5:") || p.starts_with("@6:"))
+            .map(|p| p.split(':').collect())
+            .collect();
+        assert_eq!(far.len(), 2, "{geometry}");
+        assert_eq!((far[0][1], far[1][1]), ("1", "2"), "{geometry}");
+        assert_ne!(far[0][4], "0", "ops has a colour: {geometry}");
+        assert_eq!(far[1][4], "0", "a machine's block none: {geometry}");
+        assert!(geometry.find("@4:") < geometry.find("@5:"), "{geometry}");
+        assert!(value(&w, "", crate::group::KEPT).contains(" ops#"), "{w:?}");
+    }
+
+    /// A remote pill of a group draws in that group's colour as its tabs do: border, its caps; fill, its paper; on a tinted line the tint
+    /// under it. Negative: neutral and untinted, nothing of the group's colour.
+    #[test]
+    fn a_grouped_remote_pill_draws_in_its_groups_colour() {
+        let windows = [(0, 0, true, "", "ops")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let one = &TWO[..TWO.find("␞1").unwrap_or(0)];
+        let x0 = |style: &str, tinted: &str| {
+            let out = o_field(
+                &remoted(&base, NOW + 30, "", one, &[], ""),
+                O_COLOURS,
+                &pic_colours(),
+            );
+            let out = o_field(&o_field(&out, O_STYLE, style), O_TINTED, tinted);
+            let env = env_of(&plan_at(&out, NONCE, &Looks::default(), NOW));
+            let at = |n: &str| {
+                env.get(&("$0".to_owned(), n.to_owned()))
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            (at("DANEEL_RMT_X0"), at("DANEEL_RMT_P0"))
+        };
+        let (border, over) = x0("border", "0");
+        assert!(
+            border.contains("#[fg=#040404]#[bg=default]\u{e0b6}"),
+            "{border}"
+        );
+        assert!(over.contains("#[fg=#040404]#[bg=default] "), "{over}");
+        let (fill, _) = x0("fill", "1");
+        assert!(fill.starts_with("#[bg=#0c0c0c] #[range=user|o0]"), "{fill}");
+        assert!(fill.contains(",#[fg=#777777]#[bg=#040404]}"), "{fill}");
+        let (plain, _) = x0("neutral", "0");
+        assert!(
+            !plain.contains("#040404") && !plain.contains("#0c0c0c"),
+            "{plain}"
+        );
+    }
+
+    /// The marks of the lines scrolled away read the states of other machines' sessions on them (DANEEL_RMT_UA, _UB): each line's states
+    /// under the test of its place against the wheel's, drawn with no layout; a line that can never be hidden on that side has none.
+    #[test]
+    fn the_marks_of_hidden_lines_read_remote_states() {
+        let windows = [(0, 0, true, "", "")];
+        let now = [("", "rows", "1")];
+        let base = read(120, ("side", ""), &windows, &now);
+        let out = remoted(&base, NOW + 30, "", TWO, &[], "");
+        let env = env_of(&plan_at(&out, NONCE, &Looks::default(), NOW));
+        let at = |n: &str| {
+            env.get(&("$0".to_owned(), n.to_owned()))
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            at("DANEEL_RMT_UA"),
+            "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{?#{e|<|:1,#{@daneel_bar_top}},#{DANEEL_RMT_U0},},}"
+        );
+        assert_eq!(
+            at("DANEEL_RMT_UB"),
+            "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{?#{e|>=|:1,#{e|+|:#{@daneel_bar_top},#{@daneel_gshown}}},#{DANEEL_RMT_U0},}#{?#{e|>=|:2,#{e|+|:#{@daneel_bar_top},#{@daneel_gshown}}},#{DANEEL_RMT_U1},},}"
+        );
+        // all lines shown: nothing to read
+        let base = read(120, ("side", ""), &windows, &[]);
+        let env = env_of(&plan_at(
+            &remoted(&base, NOW + 30, "", TWO, &[], ""),
+            NONCE,
+            &Looks::default(),
+            NOW,
+        ));
+        assert!(
+            env.get(&("$0".to_owned(), "DANEEL_RMT_UA".to_owned()))
+                .is_none_or(String::is_empty),
+            "{env:?}"
+        );
+    }
+
+    /// A group's other machines' sessions are counted with its tabs, and their states as the service had them at this layout: its folded
+    /// entry says them. Negative: without the states read, the asking one is not counted.
+    #[test]
+    fn a_folded_group_counts_its_remote_sessions() {
+        let windows = [(0, 0, true, "", ""), (1, 1, false, "", "ops")];
+        let mut looks = Looks::default();
+        looks.put(
+            "ops",
+            Look {
+                slot: 0,
+                folded: true,
+            },
+        );
+        let base = read(120, ("side", ""), &windows, &[]);
+        let out = remoted(&base, NOW + 30, "", TWO, &[], "");
+        let w = written(&options_of(&plan_at(
+            &o_field(&out, O_URGENT, "_ask_␟_busy_␟"),
+            NONCE,
+            &looks,
+            NOW,
+        )));
+        assert_eq!(
+            (
+                value(&w, "@1", "@daneel_gct"),
+                value(&w, "@1", "@daneel_gca")
+            ),
+            ("2", "1")
+        );
+        // the machine's own session is no group's
+        assert_eq!(value(&w, "@1", "@daneel_gcw"), "");
+        let c = plan_at(&out, NONCE, &looks, NOW);
+        let w = written(&options_of(&c));
+        assert_eq!(
+            (
+                value(&w, "@1", "@daneel_gct"),
+                value(&w, "@1", "@daneel_gca")
+            ),
+            ("2", "")
+        );
+        // the sessions it counts, for the service's push (remote::COUNTED): written where it differs, and only then
+        let counted = |c: &[Vec<String>]| {
+            c.iter()
+                .find(|x| {
+                    x[0] == "set-environment"
+                        && x.get(2).map(String::as_str) == Some(crate::remote::COUNTED)
+                })
+                .cloned()
+        };
+        assert_eq!(
+            counted(&c).map(|x| x[1..].join(" ")),
+            Some(format!("-gh {} {}", crate::remote::COUNTED, " 0 "))
+        );
+        assert_eq!(
+            counted(&plan_at(
+                &o_field(&out, O_COUNTED, " 0 "),
+                NONCE,
+                &looks,
+                NOW
+            )),
+            None
+        );
+        // unfolded in the side form nothing counts it: the list goes
+        let open = plan_at(
+            &o_field(&out, O_COUNTED, " 0 "),
+            NONCE,
+            &Looks::default(),
+            NOW,
+        );
+        assert_eq!(counted(&open).map(|x| x[1].clone()), Some("-gu".to_owned()));
+    }
+
+    /// A name with `#` gets its pad from the layout, which reads the names (remote.rs `hashes`): one `#` more, one column more of `p/`. Negative:
+    /// with the names not read (B1's pad) both pads are the same.
+    #[test]
+    fn a_remote_name_with_a_hash_is_padded_by_the_layout() {
+        let windows = [(0, 0, true, "", "")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let out = remoted(&base, NOW + 30, "", TWO, &[], "");
+        let pad = |names: &str| {
+            let env = env_of(&plan_at(
+                &o_field(&out, O_NAMES, names),
+                NONCE,
+                &Looks::default(),
+                NOW,
+            ));
+            let x = env
+                .get(&("$0".to_owned(), "DANEEL_RMT_X1".to_owned()))
+                .cloned()
+                .unwrap_or_default();
+            let rest = &x[x.find("#{p/").expect("a pad") + 4..];
+            rest[..rest.find('/').expect("its end")]
+                .parse::<u16>()
+                .expect("a number")
+        };
+        assert_eq!(pad("PR #42␟x␟"), pad("PR 42␟x␟") + 1);
+        assert_eq!(pad("##␟x␟"), pad("ab␟x␟") + 2);
     }
 
     /// A line holds only ids, numbers, the theme's colours and checked text: an alias the configuration would refuse is the machine's name, a
@@ -2759,15 +3304,68 @@ mod tests {
     #[test]
     fn a_remote_line_holds_nothing_that_is_not_checked() {
         let windows = [(0, 0, true, "", "")];
-        let base = read(120, ("side", ""), &windows, &[]);
+        // one line shown: the marks' formats are written too (the audit of B3, NIT 2), and hostile names read for their pads
+        let base = read(120, ("side", ""), &windows, &[("", "rows", "1")]);
         let rmt = format!("{TWO}␞2␟host-b␟1-2␟9␟a%Y#[bg=red]␟1␞3␟host-b;x␟1-2␟9␟␟1");
         let out = remoted(&base, NOW + 30, "␞host-b␟b#[bg=red]%Y␞", &rmt, &[], "");
+        let out = o_field(&out, O_NAMES, "#(touch x)%Y␟#[bg=red];x␟");
         let env = env_of(&plan_at(&out, NONCE, &Looks::default(), NOW));
-        let all: String = env.values().cloned().collect();
+        assert!(
+            env.get(&("$0".to_owned(), "DANEEL_RMT_UB".to_owned()))
+                .is_some_and(|u| !u.is_empty()),
+            "{env:?}"
+        );
+        // the lease's `%s`, the one strftime is for, apart
+        let all: String = env
+            .values()
+            .cloned()
+            .collect::<String>()
+            .replace("#{e|<|:%s,#{DANEEL_UNTIL}}", "");
         assert!(all.contains("▾ host-b"), "{all}");
-        for bad in ["%", "bg=red", "|o2]", "|o3]", ";x"] {
+        for bad in ["%", "bg=red", "|o2]", "|o3]", ";x", "touch"] {
             assert!(!all.contains(bad), "{bad}: {all}");
         }
+    }
+
+    /// The marks' formats stay under strftime's buffer at the most there can be (remote::MAX sessions on grid::REMOTE_LINES lines, one shown):
+    /// remote::U_MAX bytes at most, and the cap refuses a line that would pass it. Negative: `marks_room` that always says yes fails its two
+    /// refusals below.
+    #[test]
+    fn the_marks_formats_stay_under_strftimes_buffer() {
+        let windows = [(0, 0, true, "", "")];
+        let base = read(30, ("side", ""), &windows, &[("", "rows", "1")]);
+        let mut rmt = String::new();
+        for i in 0..crate::remote::MAX {
+            let _ = write!(rmt, "␞{i}␟host-b␟100-200␟{i}␟␟1");
+        }
+        let env = env_of(&plan_at(
+            &remoted(&base, NOW + 30, "", &rmt, &[], ""),
+            NONCE,
+            &Looks::default(),
+            NOW,
+        ));
+        for f in ["DANEEL_RMT_UA", "DANEEL_RMT_UB"] {
+            let v = env
+                .get(&("$0".to_owned(), f.to_owned()))
+                .cloned()
+                .unwrap_or_default();
+            assert!(
+                !v.is_empty() && v.len() <= crate::remote::U_MAX,
+                "{f}: {}",
+                v.len()
+            );
+        }
+        const { assert!(crate::remote::U_MAX < 8192) };
+        let ids = "#{DANEEL_RMT_U127}".repeat(4);
+        assert!(crate::remote::marks_room(&"x".repeat(4000), &ids));
+        assert!(!crate::remote::marks_room(
+            &"x".repeat(crate::remote::U_MAX - 100),
+            &ids
+        ));
+        assert!(!crate::remote::marks_room(
+            "",
+            &"x".repeat(crate::remote::U_MAX)
+        ));
     }
 
     #[test]

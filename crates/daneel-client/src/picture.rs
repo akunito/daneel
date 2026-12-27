@@ -99,11 +99,35 @@ impl Paint {
     }
 }
 
+/// Other machines' pills for `shapes` (bar_layout.rs Far, remote.rs): each one's colour slot in `Input::remote`'s order, each block's
+/// (`Input::blocks`' order; 0: a machine's sessions, no group's block), the one that says `+N` (no group's colour), and whether the client has
+/// chosen one.
+pub struct Far<'a> {
+    pub slots: &'a [u8],
+    pub blocks: &'a [u8],
+    pub more: Option<usize>,
+    pub chosen: &'a dyn Fn(usize) -> bool,
+}
+
+/// No other machine's pill.
+pub const NO_FAR: Far<'static> = Far {
+    slots: &[],
+    blocks: &[],
+    more: None,
+    chosen: &|_| false,
+};
+
 /// The shapes of a bar `cols` wide as `layout` placed it, for a client whose current window is `current` (its id). A line of one group
 /// (its pills or its header) is that group's block, across the whole line, as the cells' `fill`; consecutive shown lines of one group are
 /// one block, open where the group goes on past the lines shown. Folded entries are pills of a cell's width, of no group's colour. A view
 /// that this client hides (`hidden`, by its id) is drawn by no cell, its blank neither: the pills after it on its line come that much left.
 /// `flags`: whether the picture's client has chosen a tab (select.rs), whether its ask plate is the picture's, and whether it holds it.
+/// Other machines' pills (`far`) are drawn as tabs of no ask after their line's tabs, each in its group's colour, and a block of a group only
+/// they have is that group's block as one of this machine's is.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the layout's parts a frame is drawn from, each its own"
+)]
 pub fn shapes(
     layout: &Layout,
     form: Form,
@@ -111,17 +135,30 @@ pub fn shapes(
     current: Option<u32>,
     hidden: &dyn Fn(u32) -> bool,
     flags: &dyn Fn(u32) -> Flags,
+    far: &Far,
     out: &mut Vec<Shape>,
 ) {
     out.clear();
-    let group_of = |line: usize| -> Option<u16> {
+    // a block's key and its slot: this machine's groups by their place, a remote block's past them
+    let group_of = |line: usize| -> Option<(u32, u8)> {
         if form == Form::Off {
             return None;
         }
+        let local = |g: u16| {
+            (
+                u32::from(g),
+                layout.groups.get(usize::from(g)).map_or(0, |b| b.slot),
+            )
+        };
         match layout.lines.get(line)?.holds {
-            Holds::Pills { group } => group,
-            Holds::Header { group } => Some(group),
-            Holds::Folded { .. } | Holds::Remote { .. } | Holds::RemoteHeader { .. } => None,
+            Holds::Pills { group } => group.map(local),
+            Holds::Header { group } => Some(local(group)),
+            Holds::Remote { block } | Holds::RemoteHeader { block } => far
+                .blocks
+                .get(usize::from(block))
+                .filter(|&&s| s > 0)
+                .map(|&s| (0x1_0000 + u32::from(block), s)),
+            Holds::Folded { .. } => None,
         }
     };
     let top = usize::from(layout.top);
@@ -137,7 +174,7 @@ pub fn shapes(
             end += 1;
         }
         out.push(Shape::Group {
-            slot: layout.groups.get(usize::from(g)).map_or(0, |b| b.slot),
+            slot: g.1,
             top: k as u16,
             bottom: end as u16,
             col: 0,
@@ -172,6 +209,27 @@ pub fn shapes(
             chosen,
             ask,
             lifted,
+        });
+    }
+    // after their line's tabs, so a view this client hides moves them as it moves those
+    for (i, p) in layout.remote.iter().enumerate() {
+        let Some(line) = p.shown.then(|| layout.shown(p.line)).flatten() else {
+            continue;
+        };
+        let moved = shift.get(usize::from(line)).copied().unwrap_or(0);
+        out.push(Shape::Pill {
+            line,
+            col: (p.col + 1).saturating_sub(moved),
+            width: layout.cell,
+            slot: if far.more == Some(i) {
+                0
+            } else {
+                far.slots.get(i).copied().unwrap_or(0)
+            },
+            current: false,
+            chosen: (far.chosen)(i),
+            ask: false,
+            lifted: false,
         });
     }
     for k in 0..rows {
@@ -375,6 +433,112 @@ mod tests {
         })
     }
 
+    /// Other machines' pills are pills of the picture, after their line's tabs: one of a group of this machine in that group's colour inside
+    /// its block, one of a group only another machine has inside a block of that group's colour, one of a machine's sessions in no colour and
+    /// in no block; a chosen one has the ring, the `+N` cell no colour. Negative: with the remote pills' loop of `shapes` taken out this test
+    /// fails on their count (bar_grid.rs's picture test likewise, measured); without `far` they are in no colour and the remote group has no
+    /// block.
+    #[test]
+    fn remote_pills_are_pills_of_their_groups_and_blocks() {
+        use grid::Remote;
+        let tabs = [tab(0, None), tab(1, Some("api"))];
+        let groups = [Group {
+            name: "api",
+            width: 3,
+            slot: 2,
+            folded: false,
+        }];
+        let remote = [
+            Remote::Group("api"),
+            Remote::Block(0),
+            Remote::Block(1),
+            Remote::Block(1),
+        ];
+        let l = grid::layout(&Input {
+            width: 119,
+            form: Form::Side,
+            cell_min: grid::CELL_MIN,
+            rows_max: 4,
+            top: 0,
+            current: 0,
+            tabs: &tabs,
+            groups: &groups,
+            remote: &remote,
+            blocks: &[3, 6],
+        });
+        let far = Far {
+            slots: &[2, 5, 0, 0],
+            blocks: &[5, 0],
+            more: Some(3),
+            chosen: &|i| i == 2,
+        };
+        let mut s = Vec::new();
+        shapes(
+            &l,
+            Form::Side,
+            120,
+            Some(0),
+            &|_| false,
+            &|_| Flags::default(),
+            &far,
+            &mut s,
+        );
+        let blocks: Vec<(u8, u16)> = s
+            .iter()
+            .filter_map(|x| match *x {
+                Shape::Group { slot, top, .. } => Some((slot, top)),
+                Shape::Pill { .. } => None,
+            })
+            .collect();
+        // api's line 1 (its tab and the remote pill after it), the remote group's line 2; host block's line 3 has none
+        assert_eq!(blocks, [(2, 1), (5, 2)], "{s:?}");
+        let pills: Vec<(u16, u16, u8, bool)> = s
+            .iter()
+            .filter_map(|x| match *x {
+                Shape::Pill {
+                    line,
+                    col,
+                    slot,
+                    chosen,
+                    ..
+                } => Some((line, col, slot, chosen)),
+                Shape::Group { .. } => None,
+            })
+            .collect();
+        let at = |i: usize| (l.remote[i].line, l.remote[i].col + 1);
+        assert_eq!(pills.len(), 2 + 4, "{pills:?}");
+        assert_eq!(pills[2], (at(0).0, at(0).1, 2, false));
+        assert_eq!(pills[3], (at(1).0, at(1).1, 5, false));
+        assert_eq!(pills[4], (at(2).0, at(2).1, 0, true));
+        assert_eq!(pills[5], (at(3).0, at(3).1, 0, false));
+        assert!(at(0).1 > pills[1].1, "after its line's tab: {pills:?}");
+        // without what the layout knows of them: drawn all the same, in no colour, and the remote group's block is none
+        shapes(
+            &l,
+            Form::Side,
+            120,
+            Some(0),
+            &|_| false,
+            &|_| Flags::default(),
+            &NO_FAR,
+            &mut s,
+        );
+        let slots: Vec<u8> = s
+            .iter()
+            .filter_map(|x| match *x {
+                Shape::Pill { slot, .. } => Some(slot),
+                Shape::Group { .. } => None,
+            })
+            .collect();
+        assert_eq!(slots, [0, 2, 0, 0, 0, 0], "{s:?}");
+        assert_eq!(
+            s.iter()
+                .filter(|x| matches!(x, Shape::Group { .. }))
+                .count(),
+            1
+        );
+    }
+
     #[test]
     fn a_group_line_is_a_block_across_the_line_under_its_pills() {
         // as bar_layout's first test: 119 columns, the side column, @0 alone on line 0, @1 and @2 of api on line 1
@@ -388,6 +552,7 @@ mod tests {
             Some(0),
             &|_| false,
             &|_| Flags::default(),
+            &NO_FAR,
             &mut s,
         );
         assert_eq!(
@@ -442,6 +607,7 @@ mod tests {
             Some(0),
             &|_| false,
             &|_| Flags::default(),
+            &NO_FAR,
             &mut s,
         );
         assert!(s.iter().all(|x| matches!(x, Shape::Pill { .. })), "{s:?}");
@@ -462,6 +628,7 @@ mod tests {
             None,
             &|_| false,
             &|_| Flags::default(),
+            &NO_FAR,
             &mut s,
         );
         let Shape::Group {
@@ -502,6 +669,7 @@ mod tests {
             None,
             &|_| false,
             &|_| Flags::default(),
+            &NO_FAR,
             &mut s,
         );
         let g = s.iter().find(|x| matches!(x, Shape::Group { .. })).copied();
@@ -541,6 +709,7 @@ mod tests {
                 lifted: false,
                 ask: false,
             },
+            &NO_FAR,
             &mut s,
         );
         assert_eq!(chosen(&s), [true, false, true], "{s:?}");
@@ -551,6 +720,7 @@ mod tests {
             Some(1),
             &|_| false,
             &|_| Flags::default(),
+            &NO_FAR,
             &mut s,
         );
         assert_eq!(chosen(&s), [false, false, false], "{s:?}");
@@ -704,6 +874,7 @@ mod tests {
             None,
             &|_| false,
             &|_| Flags::default(),
+            &NO_FAR,
             &mut s,
         );
         let cols: Vec<u16> = s
@@ -728,6 +899,7 @@ mod tests {
             None,
             &|id| id == 1,
             &|_| Flags::default(),
+            &NO_FAR,
             &mut s,
         );
         let hid: Vec<u16> = s
