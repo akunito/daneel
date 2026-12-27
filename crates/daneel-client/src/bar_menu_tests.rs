@@ -744,6 +744,9 @@ fn far(host: &str, pane: u32, named: &str, state: &str) -> Far {
         named: named.to_owned(),
         state: state.to_owned(),
         snoozed: false,
+        group: None,
+        others: 0,
+        out: None,
     }
 }
 
@@ -764,10 +767,11 @@ fn shown_far(chosen: &[u32], far: &[Far], clicked: Clicked) -> (String, Vec<Stri
     (m.title.clone(), shown, m)
 }
 
-/// The selection's menu with other machines' sessions in it (remote pills chosen): each listed machine first under the title; what would run
-/// on that machine acts on this machine's tabs alone, counted against them all and said under the items; Snooze takes theirs too, by key
-/// (this machine's service). Negative: with the remote sessions left out of `all`, the counts said `1 of 1` and the first assertion of the
-/// items was red.
+/// The selection's menu with other machines' sessions in it (remote pills chosen): each listed machine first under the title; Put in group ▸,
+/// Mark seen and Snooze take theirs too, by key (plans' B4: far_group, their agents' `seen`, this machine's service); Export, Restart and
+/// Close act on this machine's tabs alone, counted against them all, and the line under the items says why. Negative: with the remote
+/// sessions left out of `all`, the counts said `1 of 1` and the first assertion of the items was red; with `groupable` left out of Put in
+/// group ▸'s count, it said `1 of 3`.
 #[test]
 fn a_selection_lists_other_machines_sessions_machine_first() {
     let fars = [
@@ -783,17 +787,36 @@ fn a_selection_lists_other_machines_sessions_machine_first() {
             "hc · main:4 web",
             "-",
             "Show side by side in one tab · this machine's tabs only",
-            "Put in group ▸  1 of 3",
-            "Mark seen  1 of 3",
+            "Put in group ▸",
+            "Mark seen  2 of 3",
             "Snooze 15 m  1 of 3",
             "Export as ▸  1 of 3",
             "-",
             "Restart…  1 of 3",
             "Close…",
-            "2 of other machines: only Snooze reaches them yet",
+            "Export, Restart, Close and side by side: only on each tab's own machine",
             "-",
             "End the selection"
         ]
+    );
+    let run = |k: &str| {
+        m.entries
+            .iter()
+            .find_map(|e| match e {
+                Entry::Item { key, run, .. } if *key == k => Some(run.as_str().to_owned()),
+                _ => None,
+            })
+            .expect("the item")
+    };
+    assert!(
+        run("p").contains("bar-menu add-menu '\\$0' 7 '\\$0:@5' host-c/100-200/7 host-c/100-200/8"),
+        "{}",
+        run("p")
+    );
+    assert!(
+        run("x").contains("bar-menu seen '\\$0:@5' host-c/100-200/8 "),
+        "{}",
+        run("x")
     );
     let snooze = m
         .entries
@@ -822,22 +845,26 @@ fn a_selection_lists_other_machines_sessions_machine_first() {
     assert!(!of_selection(&tabs, &[1, 2], 0, Clicked::Group(0)));
 }
 
-/// Only other machines' sessions chosen: every item that would run something there is dim and says it comes later; Snooze acts where one asks.
-/// Negative: with `not_yet` an active item, Put in group ▸ ran `add-menu` with no tab and this test was red.
+/// Only other machines' sessions chosen: Put in group ▸, Take out where it is in a group, Mark seen and Snooze act there; Export, Restart and
+/// Close are dim and say they are its own machine's; a machine that cannot be grouped from here (streamed, an older agent) has Put in group
+/// ▸ dim with its reason. Negative: with Export's `dim` an item, it ran `export-menu` with no tab and this test was red.
 #[test]
-fn a_selection_of_other_machines_alone_is_dim_but_snooze() {
-    let one = [far("host-c", 7, "main:3 db", "ask")];
+fn a_selection_of_other_machines_alone_is_grouped_seen_and_snoozed_there() {
+    let mut grouped = far("host-c", 7, "main:3 db", "ask");
+    grouped.group = Some("ops".into());
+    let one = [grouped];
     let (title, shown, m) = shown_far(&[], &one, Clicked::Remote);
     assert_eq!(title, "hc · main:3 db");
     assert_eq!(
         shown,
         [
-            "Put in group ▸ · on that machine: not yet",
+            "Put in group ▸",
+            "Take out of the group",
             "Snooze 15 m",
-            "Export as ▸ · on that machine: not yet",
+            "Export as ▸ · on hc: only on its own machine",
             "-",
-            "Restart… · on that machine: not yet",
-            "Close… · on that machine: not yet",
+            "Restart… · on hc: only on its own machine",
+            "Close… · on hc: only on its own machine",
             "-",
             "End the selection"
         ]
@@ -858,19 +885,96 @@ fn a_selection_of_other_machines_alone_is_dim_but_snooze() {
             _ => None,
         })
         .collect();
-    assert_eq!(greyed, ["p", "e", "R", "X"]);
-    let two = [
-        far("host-c", 7, "main:3 db", "done"),
-        far("host-d", 1, "", ""),
-    ];
+    assert_eq!(greyed, ["e", "R", "X"]);
+    let mut old = far("host-d", 1, "", "");
+    old.out = Some(crate::far_group::TOO_OLD);
+    let two = [far("host-c", 7, "main:3 db", "done"), old];
     let (title, shown, _) = shown_far(&[], &two, Clicked::Remote);
     assert_eq!(title, "2 tabs · 2 machines");
     assert_eq!(&shown[..3], ["hc · main:3 db", "hd", "-"]);
+    for line in [
+        "Put in group ▸  1 of 2",
+        "Mark seen  1 of 2",
+        "Export as ▸ · only on each tab's own machine",
+    ] {
+        assert!(shown.contains(&line.to_owned()), "{line}: {shown:?}");
+    }
+    assert!(!shown.iter().any(|s| s.starts_with("Snooze")), "{shown:?}");
+    // none of them can be grouped from here: dim, with the first one's reason
+    let mut streamed = far("host-s", 2, "", "done");
+    streamed.out = Some(crate::far_group::STREAMED);
+    let (_, shown, _) = shown_far(&[], &[streamed], Clicked::Remote);
     assert!(
-        shown.contains(&"Mark seen · on that machine: not yet".to_owned()),
+        shown.contains(&"Put in group ▸ · hs is streamed: only on its own machine".to_owned()),
         "{shown:?}"
     );
-    assert!(!shown.iter().any(|s| s.starts_with("Snooze")), "{shown:?}");
+    assert!(
+        shown.contains(&"Mark seen · hs is streamed: only on its own machine".to_owned()),
+        "{shown:?}"
+    );
+}
+
+/// Put in group ▸ over a selection with other machines' sessions: each group, this machine's and then those only other machines have (named
+/// by a member's key), takes the tabs and sessions not in it already, by their keys; a line says first how many can be grouped of how many
+/// and why not the others (L2's "2 of 3: …"), and one says that a remote session's window takes its other panes along. Negative: with the
+/// count-out line left out, `1 of 3: …` was not there; with `elsewhere` not listed, ops had no line.
+#[test]
+fn put_in_group_takes_other_machines_sessions_and_counts_out_the_rest() {
+    let tabs = tabs();
+    let targets: Vec<&Tab> = tabs.iter().filter(|t| t.id == 5).collect();
+    let mut along = far("host-c", 7, "main:3 db", "");
+    along.others = 2;
+    along.group = Some("web".into());
+    let mut old = far("host-d", 1, "main:0 x", "");
+    old.out = Some(crate::far_group::TOO_OLD);
+    let fars = [along, old];
+    let m = add_menu_with(
+        &tabs,
+        &targets,
+        &fars,
+        &[("ops", "host-c/100-200/9"), ("api", "host-c/100-200/3")],
+        9,
+        &REACH,
+    );
+    assert_eq!(m.title, "put 3 tabs in");
+    assert_eq!(
+        labels(&m),
+        [
+            "2 of 3: hd's agent is older: update it there",
+            "hc · main:3 db: 2 more panes of its window go along",
+            "api",
+            "web  1 of 2",
+            "ops",
+            "-",
+            "New group from these…"
+        ]
+    );
+    let run = |label: &str| {
+        m.entries
+            .iter()
+            .find_map(|e| match e {
+                Entry::Item { label: l, run, .. } if l == label => Some(run.as_str().to_owned()),
+                _ => None,
+            })
+            .expect("the item")
+    };
+    assert!(
+        run("api").contains("bar-menu add @1 '\\$0:@5' host-c/100-200/7"),
+        "{}",
+        run("api")
+    );
+    // host-c's session is in web already: the docs tab alone
+    let web = run("web  1 of 2");
+    assert!(
+        web.contains("bar-menu add @3 '\\$0:@5'") && !web.contains("host-c"),
+        "{web}"
+    );
+    assert!(
+        run("ops").contains("bar-menu add host-c/100-200/9 '\\$0:@5' host-c/100-200/7"),
+        "{}",
+        run("ops")
+    );
+    assert!(!run("ops").contains("host-d"), "{}", run("ops"));
 }
 
 /// A selection's other machines' sessions by their keys, each checked, a machine of the configuration's and not this one, named as the
@@ -948,6 +1052,7 @@ fn far_sessions_are_read_by_checked_keys() {
         ended: Vec::new(),
         ended_since: 0,
         usage: false,
+        can_group: None,
     };
     let answered = far_of(&config, &keys, Some(std::slice::from_ref(&h)));
     assert_eq!(answered.len(), 1, "{answered:?}");

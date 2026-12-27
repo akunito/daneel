@@ -2267,6 +2267,17 @@ fn the_forced_key_never_marks_or_renames() {
         .replace(last, "seen) seen_verb 1-1 0 ;;\nhello) ask ;;"),
     )
     .expect("write");
+    // and one with `group` on the key's list: it reaches the verb (its stdin is empty: bad_group), which the real key never does (B4)
+    let copy_group = dir.join("agent-group");
+    std::fs::write(
+        &copy_group,
+        text.replace(
+            list,
+            "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | group) ;;",
+        )
+        .replace(last, "group) group_verb 1-1 set 0 ;;\nhello) ask ;;"),
+    )
+    .expect("write");
     // and one with View only on the key's list: it reaches it (no server: 22)
     let copy_look = dir.join("agent-look");
     std::fs::write(
@@ -2312,6 +2323,10 @@ fn the_forced_key_never_marks_or_renames() {
         "daneel-agent paste abc",
         "daneel-agent paste 1-1 0 abc",
         "daneel-agent peek abc",
+        // B4: grouping another machine's tabs is the person's own login only
+        "x group abc",
+        "daneel-agent group 1-1 set 0 abc",
+        "daneel-agent group 1-1 clear 0 abc",
     ];
     let mut real = Vec::new();
     for shell in shells() {
@@ -2321,12 +2336,203 @@ fn the_forced_key_never_marks_or_renames() {
     }
     let mutated = run(copy.to_str().unwrap(), "sh", asked[0]);
     let mutated_look = run(copy_look.to_str().unwrap(), "sh", "x look abc");
+    let mutated_group = run(copy_group.to_str().unwrap(), "sh", "x group abc");
     std::fs::remove_dir_all(dir).expect("rm");
     for (shell, a, r) in real {
         assert_eq!(r, (Some(2), "ERR unknown_verb\n".into()), "{shell} {a}");
     }
     assert_eq!(mutated, (Some(22), String::new()));
     assert_eq!(mutated_look, (Some(22), String::new()));
+    assert_eq!(mutated_group, (Some(2), "ERR bad_group\n".into()));
+}
+
+/// B4's `group`: the windows of the given panes get the name read on stdin, or lose their group, only on that server, only panes the snapshot
+/// shows (never a view's), each window in a call of its own; then that server's layout and saver run. A name tmux would mishandle is refused.
+#[test]
+fn group_sets_and_clears_the_windows_of_shown_panes_only_on_that_server() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-group");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    s.ok(&["new-window", "-t", "lab:1"]);
+    // a view's pane: its start command is a view's (PANE_FILTER leaves it out); no such program here, so its pane stays, dead, as listed.
+    // As separate words, as a view starts: one word with blanks is kept quoted, `"daneel view host-b 1-1 3"`, which the filter's `$` does not
+    // match (measured on 3.8a)
+    s.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    s.ok(&[
+        "new-window",
+        "-t",
+        "lab:2",
+        "daneel",
+        "view",
+        "host-b",
+        "1-1",
+        "3",
+    ]);
+    let pane = |w: &str| {
+        let p = s.ok(&["display-message", "-p", "-t", w, "#{pane_id}"]);
+        p.trim().trim_start_matches('%').to_owned()
+    };
+    let (a, b, v) = (pane("lab:0"), pane("lab:1"), pane("lab:2"));
+    let group = |w: &str| {
+        s.ok(&["show-options", "-wqv", "-t", w, "@daneel_group"])
+            .trim_end()
+            .to_owned()
+    };
+    let window = |w: &str| {
+        s.ok(&["display-message", "-p", "-t", w, "#{window_id}"])
+            .trim()
+            .to_owned()
+    };
+    // the layout and the saver of that server, each a file made, so that their run is seen
+    let rows = std::path::Path::new(s.sock()).with_extension("rows");
+    let saved = std::path::Path::new(s.sock()).with_extension("saved");
+    // another server's id: nothing changes (20)
+    assert_eq!(
+        mark_in("sh", s.sock(), &["group", "1-1", "set", &a], b"infra\n"),
+        (Some(20), String::new())
+    );
+    assert_eq!(group("lab:0"), "");
+    // without @daneel_rows and @daneel_save nothing runs after the set (their negative, R4 of the design's audit)
+    assert_eq!(
+        mark_in("sh", s.sock(), &["group", id, "set", &a], b"infra\n"),
+        (
+            Some(0),
+            format!("OK %{a} {}\nOK grouped\n", window("lab:0"))
+        )
+    );
+    assert_eq!(group("lab:0"), "infra");
+    assert!(!rows.exists() && !saved.exists());
+    s.ok(&[
+        "set-option",
+        "-g",
+        "@daneel_rows",
+        &format!("touch {}", rows.display()),
+    ]);
+    s.ok(&[
+        "set-option",
+        "-g",
+        "@daneel_save",
+        &format!("touch {}", saved.display()),
+    ]);
+    // a final `;` stays the name's (a command separator else, measured on 3.8a); a view's pane and a gone one are GONE, the others set
+    for shell in shells() {
+        let (rc, out) = mark_in(
+            shell,
+            s.sock(),
+            &["group", id, "set", &a, &b, &v, "999"],
+            b"web;\n",
+        );
+        assert_eq!(rc, Some(0), "{shell}");
+        assert_eq!(
+            out,
+            format!(
+                "OK %{a} {}\nOK %{b} {}\nGONE %{v}\nGONE %999\nOK grouped\n",
+                window("lab:0"),
+                window("lab:1")
+            ),
+            "{shell}"
+        );
+        assert_eq!(
+            (group("lab:0"), group("lab:1"), group("lab:2")),
+            ("web;".into(), "web;".into(), String::new()),
+            "{shell}"
+        );
+    }
+    s.ok(&["run-shell", "true"]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !(rows.exists() && saved.exists()) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20)); // sleep: run-shell -b's job ending
+    }
+    assert!(
+        rows.exists() && saved.exists(),
+        "the layout and the saver ran"
+    );
+    // clear: no stdin read, the group gone
+    assert_eq!(mark(s.sock(), &["group", id, "clear", &b]).0, Some(0));
+    assert_eq!(group("lab:1"), "");
+    assert_eq!(group("lab:0"), "web;");
+    // refusals, before tmux is asked anything
+    let long = "x".repeat(97);
+    for (args, input, want) in [
+        (
+            vec!["group", id, "set", &a],
+            &b"a#b\n"[..],
+            "ERR bad_group\n",
+        ),
+        (
+            vec!["group", id, "set", &a],
+            &b"%Y\n"[..],
+            "ERR bad_group\n",
+        ),
+        (
+            vec!["group", id, "set", &a],
+            &b"a\tb\n"[..],
+            "ERR bad_group\n",
+        ),
+        (vec!["group", id, "set", &a], &b"\n"[..], "ERR bad_group\n"),
+        (
+            vec!["group", id, "set", &a],
+            &b" a\n"[..],
+            "ERR bad_group\n",
+        ),
+        (
+            vec!["group", id, "set", &a],
+            &b"a\nb\n"[..],
+            "ERR bad_group\n",
+        ),
+        (vec!["group", id, "set", &a], &b""[..], "ERR bad_group\n"),
+        // bytes after the name's line without a line end of their own (audit of B4's build, NIT 5)
+        (
+            vec!["group", id, "set", &a],
+            &b"a\nb"[..],
+            "ERR bad_group\n",
+        ),
+        (
+            vec!["group", id, "set", &a],
+            long.as_bytes(),
+            "ERR bad_group\n",
+        ),
+        (vec!["group", id, "move", &a], &b"a\n"[..], "ERR bad_op\n"),
+        (
+            vec!["group", "x", "set", &a],
+            &b"a\n"[..],
+            "ERR bad_server\n",
+        ),
+        (
+            vec!["group", id, "set", "%1"],
+            &b"a\n"[..],
+            "ERR bad_pane\n",
+        ),
+        (vec!["group", id, "set"], &b"a\n"[..], "ERR bad_pane\n"),
+    ] {
+        for shell in shells() {
+            assert_eq!(
+                mark_in(shell, s.sock(), &args, input),
+                (Some(2), want.into()),
+                "{shell} {args:?} {input:?}"
+            );
+        }
+    }
+    let many: Vec<String> = (0..65).map(|n| n.to_string()).collect();
+    let mut args = vec!["group", id, "clear"];
+    args.extend(many.iter().map(String::as_str));
+    assert_eq!(mark(s.sock(), &args), (Some(2), "ERR bad_pane\n".into()));
+    // the name of 96 bytes is the longest taken (its negative: 97 above)
+    let at_most = "y".repeat(96) + "\n";
+    assert_eq!(
+        mark_in(
+            "sh",
+            s.sock(),
+            &["group", id, "set", &a],
+            at_most.as_bytes()
+        )
+        .0,
+        Some(0)
+    );
+    assert_eq!(group("lab:0"), "y".repeat(96));
 }
 
 /// The agent run with `input` on its stdin, under `shell` (paste reads its text there).

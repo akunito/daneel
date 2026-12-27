@@ -30,9 +30,10 @@ pub(crate) enum Named {
         server: ServerId,
         pane: i64,
     },
-    /// Not a tab's name: the group that the selection's tabs of this machine go into (Put in group…).
+    /// Not a tab's name: the group that the selection's tabs go into (Put in group…): this machine's, and other machines' by their keys.
     Group {
         windows: Tabs,
+        far: Vec<String>,
     },
 }
 
@@ -175,10 +176,16 @@ pub enum Then {
         act: daneel_client::bar_menu::door::Act,
         windows: Tabs,
     },
-    /// The selection's Put in group…: these tabs into that group (`daneel group set`).
+    /// The selection's Put in group…: these tabs into that group (`daneel group set`), and other machines' sessions by their keys (far_group).
     PutInGroup {
         name: String,
         windows: Tabs,
+        far: Vec<String>,
+    },
+    /// The selection's Take out: these tabs, and other machines' sessions, out of their groups.
+    TakeOut {
+        windows: Tabs,
+        far: Vec<String>,
     },
 }
 

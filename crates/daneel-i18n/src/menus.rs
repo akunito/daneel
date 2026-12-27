@@ -248,8 +248,64 @@ crate::texts! {
     REMOTE_NONE = "None";
     /// after the item of the setting in force in that submenu, which is dim
     REMOTE_NOW = "as now";
-    /// why an item over another machine's session is dim: it would run a command on that machine, which comes later
-    ON_THAT_MACHINE_NOT_YET = "on that machine: not yet";
+    /// why an item over another machine's session is dim: it ends or moves processes there, which only that machine's own bar does; {0} the
+    /// machine as shown
+    ONLY_THERE = "on {0}: only on its own machine";
+    /// the same where they are of several machines
+    ONLY_EACH = "only on each tab's own machine";
+    /// the same for Send a message…, which is not built for any tab yet
+    FAR_SEND_UNBUILT = "Send a message… · sending is not built yet";
+    /// the selection's menu, under its items, where other machines' sessions are chosen: what leaves them out
+    FAR_LEFT_OUT = "Export, Restart, Close and side by side: only on each tab's own machine";
+    /// Put in group ▸'s line where some chosen sessions cannot be grouped from here; {0} how many can, {1} of how many, {2} why the first
+    /// that cannot
+    SOME_OF_WHY = "{0} of {1}: {2}";
+    /// Put in group ▸'s line for a remote session whose window holds more panes, which a group takes along; {0} the session as listed, {1}
+    /// how many more
+    ALONG = "{0}: {1} more panes of its window go along";
+    /// the toast after Put in group over other machines' sessions; {0} the group's name
+    FAR_PUT = "Into {0}";
+    /// the same after Take out
+    FAR_OUT = "Out of their groups";
+    /// the same after Mark seen
+    FAR_SEEN = "Marked seen";
+    /// such a toast where all were done; {0} what was done, {1} how many tabs
+    FAR_ALL = "{0}: {1}";
+    /// where some were not; {0} what was done, {1} how many were, {2} of how many, {3} why not, machine by machine
+    FAR_SOME = "{0}: {1} of {2} · {3}";
+    /// why a tab of another machine was not done, each with {0} the machine as shown: the pane is gone there, or the snapshot does not show
+    /// it
+    WHY_GONE = "on {0}: that tab is gone";
+    /// its agent does not have the verb
+    WHY_TOO_OLD = "{0}'s agent is older: update it there";
+    /// its agent comes along with every call (hosts.<n>.deliver = "streamed")
+    WHY_STREAMED = "{0} is streamed: only on its own machine";
+    /// no tmux server answers there: nothing changed
+    WHY_NO_TMUX = "on {0}: no tmux server answers there, nothing changed";
+    /// its agent refused for another reason
+    WHY_AGENT = "on {0}: its agent refused, nothing changed";
+    /// the name breaks the group name rule there
+    WHY_BAD_NAME = "on {0}: that name is not a group's";
+    /// the machine left the configuration
+    WHY_UNCONFIGURED = "{0} is not in the configuration any more";
+    /// its agent refused, with an id of its own; {1} that id
+    WHY_REFUSED = "on {0}: refused ({1})";
+    /// its tmux server started again since the bar read it
+    WHY_CHANGED = "on {0}: its tmux started again, nothing changed";
+    /// ssh could not connect or log in there
+    WHY_NOT_REACHED = "{0} not reached: nothing was asked";
+    /// no answer in time, or the connection lost once the command went
+    WHY_UNKNOWN = "on {0}: no answer in time, it may or may not be done: look at its pill";
+    /// the agent could not confirm it
+    WHY_UNCONFIRMED = "on {0}: not confirmed, look at its pill";
+    /// another error, as said; {1} what
+    WHY_SAID = "on {0}: {1}";
+    /// Mark seen over another machine's tab that is not done any more there
+    NOTHING_TO_SEE = "nothing done to mark there";
+    /// a tab of this machine that was not done; {0} why
+    WHY_HERE = "here: {0}";
+    /// a remote pill dropped anywhere but on a group's name
+    FAR_ORDER = "remote tabs keep their machine's order";
 
     @plural SIDE_VIEWS_END "after side by side: joined tabs that another machine was viewing, whose view ended with their window; {0}: their names" = ["the view of {0} from another machine ends", "the views of {0} from other machines end"];
     @plural VIEWS_STAY "the Restart question's line for tabs that show another machine; {0}: how many" = ["{0} view of another machine is not restarted", "{0} views of other machines are not restarted"];
@@ -262,7 +318,6 @@ crate::texts! {
     @plural TABS_PIECE "a menu's title: how many tabs it acts on; {0}: how many" = ["{0} tab", "{0} tabs"];
     @plural WHOLE_GROUPS "after it: groups with every tab in the menu's set; {0}: how many" = [" · {0} whole group", " · {0} whole groups"];
     @plural MACHINES "after it, when there is more than one: the machines of those tabs; {0}: how many" = [" · {0} machine", " · {0} machines"];
-    @plural REMOTE_LEFT_OUT "the selection's menu, under its items: chosen sessions of other machines, which the items but Snooze leave out; {0}: how many" = ["{0} of another machine: only Snooze reaches it yet", "{0} of other machines: only Snooze reaches them yet"];
     @plural COUNTS_ASKS "the counts menu's title, after its head: panes that ask" = ["{0} asks", "{0} asks"], ["{0} pregunta", "{0} preguntas"], ["{0} pyta", "{0} pytają", "{0} pyta"];
     @plural COUNTS_ERRORS [same] "the counts menu's title: panes with an error" = ["{0} error", "{0} error"], ["{0} error", "{0} errores"], ["{0} błąd", "{0} błędy", "{0} błędów"];
     @plural COUNTS_DONE "the counts menu's title: panes that are done" = ["{0} done", "{0} done"], ["{0} hecho", "{0} hechos"], ["{0} zrobiony", "{0} zrobione", "{0} zrobionych"];

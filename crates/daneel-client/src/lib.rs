@@ -23,6 +23,7 @@ mod desktop;
 mod doctor;
 pub mod ended;
 pub mod export;
+pub mod far_group;
 pub mod fix;
 pub mod folder;
 #[cfg(test)]

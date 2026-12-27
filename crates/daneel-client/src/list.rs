@@ -135,6 +135,11 @@ pub(crate) fn host_json(
             ("rejected".to_owned(), Value::Int(r.rejected as i64)),
             // the agent that answered: a service's own connection may still run the one of before a deploy (doctor compares)
             ("agent".to_owned(), Value::from(r.agent.version.as_str())),
+            // what a remote tab's Put in group asks first (far_group.rs CAPABILITY): an older agent is counted out before any login
+            (
+                "group_verb".to_owned(),
+                Value::Bool(r.agent.can(crate::far_group::CAPABILITY)),
+            ),
             (
                 "panes".to_owned(),
                 Value::Array(

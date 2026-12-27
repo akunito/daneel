@@ -112,7 +112,10 @@ fn the_menu_acts_on_this_machines_chosen_tabs() {
     assert!(p.sel_menu.is_some() && p.menu.is_none());
     let t = text(&mut p, 100, 24);
     assert!(t.contains(" 3 selected "), "{t}");
-    assert!(t.contains("1 of another machine left out"), "{t}");
+    assert!(
+        t.contains("1 of another machine left out but for Put in group… and Take out"),
+        "{t}"
+    );
     assert!(
         t.contains("Close…") && t.contains("Restart…") && t.contains("Put in group…"),
         "{t}"
@@ -183,7 +186,8 @@ fn the_menu_acts_on_this_machines_chosen_tabs() {
             windows: Tabs {
                 server: 1,
                 ids: vec![6]
-            }
+            },
+            far: Vec::new()
         }
     );
     // only another machine's: every item dim, and says why
@@ -249,4 +253,59 @@ fn a_right_click_on_a_chosen_row_is_the_selection() {
     assert!(p.sel_menu.is_none() && names(&p) == ["api"]);
     assert_eq!(p.mouse(click(deploy)), Then::Stay);
     assert!(p.menu.is_some() && p.sel_menu.is_none());
+}
+
+/// Another machine's chosen rows (plans' B4, L4): Put in group… takes them by their keys (`HOST/PID-START/PANE`) with this machine's tabs,
+/// Take out those of them in a group; the rest of the menu stays this machine's, and its line says so. Negative: with `chosen_far` left out
+/// of Put in group…, the line said `put 1 in group` and the keys were not in its answer.
+#[test]
+fn another_machines_rows_go_into_a_group_and_out_of_it_there() {
+    let mut p = panel(&answer());
+    for row in ["db", "front", "notes"] {
+        cursor_on(&mut p, row);
+        p.key(Key::Char('a'));
+    }
+    p.key(Key::Char('.'));
+    let t = text(&mut p, 100, 24);
+    assert!(
+        t.contains("2 of another machine left out but for Put in group… and Take out"),
+        "{t}"
+    );
+    p.key(Key::Char('g'));
+    assert!(text(&mut p, 100, 24).contains("put 3 in group"));
+    // the line holds the first chosen row's group (db's infra): typed over
+    for _ in 0.."infra".len() {
+        p.key(Key::Backspace);
+    }
+    for c in "ops".chars() {
+        p.key(Key::Char(c));
+    }
+    let Then::PutInGroup { name, windows, far } = p.key(Key::Enter) else {
+        panic!("not Put in group")
+    };
+    assert_eq!((name.as_str(), windows.ids.as_slice()), ("ops", &[6][..]));
+    assert_eq!(far.len(), 2, "{far:?}");
+    assert!(
+        far.iter()
+            .all(|k| k.starts_with("host-b/") && daneel_client::remote::key_parts(k).is_some()),
+        "{far:?}"
+    );
+    // Take out: db and front are in groups there, notes is in none here
+    p.end_selection();
+    for row in ["db", "front", "notes"] {
+        cursor_on(&mut p, row);
+        p.key(Key::Char('a'));
+    }
+    p.key(Key::Char('.'));
+    let Then::TakeOut { windows, far } = p.key(Key::Char('o')) else {
+        panic!("not Take out")
+    };
+    assert!(windows.ids.is_empty());
+    assert_eq!(far.len(), 2, "{far:?}");
+    // only notes: nothing of it is in a group, Take out is dim and says so
+    cursor_on(&mut p, "notes");
+    p.key(Key::Char('a'));
+    p.key(Key::Char('.'));
+    assert_eq!(p.key(Key::Char('o')), Then::Stay);
+    assert!(text(&mut p, 100, 24).contains("none of them is in a group"));
 }

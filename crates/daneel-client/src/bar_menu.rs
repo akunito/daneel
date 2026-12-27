@@ -20,10 +20,14 @@
 //!
 //! Show side by side in one tab joins two to four of this machine's tabs into the first (side.rs): never a view's or another machine's.
 //!
+//! Other machines' sessions (remote pills) are in a selection by their keys: Put in group ▸, Take out and Mark seen reach them there
+//! (far.rs), Snooze through this machine's service.
+//!
 //! Still to come, of what the owner asked for: Send a message…, a group's menu by keyboard, and the menus in the panel.
 
 pub mod close;
 pub mod door;
+pub mod far;
 pub mod side;
 
 use crate::group::Looks;
@@ -88,6 +92,13 @@ pub struct Far {
     /// As a tab's (`ask`, `done`, …): what Snooze and Mark seen hold for.
     pub state: String,
     pub snoozed: bool,
+    /// Its group there, as the service has it: what Take out holds for.
+    pub group: Option<String>,
+    /// The other panes of its window there: a group takes the window, and them with it (L2).
+    pub others: usize,
+    /// Why it cannot be grouped from here (far.rs `counted_out`: streamed, an older agent); Mark seen goes by the person's login all the
+    /// same, but for a streamed one.
+    pub out: Option<&'static str>,
 }
 
 impl Far {
@@ -249,12 +260,18 @@ pub struct Reach<'a> {
 
 impl Reach<'_> {
     fn words(&self, head: &[&str], ids: &[u32]) -> ShellLine {
+        self.words_far(head, ids, &[])
+    }
+
+    /// `words` with other machines' sessions after the tabs, by their keys (checked again by the verb).
+    fn words_far(&self, head: &[&str], ids: &[u32], keys: &[&str]) -> ShellLine {
         let ids = ids.iter().map(|id| format!("{}:@{id}", self.session));
         let words: Vec<String> = [self.program, "bar-menu"]
             .iter()
             .chain(head)
             .map(|w| (*w).to_owned())
             .chain(ids)
+            .chain(keys.iter().map(|k| (*k).to_owned()))
             .collect();
         ShellLine::new(words.iter().map(String::as_str))
     }
@@ -267,27 +284,48 @@ impl Reach<'_> {
     /// `run` with other machines' sessions after the tabs, by their keys (checked again by the verb: snooze_each).
     fn run_far(&self, head: &[&str], ids: &[u32], keys: &[&str]) -> TmuxLine {
         let who = [("DANEEL_CLIENT", Value::Format("#{client_name}"))];
-        let tabs = ids.iter().map(|id| format!("{}:@{id}", self.session));
-        let words: Vec<String> = [self.program, "bar-menu"]
-            .iter()
-            .chain(head)
-            .map(|w| (*w).to_owned())
-            .chain(tabs)
-            .chain(keys.iter().map(|k| (*k).to_owned()))
-            .collect();
-        TmuxLine::background(&who, &ShellLine::new(words.iter().map(String::as_str)))
+        TmuxLine::background(&who, &self.words_far(head, ids, keys))
     }
 }
 
-/// Dim, saying why: an item over other machines' sessions alone that would run something on that machine (B4 of the plans' remote pills).
-fn not_yet(label: &str, key: &'static str) -> Entry {
+/// Dim, saying why.
+fn dim(label: &str, why: &str, key: &'static str) -> Entry {
     Entry::Item {
-        label: format!("{label} · {}", text::ON_THAT_MACHINE_NOT_YET.get()),
+        label: format!("{label} · {why}"),
         key,
         run: TmuxLine::default(),
         grey: true,
         unbuilt: false,
     }
+}
+
+/// Why Export, Restart, Close and side by side leave other machines' sessions out: they end or move processes there, or read them whole,
+/// which that machine's own bar does (plans' B4, item 1): `on host-b: only on its own machine`, or for several machines each's own.
+fn only_there(far: &[Far]) -> String {
+    match far.first() {
+        Some(f)
+            if far
+                .iter()
+                .all(|o| o.key.split('/').next() == f.key.split('/').next()) =>
+        {
+            text::ONLY_THERE.fill(&[&f.label]).to_string()
+        }
+        _ => text::ONLY_EACH.get().to_owned(),
+    }
+}
+
+/// Why none of `far` can be grouped from here: the first one's reason.
+fn far_out_why(far: &[Far]) -> String {
+    far.iter()
+        .find_map(|f| {
+            f.out.map(|id| {
+                far::why_text(
+                    &f.label,
+                    &far::Why::Was(crate::far_group::Outcome::Refused(id)),
+                )
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// How many of other machines' sessions a menu lists by name before it says how many more.
@@ -332,12 +370,24 @@ fn counted(label: &str, some: usize, all: usize) -> String {
 
 /// A prompt whose answer a verb takes from the variable; `asks` holds numbers only. `typed`: a window whose group's name is there already.
 fn prompt(r: &Reach, asks: &str, head: &str, ids: &[u32], typed: Option<u32>) -> TmuxLine {
+    prompt_far(r, asks, head, ids, &[], typed)
+}
+
+/// `prompt` with other machines' sessions after the tabs.
+fn prompt_far(
+    r: &Reach,
+    asks: &str,
+    head: &str,
+    ids: &[u32],
+    keys: &[&str],
+    typed: Option<u32>,
+) -> TmuxLine {
     let env = [
         ("DANEEL_CLIENT", Value::Format("#{client_name}")),
         ("DANEEL_PROMPTED", Value::Format("#{client_pid}")),
     ];
     let into = (NAMED, Value::Format("#{client_pid}"));
-    let line = r.words(&[head], ids);
+    let line = r.words_far(&[head], ids, keys);
     // tmux puts nothing between the question and what is typed
     let asks = format!("{asks} ");
     match typed {
@@ -413,10 +463,11 @@ pub fn menu(
     menu_with(tabs, targets, &[], clicked, chosen, looks, r, columns)
 }
 
-/// The same with other machines' sessions of the selection (`far`), listed machine first under the title. What would run on that machine
-/// (Put in group, Take out, Mark seen, Export, Restart, Close) acts on this machine's tabs alone, counted against them all and said under the
-/// items, or is dim with "on that machine: not yet" where there is no tab of this machine; Snooze acts on theirs too, as this machine's service
-/// keeps the list (the panel's selection counts them out the same way: daneel-tui choose_tests.rs).
+/// The same with other machines' sessions of the selection (`far`), listed machine first under the title. Put in group ▸ and Take out
+/// reach theirs through far_group, Mark seen through their agents' `seen` (far.rs, over the person's own login), Snooze through this
+/// machine's service; what cannot be grouped from here (streamed, an older agent) is counted out with its reason. Export, Restart, Close and
+/// side by side act on this machine's tabs alone, counted against them all and said under the items, or are dim with "on host-b: only on
+/// its own machine" where there is no tab of this machine (plans' B4: they end, move or read whole another machine's processes).
 #[allow(
     clippy::too_many_arguments,
     reason = "menu's seven and the other machines' sessions"
@@ -523,20 +574,31 @@ pub fn menu_with(
             ));
         }
     }
-    if ids.is_empty() {
-        entries.push(not_yet(text::PUT_IN_GROUP.get(), "p"));
+    // other machines' sessions by their keys, grouped there through far_group (plans' B4); what cannot be is counted out
+    let groupable: Vec<&str> = far
+        .iter()
+        .filter(|f| f.out.is_none())
+        .map(|f| f.key.as_str())
+        .collect();
+    if ids.is_empty() && groupable.is_empty() {
+        entries.push(dim(text::PUT_IN_GROUP.get(), &far_out_why(far), "p"));
     } else {
         entries.push(item(
-            counted(text::PUT_IN_GROUP.get(), ids.len(), all),
+            counted(text::PUT_IN_GROUP.get(), ids.len() + groupable.len(), all),
             "p",
-            r.run(&["add-menu", r.session, r.x], &ids),
+            r.run_far(&["add-menu", r.session, r.x], &ids, &groupable),
         ));
     }
-    if !grouped.is_empty() {
+    let far_grouped: Vec<&str> = far
+        .iter()
+        .filter(|f| f.out.is_none() && f.group.is_some())
+        .map(|f| f.key.as_str())
+        .collect();
+    if !grouped.is_empty() || !far_grouped.is_empty() {
         entries.push(item(
-            counted(text::TAKE_OUT.get(), grouped.len(), all),
+            counted(text::TAKE_OUT.get(), grouped.len() + far_grouped.len(), all),
             "o",
-            r.run(&["out"], &grouped),
+            r.run_far(&["out"], &grouped, &far_grouped),
         ));
     }
     let done: Vec<u32> = targets
@@ -545,15 +607,20 @@ pub fn menu_with(
         .map(|t| t.id)
         .collect();
     let seen = daneel_i18n::rowmenu::MARK_SEEN.get();
-    if !done.is_empty() {
+    // another machine's by its agent's `seen`, over the person's own login (far.rs): never a streamed one's, whose agent keeps nothing
+    let far_done: Vec<&str> = far
+        .iter()
+        .filter(|f| f.state == "done" && f.out != Some(crate::far_group::STREAMED))
+        .map(|f| f.key.as_str())
+        .collect();
+    if !done.is_empty() || !far_done.is_empty() {
         entries.push(item(
-            counted(seen, done.len(), all),
+            counted(seen, done.len() + far_done.len(), all),
             "x",
-            r.run(&["seen"], &done),
+            r.run_far(&["seen"], &done, &far_done),
         ));
     } else if far.iter().any(|f| f.state == "done") {
-        // another machine's seen goes over ssh to it (own::seen_there): B4's
-        entries.push(not_yet(seen, "x"));
+        entries.push(dim(seen, &far_out_why(far), "x"));
     }
     // as a tab's Snooze, which is greyed where it does not ask; another machine's too: this machine's service keeps the list
     let asking: Vec<u32> = targets
@@ -575,7 +642,11 @@ pub fn menu_with(
         ));
     }
     if ids.is_empty() {
-        entries.push(not_yet(daneel_i18n::rowmenu::EXPORT_AS.get(), "e"));
+        entries.push(dim(
+            daneel_i18n::rowmenu::EXPORT_AS.get(),
+            &only_there(far),
+            "e",
+        ));
     } else {
         entries.push(item(
             counted(daneel_i18n::rowmenu::EXPORT_AS.get(), ids.len(), all),
@@ -603,19 +674,17 @@ pub fn menu_with(
             ask("restart"),
         ));
     } else if ids.is_empty() {
-        entries.push(not_yet(text::RESTART_TABS.get(), "R"));
+        entries.push(dim(text::RESTART_TABS.get(), &only_there(far), "R"));
     }
     if ids.is_empty() {
-        entries.push(not_yet(text::CLOSE_TABS.get(), CLOSE_KEY));
+        entries.push(dim(text::CLOSE_TABS.get(), &only_there(far), CLOSE_KEY));
     } else {
         entries.push(item(text::CLOSE_TABS.get().to_owned(), "X", ask("close")));
     }
     if !far.is_empty() && !ids.is_empty() {
         entries.push(Entry::Said {
             mark: None,
-            text: text::REMOTE_LEFT_OUT
-                .fill(far.len() as u64, &[&far.len()])
-                .to_string(),
+            text: text::FAR_LEFT_OUT.get().to_owned(),
             ink: None,
         });
     }
@@ -633,45 +702,108 @@ pub fn menu_with(
 /// Put in group ▸: a line a group that would take one of them, as many as `rows` of room hold (a menu that does not fit is not drawn at
 /// all), then the new group, which always has its line.
 pub fn add_menu(tabs: &[Tab], targets: &[&Tab], rows: usize, r: &Reach) -> Menu {
+    add_menu_with(tabs, targets, &[], &[], rows, r)
+}
+
+/// The same with other machines' sessions (`far`) among them, and the groups that only other machines have (`elsewhere`: a name and a
+/// member's key, which the verb reads the name back by). Where some cannot be grouped from here a line says `2 of 3: why` first, and a
+/// remote session whose window holds more panes says they go along (a group is a window's, L2).
+pub fn add_menu_with(
+    tabs: &[Tab],
+    targets: &[&Tab],
+    far: &[Far],
+    elsewhere: &[(&str, &str)],
+    rows: usize,
+    r: &Reach,
+) -> Menu {
     const KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
     // one tab by its name, several by their number: the first menu said what they are
-    let what = match targets {
-        [one] => one.name.clone(),
+    let what = match (targets, far) {
+        ([one], []) => one.name.clone(),
+        ([], [one]) => one.line(),
         _ => {
-            let n = targets.len() as u64;
+            let n = (targets.len() + far.len()) as u64;
             text::TABS_PIECE.fill(n, &[&n]).to_string()
         }
     };
-    let mut entries: Vec<Entry> = joins(tabs, targets)
-        .into_iter()
-        .take(rows.saturating_sub(1))
-        .enumerate()
-        .map(|(n, (name, window, ids))| {
-            let window = format!("@{window}");
-            item(
-                // no ▸: none opens a submenu (a name that begins with `-` is kept from tmux's grey by argv_for)
-                counted(name, ids.len(), targets.len()),
-                KEYS.get(n).copied().unwrap_or(""),
-                r.run(&["add", &window], &ids),
-            )
-        })
-        .collect();
-    if !entries.is_empty() && entries.len() + 1 < rows {
+    let groupable: Vec<&Far> = far.iter().filter(|f| f.out.is_none()).collect();
+    let can = targets.len() + groupable.len();
+    let mut entries: Vec<Entry> = Vec::new();
+    if groupable.len() < far.len() {
+        entries.push(Entry::Said {
+            mark: None,
+            text: text::SOME_OF_WHY
+                .fill(&[&can, &(targets.len() + far.len()), &far_out_why(far)])
+                .to_string(),
+            ink: None,
+        });
+    }
+    for f in groupable.iter().filter(|f| f.others > 0).take(2) {
+        entries.push(Entry::Said {
+            mark: None,
+            text: text::ALONG.fill(&[&f.line(), &f.others]).to_string(),
+            ink: None,
+        });
+    }
+    let said = entries.len();
+    // this machine's groups by one of their windows, then the others' by one of their sessions; each with the targets not in it
+    let mut names: Vec<(&str, String)> = Vec::new();
+    for t in tabs {
+        if let Some(name) = t.group.as_deref()
+            && !names.iter().any(|g| g.0 == name)
+        {
+            names.push((name, format!("@{}", t.id)));
+        }
+    }
+    for &(name, member) in elsewhere {
+        if !names.iter().any(|g| g.0 == name) {
+            names.push((name, member.to_owned()));
+        }
+    }
+    let room = rows.saturating_sub(1 + said);
+    let mut n = 0;
+    for (name, member) in &names {
+        if n == room {
+            break;
+        }
+        let ids: Vec<u32> = targets
+            .iter()
+            .filter(|t| t.group.as_deref() != Some(name))
+            .map(|t| t.id)
+            .collect();
+        let keys: Vec<&str> = groupable
+            .iter()
+            .filter(|f| f.group.as_deref() != Some(name))
+            .map(|f| f.key.as_str())
+            .collect();
+        if ids.is_empty() && keys.is_empty() {
+            continue;
+        }
+        entries.push(item(
+            // no ▸: none opens a submenu (a name that begins with `-` is kept from tmux's grey by argv_for)
+            counted(name, ids.len() + keys.len(), can),
+            KEYS.get(n).copied().unwrap_or(""),
+            r.run_far(&["add", member], &ids, &keys),
+        ));
+        n += 1;
+    }
+    if entries.len() > said && entries.len() + 1 < rows {
         entries.push(Entry::Line);
     }
     let ids: Vec<u32> = targets.iter().map(|t| t.id).collect();
-    let new = if ids.len() == 1 {
+    let keys: Vec<&str> = groupable.iter().map(|f| f.key.as_str()).collect();
+    let new = if can == 1 {
         &text::NEW_GROUP_THIS
     } else {
         &text::NEW_GROUP_THESE
     };
-    let n = ids.len() as u64;
+    let n = can as u64;
     let many = text::TABS_PIECE.fill(n, &[&n]).to_string();
     let asks = text::NEW_GROUP_PROMPT.fill(&[&many]).to_string();
     entries.push(item(
         new.get().to_owned(),
         "n",
-        prompt(r, &asks, "named", &ids, None),
+        prompt_far(r, &asks, "named", &ids, &keys, None),
     ));
     Menu {
         title: text::PUT_TITLE.fill(&[&what]).to_string(),
@@ -1031,21 +1163,11 @@ pub fn open_remote(
     program: &str,
     runtime: Option<&std::path::Path>,
 ) -> Result<(), Error> {
-    let session = tmux(
-        config,
-        &["display-message", "-p", "-c", client_name, "#{session_id}"],
-    )?;
-    let session = session.trim_end();
-    if !session
-        .strip_prefix('$')
-        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return Err(Error::new(Code::PaneGone, "that client is gone"));
-    }
+    let session = client_session(config, client_name)?;
     open_at(
         config,
         client_name,
-        session,
+        &session,
         Clicked::Remote,
         x,
         program,
@@ -1074,6 +1196,9 @@ pub fn far_of(
             named: String::new(),
             state: String::new(),
             snoozed: false,
+            group: None,
+            others: 0,
+            out: far::counted_out(conf, hosts),
         };
         if let Some(hosts) = hosts {
             let row = hosts.iter().find(|h| h.name == host).and_then(|h| {
@@ -1086,6 +1211,23 @@ pub fn far_of(
                     .find(|p| same && p.pane_id == i64::from(pane))
             });
             let Some(row) = row else { continue };
+            far.group.clone_from(&row.group);
+            // its window's other panes as the service lists them, each once (a session group lists a pane in each of its sessions)
+            if let Some(h) = hosts.iter().find(|h| h.name == host) {
+                let mut others: Vec<i64> = h
+                    .panes
+                    .iter()
+                    .filter(|p| {
+                        p.session == row.session
+                            && p.window == row.window
+                            && p.pane_id != row.pane_id
+                    })
+                    .map(|p| p.pane_id)
+                    .collect();
+                others.sort_unstable();
+                others.dedup();
+                far.others = others.len();
+            }
             use daneel_core::state::AgentState as S;
             far.named = format!("{}:{} {}", row.session, row.window, row.window_name);
             far.state = match row.state {
@@ -1163,7 +1305,60 @@ fn open_at(
     )
 }
 
-/// The Put in group ▸ submenu over those windows.
+/// The service's answer, for what other machines' sessions are (`far_of`, far.rs): none where it gives none.
+pub fn far_hosts(
+    config: &Config,
+    runtime: Option<&std::path::Path>,
+) -> Option<Vec<crate::panel::HostPanes>> {
+    runtime.and_then(|r| match crate::panel_now(config, r) {
+        crate::panel::Answer::Hosts(h) => Some(h),
+        _ => None,
+    })
+}
+
+/// The groups of other machines' sessions as the service has them, each once with one member's key (`HOST/SERVER/PANE`), in the hosts'
+/// order: what Put in group ▸ offers beside this machine's.
+pub fn far_groups(config: &Config, hosts: &[crate::panel::HostPanes]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for h in hosts {
+        let (Some(s), true) = (
+            h.server,
+            config.enabled_hosts().any(|c| c.name == h.name && !c.local),
+        ) else {
+            continue;
+        };
+        for p in &h.panes {
+            if let Some(g) = p.group.as_deref().filter(|g| group::name_ok(g))
+                && !out.iter().any(|o| o.0 == g)
+            {
+                out.push((
+                    g.to_owned(),
+                    format!("{}/{}-{}/{}", h.name, s.pid, s.start_time, p.pane_id),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The session the client looks at, `$N`.
+fn client_session(config: &Config, client_name: &str) -> Result<String, Error> {
+    let session = tmux(
+        config,
+        &["display-message", "-p", "-c", client_name, "#{session_id}"],
+    )?;
+    let session = session.trim_end();
+    if !session
+        .strip_prefix('$')
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(Error::new(Code::PaneGone, "that client is gone"));
+    }
+    Ok(session.to_owned())
+}
+
+/// The Put in group ▸ submenu over those windows, other machines' sessions among them by their keys; `session` `=`: the client's (a
+/// remote pill's menu, which knows none; not `-`, which the arguments refuse as an option).
 pub fn open_add(
     config: &Config,
     client_name: &str,
@@ -1171,14 +1366,45 @@ pub fn open_add(
     x: &str,
     windows: &[&str],
     program: &str,
+    runtime: Option<&std::path::Path>,
 ) -> Result<(), Error> {
     let c = client(config, client_name)?;
+    let own;
+    let session = if session == "=" {
+        own = client_session(config, client_name)?;
+        own.as_str()
+    } else {
+        session
+    };
     let tabs = read(config, session)?;
     let ids: Vec<u32> = windows.iter().filter_map(|w| number(w)).collect();
     let targets: Vec<&Tab> = tabs.iter().filter(|t| ids.contains(&t.id)).collect();
-    if targets.is_empty() {
+    let keys: Vec<String> = windows
+        .iter()
+        .filter(|w| w.contains('/'))
+        .map(|w| (*w).to_owned())
+        .collect();
+    let hosts = if keys.is_empty() {
+        None
+    } else {
+        far_hosts(config, runtime)
+    };
+    let far = if keys.is_empty() {
+        Vec::new()
+    } else {
+        far_of(config, &keys, hosts.as_deref())
+    };
+    if targets.is_empty() && far.is_empty() {
         return Ok(());
     }
+    let others = hosts
+        .as_deref()
+        .map(|h| far_groups(config, h))
+        .unwrap_or_default();
+    let elsewhere: Vec<(&str, &str)> = others
+        .iter()
+        .map(|(g, k)| (g.as_str(), k.as_str()))
+        .collect();
     let r = Reach {
         program,
         session,
@@ -1189,11 +1415,11 @@ pub fn open_add(
     let rows = c.height.saturating_sub(2) as usize;
     show(
         config,
-        add_menu(&tabs, &targets, rows, &r),
+        add_menu_with(&tabs, &targets, &far, &elsewhere, rows, &r),
         &c,
         x,
         &[],
-        targets.len(),
+        targets.len() + far.len(),
         false,
     )
 }
@@ -1571,24 +1797,193 @@ pub fn seen_each(config: &Config, windows: &[&str]) -> Vec<Result<String, Error>
         .collect()
 }
 
-/// Those tabs, done ones, seen.
-pub fn seen(config: &Config, windows: &[&str]) -> Result<(), Error> {
-    summed(&seen_each(config, windows), &text::SEEN_SOME).map(drop)
+/// This machine's tabs (`$S:@N`) and other machines' sessions (keys, with a `/`) of a verb's words.
+fn split<'a>(windows: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) {
+    windows.iter().partition(|w| !w.contains('/'))
 }
 
-/// Into the group that `member` is in, read here.
-pub fn add(config: &Config, member: &str, windows: &[&str]) -> Result<(), Error> {
+/// Where other machines' sessions were in it, the whole operation said in one toast (far.rs `said`): told as done where all were, else
+/// returned as the error that the menu's caller tells. Where none were, this machine's part as it came.
+fn far_said(
+    config: &Config,
+    client: &str,
+    what: &str,
+    n: usize,
+    here: Result<(), Error>,
+    far: &[far::One],
+) -> Result<(), Error> {
+    if far.is_empty() {
+        return here;
+    }
+    let code = here.as_ref().err().map(|e| e.code);
+    let part = far::Here {
+        done: if here.is_ok() { n } else { 0 },
+        all: n,
+        why: here.err().map(|e| e.message),
+    };
+    let (all, said) = far::said(what, &part, far);
+    if all {
+        crate::own::tell(config, client, crate::toast::Kind::Result, "group", &said);
+        Ok(())
+    } else {
+        Err(Error::new(code.unwrap_or(Code::Unknown), said))
+    }
+}
+
+/// Those tabs, done ones, seen; other machines' by their agents' `seen` (far.rs).
+pub fn seen(config: &Config, client: &str, windows: &[&str]) -> Result<(), Error> {
+    let (here, keys) = split(windows);
+    let far = far::seen(config, &keys);
+    let n = here.len();
+    let mine = if here.is_empty() {
+        Ok(())
+    } else {
+        summed(&seen_each(config, &here), &text::SEEN_SOME).map(drop)
+    };
+    far_said(config, client, text::FAR_SEEN.get(), n, mine, &far)
+}
+
+/// The group a member names: a window of this machine (`@N`, read here), or another machine's session (its key), as the service has it.
+fn member_group(
+    config: &Config,
+    member: &str,
+    hosts: Option<&[crate::panel::HostPanes]>,
+) -> Result<String, Error> {
+    if !member.contains('/') {
+        return group::name_of(config, member);
+    }
+    let gone = || Error::new(Code::PaneGone, "that group is gone");
+    let (host, server, pane) = crate::remote::key_parts(member).ok_or_else(gone)?;
+    hosts
+        .unwrap_or_default()
+        .iter()
+        .filter(|h| h.name == host)
+        .filter(|h| {
+            h.server
+                .is_some_and(|s| format!("{}-{}", s.pid, s.start_time) == server)
+        })
+        .flat_map(|h| &h.panes)
+        .find(|p| p.pane_id == i64::from(pane))
+        .and_then(|p| p.group.clone())
+        .filter(|g| group::name_ok(g))
+        .ok_or_else(gone)
+}
+
+/// `name` on this machine's tabs and other machines' sessions alike.
+fn put(
+    config: &Config,
+    client: &str,
+    hosts: Option<&[crate::panel::HostPanes]>,
+    name: &str,
+    windows: &[&str],
+) -> Result<(), Error> {
+    let (here, keys) = split(windows);
+    let far = if keys.is_empty() {
+        Vec::new()
+    } else {
+        far::group(config, hosts, crate::far_group::Op::Set, &keys, Some(name))
+    };
+    let mine = if here.is_empty() {
+        Ok(())
+    } else {
+        group::set(config, name, &here)
+    };
+    let what = text::FAR_PUT.fill(&[&name]).to_string();
+    far_said(config, client, &what, here.len(), mine, &far)
+}
+
+/// Into the group that `member` is in: read here, or another machine's (its key) as the service has it.
+pub fn add(
+    config: &Config,
+    client: &str,
+    runtime: Option<&std::path::Path>,
+    member: &str,
+    windows: &[&str],
+) -> Result<(), Error> {
     if windows.is_empty() {
         return Err(Error::new(Code::Usage, "bar-menu add @MEMBER WINDOW…"));
     }
-    group::set(config, &group::name_of(config, member)?, windows)
+    let hosts = (member.contains('/') || windows.iter().any(|w| w.contains('/')))
+        .then(|| far_hosts(config, runtime))
+        .flatten();
+    let name = member_group(config, member, hosts.as_deref())?;
+    put(config, client, hosts.as_deref(), &name, windows)
 }
 
-pub fn out(config: &Config, windows: &[&str]) -> Result<(), Error> {
+/// A remote pill dropped (drag.nix farDrop): on a group's name (`gN`, its place on the bar) it goes into that group on its machine, the
+/// selection with it where it is chosen (this machine's tabs as `add` takes them, the others' by their keys); anywhere else (`none`) nothing
+/// moves, and the client is told that remote tabs keep their machine's order. `id` is its I, read back and checked as a press's.
+pub fn far_drop(
+    config: &Config,
+    client: &str,
+    runtime: Option<&std::path::Path>,
+    session: &str,
+    id: &str,
+    target: &str,
+) -> Result<(), Error> {
+    let gone = |m: &str| Error::new(Code::PaneGone, m);
+    let rmt = crate::remote::read(config).map_err(gone)?;
+    let key = crate::remote::key(
+        &crate::remote::find(&rmt, id, &crate::remote::hosts(config)).map_err(gone)?,
+    );
+    let Some(n) = target.strip_prefix('g').and_then(|n| n.parse::<u32>().ok()) else {
+        crate::own::tell(
+            config,
+            client,
+            crate::toast::Kind::Hint,
+            "group",
+            text::FAR_ORDER.get(),
+        );
+        return Ok(());
+    };
+    let tabs = read(config, session)?;
+    let member = tabs
+        .iter()
+        .find(|t| t.gi == Some(n))
+        .map(|t| format!("@{}", t.id))
+        .ok_or_else(|| gone("that group is gone"))?;
+    let (chosen, keys) = select::chosen_both(client, session).unwrap_or_default();
+    let windows: Vec<String> = if keys.contains(&key) {
+        chosen
+            .iter()
+            .map(|w| format!("{session}:{w}"))
+            .chain(keys)
+            .collect()
+    } else {
+        vec![key]
+    };
+    let windows: Vec<&str> = windows.iter().map(String::as_str).collect();
+    add(config, client, runtime, &member, &windows)
+}
+
+pub fn out(
+    config: &Config,
+    client: &str,
+    runtime: Option<&std::path::Path>,
+    windows: &[&str],
+) -> Result<(), Error> {
     if windows.is_empty() {
         return Ok(());
     }
-    group::clear(config, windows)
+    let (here, keys) = split(windows);
+    let far = if keys.is_empty() {
+        Vec::new()
+    } else {
+        let hosts = far_hosts(config, runtime);
+        far::group(
+            config,
+            hosts.as_deref(),
+            crate::far_group::Op::Clear,
+            &keys,
+            None,
+        )
+    };
+    let mine = if here.is_empty() {
+        Ok(())
+    } else {
+        group::clear(config, &here)
+    };
+    far_said(config, client, text::FAR_OUT.get(), here.len(), mine, &far)
 }
 
 /// The name that the prompt of the client of that pid left, taken out; `None`: nothing was typed, so nothing was asked for.
@@ -1621,9 +2016,19 @@ fn typed(config: &Config, pid: &str, windows: &[&str]) -> Result<Option<String>,
     Ok((!typed.is_empty()).then(|| typed.to_owned()))
 }
 
-/// Those windows into the group of the typed name.
-pub fn named(config: &Config, pid: &str, windows: &[&str]) -> Result<(), Error> {
+/// Those windows, and other machines' sessions among them, into the group of the typed name.
+pub fn named(
+    config: &Config,
+    client: &str,
+    runtime: Option<&std::path::Path>,
+    pid: &str,
+    windows: &[&str],
+) -> Result<(), Error> {
     match typed(config, pid, windows)? {
+        Some(name) if windows.iter().any(|w| w.contains('/')) => {
+            let hosts = far_hosts(config, runtime);
+            put(config, client, hosts.as_deref(), &name, windows)
+        }
         Some(name) => group::set(config, &name, windows),
         None => Ok(()),
     }

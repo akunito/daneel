@@ -279,6 +279,8 @@ struct Read<'a> {
     /// and those past remote::MAX.
     remote: Vec<crate::remote::Record<'a>>,
     remote_more: u16,
+    /// The service's lease runs: what `remote` lacks is gone, not unknown.
+    lease: bool,
     aliases: &'a str,
     rpaint: Option<crate::remote::Paint<'a>>,
     bare: bool,
@@ -338,6 +340,7 @@ fn parse<'a>(out: &'a str, nonce: &str, now: u64) -> Read<'a> {
                 (read.holder, read.held) = (holder, held);
                 let [until, aliases, rpaint, rmt, urgent, names, counted] = fields(&mut f);
                 if until.parse::<u64>().is_ok_and(|u| now < u) {
+                    read.lease = true;
                     (read.remote, read.remote_more) = crate::remote::records(rmt);
                     read.urgent = urgent.split('␟').collect();
                     read.names = names.split('␟').collect();
@@ -1116,6 +1119,10 @@ fn plan_sized(
             words(&["set-environment", "-gh", crate::remote::COUNTED, &said])
         });
     }
+    let dropped = far_dropped(&read);
+    if !dropped.is_empty() {
+        commands.push(crate::select::far_pruned(&dropped));
+    }
     commands.append(&mut over);
     // one command to `lists`, which never splits it: see `ROOM`
     if let Some((id, status)) = probe {
@@ -1548,6 +1555,36 @@ impl Lines {
 }
 
 /// A picture's command (and its record), as plan_with makes it.
+/// R6 of plans' B4: the chosen other machines' sessions (select.rs `~` records) that nothing can show any more, read from what the layout
+/// read already (no call more). Kept: all of them while the service's lease does not run (nothing is known), a session the service still
+/// pushes, every session of a machine whose pills are dim (not reached: its snapshot is old), and all of them while sessions are past
+/// remote::MAX (`+N`: not pushed one by one). Dropped: one that its client hides the machine of (own::hide), a session gone from a reached
+/// machine's snapshot or of a server that started again, and a machine that the service pushes nothing of (off the bar by bar.remote, out of
+/// the configuration, or no sessions there). A residual: a service just started pushes a machine only once it has answered, so a selection
+/// held across a service's restart loses that machine's sessions if a layout runs before. Its cost: no call more (DANEEL_SEL, DANEEL_RMT,
+/// DANEEL_HIDDEN and DANEEL_UNTIL were in the one read already), and measured (release build, laptop, 2026-12-27) 5.0 to 5.1 µs for eight
+/// chosen sessions among 128 records, 10 ns with none chosen, against the layout's 15 to 27 ms (its plan alone: 0.75 to 0.86 ms).
+fn far_dropped<'a>(read: &Read<'a>) -> Vec<(&'a str, &'a str)> {
+    if !read.lease || !read.selected.contains('~') {
+        return Vec::new();
+    }
+    crate::select::far_dropped(read.selected, |client, (host, server, pane)| {
+        let hidden = read
+            .clients
+            .iter()
+            .find(|c| c.name == client)
+            .is_some_and(|c| crate::own::hidden_in(read.hidden, c.key).any(|h| h == host));
+        if hidden {
+            return false;
+        }
+        read.remote_more > 0
+            || read
+                .remote
+                .iter()
+                .any(|r| r.host == host && ((r.server == server && r.pane == pane) || !r.reached))
+    })
+}
+
 fn is_picture(c: &[String]) -> bool {
     c[0] == "if-shell" && c.get(3).is_some_and(|l| l.starts_with("refresh-client "))
 }
@@ -2897,6 +2934,84 @@ mod tests {
     }
 
     const TWO: &str = "␞0␟host-b␟100-200␟7␟ops␟1␞1␟host-b␟100-200␟8␟␟0";
+
+    /// The read of one client `/dev/pts/1` (key 7.8) that hides `hidden`, with `selected` as DANEEL_SEL and `rmt` pushed until `until`.
+    fn chosen_far(selected: &str, rmt: &str, until: u64, hidden: &str) -> Vec<Vec<String>> {
+        let base = read(120, ("side", hidden), &[(0, 0, true, "", "")], &[]).replace(
+            "C\t5\t120\t$0\ton\t7.8",
+            "C\t5\t120\t$0\ton\t7.8\t/dev/pts/1",
+        );
+        let out: String = base
+            .lines()
+            .map(|l| {
+                if l.starts_with("O\t") {
+                    format!("{l}\t\tneutral\t\t\t\t{selected}\t\t\t{until}\t\t{PAINT}\t{rmt}\n")
+                } else {
+                    format!("{l}\n")
+                }
+            })
+            .collect();
+        plan_at(&out, NONCE, &Looks::default(), NOW)
+    }
+
+    /// The layout's write of DANEEL_SEL, the records it takes out, by their formats.
+    fn pruned(c: &[Vec<String>]) -> Vec<String> {
+        let lists: Vec<&Vec<String>> = c
+            .iter()
+            .filter(|c| c.len() > 2 && c[0] == "set-environment" && c[2] == "DANEEL_SEL")
+            .collect();
+        assert!(lists.len() <= 1, "one list: {lists:?}");
+        let Some(list) = lists.first() else {
+            return Vec::new();
+        };
+        let parts: Vec<&[String]> = list.split(|w| w == ";").collect();
+        // what a click's write ends with: no variable for nothing left, Escape unbound where nobody has anything chosen
+        assert!(
+            parts.iter().any(|p| p[0] == "if-shell"
+                && p[3] == "unbind-key -q -n Escape ; set-environment -gu DANEEL_ESC"),
+            "{list:?}"
+        );
+        parts
+            .iter()
+            .filter(|p| p[0] == "set-environment")
+            .map(|p| {
+                assert_eq!(&p[1..3], ["-ghF", "DANEEL_SEL"], "{p:?}");
+                p[3].clone()
+            })
+            .collect()
+    }
+
+    /// R6 of plans' B4: the layout takes out of DANEEL_SEL what nothing shows any more, one record at a time, against the value as it is
+    /// then, from what it read already: a session gone from a reached machine, one of a server that started again, a machine that the
+    /// service pushes nothing of, and one that its client hides. It keeps a machine not reached (its pills dim), all while sessions are past
+    /// remote::MAX, all while the lease does not run, and writes nothing where nothing goes. Negative: with `!r.reached` taken out of
+    /// `far_dropped`, host-c's session was dropped and the first assertion was red; with the lease ignored, the third.
+    #[test]
+    fn the_layout_drops_chosen_remote_sessions_that_nothing_shows() {
+        let sel = " /dev/pts/1~host-b/100-200/7 /dev/pts/1~host-b/100-200/9 /dev/pts/1~host-c/1-2/3 /dev/pts/1~host-d/1-2/4 /dev/pts/1~host-b/5-6/7 /dev/pts/1@0 /dev/pts/12~host-d/1-2/4 ";
+        let rmt = "␞0␟host-b␟100-200␟7␟␟1␞1␟host-c␟1-2␟5␟␟0";
+        assert_eq!(
+            pruned(&chosen_far(sel, rmt, NOW + 30, "")),
+            [
+                "#{s| /dev/pts/1~host-b/100-200/9 | :DANEEL_SEL}",
+                "#{s| /dev/pts/1~host-d/1-2/4 | :DANEEL_SEL}",
+                "#{s| /dev/pts/1~host-b/5-6/7 | :DANEEL_SEL}",
+                "#{s| /dev/pts/12~host-d/1-2/4 | :DANEEL_SEL}",
+            ]
+        );
+        // its client hides host-b: all of host-b's go
+        let hid = pruned(&chosen_far(sel, rmt, NOW + 30, "␞7.8 host-b␞"));
+        assert!(
+            hid.contains(&"#{s| /dev/pts/1~host-b/100-200/7 | :DANEEL_SEL}".to_owned()),
+            "{hid:?}"
+        );
+        // no lease: nothing is known, nothing goes; past remote::MAX the same
+        assert!(pruned(&chosen_far(sel, rmt, NOW - 1, "")).is_empty());
+        assert!(pruned(&chosen_far(sel, &format!("{rmt}␞+␟3"), NOW + 30, "")).is_empty());
+        // only what is there: no write
+        let kept = " /dev/pts/1~host-b/100-200/7 /dev/pts/1~host-c/1-2/3 /dev/pts/1@0 ";
+        assert!(pruned(&chosen_far(kept, rmt, NOW + 30, "")).is_empty());
+    }
 
     /// Another machine's sessions on lines of their own, after this machine's tabs: a group only it has, then its machine's block named by its
     /// alias; each pill in its range `o<I>`, its name read by q/h from its own variable; those lines walk no window (`@daneel_gr<k>`), and each

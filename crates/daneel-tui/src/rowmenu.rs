@@ -964,7 +964,7 @@ impl Panel {
                     pane,
                     name,
                 },
-                Some(Named::Group { windows }) => Then::PutInGroup { name, windows },
+                Some(Named::Group { windows, far }) => Then::PutInGroup { name, windows, far },
                 None => Then::Stay,
             },
         }

@@ -1002,6 +1002,17 @@ fn change_with(
     input: Stdio,
     deadline: Duration,
 ) -> Result<String, Error> {
+    changed(&change_run(config, host, args, input, deadline)?)
+}
+
+/// The call of [`change_with`], its answer whole (group's has a line a pane).
+fn change_run(
+    config: &Config,
+    host: &Host,
+    args: &[&str],
+    input: Stdio,
+    deadline: Duration,
+) -> Result<Finished, Error> {
     if host.streamed {
         let m = "its agent is sent along with every call: to change a pane there it has to be installed there";
         return Err(Error::new(Code::AgentMissing, m).at(format!("hosts.{}", host.name)));
@@ -1030,7 +1041,132 @@ fn change_with(
             ));
         }
     };
-    changed(&f)
+    Ok(f)
+}
+
+/// What `daneel-agent group` answered for one pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grouped {
+    /// Its window, now in the group (or out of it).
+    Window(u32),
+    /// Not there, or not one the snapshot shows (a view's): nothing changed for it.
+    Gone,
+    /// Asked, but the answer has no line for it: it may or may not have changed.
+    Unconfirmed,
+    /// Exit 20: that machine's tmux server is another one now; nothing was changed.
+    ServerChanged,
+}
+
+/// At most this many panes a call, as the agent takes (agent/daneel-agent group_verb).
+pub const GROUP_MAX: usize = 64;
+
+/// B4 (plans/b4.md): `daneel-agent group SERVER set|clear PANE...` over the person's own login (never the poller's key: the agent's forced
+/// list has no `group`), the name on stdin, one line. The name is checked here as the agent checks it, so that a refusal comes before ssh;
+/// the full rule (daneel-core valid_group) is the caller's. Each asked pane gets one answer, in the order asked.
+pub fn group(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    name: Option<&str>,
+    panes: &[u32],
+    deadline: Duration,
+) -> Result<Vec<(u32, Grouped)>, Error> {
+    if panes.is_empty() || panes.len() > GROUP_MAX {
+        return Err(Error::new(Code::Usage, "one to 64 panes a call"));
+    }
+    if !server.bytes().all(|b| b.is_ascii_digit() || b == b'-') || server.is_empty() {
+        return Err(Error::new(Code::Usage, "not a server id"));
+    }
+    let input = match name {
+        Some(n) => {
+            group_name_ok(n)?;
+            let mut line = String::with_capacity(n.len() + 1);
+            line.push_str(n);
+            line.push('\n');
+            memory_file(line.as_bytes())
+                .map_err(|e| Error::new(Code::Spawn, format!("cannot pass the name on: {e}")))?
+                .into()
+        }
+        None => Stdio::null(),
+    };
+    let numbers: Vec<String> = panes.iter().map(u32::to_string).collect();
+    let mut args = Vec::with_capacity(3 + panes.len());
+    args.push("group");
+    args.push(server);
+    args.push(if name.is_some() { "set" } else { "clear" });
+    args.extend(numbers.iter().map(String::as_str));
+    let f = change_run(config, host, &args, input, deadline)?;
+    if f.status.code() == Some(20) {
+        return Ok(panes.iter().map(|&p| (p, Grouped::ServerChanged)).collect());
+    }
+    // exit 0 with an answer not read here: its sets may have run, so every pane is Unconfirmed, never an error that reads as nothing done
+    // (audit of B4's build, LOW 1)
+    let unread = || panes.iter().map(|&p| (p, Grouped::Unconfirmed)).collect();
+    if changed(&f)? != "OK grouped" {
+        return Ok(unread());
+    }
+    Ok(group_answers(&f.stdout, panes).unwrap_or_else(unread))
+}
+
+/// What tmux on the other machine would mishandle, as the agent's group_ok: a control character, `#` (a format where the bar draws it), `%`
+/// (strftime), more than 96 bytes, none, a blank at either end.
+pub fn group_name_ok(n: &str) -> Result<(), Error> {
+    let bad = n.is_empty()
+        || n.len() > 96
+        || n.starts_with(' ')
+        || n.ends_with(' ')
+        || n.bytes()
+            .any(|b| b < 0x20 || b == 0x7f || b == b'#' || b == b'%');
+    if bad {
+        return Err(Error::new(
+            Code::Usage,
+            "that group name cannot be sent to another machine",
+        ));
+    }
+    Ok(())
+}
+
+/// The agent's lines `OK %N @W` and `GONE %N`, then `OK grouped`, read strictly: a pane not asked, a line of another shape, or a pane twice
+/// is none (its whole answer is not taken); an asked pane without a line is Unconfirmed.
+fn group_answers(out: &[u8], panes: &[u32]) -> Option<Vec<(u32, Grouped)>> {
+    let text = std::str::from_utf8(out).ok()?;
+    let mut said: Vec<(u32, Grouped)> = Vec::with_capacity(panes.len());
+    for line in text.lines() {
+        if line == "OK grouped" {
+            continue;
+        }
+        let (pane, g) = if let Some(r) = line.strip_prefix("OK %") {
+            let (p, w) = r.split_once(" @")?;
+            (number(p)?, Grouped::Window(number(w)?))
+        } else {
+            (number(line.strip_prefix("GONE %")?)?, Grouped::Gone)
+        };
+        if !panes.contains(&pane) || said.iter().any(|(q, _)| *q == pane) {
+            return None;
+        }
+        said.push((pane, g));
+    }
+    Some(
+        panes
+            .iter()
+            .map(|p| {
+                let g = said
+                    .iter()
+                    .find(|(q, _)| q == p)
+                    .map_or(Grouped::Unconfirmed, |(_, g)| *g);
+                (*p, g)
+            })
+            .collect(),
+    )
+}
+
+/// A pane's or window's number as the agent prints it: digits only, no sign, no leading zero but `0`.
+fn number(s: &str) -> Option<u32> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0'))
+    {
+        return None;
+    }
+    s.parse().ok()
 }
 
 /// What a verb that changes a pane answered (`change`), apart from running it.
@@ -1844,6 +1980,59 @@ mod offered_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// group's answer read strictly: each asked pane once, in the order asked; a line for a pane not asked, a pane twice, or another shape
+    /// takes nothing; a pane without a line is Unconfirmed.
+    #[test]
+    fn group_answers_are_read_strictly() {
+        let ok = group_answers(b"OK %3 @1\nGONE %9\nOK grouped\n", &[9, 3, 4]);
+        assert_eq!(
+            ok,
+            Some(vec![
+                (9, Grouped::Gone),
+                (3, Grouped::Window(1)),
+                (4, Grouped::Unconfirmed)
+            ])
+        );
+        for bad in [
+            &b"OK %5 @1\nOK grouped\n"[..],
+            b"OK %3 @1\nOK %3 @2\nOK grouped\n",
+            b"OK %3 @x\nOK grouped\n",
+            b"OK %03 @1\nOK grouped\n",
+            b"OK %3 @1 extra\nOK grouped\n",
+            b"ok %3 @1\nOK grouped\n",
+            b"\x1b]52;c;x\x07\nOK grouped\n",
+            b"OK %3 @1\n\xff\nOK grouped\n",
+        ] {
+            assert_eq!(
+                group_answers(bad, &[3]),
+                None,
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    /// The name's check before ssh, as the agent's group_ok (tests/agent.rs has the agent's side): its negatives are names the agent takes.
+    #[test]
+    fn a_group_name_is_checked_as_the_agent_checks_it() {
+        for bad in [
+            "",
+            "a#b",
+            "%Y",
+            "a\tb",
+            "a\nb",
+            "a\u{7f}",
+            " a",
+            "a ",
+            &"x".repeat(97),
+        ] {
+            assert!(group_name_ok(bad).is_err(), "{bad:?}");
+        }
+        for good in ["infra", "web;", "\u{1f680} deploy", &"y".repeat(96), "a b"] {
+            assert!(group_name_ok(good).is_ok(), "{good:?}");
+        }
+    }
     use std::os::unix::process::ExitStatusExt;
 
     /// `-O check`'s line, as OpenSSH 10.5p1 writes it on stderr (with `\r\n`), and what is not one.

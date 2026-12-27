@@ -4797,6 +4797,7 @@ mod tests {
             ended: Vec::new(),
             ended_since: 0,
             usage: false,
+            can_group: None,
         };
         let asks = Some(AgentState::Blocked(daneel_core::state::Block::Unspecified));
         let here = [host(asks, 0)];

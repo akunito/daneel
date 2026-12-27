@@ -2606,7 +2606,8 @@ NEG
   click OOO 16; after "a Ctrl+click on the range o0';x;'"
   click OOO 2; after "a right click on the range o0';x;'"
   # its negative: the same bindings with the globs of before (and the host's @N bare) make the file, by the same clicks
-  grep -E '^bind -n (C-)?Mouse(Down1|Up3)Status ' "$BAR_ON" | sed -E "s|#\{m/r:\^([gho])\[0-9\]\+\\\$,|#{m:\1[0-9]*,|g; s|'@#\{s/\^h//:mouse_status_range\}'|@#{s/^h//:mouse_status_range}|g" >"$TMPDIR/globs.conf"
+  # (and the drag table's MouseUp1Status: B4 opens a remote pill's view on release, drag.nix `remoteOr`, its full match in that table's line)
+  grep -E '^bind (-n|-T [^ ]+) (C-)?Mouse(Down1|Up1|Up3)Status ' "$BAR_ON" | sed -E "s|#\{m/r:\^([gho])\[0-9\]\+\\\$,|#{m:\1[0-9]*,|g; s|'@#\{s/\^h//:mouse_status_range\}'|@#{s/^h//:mouse_status_range}|g" >"$TMPDIR/globs.conf"
   [ "$(grep -oF '#{m:g[0-9]*,' "$TMPDIR/globs.conf" | wc -l)" -ge 3 ] || { echo "$t: the negative put no glob back: $(head -c 300 "$TMPDIR/globs.conf")" >&2; exit 1; }
   [ "$(grep -oF '#{m:o[0-9]*,' "$TMPDIR/globs.conf" | wc -l)" -ge 3 ] || { echo "$t: the negative put no glob back for o: $(grep -oF '#{m:o' "$TMPDIR/globs.conf" | wc -l) of 3" >&2; exit 1; }
   tf source-file "$TMPDIR/globs.conf"

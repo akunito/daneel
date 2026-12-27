@@ -2766,6 +2766,7 @@ mod tests {
             ended: Vec::new(),
             ended_since: 0,
             usage: false,
+            can_group: None,
         }
     }
 

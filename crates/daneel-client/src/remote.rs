@@ -1,5 +1,6 @@
 //! Other machines' sessions as pills on the bar (plans' remote pills, B1). The service pushes them into the server's hidden environment, the
-//! layout (bar_layout.rs) places them and writes each layout line's text, and a press runs `daneel bar open I`, which reads them back.
+//! layout (bar_layout.rs) places them and writes each layout line's text, and a click (the release of a press that was no drag: drag.nix
+//! remotePress) runs `daneel bar open I`, which reads them back.
 //!
 //! What the service pushes: `DANEEL_RMT`, records `␞I␟HOST␟SERVER␟PANE␟GROUP␟REACHED` in its hosts' order and a last `␞+␟N` for the sessions
 //! past `MAX`; `DANEEL_RMT_N<I>` the session's window name, `DANEEL_RMT_M<I>` its mark and `DANEEL_RMT_U<I>` its state's word (`urgent`), all

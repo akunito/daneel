@@ -201,7 +201,7 @@ let
   # - the finish's copies (FK FS FB FM FT FC), which a press of another client in the middle of it must not take (audit D3d): the finish
   #   takes them itself.
   # Values a timer needs are in its command, expanded when it was set (laterMs), and so are a drop menu's (expanded when it opens).
-  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "AF" "SE" "SK" "SM" "ST" "SG" "GT" "GR" "GC" "GG" "GO" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
+  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJFR" ++ [ "AF" "SE" "SK" "SM" "ST" "SG" "GT" "GR" "GC" "GG" "GO" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" "FK" "FS" "FB" "FM" "FT" "FC" "FG" "RL" ];
   copies = [ "FK" "FS" "FB" "FM" "FT" "FC" "FG" ];
   over = lib.subtractLists ([ "E" "F" "V" "G" "N" "SG" ] ++ copies) all;
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
@@ -318,7 +318,8 @@ let
     (set "K" zone)
     ''if -F "#{||:#{!=:${var "K"},${var "Z"}},#{&&:${var "K"},#{!=:#{pane_id},${var "U"}}}}" { ${noShadow} ; ${set "Z" (var "K")} ; ${set "U" "#{pane_id}"} ; if -F "${var "Z"}" { ${shadow} ; ${set "H" "#{P:#{?#{m:*daneel-drag-shadow*,#{pane_start_command}},#{pane_id},}}"} } }''
   ];
-  motion = ''if -F "${var "S"}" { ${stay} ; if -F "#{&&:${not (var "L")},${far}}" { ${lift} } ; if -F "${var "L"}" { if -F "${overBar}" { ${onBar} } { ${onPane} } } }'';
+  # a press on another machine's pill (remotePress): moved as far as a tab's lift needs, its release is a drop (RL)
+  motion = ''if -F "${var "S"}" { ${stay} ; if -F "#{&&:${not (var "L")},${far}}" { ${lift} } ; if -F "${var "L"}" { if -F "${overBar}" { ${onBar} } { ${onPane} } } } ; if -F "${var "R"}" { ${stay} ; if -F "${far}" { ${set "RL" "1"} } }'';
 
   source = "${var "B"}:${var "S"}";
   # The layout and the saver by their options, which are guarded (bar.nix `guarded`). Measured on 3.8a: a run-shell program's stdout, or
@@ -440,6 +441,27 @@ let
     ''run-shell "#{@daneel_group_cmd} drop-chosen '#{client_name}' '${var "B"}' '${var "S"}' '${var "P"}' '${var "GR"}' >/dev/null 2>&1 || :"''
     flash
   ];
+  # ---- another machine's pill (plans' B4, M4 and R5) ----
+  # A press on a remote pill (`o<I>`, remote.rs) opens its view at the release that ends no drag, no longer at the press (B1's press, changed on
+  # purpose: tests/bar_grid.rs says so), so that it can be dragged. Dropped on a group's name it goes into that group on its own machine
+  # (`daneel bar-menu far-drop`, over far_group), the whole selection with it where it is chosen; dropped anywhere else nothing moves, and the
+  # verb says that remote tabs keep their machine's order. R its range, RL: it moved as far as a tab's lift needs (mouse.drag.threshold_cells).
+  # Measured on 3.8a (R5, a lab server's status range o3, 2026-12-27): a click is MouseDown1Status then MouseUp1Status; a press, a drag and a
+  # release are MouseDown1Status, MouseDrag1Status…, then MouseDragEnd1Status with the range under the pointer and no MouseUp1Status, so the
+  # release's open cannot follow a drag; a double click within 300 ms is MouseDown1Status, MouseUp1Status, SecondClick1Status,
+  # MouseUp1Status, DoubleClick1Status: two releases, and the second open goes to the view the first opened (own::join), opening no other.
+  remotePress = lib.concatStringsSep " ; " [
+    finishNow
+    reset
+    "set-environment -gu DANEEL_PRESSED ; set-environment -gu DPD_A"
+    (set "R" "#{mouse_status_range}") (set "C" "#{client_name}") (set "D" "#{mouse_x}") (set "Y" "#{mouse_status_line}")
+    stay
+  ];
+  # a full match: R goes into the verbs' shell words, and anything on the server can set a variable
+  remoteOn = "#{&&:#{m/r:^o[0-9]+$,${var "R"}},${same "#{client_name}" (var "C")}}";
+  farOpen = ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_open_cmd} '#{s/^o//:DND_R}' >/dev/null 2>&1 || :"'';
+  farDrop = ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} far-drop '#{session_id}' '#{s/^o//:DND_R}' '#{?#{m/r:^g[0-9]+$,#{mouse_status_range}},#{mouse_status_range},none}' >/dev/null 2>&1 || :"'';
+  remoteOr = c: ''if -F "${remoteOn}" { if -F "${var "RL"}" { ${farDrop} } { ${farOpen} } ; ${reset} } { ${c} }'';
   release = lib.concatStringsSep " ; " [
     # a press on a chosen tab left the selection for a drag (select.nix plain): a release that never lifted it is a plain click, which ends it
     ''if -F "#{&&:${on},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { ${aimGroupWith true} ; if -F "${chosenSource}" { ${dropChosen} } { if -F "${same (var "P") (var "I")}" { ${select} ; ${groupDrop "S" "B" "GT"} } { ${orSettle} } } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${giveUp} } } } { if -F "#{&&:${var "S"},#{&&:${not (var "L")},${exists}}}" { if -F "${chosenSource}" { ${bar.selectEnds} } ; ${select} } }''
@@ -544,17 +566,17 @@ in
   line = "#{?${settling},#[align=left] ${bar.hosts},#{E:@daneel_drag_ghost}}";
   dropped = same "#{window_id}" (var "E");
   blendAt = n: same (var "F") (toString n);
-  # `other`: what a press does that is not on a tab. A press on a pane is handed on, and noted as pane.nix does (its release then
-  # reaches the pane)
+  # `other`: what a press does that is not on a tab, given what a tab's press is (`press`) and a remote pill's (`remote`). A press on a pane
+  # is handed on, and noted as pane.nix does (its release then reaches the pane)
   lines = other:
     lib.mapAttrsToList (n: v: ''set -g @daneel_drag_${n} "${v}"'') options
     ++ [ "set -g @daneel_drag_finish { ${finish} }" ]
-    ++ map (k: "bind -n ${k} { ${other "${press}"} }") presses
+    ++ map (k: "bind -n ${k} { ${other { inherit press; remote = remotePress; }} }") presses
     ++ [ "unbind -q -n MouseDrag1Status" ]
-    ++ map (k: bind k (other press)) presses
+    ++ map (k: bind k (other { inherit press; remote = remotePress; })) presses
     ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${finishNow} ; ${reset} ; send-keys -K }'') (bind "Escape" ''if -F "${on}" { ${giveUp} } ; ${ends}'')
          (bind "MouseDown1Pane" "${finishNow} ; ${reset} ; set-environment -gu DPD_A ; select-pane -t = ; send-keys -M ; set-environment -ghF DANEEL_PRESSED '#{pane_id}'") detached ]
-    ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
+    ++ lib.concatMap (p: [ (bind "MouseUp1${p}" (remoteOr release)) (bind "MouseDragEnd1${p}" (remoteOr release)) ]) places;
   # tmux's own press on a tab shows it
   undo = map (undoKeys.back { "root:MouseDown1Status" = "switch-client -t ="; }) (map (k: "root:${k}") presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
     ++ map (v: "set-environment -gu DND_${v}") all ++ [ "set-hook -gu 'client-detached[11]'" ] ++ [ "set-environment -gu DANEEL_PRESSED" "set-environment -gu DANEEL_RENAMES" ]

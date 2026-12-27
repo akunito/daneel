@@ -186,6 +186,7 @@ pub fn open(
                     At::Tab(_) => "W",
                 },
                 columns,
+                out: crate::bar_menu::far::counted_out(conf, Some(hosts)),
             };
             remote(&far, h, state_of(h, own), &r)
         }
@@ -886,6 +887,8 @@ pub struct Far<'a> {
     pub snooze_minutes: i64,
     pub x: &'a str,
     pub columns: u32,
+    /// Why it cannot be grouped from here (bar_menu/far.rs `counted_out`).
+    pub out: Option<&'static str>,
 }
 
 /// Why a view or a Peek of a session of `h` cannot be had now, as the panel's row menu says it (daneel-tui rowmenu.rs `why`).
@@ -980,6 +983,45 @@ pub fn remote(f: &Far, h: &HostPanes, s: HostState, r: &Reach) -> Menu {
     } else {
         grey(dim(&snooze, t::DOES_NOT_ASK.get()), "z")
     });
+    // plans' B4: grouped there through far_group, seen through its agent's `seen`, both over the person's own login (bar_menu/far.rs); what
+    // ends, moves or reads its processes whole is that machine's own bar's
+    let key = crate::remote::key(rec);
+    let why_out = |id| {
+        crate::bar_menu::far::why_text(
+            f.label,
+            &crate::bar_menu::far::Why::Was(crate::far_group::Outcome::Refused(id)),
+        )
+    };
+    entries.push(match f.out {
+        Some(id) => grey(dim(m::PUT_IN_GROUP.get(), &why_out(id)), "p"),
+        None => item(
+            m::PUT_IN_GROUP.get(),
+            "p",
+            r.run(&["bar-menu", "add-menu", "=", f.x, &key]),
+        ),
+    });
+    if f.out.is_none() && row.is_some_and(|p| p.group.is_some()) {
+        entries.push(item(
+            m::TAKE_OUT.get(),
+            "o",
+            r.run(&["bar-menu", "out", &key]),
+        ));
+    }
+    if row.is_some_and(|p| p.state == Some(AgentState::Done)) {
+        entries.push(if f.streamed {
+            grey(
+                dim(t::MARK_SEEN.get(), &why_out(crate::far_group::STREAMED)),
+                "x",
+            )
+        } else {
+            item(t::MARK_SEEN.get(), "x", r.run(&["bar-menu", "seen", &key]))
+        });
+    }
+    let there = m::ONLY_THERE.fill(&[&f.label]).to_string();
+    entries.push(grey(m::FAR_SEND_UNBUILT.get(), "m"));
+    entries.push(grey(dim(t::EXPORT_AS.get(), &there), "e"));
+    entries.push(grey(dim(m::RESTART_TABS.get(), &there), "R"));
+    entries.push(grey(dim(m::CLOSE_TABS.get(), &there), "X"));
     entries.push(Entry::Line);
     entries.push(item(
         t::HOST.fill(&[&f.label]).to_string(),
@@ -1289,6 +1331,7 @@ mod tests {
             ended: Vec::new(),
             ended_since: 0,
             usage: false,
+            can_group: None,
         }
     }
 
@@ -1897,6 +1940,7 @@ mod tests {
             snooze_minutes: 15,
             x: "17",
             columns: 120,
+            out: None,
         }
     }
 
@@ -1928,6 +1972,64 @@ mod tests {
             .collect()
     }
 
+    /// B4's items on a remote pill's menu: Put in group ▸ opens the add menu for its key in the client's session (`-`), Take out where it is
+    /// in a group there, Mark seen where it is done, each by its key; a machine that cannot be grouped from here has Put in group ▸ dim with
+    /// the reason, and a streamed one's Mark seen too. Negative: with `out` ignored, the older agent's Put in group ran.
+    #[test]
+    fn a_remote_pills_menu_groups_and_sees_it_there() {
+        let rec = far_record();
+        let mut h = far_host(Some(AgentState::Done), 0, Health::Ok);
+        h.panes[0].group = Some("ops".into());
+        let m = remote(&far(&rec, None), &h, HostState::Online, &R);
+        let got = texts(&m);
+        let run = |k: &str| {
+            got.iter()
+                .find(|g| g.1 == k)
+                .map(|g| (g.0.clone(), g.2, g.3.clone()))
+                .expect("the item")
+        };
+        assert!(
+            run("p")
+                .2
+                .contains("bar-menu add-menu '=' 17 host-b/100-200/7 "),
+            "{:?}",
+            run("p")
+        );
+        assert_eq!(run("o").0, "Take out of the group");
+        assert!(
+            run("o").2.contains("bar-menu out host-b/100-200/7 "),
+            "{:?}",
+            run("o")
+        );
+        assert!(
+            run("x").2.contains("bar-menu seen host-b/100-200/7 "),
+            "{:?}",
+            run("x")
+        );
+        let old = Far {
+            out: Some(crate::far_group::TOO_OLD),
+            streamed: true,
+            ..far(&rec, None)
+        };
+        let m = remote(&old, &h, HostState::Online, &R);
+        let got = texts(&m);
+        let p = got.iter().find(|g| g.1 == "p").expect("Put in group");
+        assert_eq!(
+            (p.0.as_str(), p.2, p.3.as_str()),
+            (
+                "Put in group ▸ · bee's agent is older: update it there",
+                true,
+                ""
+            )
+        );
+        assert!(!got.iter().any(|g| g.1 == "o"), "{got:?}");
+        let x = got.iter().find(|g| g.1 == "x").expect("Mark seen");
+        assert_eq!(
+            (x.0.as_str(), x.2),
+            ("Mark seen · bee is streamed: only on its own machine", true)
+        );
+    }
+
     /// The remote pill's menu (plans' remote pills §3): titled machine first, `bee · main:3 db` (the machine as shown, then the session where
     /// it is), its items in order, each command by ids (`bar open I`, HOST SERVER PANE), never by the session's name. Negative: with Open's
     /// command naming the pane by its window's name, the `bar open 3` assertion is red.
@@ -1953,6 +2055,11 @@ mod tests {
                 ("View only", "v", false),
                 ("Peek", "Space", false),
                 ("Snooze 15 m", "z", false),
+                ("Put in group ▸", "p", false),
+                ("Send a message… · sending is not built yet", "m", true),
+                ("Export as ▸ · on bee: only on its own machine", "e", true),
+                ("Restart… · on bee: only on its own machine", "R", true),
+                ("Close… · on bee: only on its own machine", "X", true),
                 ("Host bee ▸", "@", false),
                 ("Hide bee from this bar", "H", false),
                 ("Remote sessions on the bar ▸", "b", false),
@@ -1976,15 +2083,15 @@ mod tests {
             run(3)
         );
         assert!(
-            run(4).contains("/bin/daneel menu host host-b 17 "),
+            run(9).contains("/bin/daneel menu host host-b 17 "),
             "{}",
-            run(4)
+            run(9)
         );
-        assert!(run(5).contains("/bin/daneel hide host-b "), "{}", run(5));
+        assert!(run(10).contains("/bin/daneel hide host-b "), "{}", run(10));
         assert!(
-            run(6).contains("/bin/daneel menu remote-bar host-b 17 "),
+            run(11).contains("/bin/daneel menu remote-bar host-b 17 "),
             "{}",
-            run(6)
+            run(11)
         );
         // by ids: the session's name is in Peek's title alone, plain text that the popup draws
         let named: Vec<usize> = (0..got.len()).filter(|&i| run(i).contains(" db")).collect();

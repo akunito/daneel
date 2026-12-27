@@ -1,7 +1,9 @@
 //! The panel's selection: rows chosen with `a`, `A` and C-a (keymap `choose*`), counted in the title, and its menu (`.` while any is chosen),
 //! whose items are the door's (daneel-client bar_menu/door.rs) over this machine's chosen tabs: Mark seen, Snooze, Export as ▸, Close… and
-//! Restart… (asked as the door asks, on this client once the panel has gone), Put in group…. The door acts on this machine's tabs: another
-//! machine's chosen rows stay chosen, dim, and the menu says why. Esc ends the selection before it closes the panel.
+//! Restart… (asked as the door asks, on this client once the panel has gone), Put in group… and Take out. The door acts on this machine's
+//! tabs: another machine's chosen rows stay chosen, and the menu says that only Put in group… and Take out reach them, there through
+//! far_group over the person's own login (plans' B4, L4: daneel-client bar_menu/far.rs, the bar's same function). Esc ends the selection
+//! before it closes the panel.
 
 use crate::model::{Line, Named, Panel, Tabs, Then};
 use daneel_client::bar_menu::door::Act;
@@ -21,10 +23,13 @@ pub(crate) enum Item {
     Close,
     Restart,
     Group,
+    TakeOut,
     End,
 }
 
-/// In the menu's order; `None` is a line between groups.
+/// In the menu's order; `None` is a line between groups. As many rows as before Take out came (one line fewer): in the panel's golden
+/// groups-selection-100x30 a taller box moved up a row and its side showed the remote preview's "not shown: …", whose words differ between
+/// machines (measured: "…known_hosts" here, "…name resolution" in the sandbox).
 pub(crate) const ITEMS: [Option<Item>; 9] = [
     Some(Item::Seen),
     Some(Item::Snooze),
@@ -32,8 +37,8 @@ pub(crate) const ITEMS: [Option<Item>; 9] = [
     None,
     Some(Item::Close),
     Some(Item::Restart),
-    None,
     Some(Item::Group),
+    Some(Item::TakeOut),
     Some(Item::End),
 ];
 
@@ -57,6 +62,7 @@ pub(crate) fn key(i: Item) -> &'static str {
         Item::Close => "X",
         Item::Restart => "R",
         Item::Group => "g",
+        Item::TakeOut => "o",
         Item::End => "esc",
     }
 }
@@ -69,6 +75,7 @@ pub(crate) fn label(i: Item, minutes: i64) -> Cow<'static, str> {
         Item::Close => Cow::Borrowed(t::SEL_CLOSE.get()),
         Item::Restart => Cow::Borrowed(t::SEL_RESTART.get()),
         Item::Group => Cow::Borrowed(t::SEL_PUT_IN_GROUP.get()),
+        Item::TakeOut => Cow::Borrowed(t::SEL_TAKE_OUT.get()),
         Item::End => Cow::Borrowed(t::SEL_END.get()),
     }
 }
@@ -140,6 +147,45 @@ impl Panel {
             }
         }
         (tabs, out)
+    }
+
+    /// The chosen rows of other machines by their keys (`HOST/PID-START/PANE`, daneel-client remote.rs `key`), each once; `grouped`: only
+    /// those in a group there. What Put in group… and Take out reach there.
+    pub(crate) fn chosen_far(&self, grouped: bool) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (h, p) in self.chosen_rows() {
+            let (host, pane) = (&self.hosts[h], &self.hosts[h].panes[p]);
+            if self.own.name.as_deref() == Some(host.name.as_str())
+                || (grouped && pane.group.is_none())
+            {
+                continue;
+            }
+            let (Some(s), Ok(n)) = (host.server, u32::try_from(pane.pane_id)) else {
+                continue;
+            };
+            let key = format!("{}/{}-{}/{n}", host.name, s.pid, s.start_time);
+            if !out.contains(&key) {
+                out.push(key);
+            }
+        }
+        out
+    }
+
+    /// The tabs of this machine's chosen rows that are in a group: what Take out takes here.
+    pub(crate) fn chosen_grouped(&self) -> Tabs {
+        let mut tabs = Tabs::default();
+        for (h, p) in self.chosen_rows() {
+            let (host, pane) = (&self.hosts[h], &self.hosts[h].panes[p]);
+            if let Some(t) = u32::try_from(pane.tab)
+                .ok()
+                .filter(|_| self.door_reaches(host, pane) && pane.group.is_some())
+                && !tabs.ids.contains(&t)
+            {
+                tabs.server = host.server.map_or(0, |s| s.pid);
+                tabs.ids.push(t);
+            }
+        }
+        tabs
     }
 
     /// The rows a list line stands for: a pane's own, or a folder's (folded or not, NEED YOU's of its group too).
@@ -238,6 +284,14 @@ impl Panel {
     pub(crate) fn sel_why(&self, i: Item) -> Option<Cow<'static, str>> {
         if i == Item::End {
             return None;
+        }
+        match i {
+            Item::Group if !self.chosen_far(false).is_empty() => return None,
+            Item::TakeOut => {
+                return (self.chosen_grouped().ids.is_empty() && self.chosen_far(true).is_empty())
+                    .then(|| Cow::Borrowed(t::NONE_IN_A_GROUP.get()));
+            }
+            _ => {}
         }
         let here: Vec<&PaneRow> = self
             .chosen_rows()
@@ -386,20 +440,26 @@ impl Panel {
                 return Then::Stay;
             }
             Item::Group => {
-                // the group of the first chosen row of this machine, to be kept or typed over
-                let first = self.chosen_rows().into_iter().find_map(|(h, p)| {
-                    let (host, pane) = (&self.hosts[h], &self.hosts[h].panes[p]);
-                    self.door_reaches(host, pane)
-                        .then(|| pane.group.clone())
-                        .flatten()
-                });
-                let line = t::PUT_IN_GROUP_LINE.fill(&[&windows.ids.len()]).to_string();
+                // the group of the first chosen row, of any machine, to be kept or typed over
+                let first = self
+                    .chosen_rows()
+                    .into_iter()
+                    .find_map(|(h, p)| self.hosts[h].panes[p].group.clone());
+                let far = self.chosen_far(false);
+                let line = t::PUT_IN_GROUP_LINE
+                    .fill(&[&(windows.ids.len() + far.len())])
+                    .to_string();
                 self.sel_menu = None;
                 self.renaming = Some((
-                    Named::Group { windows },
+                    Named::Group { windows, far },
                     crate::rename::Rename::new(&line, first.as_deref().unwrap_or("")),
                 ));
                 return Then::Stay;
+            }
+            Item::TakeOut => {
+                let (windows, far) = (self.chosen_grouped(), self.chosen_far(true));
+                self.end_selection();
+                return Then::TakeOut { windows, far };
             }
             Item::Seen => Act::Seen,
             Item::Snooze => Act::Snooze,

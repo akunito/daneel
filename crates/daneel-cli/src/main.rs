@@ -13,6 +13,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(all(feature = "testkit", feature = "client"))]
+mod far_stand_in;
 mod here;
 
 // Marker text the release guard searches for in the binary (scripts/check-release-guard).
@@ -207,6 +209,8 @@ struct Args {
 }
 
 fn main() -> ExitCode {
+    #[cfg(all(feature = "testkit", feature = "client"))]
+    far_stand_in::install();
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     // Known before the arguments are checked: the caller gets its error in the form it asked for.
     let json = raw.iter().take_while(|a| *a != "--").any(|a| a == "--json");
@@ -1766,12 +1770,31 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
             &program()?,
             runtime().as_deref(),
         ),
-        ["add-menu", session, x, ref windows @ ..] => {
-            menus::open_add(&c, &client, session, x, windows, &program()?)
+        ["add-menu", session, x, ref windows @ ..] => menus::open_add(
+            &c,
+            &client,
+            session,
+            x,
+            windows,
+            &program()?,
+            runtime().as_deref(),
+        ),
+        // other machines' sessions among the windows by their keys (bar_menu/far.rs): one toast says what came of all
+        ["add", member, ref windows @ ..] => {
+            menus::add(&c, &client, runtime().as_deref(), member, windows)
         }
-        ["add", member, ref windows @ ..] => menus::add(&c, member, windows),
-        ["out", ref windows @ ..] => menus::out(&c, windows),
-        ["named", ref windows @ ..] => menus::named(&c, &var("DANEEL_PROMPTED")?, windows),
+        ["out", ref windows @ ..] => menus::out(&c, &client, runtime().as_deref(), windows),
+        // a remote pill's drop (drag.nix farDrop): I, and `gN` or `none`
+        ["far-drop", session, id, target] => {
+            menus::far_drop(&c, &client, runtime().as_deref(), session, id, target)
+        }
+        ["named", ref windows @ ..] => menus::named(
+            &c,
+            &client,
+            runtime().as_deref(),
+            &var("DANEEL_PROMPTED")?,
+            windows,
+        ),
         ["end"] => daneel_client::select::clear(&client),
         ["select", session, member] => menus::select(&c, &client, session, member),
         ["colours", session, x, member] => {
@@ -1786,7 +1809,7 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         // in the popup that `rename` opens
         ["rename-group", member] => daneel_tui::rename_group(&c, member),
         ["swap", one, other] => daneel_client::group::swap(&c, one, other),
-        ["seen", ref windows @ ..] => menus::seen(&c, windows),
+        ["seen", ref windows @ ..] => menus::seen(&c, &client, windows),
         // what came of it is said to the client, as a tab's Snooze and Export say theirs
         [verb @ ("snooze" | "export"), ref rest @ ..] => {
             let said = match (verb, rest) {

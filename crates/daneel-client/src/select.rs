@@ -427,6 +427,73 @@ pub fn redraw() -> Result<(), Error> {
     .map(|_| ())
 }
 
+/// The records ` NAME~KEY` of `value` (DANEEL_SEL as the layout read it) that `keep` does not keep: each `(NAME, KEY)`, once. `keep` is
+/// given the client's name and the key's checked parts.
+pub(crate) fn far_dropped(
+    value: &str,
+    mut keep: impl FnMut(&str, (&str, &str, u32)) -> bool,
+) -> Vec<(&str, &str)> {
+    let mut out: Vec<(&str, &str)> = Vec::new();
+    for record in value.split(' ') {
+        let Some((client, key)) = record.split_once('~') else {
+            continue;
+        };
+        let Some(parts) = crate::remote::key_parts(key) else {
+            continue;
+        };
+        if checked(client).is_ok() && !out.contains(&(client, key)) && !keep(client, parts) {
+            out.push((client, key));
+        }
+    }
+    out
+}
+
+/// At most this many records a layout takes out at once: the rest go at the next one.
+const DROPS_MAX: usize = 32;
+
+/// The layout's write of R6 (plans' B4): those records out of DANEEL_SEL, one `set-environment -F` each, a format that the server evaluates
+/// against the value as it is then (a click in between is not undone: only the one record goes, never the client's whole set), then
+/// what a click's write ends with: no variable where nothing is left, and Escape unbound where no client has anything chosen (ESC_OFF).
+/// One command list, never split. Empty where nothing goes: a layout writes only on change. Measured on 3.8a (a lab server, 2026-12-27):
+/// ` /dev/pts/1~host-b/100-200/7 ` taken out of ` /dev/pts/1~host-b/100-200/7 /dev/pts/1~host-b/100-200/70 /dev/pts/1@3
+/// /dev/pts/12~host-b/100-200/7 ` left the other three as they were; with the rest taken out the variable, DANEEL_ESC and Escape were gone.
+pub(crate) fn far_pruned(drops: &[(&str, &str)]) -> Vec<String> {
+    let mut words: Vec<String> = Vec::with_capacity(drops.len().min(DROPS_MAX) * 5 + 14);
+    for (client, key) in drops.iter().take(DROPS_MAX) {
+        let name = client.replace('.', "[.]");
+        words.extend([
+            "set-environment".to_owned(),
+            "-ghF".to_owned(),
+            VAR.to_owned(),
+            format!("#{{s| {name}~{key} | :{VAR}}}"),
+            ";".to_owned(),
+        ]);
+    }
+    if words.is_empty() {
+        return words;
+    }
+    words.extend(
+        [
+            "if-shell",
+            "-F",
+            "#{||:#{==:#{DANEEL_SEL}, },#{==:#{DANEEL_SEL},}}",
+            "set-environment -gu DANEEL_SEL",
+            ";",
+            "if-shell",
+            "-F",
+            ESC_OFF,
+            "unbind-key -q -n Escape ; set-environment -gu DANEEL_ESC",
+            ";",
+            "if-shell",
+            "-F",
+            "#{==:#{DANEEL_SEL},}",
+            "set-environment -gu DANEEL_ESC",
+        ]
+        .map(str::to_owned),
+    );
+    words
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

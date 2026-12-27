@@ -791,6 +791,18 @@ pub fn clear(config: &Config, windows: &[&str]) -> Result<(), Error> {
     regroup(config, To::Nothing, given(config, windows)?, false, &[])
 }
 
+/// `clear` on the tmux server of that pid only, as `set_on`.
+pub fn clear_on(config: &Config, server: i64, windows: &[&str]) -> Result<(), Error> {
+    let pid = tmux(config, &["display-message", "-p", "#{pid}"])?;
+    if pid.trim().parse::<i64>().ok() != Some(server) {
+        return Err(Error::new(
+            Code::PaneGone,
+            "the tmux server started again since those tabs were read: nothing was done",
+        ));
+    }
+    clear(config, windows)
+}
+
 /// What a drop says the dragged tab takes: `none` no group (not `-`, which the arguments refuse as an option); `@N` that window's group, the tab staying where the drop put it; `=@N` that window's
 /// group (its name or folded entry was hit), at the group's end.
 #[derive(Debug, PartialEq, Eq)]
@@ -1018,7 +1030,47 @@ pub fn drop_chosen(
     }
     args.extend(AFTER);
     fits(bytes(&args), &ends)?;
-    tmux(config, &args).map(drop)
+    let far_new = if own { None } else { new };
+    tmux(config, &args)?;
+    if let Some(name) = far_new {
+        far_part(config, client, name, picked.len());
+    }
+    Ok(())
+}
+
+/// A chosen tab's drop that joins or leaves a group: the selection's other machines' sessions do the same there (plans' B4, a mixed
+/// selection: this machine's part moves as a local drop, the remote part is grouped; a move to a place leaves theirs, which keep their
+/// machine's order). Said in one toast with the local part, done already.
+fn far_part(config: &Config, client: &str, name: Option<&str>, here: usize) {
+    let keys = crate::select::chosen_remote(client).unwrap_or_default();
+    if keys.is_empty() {
+        return;
+    }
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    use crate::bar_menu::far;
+    let (op, what) = match name {
+        Some(n) => (
+            crate::far_group::Op::Set,
+            daneel_i18n::menus::FAR_PUT.fill(&[&n]).to_string(),
+        ),
+        None => (
+            crate::far_group::Op::Clear,
+            daneel_i18n::menus::FAR_OUT.get().to_owned(),
+        ),
+    };
+    let got = far::group(config, None, op, &keys, name);
+    let done = far::Here {
+        done: here,
+        all: here,
+        why: None,
+    };
+    let (all, said) = far::said(&what, &done, &got);
+    let kind = if all {
+        crate::toast::Kind::Result
+    } else {
+        crate::toast::Kind::Failure
+    };
+    crate::own::tell(config, client, kind, "group", &said);
 }
 
 fn keep(name: &str, f: impl FnOnce(&mut Look)) -> Result<(), Error> {

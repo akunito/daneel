@@ -551,7 +551,7 @@ impl Panel {
             }
         } else {
             if others > 0 {
-                let said = daneel_i18n::rowmenu::OTHERS_LEFT_OUT
+                let said = daneel_i18n::rowmenu::OTHERS_GROUP_ONLY
                     .fill(&[&others])
                     .to_string();
                 rows.push(Some((

@@ -3755,6 +3755,181 @@ impl Far {
         to(format!("\x1b[<16;{x};{y}M\x1b[<16;{x};{y}m"));
     }
 
+    /// The stand-in of the agent's `group` call (daneel-cli far_stand_in.rs) for every daneel the desk's server runs from now: its answers
+    /// `script` (`HOST WORD` lines), and the file of the calls it got, which is returned.
+    fn stand_in(&self, script: &str) -> std::path::PathBuf {
+        let file = self.lab.h.path("far");
+        std::fs::write(&file, script).expect("write");
+        let file = file.to_str().expect("UTF-8").to_owned();
+        self.here(&["set-environment", "-g", "DANEEL_TESTKIT_FAR", &file]);
+        std::path::PathBuf::from(format!("{file}.calls"))
+    }
+
+    /// A tab of this machine named `name` in the group `group`, once the bar draws the group's name.
+    fn group_tab(&self, name: &str, group: &str) {
+        self.here(&["new-window", "-d", "-t", "main:", "-n", name, "/bin/sh"]);
+        let id = self.here(&[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("main:{name}"),
+            "#{window_id}",
+        ]);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a command of the lab's daneel that ends at once: one tmux call"
+        )]
+        let out = self
+            .lab
+            .daneel(&["group", "set", group, id.trim()])
+            .output()
+            .expect("daneel");
+        assert!(out.status.success(), "{out:?}");
+        screen_once(&self.out, |t| t.contains(&format!("▾ {group}")));
+    }
+
+    /// A press there and nothing more, once `seen` is on the screen.
+    fn press_only(&self, (x, y): (usize, usize), seen: &str) {
+        std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: a press within 300 ms of the one before is another key, a double click's
+        let to = |keys: String| self.out.press_when("lab:0", seen, &["-l", &keys]);
+        to(format!("\x1b[<35;{x};{y}M"));
+        to(format!("\x1b[<0;{x};{y}M"));
+    }
+
+    /// The release of a press there, with no motion between.
+    fn release_at(&self, (x, y): (usize, usize), seen: &str) {
+        self.out
+            .press_when("lab:0", seen, &["-l", &format!("\x1b[<0;{x};{y}m")]);
+    }
+
+    /// A drag as a hand makes it from `from` to `to`, past the lift's two cells, once `seen` is on the screen.
+    fn drag(&self, (x, y): (usize, usize), (tx, ty): (usize, usize), seen: &str) {
+        self.press_only((x, y), seen);
+        // the press took: a tab's (DND_S) or a remote pill's (DND_R)
+        let held = daneel_lab::until(
+            &format!("the press at {x},{y} on {seen:?} holds it"),
+            std::time::Duration::from_secs(20),
+            std::time::Duration::from_millis(20),
+            || {
+                let got = self.here(&["display-message", "-p", "#{DND_R}#{DND_S}"]);
+                if got.trim().is_empty() {
+                    let env = self.here(&["show-environment", "-gh"]);
+                    let env: Vec<&str> = env
+                        .lines()
+                        .filter(|l| l.starts_with("DND_") || l.starts_with("DANEEL_SEL"))
+                        .collect();
+                    let keys = self.here(&["list-clients", "-F", "#{client_key_table}"]);
+                    Err(format!("{env:?} table {keys:?}\n{}", self.out.ok(&SEE)))
+                } else {
+                    Ok(got)
+                }
+            },
+        );
+        std::thread::sleep(std::time::Duration::from_millis(80)); // sleep: a button is held for about that long
+        let to = |keys: String| self.out.press_when("lab:0", seen, &["-l", &keys]);
+        to(format!("\x1b[<32;{};{y}M", x + 3));
+        to(format!("\x1b[<32;{tx};{ty}M"));
+        to(format!("\x1b[<0;{tx};{ty}m"));
+        self.until(&["display-message", "-p", "#{DND_R}#{DND_S}"], |t| {
+            t != held
+        });
+    }
+
+    /// The calls the stand-in got, once there are `n`.
+    fn calls(&self, file: &std::path::Path, n: usize) -> Vec<String> {
+        let seen: std::cell::RefCell<Vec<String>> = std::cell::RefCell::default();
+        daneel_lab::until(
+            "the stand-in's calls",
+            std::time::Duration::from_secs(20),
+            std::time::Duration::from_millis(20),
+            || {
+                let got: Vec<String> = std::fs::read_to_string(file)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::to_owned)
+                    .collect();
+                if got.len() >= n {
+                    Ok(got)
+                } else {
+                    let toast = self.here(&["display-message", "-p", "#{DANEEL_TOAST}"]);
+                    if !toast.trim().is_empty() && !seen.borrow().contains(&toast) {
+                        seen.borrow_mut().push(toast);
+                    }
+                    Err(format!(
+                        "{got:?} toasts {:?}\n{}",
+                        seen.borrow(),
+                        self.out.ok(&SEE)
+                    ))
+                }
+            },
+        )
+    }
+
+    /// A toast that says `text`, once the service pushes it (DANEEL_TOAST: what each client shows; the end of a hosts line full of chips may
+    /// leave it no room on the screen).
+    fn toast(&self, text: &str) {
+        let seen: std::cell::RefCell<Vec<String>> = std::cell::RefCell::default();
+        daneel_lab::until(
+            &format!("a toast {text:?}"),
+            std::time::Duration::from_secs(20),
+            std::time::Duration::from_millis(20),
+            || {
+                let got = self.here(&["display-message", "-p", "#{DANEEL_TOAST}"]);
+                if got.contains(text) {
+                    return Ok(());
+                }
+                if !got.trim().is_empty() && !seen.borrow().contains(&got) {
+                    seen.borrow_mut().push(got.clone());
+                }
+                // what there is, for the failure: the drag's variables, the toasts', the screen
+                let env = self.here(&["show-environment", "-gh"]);
+                let env: Vec<&str> = env
+                    .lines()
+                    .filter(|l| {
+                        l.starts_with("DND_")
+                            || l.starts_with("DANEEL_TOAST")
+                            || l.starts_with("DANEEL_SEL")
+                    })
+                    .collect();
+                Err(format!(
+                    "{:?} {env:?}\n{}",
+                    seen.borrow(),
+                    self.out.ok(&SEE)
+                ))
+            },
+        );
+    }
+
+    /// The screen, once it shows `text`; a failure says the toast the client has too (an error a menu's item told).
+    fn shows(&self, text: &str) -> String {
+        daneel_lab::until(
+            &format!("the screen with {text:?}"),
+            std::time::Duration::from_secs(20),
+            std::time::Duration::from_millis(20),
+            || {
+                let got = self.out.ok(&SEE);
+                if got.contains(text) {
+                    return Ok(got);
+                }
+                let toast = self.here(&["display-message", "-p", "#{DANEEL_TOAST}"]);
+                Err(format!("toast {toast:?}\n{got}"))
+            },
+        )
+    }
+
+    /// host-b's session's record: its server (`PID-START`) and pane.
+    fn far_key(&self) -> (String, String) {
+        let rmt = self.until(&["display-message", "-p", "#{DANEEL_RMT}"], |t| {
+            t.contains("␟host-b␟")
+        });
+        let record = rmt
+            .split('␞')
+            .find(|r| r.contains("␟host-b␟"))
+            .expect("host-b's record");
+        let f: Vec<&str> = record.split('␟').collect();
+        (f[2].to_owned(), f[3].to_owned())
+    }
+
     /// host-b's views open on the desk: `SESSION TARGET` of each.
     fn views(&self) -> Vec<String> {
         let all = self.here(&[
@@ -3771,6 +3946,11 @@ impl Far {
 }
 
 fn far(name: &str) -> Option<(Far, lab::Service)> {
+    far_agent(name, None)
+}
+
+/// `far` with `agent` as host-b's daneel-agent, put there before the service's first hello.
+fn far_agent(name: &str, agent: Option<&str>) -> Option<(Far, lab::Service)> {
     let Ok(conf) = std::env::var("DANEEL_TMUX_CONF") else {
         assert!(
             std::env::var_os("DANEEL_REQUIRE_TMUX_CONF").is_none(),
@@ -3811,6 +3991,9 @@ fn far(name: &str) -> Option<(Far, lab::Service)> {
     );
     out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
     out.wait(&SEE, |t| t.contains(READY));
+    if let Some(agent) = agent {
+        lab.h.install_agent("host-b", agent);
+    }
     let svc = lab.service();
     Some((Far { lab, out }, svc))
 }
@@ -3829,9 +4012,11 @@ fn screen_once(out: &daneel_lab::Server, pred: impl Fn(&str) -> bool) -> String 
 }
 
 /// A session of host-b, read by the service over the lab's ssh, is a pill on this machine's bar, in its machine's block after this machine's
-/// tab; a press on it opens its view (own::join) and the pill gives way to the view's tab in this session. In another session the pill
-/// stays, and a press there goes to the view: one view, no second. Negative: with `bar open` refusing every record (`find` taking every
-/// machine for one not in the configuration) nothing opened and the wait for the view was red.
+/// tab; a click on it opens its view (own::join) and the pill gives way to the view's tab in this session. In another session the pill
+/// stays, and a click there goes to the view: one view, no second. B1's press is changed on purpose (plans' B4, M4): the view opens at the
+/// release that ends no drag, not at the press, so that a remote pill can be dragged; the press alone opens nothing (drag.nix remotePress).
+/// Negative: with `bar open` refusing every record (`find` taking every machine for one not in the configuration) nothing opened and the
+/// wait for the view was red; with bar.nix's press chain running openClick on `o<I>` as B1 did, the view was there before the release.
 #[test]
 fn another_machines_session_is_a_pill_that_opens_its_view() {
     let Some((d, _svc)) = far("rmtopen") else {
@@ -3844,7 +4029,14 @@ fn another_machines_session_is_a_pill_that_opens_its_view() {
     assert!(line.contains("host-b"), "{t}");
     assert!(d.views().is_empty());
     let at = d.at("dbx");
-    d.press_at(at, "dbx");
+    // the press holds the pill (DND_R) and opens nothing; its release opens
+    d.press_only(at, "dbx");
+    d.until(&["display-message", "-p", "#{DND_R}"], |t| {
+        t.trim() == format!("o{id}")
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500)); // sleep: what a press would have opened (an ssh call) has had its time
+    assert!(d.views().is_empty(), "opened at the press: {:?}", d.views());
+    d.release_at(at, "dbx");
     let v = d.until(
         &[
             "list-windows",
@@ -3981,12 +4173,14 @@ fn a_right_click_on_a_remote_pill_opens_its_menu() {
 }
 
 /// Ctrl+click takes another machine's pill into the selection as a record of its own (`~HOST/SERVER/PANE`), drawn chosen (the chosen paper)
-/// and counted on the hosts line; a right click on a chosen tab lists it machine first in the selection's menu and says that only Snooze
-/// reaches it yet; on the chosen pill alone, the selection's menu with what would run on that machine dim. Negative: with select.nix's `o`
-/// full match taken out of the Ctrl binding (as before B4's local part), the click chose nothing and the wait for the record was red.
+/// and counted on the hosts line; a right click on a chosen tab lists it machine first in the selection's menu, with what is only each
+/// tab's own machine's said under the items; host-b's agent here is an older one, without `group` (the service saw it in its hello:
+/// `older_agent`), so Put in group ▸ counts it out (plans' B4, L3); on the chosen pill alone, Put in group ▸ is dim with that reason and
+/// Close… is host-b's own. Negative: with select.nix's `o` full match taken out of the Ctrl binding (as before B4's local part), the click
+/// chose nothing and the wait for the record was red; with the service's `group_verb` not read, Put in group ▸ said `2 of 2`.
 #[test]
 fn a_chosen_remote_pill_is_in_the_selections_menu() {
-    let Some((d, _svc)) = far("rmtsel") else {
+    let Some((d, _svc)) = far_agent("rmtsel", Some(&older_agent())) else {
         return;
     };
     // room on the hosts line for `N selected`
@@ -4037,7 +4231,7 @@ fn a_chosen_remote_pill_is_in_the_selections_menu() {
     assert!(t.contains("2 tabs · 2 machines"), "{t}");
     assert!(t.contains("host-b · main:0 dbx"), "{t}");
     assert!(
-        t.contains("1 of another machine: only Snooze reaches it yet"),
+        t.contains("Export, Restart, Close and side by side: only on each tab's own machine"),
         "{t}"
     );
     assert!(t.contains("Put in group ▸  1 of 2"), "{t}");
@@ -4052,10 +4246,13 @@ fn a_chosen_remote_pill_is_in_the_selections_menu() {
     let t = screen_once(&d.out, |t| t.contains("End the selection"));
     assert!(t.contains("host-b · main:0 dbx"), "{t}");
     assert!(
-        t.contains("Put in group ▸ · on that machine: not yet"),
+        t.contains("Put in group ▸ · host-b's agent is older: update it there"),
         "{t}"
     );
-    assert!(t.contains("Close… · on that machine: not yet"), "{t}");
+    assert!(
+        t.contains("Close… · on host-b: only on its own machine"),
+        "{t}"
+    );
     assert!(
         !t.contains("Remote sessions on the bar"),
         "the pill's own menu: {t}"
@@ -4102,4 +4299,245 @@ fn the_machines_setting_from_a_remote_pill() {
     screen_once(&d.out, |t| t.contains("dbx") && t.contains("logs"));
     let file = std::fs::read_to_string(&local).expect("local.toml");
     assert!(file.contains(r#"show = "all""#), "{file}");
+}
+
+/// A remote pill dragged onto a group's name goes into that group on its machine (plans' B4): one call of far_group (here its stand-in) with
+/// host-b's server, its pane and the group's name, a toast that says it, and no view opened; dragged onto anything else, nothing is asked and
+/// the toast says that remote tabs keep their machine's order. Negative: with drag.nix's remoteOr taking every release for an open, the
+/// drag opened host-b's view and no call came.
+#[test]
+fn a_remote_pill_dropped_on_a_groups_name_joins_that_group_there() {
+    let Some((d, _svc)) = far("rmtdrop") else {
+        return;
+    };
+    let calls = d.stand_in("");
+    let (server, pane) = d.far_key();
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    let pill = d.at("dbx");
+    let name = d.at("▾ web");
+    d.drag(pill, name, "dbx");
+    assert_eq!(
+        d.calls(&calls, 1),
+        [format!("host-b {server} set {pane} web")]
+    );
+    d.toast("Into web: 1 tab");
+    assert!(d.views().is_empty(), "a view: {:?}", d.views());
+    // onto a tab of this machine: no call, and the reason
+    let shell = d.at("0 shell");
+    d.drag(d.at("dbx"), shell, "dbx");
+    d.toast("remote tabs keep their machine's order");
+    std::thread::sleep(std::time::Duration::from_millis(300)); // sleep: a call it would make has had its time
+    assert_eq!(d.calls(&calls, 1).len(), 1);
+    assert!(d.views().is_empty(), "a view: {:?}", d.views());
+}
+
+/// Put in group ▸ of a remote pill's own menu lists this machine's groups and puts host-b's session into the one chosen, by far_group; where
+/// host-b's answer says its tab is gone, the toast says so, machine first. Negative: with the remote pill's menu built without the B4 items,
+/// the wait for Put in group ▸ was red.
+#[test]
+fn put_in_group_from_a_remote_pills_menu() {
+    let Some((d, _svc)) = far("rmtput") else {
+        return;
+    };
+    let calls = d.stand_in("");
+    let (server, pane) = d.far_key();
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    d.right_at(d.at("dbx"), "dbx");
+    let t = d.shows("Put in group ▸");
+    for item in [
+        "Send a message… · sending is not built yet",
+        "Export as ▸ · on host-b: only on its own machine",
+        "Close… · on host-b: only on its own machine",
+    ] {
+        assert!(t.contains(item), "{item}: {t}");
+    }
+    d.out.press_when("lab:0", "Put in group ▸", &["p"]);
+    d.shows("put host-b · main:0 dbx in");
+    d.out
+        .press_when("lab:0", "put host-b · main:0 dbx in", &["1"]);
+    assert_eq!(
+        d.calls(&calls, 1),
+        [format!("host-b {server} set {pane} web")]
+    );
+    d.toast("Into web: 1 tab");
+    // host-b's tab gone there: said
+    std::fs::write(d.lab.h.path("far"), "host-b gone\n").expect("write");
+    d.right_at(d.at("dbx"), "dbx");
+    d.out.press_when("lab:0", "Put in group ▸", &["p"]);
+    d.out
+        .press_when("lab:0", "put host-b · main:0 dbx in", &["1"]);
+    d.calls(&calls, 2);
+    // cut to the toast's room
+    d.toast("Into web: 0 of 1 · on host-b: that tab is go");
+}
+
+/// A mixed selection (plans' B4): a chosen tab of this machine dragged onto a group's name moves as a local drop does, into the group, and the
+/// selection's remote part is grouped there by far_group; a chosen remote pill dragged there takes the whole selection the same way. One
+/// toast says all of it. Negative: without group.rs `far_part`, the first drop made no call and the wait for it was red.
+#[test]
+fn a_mixed_selection_dropped_on_a_groups_name_takes_both_parts() {
+    let Some((d, _svc)) = far("rmtmixed") else {
+        return;
+    };
+    // room on the hosts line for `N selected`
+    d.out
+        .ok(&["resize-window", "-t", "lab:0", "-x", "200", "-y", "40"]);
+    let calls = d.stand_in("");
+    let (server, pane) = d.far_key();
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    d.ctrl_at(d.at("dbx"), "dbx");
+    d.ctrl_at(d.at("0 shell"), "0 shell");
+    d.shows("2 selected");
+    d.drag(d.at("0 shell"), d.at("▾ web"), "0 shell");
+    assert_eq!(
+        d.calls(&calls, 1),
+        [format!("host-b {server} set {pane} web")]
+    );
+    let groups = d.here(&[
+        "list-windows",
+        "-t",
+        "main",
+        "-F",
+        "#{window_name}=#{@daneel_group}",
+    ]);
+    d.until(
+        &[
+            "list-windows",
+            "-t",
+            "main",
+            "-F",
+            "#{window_name}=#{@daneel_group}",
+        ],
+        |t| t.contains("shell=web"),
+    );
+    d.toast("Into web: 2 tabs");
+    // the bar laid out again, a line fewer: a press goes by where the pills stand now
+    screen_once(&d.out, |t| {
+        t.lines()
+            .any(|l| l.contains("▾ web") && l.contains("shell"))
+            && !t
+                .lines()
+                .any(|l| l.contains("0 shell") && !l.contains("▾ web"))
+    });
+    // from the remote pill: the selection's both parts again, by `add`
+    d.drag(d.at("dbx"), d.at("▾ web"), "dbx");
+    let got = d.calls(&calls, 2);
+    assert_eq!(
+        got[1],
+        format!("host-b {server} set {pane} web"),
+        "{got:?} {groups}"
+    );
+}
+
+/// The repository's agent as an older one: without `group` in its CAPABILITIES line.
+fn older_agent() -> String {
+    let agent = include_str!("../agent/daneel-agent");
+    let older = agent.replacen(",paste,put,group\n", ",paste,put\n", 1);
+    assert_ne!(older, agent, "the agent's CAPABILITIES line moved");
+    older
+}
+
+/// host-b's window `main:0` (its session dbx): its group there, none as empty.
+fn far_group_there(d: &Far) -> String {
+    d.lab
+        .h
+        .tmux(
+            "host-b",
+            &["show-options", "-wqv", "-t", "main:0", "@daneel_group"],
+        )
+        .trim()
+        .to_owned()
+}
+
+/// host-b's own layout as a file it touches (`@daneel_rows`, which the agent's group runs after a change, as a local change does).
+fn far_rows(d: &Far) -> std::path::PathBuf {
+    let rows = d.lab.h.path("b-rows");
+    d.lab.h.tmux(
+        "host-b",
+        &[
+            "set-option",
+            "-g",
+            "@daneel_rows",
+            &format!("touch '{}'", rows.display()),
+        ],
+    );
+    rows
+}
+
+/// The real call (plans' B4), no stand-in: a remote pill dragged onto a group's name puts host-b's window into that group on host-b's own
+/// tmux server, by the repository's agent over the lab's sshd and the person's own login, and host-b's own layout runs there; the toast says
+/// it was done; Take out of the pill's menu clears it there. Negative: the same with host-b's agent not saying `group` in its CAPABILITIES
+/// (an_older_real_agent_is_counted_out_and_nothing_changes_there).
+#[test]
+fn a_remote_pill_dropped_on_a_group_joins_it_there_by_the_real_agent() {
+    let Some((d, _svc)) = far("rmtreal") else {
+        return;
+    };
+    let rows = far_rows(&d);
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    assert_eq!(far_group_there(&d), "");
+    d.drag(d.at("dbx"), d.at("▾ web"), "dbx");
+    d.toast("Into web: 1 tab");
+    assert_eq!(far_group_there(&d), "web");
+    assert!(d.views().is_empty(), "a view: {:?}", d.views());
+    daneel_lab::until(
+        "host-b's own layout ran",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            if rows.exists() {
+                Ok(())
+            } else {
+                Err(rows.display().to_string())
+            }
+        },
+    );
+    // the service's next poll sees it: the pill's menu offers Take out, which clears it there
+    let menu = daneel_lab::until(
+        "Take out in the pill's menu",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(20),
+        || {
+            d.right_at(d.at("dbx"), "dbx");
+            let t = d.shows("Put in group ▸");
+            if t.contains("Take out of the group") {
+                Ok(t)
+            } else {
+                d.out.press_when("lab:0", "Put in group ▸", &["Escape"]);
+                screen_once(&d.out, |t| !menu_open(t));
+                Err(t)
+            }
+        },
+    );
+    assert!(menu.contains("Take out of the group"), "{menu}");
+    d.out.press_when("lab:0", "Take out of the group", &["o"]);
+    d.toast("Out of their groups: 1 tab");
+    assert_eq!(far_group_there(&d), "");
+}
+
+/// The negative of the real call: host-b's agent without `group` in its CAPABILITIES line (an older one) is counted out before any call:
+/// the pill's menu says why, a drop onto a group's name says it in the toast, and host-b's window keeps no group and its layout does not run.
+/// Negative of this one: with bar_menu/far.rs counted_out blind to the service's can_group, the wait for the menu's reason was red.
+#[test]
+fn an_older_real_agent_is_counted_out_and_nothing_changes_there() {
+    let Some((d, _svc)) = far_agent("rmtold", Some(&older_agent())) else {
+        return;
+    };
+    let rows = far_rows(&d);
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    d.right_at(d.at("dbx"), "dbx");
+    d.shows("Put in group ▸ · host-b's agent is older: update it there");
+    d.out.press_when("lab:0", "Put in group ▸", &["Escape"]);
+    // closed before the press: a press while the menu waits out the Escape went to the menu, and the drag held nothing
+    screen_once(&d.out, |t| !menu_open(t));
+    d.drag(d.at("dbx"), d.at("▾ web"), "dbx");
+    d.toast("Into web: 0 of 1 · host-b's agent is old");
+    std::thread::sleep(std::time::Duration::from_millis(500)); // sleep: a call it would make has had its time
+    assert_eq!(far_group_there(&d), "");
+    assert!(!rows.exists(), "host-b's layout ran");
 }

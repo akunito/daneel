@@ -951,7 +951,7 @@ pub fn run(
                                 Err(why) => panel.say(why),
                             }
                         }
-                        Then::PutInGroup { name, windows } => {
+                        Then::PutInGroup { name, windows, far } if far.is_empty() => {
                             let config = mine.clone();
                             let ask = move || {
                                 let ids: Vec<String> =
@@ -969,6 +969,15 @@ pub fn run(
                                     Err(e) => e.said_bare().to_string(),
                                 }
                             };
+                            act_aside(&mut acting, &mut panel, asked_wake.try_clone(), ask);
+                        }
+                        // other machines' rows too (plans' B4, L4): grouped there through far_group, the bar's same function, one text
+                        Then::PutInGroup { name, windows, far } => {
+                            let ask = far_grouped(&mine, &panel.hosts, Some(name), windows, far);
+                            act_aside(&mut acting, &mut panel, asked_wake.try_clone(), ask);
+                        }
+                        Then::TakeOut { windows, far } => {
+                            let ask = far_grouped(&mine, &panel.hosts, None, windows, far);
                             act_aside(&mut acting, &mut panel, asked_wake.try_clone(), ask);
                         }
                         // this desktop's look of the group, as the bar's click on its name: the bar is laid out again
@@ -1272,6 +1281,31 @@ fn snooze(
             Unsnoozed::Refused => errors::SNOOZE_NOT_TAKEN.get(),
         })
     })
+}
+
+/// The selection's Put in group… (`name`) or Take out over this machine's tabs and other machines' rows (`far`, keys), as the work set aside
+/// runs it: what to say of it.
+fn far_grouped(
+    config: &daneel_core::config::Config,
+    hosts: &[daneel_client::panel::HostPanes],
+    name: Option<String>,
+    windows: crate::model::Tabs,
+    far: Vec<String>,
+) -> impl FnOnce() -> String + Send + 'static {
+    let (config, hosts) = (config.clone(), hosts.to_vec());
+    move || {
+        let ids: Vec<String> = windows.ids.iter().map(|w| format!("@{w}")).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let far: Vec<&str> = far.iter().map(String::as_str).collect();
+        daneel_client::bar_menu::far::panel_group(
+            &config,
+            &hosts,
+            name.as_deref(),
+            windows.server,
+            &ids,
+            &far,
+        )
+    }
 }
 
 #[cfg(test)]

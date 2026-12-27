@@ -98,6 +98,8 @@ pub struct HostPanes {
     pub ended_since: i64,
     /// Its sessions' use counts in the shares (usage.rs `on_rows`): the panel's header says how many machines' do when not all.
     pub usage: bool,
+    /// Its agent has the verb `group` (far_group.rs), as its last hello said; `None` from a service that does not say, or before an answer.
+    pub can_group: Option<bool>,
 }
 
 /// A session the service saw end on this host. `path` is the other machine's word, only carried: the continue checks it before anything is
@@ -538,6 +540,7 @@ fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
         ended: Vec::new(),
         ended_since: 0,
         usage: v.get("use").and_then(Value::as_bool) == Some(true),
+        can_group: v.get("group_verb").and_then(Value::as_bool),
     })
 }
 
