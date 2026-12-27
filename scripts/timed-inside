@@ -1,0 +1,114 @@
+#!/bin/sh
+# The tests whose verdict rests on wall time (tests/timed.txt), one at a time and on a quiet machine: what checks.timed runs (flake.nix), in the
+# set-up of checks.test. Beside other work they went red with no fault (2026-12-26: about 80 minutes of lands lost to such reds).
+#   timed-inside            builds their test binaries, waits for a quiet machine, runs each test alone (--exact, --test-threads 1), the load
+#                           read again before each file: exit 0 green, 1 red, 75 too busy (no verdict: `timed: too busy: load L on N CPUs over
+#                           bound B`), 2 a list or a setting it refuses
+#   timed-inside --skips    what leaves them out of another cargo test run (checks.test, checks.test-service): --exact --skip NAME…; --exact,
+#                           or a name that begins another's would skip that one too (and nothing would run it)
+#   timed-inside --wait S   waits up to S seconds for a quiet machine: 0 once it is, 75 if not (scripts/land, before it runs the gate again)
+# Quiet: the 1-minute load average under 1 a CPU online (/proc/loadavg, /proc/stat): under it a runnable thread finds a free CPU on the
+# whole. The reds of 2026-12-26 came at 2.4 a CPU (load 38 on 16); the tests' 20 slowed rounds pass with two busy loops on the very two
+# CPUs they are pinned to, more than 1 a CPU where they run. 0.7 was tried first: the lab laptop's own load from other work is 0.55 to 0.9 a
+# CPU (8.6 to 15 on 16, measured 2026-12-27 over 4 minutes), and it said "too busy" with all tests green at 11.5.
+# The wait: 180 s at most in all, the load read every 5 s. The average falls by e every 60 s once the work that made it ends, so 180 s bring
+# it from 20 times the bound under it: whatever our own gate leaves behind (its builds end before this step) is gone by then; a load that is
+# still there is somebody else's work, and the answer is "too busy", not a red.
+# DANEEL_TIMED_LOADAVG=FILE stands in for /proc/loadavg in the negative check (scripts/check-timed) alone: it is refused (exit 2) unless
+# DANEEL_TIMED_LIST names a list other than tests/timed.txt, so that the real timed tests are always judged on the real load; with it each wait
+# is 3 s at most, read every second. Linux only, as the gate is.
+set -eu
+cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+list=${DANEEL_TIMED_LIST:-tests/timed.txt}
+loadavg=/proc/loadavg
+budget=180
+every=5
+if [ -n "${DANEEL_TIMED_LOADAVG:-}" ]; then
+	if [ "$list" = tests/timed.txt ] || { [ -e tests/timed.txt ] && [ "$list" -ef tests/timed.txt ]; }; then
+		echo "timed: DANEEL_TIMED_LOADAVG is for the negative check's own list (DANEEL_TIMED_LIST), never for tests/timed.txt" >&2
+		exit 2
+	fi
+	loadavg=$DANEEL_TIMED_LOADAVG
+	budget=3
+	every=1
+fi
+[ -f "$list" ] || { echo "timed: no list $list" >&2; exit 2; }
+# FILE TEST, both [a-z0-9_]: a name with anything else in it is no test name, and would be split or globbed below
+pairs=$(grep -v -e '^#' -e '^$' "$list") || pairs=
+if [ -n "$pairs" ] && printf '%s\n' "$pairs" | grep -qvx '[a-z0-9_][a-z0-9_]* [a-z0-9_][a-z0-9_]*'; then
+	echo "timed: $list: a line that is not \`FILE TEST\`: $(printf '%s\n' "$pairs" | grep -vx '[a-z0-9_][a-z0-9_]* [a-z0-9_][a-z0-9_]*' | head -n 1)" >&2
+	exit 2
+fi
+[ -n "$pairs" ] || { echo "timed: $list names no test" >&2; exit 2; }
+
+cpus=$(grep -c '^cpu[0-9]' /proc/stat)
+bound=$(awk -v n="$cpus" 'BEGIN { printf "%.1f", 1.0 * n }')
+load() { read -r l _ <"$loadavg" && printf %s "$l"; }
+# 0 once the load is under the bound, 1 when the time left ($until, unix seconds) is up first
+quiet() {
+	while :; do
+		l=$(load) || { echo "timed: cannot read the load from $loadavg" >&2; exit 2; }
+		awk -v l="$l" -v b="$bound" 'BEGIN { exit !(l + 0 < b + 0) }' && return 0
+		[ "$(date +%s)" -lt "$until" ] || return 1
+		sleep "$every" # sleep: the kernel updates the load average every 5 s
+	done
+}
+busy() {
+	echo "timed: too busy: load $l on $cpus CPUs over bound $bound"
+	exit 75
+}
+
+case "${1:-}" in
+--skips)
+	[ $# -eq 1 ] || { echo "usage: timed-inside [--skips | --wait SECONDS]" >&2; exit 2; }
+	printf -- '--exact'
+	printf '%s\n' "$pairs" | while read -r _ t; do printf -- ' --skip %s' "$t"; done
+	echo
+	exit 0
+	;;
+--wait)
+	case "${2:-}" in '' | *[!0-9]*) echo "usage: timed-inside --wait SECONDS" >&2; exit 2 ;; esac
+	if [ -z "${DANEEL_TIMED_LOADAVG:-}" ] || [ "$2" -lt "$budget" ]; then budget=$2; fi
+	until=$(($(date +%s) + budget))
+	quiet || busy
+	echo "timed: quiet: load $l on $cpus CPUs, bound $bound"
+	exit 0
+	;;
+'') ;;
+*) echo "usage: timed-inside [--skips | --wait SECONDS]" >&2; exit 2 ;;
+esac
+
+files=$(printf '%s\n' "$pairs" | awk '!seen[$1]++ { print $1 }')
+built=$(date +%s)
+# shellcheck disable=SC2046,SC2086 # one --test FILE a file; the names are [a-z0-9_]
+cargo test --offline --locked --workspace --all-features --no-run $(printf -- '--test %s ' $files)
+echo "timed: built in $(($(date +%s) - built)) s"
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+until=$(($(date +%s) + budget))
+echo "timed: $(printf '%s\n' "$pairs" | wc -l) tests in $(printf '%s\n' "$files" | wc -l) files, one at a time; quiet is a load under $bound ($cpus CPUs)"
+bad=0
+began=$(date +%s)
+waited=0
+for f in $files; do
+	w=$(date +%s)
+	quiet || busy
+	waited=$((waited + $(date +%s) - w))
+	echo "timed: $f: load $l"
+	for t in $(printf '%s\n' "$pairs" | awk -v f="$f" '$1 == f { print $2 }'); do
+		s=$(date +%s)
+		rc=0
+		cargo test --offline --locked --workspace --all-features --test "$f" -- --exact --test-threads 1 "$t" >"$log" 2>&1 || rc=$?
+		took=$(($(date +%s) - s))
+		# one test ran and passed: a name that matches none is "0 passed", which is red
+		if [ "$rc" -eq 0 ] && grep -q '^test result: ok. 1 passed' "$log"; then
+			echo "timed: ok $f $t (${took} s)"
+		else
+			echo "timed: RED $f $t (${took} s, cargo exit code $rc, load $(load) after)"
+			cat "$log"
+			bad=1
+		fi
+	done
+done
+echo "timed: $(($(date +%s) - began - waited)) s for the tests, $waited s of waiting for a quiet machine"
+exit "$bad"

@@ -1,0 +1,98 @@
+#!/bin/sh
+# scripts/timed-inside against a fake cargo and a fake load (checks.timed-negative): a planted always-red timing test gives 75 and no verdict
+# under a high load, and red under a low one; and cargo's --skip with --exact, on a real test binary, skips only the name it is given.
+# flake-check's and land's side of the 75 is in scripts/check-land.
+set -eu
+src=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+unset DANEEL_TIMED_LOADAVG DANEEL_TIMED_LIST
+fail() { echo "check-timed: FAIL $*" >&2; cat "$t/out" >&2; exit 1; }
+
+# libtest: --skip NAME --exact skips NAME and not NAME_longer, which a bare --skip would (measured on rustc 1.97.1); --skips gives that
+printf '#[test]\nfn timed() {}\n#[test]\nfn timed_longer() {}\n#[test]\nfn other() {}\n' >"$t/p.rs"
+rustc --edition 2021 --test "$t/p.rs" -o "$t/p" 2>"$t/out" || fail "rustc"
+mkdir -p "$t/r/tests" "$t/r/bin"
+printf '# a comment\n\np timed\n' >"$t/r/tests/timed.txt"
+skips=$(cd "$t/r" && sh "$src/timed-inside" --skips)
+[ "$skips" = "--exact --skip timed" ] || { echo "$skips" >"$t/out"; fail "the skips"; }
+# shellcheck disable=SC2086 # the skips are words
+"$t/p" --list $skips >"$t/out" 2>&1
+{ grep -qx 'timed_longer: test' "$t/out" && grep -qx 'other: test' "$t/out" && ! grep -qx 'timed: test' "$t/out"; } || fail "--skip --exact: not exactly the one"
+"$t/p" --list --skip timed >"$t/out" 2>&1
+! grep -q '^timed_longer: test' "$t/out" || fail "a bare --skip kept the longer name: the --exact proves nothing"
+echo "check-timed: --skip with --exact skips only the name it is given ok"
+
+# knows the tests `green` and `red` of the file `a`; writes each run down
+cat >"$t/r/bin/cargo" <<'FAKE'
+#!/bin/sh
+echo "$*" >>"$FAKE_RUNS"
+case "$*" in *--no-run*) exit 0 ;; esac
+for a; do last=$a; done
+case $last in
+green) echo "test result: ok. 1 passed; 0 failed; 0 ignored" ;;
+red) echo "test red ... FAILED"; echo "test result: FAILED. 0 passed; 1 failed"; exit 101 ;;
+*) echo "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out" ;;
+esac
+FAKE
+chmod +x "$t/r/bin/cargo"
+export PATH="$t/r/bin:$PATH" FAKE_RUNS="$t/runs"
+run() { # $1: the load, $2: the list's lines; rc and $t/out
+	printf '%s 1.00 1.00 1/100 1\n' "$1" >"$t/loadavg"
+	printf '%b' "$2" >"$t/list"
+	: >"$t/runs"
+	rc=0
+	(cd "$t/r" && DANEEL_TIMED_LIST="$t/list" DANEEL_TIMED_LOADAVG="$t/loadavg" sh "$src/timed-inside") >"$t/out" 2>&1 || rc=$?
+}
+cpus=$(grep -c '^cpu[0-9]' /proc/stat)
+
+run 100000.00 'a green\na red\n'
+[ "$rc" = 75 ] || fail "too busy is not 75 ($rc)"
+grep -qx "timed: too busy: load 100000.00 on $cpus CPUs over bound [0-9.]*" "$t/out" || fail "the too-busy line"
+grep -q -- '--exact' "$t/runs" && fail "a test ran on a busy machine"
+grep -q -- '--no-run' "$t/runs" || fail "the build did not come first"
+echo "check-timed: a high load is too busy (75), no test run ok"
+
+run 0.00 'a green\na red\n'
+[ "$rc" = 1 ] || fail "a red timing test under a low load is not red ($rc)"
+{ grep -q '^timed: RED a red ' "$t/out" && grep -q '^timed: ok a green ' "$t/out"; } || fail "the lines of a red run"
+grep -q -- '--test a -- --exact --test-threads 1 red$' "$t/runs" || fail "not one at a time, by its exact name"
+echo "check-timed: under a low load a red timing test is red (1) ok"
+
+run 0.00 'a green\n'
+[ "$rc" = 0 ] || fail "green is not 0 ($rc)"
+run 0.00 'a green\na gone\n'
+{ [ "$rc" = 1 ] && grep -q '^timed: RED a gone ' "$t/out"; } || fail "a name that runs no test is not red ($rc)"
+echo "check-timed: green is 0, a name that runs nothing is red ok"
+
+# the load falls during the wait: the run goes on
+printf '100000.00 1 1 1/1 1\n' >"$t/loadavg"
+printf 'a green\n' >"$t/list"
+(sleep 1; printf '0.10 1 1 1/1 1\n' >"$t/loadavg.n"; mv "$t/loadavg.n" "$t/loadavg") & # sleep: the load falls a second into the wait
+rc=0
+(cd "$t/r" && DANEEL_TIMED_LIST="$t/list" DANEEL_TIMED_LOADAVG="$t/loadavg" sh "$src/timed-inside") >"$t/out" 2>&1 || rc=$?
+wait
+{ [ "$rc" = 0 ] && grep -q '^timed: ok a green' "$t/out"; } || fail "a load that falls during the wait ($rc)"
+# --wait: 0 quiet, 75 busy
+printf '0.00 1 1 1/1 1\n' >"$t/loadavg"
+(cd "$t/r" && DANEEL_TIMED_LIST="$t/list" DANEEL_TIMED_LOADAVG="$t/loadavg" sh "$src/timed-inside" --wait 600) >"$t/out" 2>&1 || fail "--wait on a quiet machine"
+printf '100000.00 1 1 1/1 1\n' >"$t/loadavg"
+rc=0; (cd "$t/r" && DANEEL_TIMED_LIST="$t/list" DANEEL_TIMED_LOADAVG="$t/loadavg" sh "$src/timed-inside" --wait 600) >"$t/out" 2>&1 || rc=$?
+{ [ "$rc" = 75 ] && grep -q '^timed: too busy: ' "$t/out"; } || fail "--wait on a busy machine ($rc)"
+echo "check-timed: a load that falls during the wait, and --wait, ok"
+
+# refused: the fake load with the real list (by its name, or another path to it), a line that is not FILE TEST, an empty list
+refused() { [ "$rc" = 2 ] || fail "not refused ($rc): $1"; grep -q -- --exact "$t/runs" && fail "refused, but a test ran: $1"; :; }
+: >"$t/runs"
+rc=0; (cd "$t/r" && DANEEL_TIMED_LOADAVG="$t/loadavg" sh "$src/timed-inside") >"$t/out" 2>&1 || rc=$?
+refused "the fake load with tests/timed.txt"
+grep -q 'never for tests/timed.txt' "$t/out" || fail "the refusal does not say why"
+rc=0; (cd "$t/r" && DANEEL_TIMED_LIST=./tests/../tests/timed.txt DANEEL_TIMED_LOADAVG="$t/loadavg" sh "$src/timed-inside" --wait 1) >"$t/out" 2>&1 || rc=$?
+refused "the fake load with another path to tests/timed.txt"
+# shellcheck disable=SC2016 # a command substitution in a test name, as it is written
+for bad in 'a green x\n' 'a  green\n' 'a Green\n' 'a $(x)\n' ' a green\n' '# only a comment\n'; do
+	run 0.00 "$bad"
+	refused "$bad"
+done
+echo "check-timed: the fake load with the real list, and a list it cannot read, are refused ok"
+echo "check-timed: ok"

@@ -442,10 +442,12 @@
           # The workspace's tests in two derivations, which run side by side where there are builders: cargo runs its test binaries one after another,
           # and tests/service.rs alone was half of the time (87 s of 173, 2026-12-21). `test` is everything that `test-service` is not, from cargo's
           # own list, so that a new file is never in neither.
+          # Both leave out the tests of tests/timed.txt, whose verdict rests on wall time: checks.timed runs them, alone.
           test = testPart "test" ''
             others=$(cargo metadata --offline --locked --format-version 1 --no-deps | jq -r '.packages[].targets[] | select(.kind == ["test"]) | .name' | sort -u | grep -vx service)
             [ "$(printf '%s\n' "$others" | wc -l)" -ge 20 ] || { echo "the list of test files is short: $others" >&2; exit 1; }
-            ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --lib --bins $(printf -- '--test %s ' $others)
+            skips=$(scripts/timed-inside --skips)
+            ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --lib --bins $(printf -- '--test %s ' $others) -- $skips
             ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --doc
           '';
           # Not a check, a function of what scripts/slow-rounds asks for: some tests, many times, in the set-up of the tests above. `nonce`: a run
@@ -457,7 +459,13 @@
               ${hermetic} scripts/slow-rounds-inside ${lib.escapeShellArg rounds} ${lib.escapeShellArg tests}
             '').overrideAttrs
               (o: { nativeBuildInputs = o.nativeBuildInputs ++ [ tools.util-linux ]; }); # taskset
-          test-service = testPart "test-service" "${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --test service";
+          test-service = testPart "test-service" ''
+            skips=$(scripts/timed-inside --skips)
+            ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --test service -- $skips
+          '';
+          # The tests of tests/timed.txt, one at a time on a quiet machine (scripts/timed-inside): exit 75 and `timed: too busy` when the load stays
+          # over its bound, which nix reports as a red; scripts/flake-check builds it first, here and alone (DANEEL_HEAVY_LOCK), and says 75 for it.
+          timed = testPart "timed" "${hermetic} scripts/timed-inside";
 
           # The candidate (candidateChecks: not in the gate), the whole workspace as the gate runs it on the supported one
           test-tmux-next = mkCheck "test-tmux-next" (rust ++ testTools ++ [ tools.tmux-next ]) ''
@@ -673,6 +681,10 @@
             in
             assert of "a" != of "b" && of "a" == of "a";
             mkCheck "slow-rounds-negative" [ tools.gitMinimal tools.util-linux ] "scripts/check-slow-rounds";
+
+          # scripts/timed-inside against a fake cargo and a fake load: too busy is 75, a red under a low load is red; and cargo's --skip --exact
+          # skips only the name it is given, not one that it begins (a real test binary from rustc).
+          timed-negative = mkCheck "timed-negative" (rust ++ [ tools.gitMinimal ]) "scripts/check-timed";
 
           # check-flake-green, which pre-push asks: green only for a tree flake-check wrote down; not for another tree, nor with no record.
           flake-green = mkCheck "flake-green" [ tools.gitMinimal ] ''
