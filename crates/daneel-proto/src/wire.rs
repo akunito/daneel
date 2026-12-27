@@ -68,7 +68,25 @@ pub struct Reply {
     /// `usage`: this machine's Daneel service's use per Claude session, weighted sums of the last 3 and 24 hours. Taken only from a DOWN
     /// answer (that verb runs no tmux); a U line in an answer of a running server is rejected, as before the verb (`?N`).
     pub usage: Vec<Use>,
+    /// `find`: the conversations that hold the words, newest first, at most MAX_FOUND; only from a DOWN answer, as `usage`'s.
+    pub found: Vec<Found>,
+    /// `find` stopped at a bound before it had read everything (`L` line): what was not read may hold more, so none found is not "nothing".
+    pub cut: bool,
 }
+
+/// One conversation `find` found: its id (a lowercase UUID), the message's timestamp and folder as the transcript says them, and a line of its
+/// text round the first word. Cleaned as every text field; the context is conversation text that may hold a secret: the client takes out what
+/// looks secret before it shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub session: String,
+    pub time: String,
+    pub folder: String,
+    pub context: String,
+}
+
+/// At most this many conversations in a `find` answer (the agent prints no more).
+pub const MAX_FOUND: usize = 20;
 
 /// One session's use, as the `usage` verb says it: its conversation id (a lowercase UUID) and two weighted sums (relative units: only shares
 /// of them are shown).
@@ -140,6 +158,8 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
         panes: Vec::new(),
         rejected: 0,
         usage: Vec::new(),
+        found: Vec::new(),
+        cut: false,
     };
     loop {
         // The last piece, after the final newline, is empty; running out of pieces is a missing END.
@@ -156,6 +176,21 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
             }
             continue;
         }
+        if let Some(f) = l.strip_prefix('F').and_then(|l| l.strip_prefix(nonce)) {
+            match f.strip_prefix(US).and_then(found_line) {
+                Some(f) if reply.server.is_none() && reply.found.len() < MAX_FOUND => {
+                    reply.found.push(f)
+                }
+                _ => reply.rejected += 1,
+            }
+            continue;
+        }
+        if l.strip_prefix('L').and_then(|l| l.strip_prefix(nonce)) == Some("")
+            && reply.server.is_none()
+        {
+            reply.cut = true;
+            continue;
+        }
         let fields = l.strip_prefix('P').and_then(|l| l.strip_prefix(nonce));
         match fields.and_then(|f| f.strip_prefix(US)).and_then(pane) {
             Some(p) if reply.server.is_some() && reply.panes.len() < MAX_PANES => {
@@ -170,19 +205,45 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
     Ok(reply)
 }
 
-/// `SESSION US H3 US H24`: a lowercase UUID and two numbers, nothing else (a line of another shape is rejected, never read in part).
-fn usage_line(line: &str) -> Option<Use> {
+/// `SESSION US TIME US FOLDER US CONTEXT`: a lowercase UUID, a timestamp of digits and `T Z : . + -` (or none), and two text fields.
+fn found_line(line: &str) -> Option<Found> {
     let mut f = line.split(US);
     let session = f.next()?;
-    let b = session.as_bytes();
-    let uuid = b.len() == 36
+    let time = f.next()?;
+    let folder = f.next()?;
+    let context = f.next()?;
+    (is_uuid(session)
+        && f.next().is_none()
+        && time.len() <= 40
+        && time
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b"TZ:.+-".contains(&b)))
+    .then(|| Found {
+        session: session.to_owned(),
+        time: time.to_owned(),
+        folder: clean(folder),
+        context: clean(context.trim()),
+    })
+}
+
+/// A lowercase UUID: 8-4-4-4-12 hex digits.
+fn is_uuid(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
         && b.iter().enumerate().all(|(i, &c)| {
             if matches!(i, 8 | 13 | 18 | 23) {
                 c == b'-'
             } else {
                 c.is_ascii_digit() || (b'a'..=b'f').contains(&c)
             }
-        });
+        })
+}
+
+/// `SESSION US H3 US H24`: a lowercase UUID and two numbers, nothing else (a line of another shape is rejected, never read in part).
+fn usage_line(line: &str) -> Option<Use> {
+    let mut f = line.split(US);
+    let session = f.next()?;
+    let uuid = is_uuid(session);
     let h3 = uint(f.next()?)?;
     let h24 = uint(f.next()?)?;
     (uuid && f.next().is_none() && h3 <= h24).then(|| Use {

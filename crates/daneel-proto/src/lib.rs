@@ -32,14 +32,15 @@ mod wire;
 pub use agent::{agent_constants, history_row, width_row};
 pub use session_id::SessionId;
 pub use wire::{
-    Agent, MAX_PANES, MAX_USES, Pane, Reply, Server, Use, WireError, clean, is_token, nonce, parse,
+    Agent, Found, MAX_FOUND, MAX_PANES, MAX_USES, Pane, Reply, Server, Use, WireError, clean,
+    is_token, nonce, parse,
 };
 
 pub const PROTO: u32 = 1;
 
 /// What the agent says it can do, in its hello. A client reads these and ignores the ones it does not know: one more never breaks an older
 /// client (wire.rs header). `new` (board 46) is over the user's own login only, never the forced key.
-pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5,usage,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put,group";
+pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5,usage,find,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put,group";
 
 /// Field separator. tmux prints it raw only with `-u` or a UTF-8 locale: in the C locale it becomes `_` (measured on 3.7b), so the agent always passes `-u`.
 pub const US: char = '\u{1f}';

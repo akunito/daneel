@@ -1199,6 +1199,8 @@ mod tests {
             panes,
             rejected: 0,
             usage: Vec::new(),
+            found: Vec::new(),
+            cut: false,
         }
     }
 

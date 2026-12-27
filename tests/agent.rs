@@ -4046,3 +4046,121 @@ fn a_frozen_server_holds_up_no_verb_a_person_starts() {
     }
     assert!(slow.is_empty(), "held up by a frozen server: {slow:#?}");
 }
+
+/// `find`: the conversations that hold every word (case ignored, in one message's text, not its JSON keys), newest first, the message's time,
+/// folder and text round the word; no word: every conversation; at the bound of 20 an `L` line, so that a client never says "nothing found" of
+/// what was not read; never under the forced key; words of another shape refused.
+#[test]
+fn find_lists_the_conversations_that_hold_the_words() {
+    let dir = std::env::temp_dir().join(format!("dt-find-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let projects = dir.join(".claude/projects");
+    let id = |i: u32| format!("{i:08x}-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+    let write = |project: &str, i: u32, lines: &[&str]| {
+        let d = projects.join(project);
+        std::fs::create_dir_all(&d).expect("mkdir");
+        let f = d.join(format!("{}.jsonl", id(i)));
+        std::fs::write(&f, lines.join("\n") + "\n").expect("write");
+        // the order by time, made sure: a second apart in the past, the higher number the newer
+        let o = Command::new("touch")
+            .arg("-d")
+            .arg(format!("@{}", 1_700_000_000 + i))
+            .arg(&f)
+            .output()
+            .expect("touch");
+        assert!(o.status.success(), "{o:?}");
+    };
+    write(
+        "-w-a",
+        1,
+        &[
+            r#"{"type":"summary","summary":"parked"}"#,
+            r#"{"type":"user","cwd":"/w/a","timestamp":"2026-12-26T10:00:00.000Z","message":{"role":"user","content":"please fix the flaky Parked test\nnow"}}"#,
+        ],
+    );
+    write(
+        "-w-b",
+        2,
+        &[
+            r#"{"type":"assistant","cwd":"/w/b","timestamp":"2026-12-27T08:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"The parked host is tried again"}]}}"#,
+        ],
+    );
+    let find = |shell: &str, words: &[&str], forced: bool| {
+        let mut c = Command::new(shell);
+        c.arg(AGENT)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .env("HOME", &dir)
+            .env("LC_ALL", "C");
+        if forced {
+            c.arg("forced").env(
+                "SSH_ORIGINAL_COMMAND",
+                format!("daneel-agent find {NONCE} {}", words.join(" ")),
+            );
+        } else {
+            c.arg("find").arg(NONCE).args(words);
+        }
+        c.output().expect("spawn agent")
+    };
+    for shell in shells() {
+        let got = |words: &[&str]| {
+            let o = find(shell, words, false);
+            assert!(
+                o.status.success() && o.stderr.is_empty(),
+                "{shell} {words:?}: {o:?}"
+            );
+            let r = read(&o.stdout).unwrap_or_else(|e| panic!("{shell}: {e}: {o:?}"));
+            assert_eq!(r.rejected, 0, "{r:#?}");
+            (
+                r.found
+                    .iter()
+                    .map(|f| (f.session.clone(), f.folder.clone(), f.context.clone()))
+                    .collect::<Vec<_>>(),
+                r.cut,
+            )
+        };
+        let (f, cut) = got(&["parked"]);
+        assert_eq!(
+            f.iter().map(|x| x.0.clone()).collect::<Vec<_>>(),
+            [id(2), id(1)],
+            "newest first: {f:?}"
+        );
+        assert_eq!(f[0].1, "/w/b");
+        assert_eq!(f[1].2, "please fix the flaky Parked test now");
+        assert!(!cut);
+        let (f, _) = got(&["PARKED", "test"]);
+        assert_eq!(f.iter().map(|x| x.0.clone()).collect::<Vec<_>>(), [id(1)]);
+        // a JSON key is not text: nothing, and not cut
+        assert_eq!(got(&["role"]), (vec![], false));
+        let (f, _) = got(&[]);
+        assert_eq!(f.len(), 2, "{f:?}");
+        // never under the forced key
+        let o = find(shell, &["parked"], true);
+        assert_eq!(
+            (o.status.code(), String::from_utf8_lossy(&o.stdout).trim()),
+            (Some(2), "ERR unknown_verb"),
+            "{shell}"
+        );
+        let o = find(shell, &["a\u{7}b"], false);
+        assert_eq!(
+            (o.status.code(), String::from_utf8_lossy(&o.stdout).trim()),
+            (Some(2), "ERR bad_words"),
+            "{shell}"
+        );
+    }
+    // the bound: 25 conversations that hold the word give 20 and say not all was read
+    for i in 10..35 {
+        write(
+            "-w-c",
+            i,
+            &[
+                r#"{"type":"user","cwd":"/w/c","timestamp":"2026-12-27T09:00:00.000Z","message":{"role":"user","content":"parked again"}}"#,
+            ],
+        );
+    }
+    let o = find("sh", &["parked"], false);
+    let r = read(&o.stdout).expect("parses");
+    assert_eq!((r.found.len(), r.cut), (20, true), "{o:?}");
+    assert_eq!(r.found[0].session, id(34));
+    let _ = std::fs::remove_dir_all(&dir);
+}
