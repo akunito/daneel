@@ -206,6 +206,22 @@ static LIVE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 /// Drop stops every server left in it and removes it, also when the test panics.
 pub struct LabRoot(PathBuf);
 
+/// A lab root's last part: the name's first 3 characters (to tell roots apart by eye) and 6 hex digits of the whole name and the process:
+/// 10 characters, so `/tmp/dt-<uid>/<it>/r/daneel/c` stays at most 40 bytes with a uid of 4 digits and at most 7 (Linux's default range).
+/// FNV-1a 64, folded: two names of one binary that collide would meet LabRoot::new's "in use" check, never share a root silently.
+fn short(name: &str, pid: u32) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in name.bytes().chain(pid.to_le_bytes()) {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let head: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(3)
+        .collect();
+    format!("{head}-{:06x}", (h ^ (h >> 24) ^ (h >> 48)) & 0xff_ffff)
+}
+
 impl LabRoot {
     /// Refuses a name that a lab of this test binary still has: two tests of one file with one name shared a folder, and the end of one
     /// stopped the other's servers ("server exited unexpectedly", 2026-12-22: a Desk "opeek" of two tests).
@@ -223,7 +239,10 @@ impl LabRoot {
         LabRoot(root)
     }
 
-    /// Where `new(name)` puts its root, without owning it (a LabRoot removes its folder when dropped).
+    /// Where `new(name)` puts its root, without owning it (a LabRoot removes its folder when dropped). Its last part is short whatever the
+    /// test's name: the service shares one ssh connection a host only when its control dir (`<root>/r/daneel/c`) leaves room for ssh's socket
+    /// name, 40 bytes on Linux (transport ssh.rs `control_dir`), and with `<name>-<pid>` any name past 8 characters gave tests with no shared
+    /// connection at all, unlike the service of a person (27 Dec: most service tests, and a renewal fault they could not see).
     pub fn place(name: &str) -> PathBuf {
         let uid = daneel_sys::uid();
         let base = match std::fs::metadata("/tmp") {
@@ -231,7 +250,7 @@ impl LabRoot {
             _ => std::env::temp_dir(),
         };
         base.join(format!("dt-{uid}"))
-            .join(format!("{name}-{}", std::process::id()))
+            .join(short(name, std::process::id()))
     }
 
     /// The root a lab made earlier (`daneel-lab up`), to drop it, which stops its servers and removes it: only one of this user's lab roots,
@@ -556,7 +575,32 @@ mod popups {
 
 #[cfg(test)]
 mod roots {
-    use super::LabRoot;
+    use super::{LabRoot, short};
+    use std::path::Path;
+
+    /// Every test's control dir leaves room for ssh's socket: the longest names in use and longer, two names apart, the root in /tmp/dt-<uid>.
+    #[test]
+    fn a_roots_control_dir_is_short_whatever_the_name() {
+        for name in [
+            "a",
+            "menus-runtime",
+            "a-very-long-test-name-indeed-of-sixty-characters-or-thereabouts",
+        ] {
+            let c = LabRoot::place(name).join("r/daneel/c");
+            assert!(c.as_os_str().len() <= 40, "{}", c.display());
+            assert!(
+                c.starts_with(format!("/tmp/dt-{}", daneel_sys::uid()))
+                    || !Path::new("/tmp").is_dir()
+            );
+        }
+        assert_ne!(
+            LabRoot::place("menus-runtime"),
+            LabRoot::place("menus-runtimf")
+        );
+        assert_eq!(short("menus-runtime", 7), short("menus-runtime", 7));
+        assert_ne!(short("menus-runtime", 7), short("menus-runtime", 8));
+        assert!(short("menus-runtime", 7).starts_with("men-"));
+    }
 
     #[test]
     #[should_panic(expected = "is in use by another test of this binary")]
