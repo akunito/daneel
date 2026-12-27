@@ -529,6 +529,8 @@ mod tests {
             // constants of the bar's (bar.rs: two, and SEEN_HOOKS, which is what nix/tmux loads), and `seen` and `unseen` with an id (own.rs)
             let known = [
                 r##""run-shell -b \"#{@daneel_rows}\"","##,
+                // remote.rs, a remote mark changed: the layout, the same constant as a String
+                r##""run-shell -b \"#{@daneel_rows}\"".to_owned(),"##,
                 // group.rs, after its move: the bar's saver, no data in it
                 r##""run-shell -b \"#{@daneel_save}\"","##,
                 r##"const LAYOUT: &str = "run-shell -b \"#{@daneel_rows}\"";"##,
