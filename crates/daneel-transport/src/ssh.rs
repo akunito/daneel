@@ -7,7 +7,7 @@ use daneel_sys::memory_file;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Who uses a connection. Each role has its own. What the user looks at (`view`) is a connection of its own, with the user's own keys: it must not end up
 /// on one that the poller's restricted key has opened, and one that is stuck is only that.
@@ -21,6 +21,13 @@ pub enum Role {
 
 /// A snapshot is about 160 bytes a pane.
 pub(crate) const MAX_ANSWER: usize = 4 << 20;
+
+/// The greatest age of a shared connection. sshd reads a key's options, the forced command among them (a store path on a NixOS host), when the
+/// connection is authenticated, and polls keep a shared connection alive for ever: after a deploy of the host the service went on with the agent of
+/// before (measured 27 Dec on a polling machine: over a connection up since the deploy `usage` gave 2 lines, over a new one 19), and once that path
+/// is collected every call over it fails. Renewed at this age, and at once when a call over it finds no agent (`call`). Cost: one new connection a
+/// host every 15 minutes, its handshake measured in the lab test `a_shared_connection_is_renewed_at_its_age`.
+const RENEW_AFTER: Duration = Duration::from_secs(15 * 60);
 
 pub(crate) struct Ssh<'a> {
     config: &'a Config,
@@ -156,6 +163,32 @@ impl<'a> Ssh<'a> {
                 Error::new(Code::ConfigRead, format!("cannot use {key}: {e}")).at("ssh.identity"),
             );
         }
+        // A shared connection that was there before this call: its forced command is the one of when it was made (RENEW_AFTER).
+        let shared = match self.socket(host) {
+            Some(s) if self.role == Role::Ctl => match std::fs::symlink_metadata(&s) {
+                Ok(m) => {
+                    if older_than(m.modified().ok(), SystemTime::now(), RENEW_AFTER) {
+                        self.retire(host);
+                        false
+                    } else {
+                        true
+                    }
+                }
+                Err(_) => false,
+            },
+            _ => false,
+        };
+        let (answer, gone) = self.call_once(host, verb);
+        if shared && gone {
+            // the program that connection runs is gone (a deploy collected it): the next call makes a new connection, and the host is not called down for it
+            self.retire(host);
+            return self.call_once(host, verb).0;
+        }
+        answer
+    }
+
+    /// One call; and whether what answered was no agent at all (a shell's 126/127, or no DANEEL line): the program the connection runs is gone.
+    fn call_once(&self, host: &Host, verb: &str) -> (Result<Reply, Error>, bool) {
         let nonce = nonce();
         let mut c = self.command(host);
         let (call, input) = if host.streamed {
@@ -163,20 +196,26 @@ impl<'a> Ssh<'a> {
             // is limited to the agent has the host's own one answer, by the last two words.
             c.args(["-o", "StdinNull=no"]);
             let script = memory_file(agent().as_bytes())
-                .map_err(|e| Error::new(Code::Spawn, format!("cannot prepare the agent: {e}")))?;
+                .map_err(|e| Error::new(Code::Spawn, format!("cannot prepare the agent: {e}")));
+            let script = match script {
+                Ok(s) => s,
+                Err(e) => return (Err(e), false),
+            };
             (quote::join(["sh", "-s", "--", verb, &nonce]), script.into())
         } else {
             let call = quote::join([host.agent.as_str(), verb, &nonce]);
             (call, Stdio::null())
         };
         c.arg("--").arg(&host.ssh).arg(call);
-        match run_with(&mut c, input, self.config.poll_timeout, MAX_ANSWER) {
+        let result = match run_with(&mut c, input, self.config.poll_timeout, MAX_ANSWER) {
             Ok(f) => {
                 // 255 is ssh's own failure, unless the remote command chose it: with a working connection, ssh has nothing to fail at.
                 if f.status.code() == Some(255) && !self.connected(host) {
-                    return Err(failure(&String::from_utf8_lossy(&f.stderr)));
+                    return (Err(failure(&String::from_utf8_lossy(&f.stderr))), false);
                 }
-                answer(&f, &nonce, &host.name).map_err(|e| placed(e, &host.name))
+                let a = answer(&f, &nonce, &host.name).map_err(|e| placed(e, &host.name));
+                let gone = a.is_err() && no_agent(&f);
+                return (a, gone);
             }
             Err(RunError::Spawn(e)) => Err(Error::new(
                 Code::Spawn,
@@ -198,7 +237,8 @@ impl<'a> Ssh<'a> {
                 Code::HostUnreachable,
                 format!("cannot read ssh's output: {e}"),
             )),
-        }
+        };
+        (result, false)
     }
 
     /// Whether there is a shared connection and it works.
@@ -1018,6 +1058,17 @@ pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Err
     }
 }
 
+/// What answered was no agent: a shell that found no such program (126, 127), or no DANEEL line in what came back.
+fn no_agent(f: &Finished) -> bool {
+    matches!(f.status.code(), Some(126 | 127)) || !f.stdout.windows(7).any(|w| w == b"DANEEL ")
+}
+
+/// Whether a time is more than `age` before `now`; a time that cannot be read, or one after now (a clock set back), is not.
+fn older_than(t: Option<SystemTime>, now: SystemTime, age: Duration) -> bool {
+    t.and_then(|t| now.duration_since(t).ok())
+        .is_some_and(|d| d > age)
+}
+
 /// A fault with something to do says where in the configuration, for `--json` (`error.path`); the text says it once (`Error`'s Display
 /// leaves out a path that the message names itself, as the agent_missing one does).
 pub(crate) fn placed(e: Error, host: &str) -> Error {
@@ -1692,6 +1743,32 @@ mod offered_tests {
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
+
+    /// A connection is renewed past its age; one whose time cannot be read, or lies after now (a clock set back), is kept.
+    #[test]
+    fn a_connection_is_old_past_its_age_only() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
+        let at = |s: u64| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(s));
+        assert!(older_than(at(10_000 - 901), now, Duration::from_secs(900)));
+        assert!(!older_than(at(10_000 - 900), now, Duration::from_secs(900)));
+        assert!(!older_than(at(10_000 + 60), now, Duration::from_secs(900)));
+        assert!(!older_than(None, now, Duration::from_secs(900)));
+    }
+
+    /// No agent answered: a shell's 126 or 127, or nothing that says DANEEL; an agent's own refusal is an agent.
+    #[test]
+    fn no_agent_is_a_shells_answer_or_no_daneel_line() {
+        let f = |code: i32, out: &[u8]| Finished {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: out.to_vec(),
+            stderr: Vec::new(),
+        };
+        assert!(no_agent(&f(127, b"")));
+        assert!(no_agent(&f(126, b"DANEEL 1 x y UP\n")));
+        assert!(no_agent(&f(1, b"sh: line 1: something\n")));
+        assert!(!no_agent(&f(2, b"DANEEL 1 0.0.0 hello ERR bad_nonce\n")));
+        assert!(!no_agent(&f(0, b"DANEEL 1 0.0.0 hello UP\nEND n\n")));
+    }
 
     /// The export's timeout is said in words as a poll's is, no number.
     #[test]

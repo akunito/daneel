@@ -143,6 +143,22 @@ pub fn doctor_host(full: &Config, name: &str, runtime: Option<&Path>) -> Result<
 
 fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
     let answers = ask_all(config, Role::Check, runtime, "hello")?;
+    // What the running service last heard from each host over its own connection: a forced command is read when that connection was made, so
+    // after a deploy it may still run the agent of before until it is renewed (transport ssh.rs RENEW_AFTER).
+    let heard = runtime.and_then(|rt| crate::service::cached(full, rt));
+    let heard_agent = |name: &str| -> Option<String> {
+        heard
+            .as_ref()?
+            .json
+            .get("data")?
+            .get("hosts")?
+            .as_array()?
+            .iter()
+            .find(|h| h.get("host").and_then(Value::as_str) == Some(name))?
+            .get("agent")?
+            .as_str()
+            .map(str::to_owned)
+    };
     let mut text = String::new();
     let mut checks = Vec::with_capacity(answers.len());
     let mut errors = Vec::new();
@@ -197,11 +213,23 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
                         tmux_risk(&s.version)
                     );
                 }
+                let service_agent = heard_agent(&host.name).filter(|v| *v != r.agent.version);
+                if let Some(old) = &service_agent {
+                    let _ = writeln!(
+                        text,
+                        "warn  {}: the service still polls agent {old} over its own connection, a new one gets {}: it renews that connection within 15 minutes (or restart the service)",
+                        host.name, r.agent.version
+                    );
+                }
                 checks.push(Value::object([
                     name,
                     ("ok", Value::Bool(true)),
                     ("agent", Value::from(r.agent.version.as_str())),
                     ("tmux", Value::from(s.version.as_str())),
+                    (
+                        "service_agent",
+                        service_agent.map_or(Value::Null, Value::from),
+                    ),
                 ]));
             }
             Err(e) => {

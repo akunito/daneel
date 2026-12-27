@@ -1608,3 +1608,141 @@ fn a_group_follows_its_conversation_after_a_restore() {
     let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
     assert_eq!(log.matches("group.follow").count(), 1, "{log}");
 }
+
+/// The control sockets of the service's shared connections to a host.
+fn control_sockets(l: &Lab, name: &str) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(l.h.runtime().join("daneel/c"))
+        .expect("dir")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|f| f.to_string_lossy().starts_with(&format!("{name}-")))
+        })
+        .collect()
+}
+
+/// The host's sshd reads its ForceCommand again for a new connection only, as sshd reads a key's options when a connection is authenticated.
+fn force_command(l: &Lab, name: &str, from: &str, to: &str) {
+    let f = l.h.path(name).join("sshd_config");
+    let text = std::fs::read_to_string(&f).expect("sshd_config");
+    assert_eq!(text.matches(from).count(), 1, "{from} in {text}");
+    std::fs::write(&f, text.replace(from, to)).expect("write sshd_config");
+}
+
+/// The agent's version that answered the service's last poll of a host.
+fn agent_of(v: &Value, name: &str) -> Option<String> {
+    host(v, name)?.get("agent")?.as_str().map(str::to_owned)
+}
+
+/// What `daneel doctor --json` says of a host: the agent a new connection gets, and the one the service still polls when they differ.
+fn doctor_of(l: &Lab, name: &str) -> (Option<String>, Value) {
+    let o = l.daneel(&["--json", "doctor"]).output().expect("doctor");
+    let v = parse(String::from_utf8(o.stdout).expect("utf-8").trim_end()).expect("JSON");
+    let h = v
+        .get("data")
+        .and_then(|d| d.get("hosts"))
+        .and_then(Value::as_array)
+        .and_then(|a| {
+            a.iter()
+                .find(|h| h.get("host").and_then(Value::as_str) == Some(name))
+                .cloned()
+        })
+        .expect("the host in doctor");
+    (
+        h.get("agent").and_then(Value::as_str).map(str::to_owned),
+        h.get("service_agent").cloned().unwrap_or(Value::Null),
+    )
+}
+
+/// sshd reads a key's options, the forced command among them, when a connection is authenticated, and polls keep the service's shared connection
+/// alive: after a deploy it went on with the agent of before (transport ssh.rs RENEW_AFTER). Here the forced command names another agent under a
+/// live connection: polls keep the old one, the doctor (a new connection) gets the new one and says what the service still heard, and once the
+/// connection is older than its greatest age (its socket's time set back) the next poll renews it.
+#[test]
+fn a_shared_connection_is_renewed_at_its_age() {
+    let Some(l) = Lab::new("rn-a", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let before = agent_of(&l.ls().1, "host-a").expect("the agent's version");
+    let d = l.h.path("host-a");
+    std::fs::create_dir(d.join("bin2")).expect("mkdir bin2");
+    let text = std::fs::read_to_string(d.join("bin/daneel-agent")).expect("the agent");
+    assert_eq!(text.matches("\nDANEEL_AGENT_VERSION=0.0.0\n").count(), 1);
+    daneel_lab::write_program(
+        &d.join("bin2/daneel-agent"),
+        &text.replace(
+            "\nDANEEL_AGENT_VERSION=0.0.0\n",
+            "\nDANEEL_AGENT_VERSION=9.9.9\n",
+        ),
+    );
+    force_command(
+        &l,
+        "host-a",
+        &format!("PATH={}/bin:", d.display()),
+        &format!("PATH={}/bin2:", d.display()),
+    );
+    // polls go on over the live connection, with the agent it was given
+    let n = l.calls("host-a");
+    l.wait("two more polls", |_| l.calls("host-a") >= n + 2);
+    assert_eq!(
+        agent_of(&l.ls().1, "host-a").as_deref(),
+        Some(before.as_str())
+    );
+    let (new, heard) = doctor_of(&l, "host-a");
+    assert!(
+        new.as_deref().is_some_and(|a| a.starts_with("9.9.9")),
+        "{new:?}"
+    );
+    assert_eq!(heard.as_str(), Some(before.as_str()), "{heard}");
+    let sockets = control_sockets(&l, "host-a");
+    assert_eq!(sockets.len(), 1, "{sockets:?}");
+    let old = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_secs()
+        - 16 * 60;
+    let o = Command::new("touch")
+        .arg("-d")
+        .arg(format!("@{old}"))
+        .arg(&sockets[0])
+        .output()
+        .expect("touch");
+    assert!(o.status.success(), "{o:?}");
+    let took = l.wait("the renewed connection's agent", |v| {
+        agent_of(v, "host-a").is_some_and(|a| a.starts_with("9.9.9")) && ok(v, "host-a")
+    });
+    eprintln!("renewed and answered within {took:?} at an interval of 500 ms");
+    let (_, heard) = doctor_of(&l, "host-a");
+    assert_eq!(heard, Value::Null, "{heard}");
+}
+
+/// A shared connection whose forced program is gone (a deploy collected it) is renewed within the same poll: the host is never down for it.
+#[test]
+fn a_shared_connection_whose_agent_is_gone_is_renewed_at_once() {
+    let Some(l) = Lab::new("rn-g", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let d = l.h.path("host-a");
+    std::fs::create_dir(d.join("bin2")).expect("mkdir bin2");
+    std::fs::copy(d.join("bin/daneel-agent"), d.join("bin2/daneel-agent")).expect("copy the agent");
+    force_command(
+        &l,
+        "host-a",
+        &format!("PATH={}/bin:", d.display()),
+        &format!("PATH={}/bin2:", d.display()),
+    );
+    std::fs::remove_file(d.join("bin/daneel-agent")).expect("take the old agent away");
+    // every answer from now on: host-a ok, through the polls that find the old program gone and the new connection that follows
+    let n = l.calls("host-a");
+    let t = Instant::now();
+    while l.calls("host-a") < n + 4 {
+        let (_, v) = l.ls();
+        assert!(ok(&v, "host-a"), "host-a down after its agent moved: {v}");
+        assert!(t.elapsed() < Duration::from_secs(15), "no polls");
+        std::thread::sleep(Duration::from_millis(50)); // sleep: between two looks at the service's answer
+    }
+}

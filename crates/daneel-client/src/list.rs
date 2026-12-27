@@ -118,6 +118,8 @@ pub(crate) fn host_json(row: &Row, counts: bool) -> Vec<(String, Value)> {
                 r.server.as_ref().map_or(Value::Null, server_json),
             ),
             ("rejected".to_owned(), Value::Int(r.rejected as i64)),
+            // the agent that answered: a service's own connection may still run the one of before a deploy (doctor compares)
+            ("agent".to_owned(), Value::from(r.agent.version.as_str())),
             (
                 "panes".to_owned(),
                 Value::Array(r.panes.iter().map(|p| pane_json(p, &row.snoozed)).collect()),
