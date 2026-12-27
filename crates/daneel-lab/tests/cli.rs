@@ -138,9 +138,7 @@ fn up_and_down_and_how_they_fail() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("spawn");
-    let root = Path::new("/tmp")
-        .join(format!("dt-{}", daneel_sys::uid()))
-        .join(format!("cli-{}", up.id()));
+    let root = daneel_lab::LabRoot::place_for("cli", up.id());
     daneel_lab::until(
         "the root of the up",
         Duration::from_secs(20),

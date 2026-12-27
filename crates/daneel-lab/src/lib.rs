@@ -244,13 +244,18 @@ impl LabRoot {
     /// name, 40 bytes on Linux (transport ssh.rs `control_dir`), and with `<name>-<pid>` any name past 8 characters gave tests with no shared
     /// connection at all, unlike the service of a person (27 Dec: most service tests, and a renewal fault they could not see).
     pub fn place(name: &str) -> PathBuf {
+        Self::place_for(name, std::process::id())
+    }
+
+    /// Where the process `pid` puts the root `name` (`daneel-lab up`'s, as a test sees it from outside): the name is hashed with the pid
+    /// (`short`), so no one else can build it.
+    pub fn place_for(name: &str, pid: u32) -> PathBuf {
         let uid = daneel_sys::uid();
         let base = match std::fs::metadata("/tmp") {
             Ok(m) if m.is_dir() && !m.permissions().readonly() => PathBuf::from("/tmp"),
             _ => std::env::temp_dir(),
         };
-        base.join(format!("dt-{uid}"))
-            .join(short(name, std::process::id()))
+        base.join(format!("dt-{uid}")).join(short(name, pid))
     }
 
     /// The root a lab made earlier (`daneel-lab up`), to drop it, which stops its servers and removes it: only one of this user's lab roots,
