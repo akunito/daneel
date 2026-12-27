@@ -8,7 +8,7 @@
   │ v   View only       it runs here: Enter goes to it      │   |
   │ spc Peek                                                │ow |
   │ S   Send a file…                                        │ow |
-  │ m   Move to ▸       not built yet                       │   |
+  │ m   Move here…      moving is off: set sync.command     │   |
  h│ f   Fork here       forking is off: set sync.command    │⧗1 |
   │ c   Continue here   continuing is off: set sync.command │ow |
   │ r   Rename…                                             │   |
@@ -33,7 +33,7 @@ eemooooooooooooooooooooooooooooooooooooooooooooooooooooooooomgge|
 eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrppppppmeee|
 eempnnnpppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
 eempnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
-eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrpppppppppppppppppppppppmeee|
+eempqpppqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpppppmeee|
 esmpqpppqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrppppmtte|
 eempqpppqqqqqqqqqqqqqppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmgge|
 eempnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmeee|

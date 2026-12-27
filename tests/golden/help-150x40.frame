@@ -5,7 +5,7 @@
  ↑↓        move                                   v         view only · i types into it            gy        copy as Markdown                         |
  Home End  first · last                           ␣         peek, no tab                           gt gi     translate · improve                      |
  ←→        other host                             S         send a file, its path into the prompt  gs        send to a session…                       |
- ⏎         do it · open here                      m         move to ▸                              go        preview the path                         |
+ ⏎         do it · open here                      m         move here…                             go        preview the path                         |
  esc       close, back · q, C-c                   f         fork here                              gg        top · tmux's g                           |
  /         filter                                 c         continue here                                                                             |
  .         menu of this row                       T         take it over here                      a viewer                                           |
@@ -46,7 +46,7 @@ diiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddiiiiiiiiiddddddddddddddddddddd
 deedddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
 deeeeeeeedddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjjjjdddddjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddd|
 deedddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
-deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
 deeeddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjddddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjddddddddddddddddddddddiiiiiiiiddddddddddddddddddddddddddddddddddddddddddd|

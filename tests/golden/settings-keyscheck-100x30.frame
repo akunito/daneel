@@ -13,8 +13,8 @@
                         ✓ C-i C-m C-h are refused: a terminal sends … export: the keys section, as  |
  layers, last wins      panel.keys.down ["t"]    local.toml  local    TOML, to a file you name      |
  default                panel.keys.up   Up k     default     machine  import: a file's keys become  |
- config.toml            panel.keys.move m                             pending changes, as a diff;   |
- config.d/*             panel.keys.wake w                             checked like keys you press   |
+ config.toml            panel.keys.wake w                             pending changes, as a diff;   |
+ config.d/*                                                           checked like keys you press   |
  machine.host-a                                                                                     |
  local.toml                                                                                         |
                                                                                                     |
@@ -45,7 +45,7 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccc
 acccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaacccccaaaaccccccccccccccccccccccccaaaaaa|
 acccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccaaaaacccccccaaaaacccccccaaccccccccccccccccccccccccccccaa|
 acccccccccccaaaaaaaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
-accccccccccaaaaaaaaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
 accccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|

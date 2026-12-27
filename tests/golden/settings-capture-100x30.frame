@@ -10,8 +10,8 @@
  Privacy & expo…  0       down is left with no key                                                  |
  Plugins          0     panel.keys.down ["t"]    local.toml  local    files                         |
  Advanced         0     panel.keys.up   Up k     default     machine  e export… P import…           |
-                        panel.keys.move m                             export: the keys section, as  |
- layers, last wins      panel.keys.wake w                             TOML, to a file you name      |
+                        panel.keys.wake w                             export: the keys section, as  |
+ layers, last wins                                                    TOML, to a file you name      |
  default                                                              import: a file's keys become  |
  config.toml                                                          pending changes, as a diff;   |
  config.d/*                                                           checked like keys you press   |
@@ -42,7 +42,7 @@ aaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaacccccaaaabbbbbaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccaaaaacccccccaaaaacccccccaacccccccccccccccccccaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|
-acccccccccccccccccaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccaaaaaa|
+acccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccaaaaaa|
 acccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|
 acccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
 accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
