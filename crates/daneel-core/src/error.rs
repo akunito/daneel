@@ -109,7 +109,7 @@ codes! {
     NotReviewer "not_reviewer" NotReviewer NOT_REVIEWER detail "only the pane of the conversation that asks.reviewer names may review an ask"
     NoAsk "no_ask" NoAsk NO_ASK detail "that pane has no open ask"
     Refused "refused" Refused PRIVATE_REFUSED detail "only a shell's pane of this machine may take a private mark off or see the marks"
-    NotKnown "not_known" NotKnown NOT_KNOWN detail "what was waited on can no longer be known: its host stopped answering, its pane closed or its terminal server changed"
+    NotKnown "not_known" NotKnown WAITED_NOT_KNOWN detail "what was waited on can no longer be known: its host stopped answering, its pane closed or its terminal server changed"
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
