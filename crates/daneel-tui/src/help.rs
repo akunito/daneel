@@ -100,7 +100,7 @@ pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
             e(D(Do::Peek), &t::PEEK_NO_TAB, true),
             e(D(Do::SendFile), &t::SEND_FILE_HELP, true),
             e(D(Do::Move), &t::MOVE_TO_HELP, false),
-            e(D(Do::Fork), &t::FORK_HERE_HELP, false),
+            e(D(Do::Fork), &t::FORK_HERE_HELP, true),
             e(D(Do::Continue), &t::CONTINUE_HERE_HELP, true),
             e(T("T"), &t::TAKE_IT_OVER, false),
             e(D(Do::Rename), &t::RENAME_KEY, true),
@@ -673,6 +673,8 @@ impl Panel {
                         self.close_help();
                         if matches!(d, Do::Open | Do::Continue) && self.ended_open {
                             self.ended_go()
+                        } else if d == Do::Fork && self.ended_open {
+                            self.ended_fork()
                         } else if d == Do::Open {
                             self.missed_go()
                         } else {

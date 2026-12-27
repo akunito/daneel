@@ -474,6 +474,15 @@ pub const ALL: &[Key] = &[
         &daneel_i18n::keys::PANEL_KEY,
     ),
     key(
+        "panel.keys.fork",
+        Keys,
+        None,
+        Some(&daneel_i18n::keys::PANEL_KEYS_FORK_UNSET),
+        Machine,
+        Open,
+        &daneel_i18n::keys::PANEL_KEY,
+    ),
+    key(
         "panel.keys.continue",
         Keys,
         None,

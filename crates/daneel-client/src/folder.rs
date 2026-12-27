@@ -168,23 +168,72 @@ pub fn tab_argv(
     id: &SessionId,
     end: &str,
 ) -> Option<Vec<String>> {
+    tab(
+        session,
+        real,
+        window,
+        &[sync, "wrap-strict", "--resume", id.as_str()],
+        end,
+    )
+}
+
+/// The window name of Fork here's tab: it says it is a fork, never "continued" (the plan).
+pub const FORK_WINDOW: &str = "fork";
+
+/// tmux's argv for Fork here's tab, the same call as `tab_argv`'s, its program the sync program's ordinary wrap asked for a fork:
+/// `SYNC wrap --resume ID --fork-session`. Read in the installed lease-based sync program (2026-12-27): with `--fork-session` among its words, wrap's
+/// plan pulls (bounded at 45 s; skipped when a pull succeeded less than 120 s before) and returns at once, no lease asked and no fetch,
+/// and wrap execs `claude ARGS` unchanged: the parent's lease is never touched, whether the parent is closed, open here or open
+/// elsewhere. The fork's own lease is taken by the sync program's SessionStart hook, which acquires the lease of the hook input's
+/// `session_id`: measured on claude 2.1.354 (2026-12-27, a lab HOME, XDG_* and CLAUDE_CONFIG_DIR, no credentials, no network, a hand-made
+/// transcript of X), `claude -p --resume X --fork-session` runs the SessionStart hook before its login check with a NEW `session_id`
+/// (and its own `transcript_path`) and `"source":"fork"`, never X; so the hook never takes the parent's lease. claude 2.1.354's help:
+/// `--fork-session` "When resuming, create a new session ID instead of reusing the original (use with --resume or --continue)". The strict
+/// wrap refuses `--fork-session` (exit 2), and wrap without it takes the parent's lease when it is free (a continue, not a fork): neither
+/// is a fork in every case. Not given by wrap here: a fresh pull and a fetch of the one transcript, and the "<title> [MACHINE]" name of its
+/// own forks.
+pub fn fork_argv(
+    session: &str,
+    real: &Path,
+    sync: &str,
+    id: &SessionId,
+    end: &str,
+) -> Option<Vec<String>> {
+    tab(
+        session,
+        real,
+        FORK_WINDOW,
+        &[sync, "wrap", "--resume", id.as_str(), "--fork-session"],
+        end,
+    )
+}
+
+fn tab(
+    session: &str,
+    real: &Path,
+    window: &str,
+    program: &[&str],
+    end: &str,
+) -> Option<Vec<String>> {
     let real = real.to_str()?;
-    Some(
+    let (c, n, t) = (literal(real), literal(window), format!("{session}:"));
+    let mut argv: Vec<String> = Vec::with_capacity(program.len() + 18);
+    argv.extend(
         [
             "new-window",
             "-P",
             "-F",
             "#{pane_id}",
             "-c",
-            &literal(real),
+            &c,
             "-n",
-            &literal(window),
+            &n,
             "-t",
-            &format!("{session}:"),
-            sync,
-            "wrap-strict",
-            "--resume",
-            id.as_str(),
+            &t,
+        ]
+        .into_iter()
+        .chain(program.iter().copied())
+        .chain([
             ";",
             "set-option",
             "-p",
@@ -195,11 +244,10 @@ pub fn tab_argv(
             "-p",
             "remain-on-exit-format",
             end,
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect(),
-    )
+        ])
+        .map(str::to_owned),
+    );
+    Some(argv)
 }
 
 #[cfg(test)]
@@ -238,6 +286,37 @@ mod tests {
             ]
         );
         assert_eq!(a.last().map(String::as_str), Some("END"));
+    }
+
+    #[test]
+    fn the_fork_tab_asks_the_wrap_for_a_fork_and_has_nothing_of_the_other_machine_but_the_id() {
+        let id = SessionId::parse("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3").expect("an id");
+        let a = fork_argv(
+            "main",
+            Path::new("/srv/example/a;"),
+            "/opt/sync-tool",
+            &id,
+            "END",
+        )
+        .expect("UTF-8");
+        assert_eq!(a[5], "/srv/example/a\\;");
+        assert_eq!(a[7], "fork");
+        assert_eq!(
+            &a[10..15],
+            [
+                "/opt/sync-tool",
+                "wrap",
+                "--resume",
+                "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3",
+                "--fork-session"
+            ]
+        );
+        assert_eq!(
+            &a[15..20],
+            [";", "set-option", "-p", "remain-on-exit", "failed-key"]
+        );
+        assert_eq!(a.last().map(String::as_str), Some("END"));
+        assert_eq!(a.len(), 25);
     }
 
     #[test]

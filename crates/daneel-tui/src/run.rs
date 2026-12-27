@@ -482,6 +482,16 @@ pub fn run(
                             };
                             asked.start_or_say(&mut panel, asked_wake.try_clone(), ask);
                         }
+                        // no question to ask first (no lease): the folder checks and one tmux call, as Open's
+                        Then::Fork {
+                            host,
+                            id,
+                            path,
+                            group,
+                        } => match own::fork_open(&mine, &host, &id, &path, group.as_deref()) {
+                            Ok(()) => return Ok(()),
+                            Err(why) => panel.say(why),
+                        },
                         Then::PeekAt {
                             host,
                             server,

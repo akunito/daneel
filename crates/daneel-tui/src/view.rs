@@ -4376,6 +4376,38 @@ mod tests {
         assert_eq!(p.key(Key::Char('q')), crate::model::Then::Close);
     }
 
+    /// `f` on an ended entry forks it, by the row menu's reasons: this machine's own entry too (Continue here refuses it), not with sync none.
+    #[test]
+    fn f_on_an_ended_entry_forks_it_this_machines_own_too() {
+        use daneel_term::Key;
+        let mut p = with(&ended_answer(50_400, true));
+        p.continues = true;
+        p.key(Key::Char('E'));
+        let fork =
+            |host: &str, id: &str, path: &str, group: Option<&str>| crate::model::Then::Fork {
+                host: host.to_owned(),
+                id: daneel_client::SessionId::parse(id).expect("an id"),
+                path: path.to_owned(),
+                group: group.map(str::to_owned),
+            };
+        assert_eq!(
+            p.key(Key::Char('f')),
+            fork("host-b", ENDED_B, "/srv/example/web", Some("infra"))
+        );
+        p.key(Key::Down);
+        let own = p.key(Key::Char('f'));
+        assert!(
+            matches!(&own, crate::model::Then::Fork { host, path, .. } if host == "host-a" && path == "/srv/example/api"),
+            "{own:?}"
+        );
+        p.continues = false;
+        assert_eq!(p.key(Key::Char('f')), crate::model::Then::Stay);
+        assert_eq!(
+            p.message.as_deref(),
+            Some("forking is off: set sync.command")
+        );
+    }
+
     /// An off host's entries are drawn faint; a host that answers keeps its names drawn as heads.
     #[test]
     fn an_off_hosts_ended_entries_are_faint() {

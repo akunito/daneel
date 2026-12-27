@@ -39,7 +39,7 @@ crate::texts! {
     PANEL_FILTER = "only show what contains a text", "mostrar solo lo que contiene un texto", "pokaż tylko to, co zawiera tekst";
     PANEL_FIRST = "the first pane", "el primer panel", "pierwszy panel";
     PANEL_FOLD = "fold or unfold the group of the selected row", "plegar o desplegar el grupo de la fila seleccionada", "zwiń lub rozwiń grupę wybranego wiersza";
-    PANEL_FORK = "fork the pane's session here (not built yet)", "bifurcar aquí la sesión del panel (aún no disponible)", "rozwidl tutaj sesję panelu (jeszcze niedostępne)";
+    PANEL_FORK = "fork the pane's session here: a new conversation from it, in a new tab";
     PANEL_HELP = "show the keys", "mostrar las teclas", "pokaż klawisze";
     PANEL_HOST = "the menu of the pane's host", "el menú del equipo del panel", "menu komputera panelu";
     PANEL_LAST = "the last pane", "el último panel", "ostatni panel";

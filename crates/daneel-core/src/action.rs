@@ -254,8 +254,8 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "panel.fork",
         args: &[],
-        risk: Risk::None,
-        summary: "fork the pane's session here (not built yet)",
+        risk: Risk::Confirm,
+        summary: "fork the pane's session here: a new conversation from it, in a new tab",
         panel: true,
     },
     Action {

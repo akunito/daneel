@@ -151,6 +151,13 @@ pub enum Then {
         path: String,
         group: Option<String>,
     },
+    /// Fork here: a new conversation from that session's, in a new tab on this machine; the same words as `Continue`.
+    Fork {
+        host: String,
+        id: SessionId,
+        path: String,
+        group: Option<String>,
+    },
     /// Item 14: `u`, within 30 s of what it undoes.
     Undo(Undo),
     /// `o`: that group folded or unfolded, as the bar's click on its name does (`daneel group fold`, this desktop's look).
@@ -1774,6 +1781,7 @@ impl Panel {
                 return Then::Stay;
             }
             Some(Do::Open | Do::Continue) => return self.ended_go(),
+            Some(Do::Fork) => return self.ended_fork(),
             Some(Do::Help) => {
                 self.help = true;
                 return Then::Stay;
@@ -1808,6 +1816,28 @@ impl Panel {
         }
         let (host, e) = (&self.hosts[h], &self.hosts[h].ended[e]);
         Then::Continue {
+            host: host.name.clone(),
+            id: e.id,
+            path: e.path.clone(),
+            group: e.group.clone(),
+        }
+    }
+
+    /// `f` on an entry: Fork here of that ended session, by the row menu's reasons.
+    pub(crate) fn ended_fork(&mut self) -> Then {
+        let Some(&(h, e)) = self.ended_rows.get(self.ended_cur.at()) else {
+            return Then::Stay;
+        };
+        if self.ended_cur.takes_slid() {
+            self.say(daneel_i18n::common::SLID.get());
+            return Then::Stay;
+        }
+        if let Some(why) = self.fork_why(&self.hosts[h], Some(&self.hosts[h].ended[e].id), None) {
+            self.say(why);
+            return Then::Stay;
+        }
+        let (host, e) = (&self.hosts[h], &self.hosts[h].ended[e]);
+        Then::Fork {
             host: host.name.clone(),
             id: e.id,
             path: e.path.clone(),

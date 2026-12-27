@@ -206,6 +206,39 @@ impl Panel {
         elsewhere.then_some(t::OPEN_THERE.get())
     }
 
+    /// Why a session of `h` cannot be forked here, or `None`: the row menu's (`pane`, its row) and the ended list's `f` (no pane). Unlike Continue
+    /// here, neither this machine's own session nor one open on another machine, nor a host that does not answer, stops it: a fork never
+    /// asks nor takes the parent's lease (folder.rs fork_argv), it starts from the transcript the sync program has brought here.
+    pub(crate) fn fork_why(
+        &self,
+        h: &HostPanes,
+        id: Option<&daneel_client::SessionId>,
+        pane: Option<&PaneRow>,
+    ) -> Option<Cow<'static, str>> {
+        if !self.continues {
+            return Some(Cow::Borrowed(t::FORKING_IS_OFF.get()));
+        }
+        if pane.is_some_and(|p| p.command == "opencode") {
+            return Some(Cow::Borrowed(t::OPENCODE_NEVER_COPIED.get()));
+        }
+        // Daneel's own pane: a view's (its conversation is the other machine's pane's, a row of its own)
+        if pane.is_some_and(|p| p.command == "daneel") {
+            return Some(Cow::Borrowed(t::IS_A_VIEW.get()));
+        }
+        // a host of sync = false: its transcript never reaches the hub; this machine of sync = false: the fork's program, the sync program,
+        // does not run here (configuration.md, hosts.<name>.sync), whosever the session
+        let unsynced = |n: &&str| self.unsynced.iter().any(|u| u == n);
+        if let Some(n) = [Some(h.name.as_str()), self.own.name.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(unsynced)
+        {
+            return Some(Cow::Owned(t::NO_SYNC_THERE.fill(&[&n]).to_string()));
+        }
+        id.is_none()
+            .then_some(Cow::Borrowed(t::NO_SESSION_TO_FORK.get()))
+    }
+
     pub(crate) fn here(&self, h: &HostPanes) -> bool {
         self.own.name.as_deref() == Some(h.name.as_str())
     }
@@ -341,6 +374,7 @@ impl Panel {
             Do::Export => self.unreachable(h),
             Do::Host => None,
             Do::Continue => self.continue_why(h, p.claude_session.as_ref(), Some(p)),
+            Do::Fork => self.fork_why(h, p.claude_session.as_ref(), Some(p)),
             // no wake address in the configuration yet (hosts.<n>.wake)
             Do::Wake if here => Some(Cow::Borrowed(t::MACHINE_YOU_ARE_ON.get())),
             Do::Wake if state_of(h, None) == HostState::Online => Some(Cow::Owned(
@@ -426,6 +460,12 @@ impl Panel {
                 )))
             }
             Do::Continue => then(Then::Continue {
+                host: h.name.clone(),
+                id: p.claude_session?,
+                path: p.path.clone(),
+                group: p.group.clone(),
+            }),
+            Do::Fork => then(Then::Fork {
                 host: h.name.clone(),
                 id: p.claude_session?,
                 path: p.path.clone(),
@@ -1013,9 +1053,9 @@ mod tests {
             why(&p, Do::Wake).as_deref(),
             Some("it is the machine you are on")
         );
-        for d in [Do::Move, Do::Fork] {
-            assert_eq!(why(&p, d), not_built, "{d:?}");
-        }
+        // Move is not built; Fork here is, and says why it is dim on a row with no session id
+        assert_eq!(why(&p, Do::Move), not_built);
+        assert_eq!(why(&p, Do::Fork), Some(t::NO_SESSION_TO_FORK.en.to_owned()));
         // Peek of this machine's pane: its built-in agent shows it
         assert_eq!(why(&p, Do::Peek), None);
         // View only is a view: none of a pane of here
@@ -1065,7 +1105,7 @@ mod tests {
             "View only",
             "Peek",
             "Move to ▸",
-            "Fork here…",
+            "Fork here",
             "Continue here",
             "Rename…",
             "Mark seen",
@@ -1281,6 +1321,105 @@ mod tests {
         assert!(p.menu.is_none());
     }
 
+    /// Fork here's reasons, the first that holds, each case also holding every later one it can; and where Continue here is refused, Fork
+    /// here is not: this machine's own session, one open on another machine, a host that does not answer (a fork never takes the parent's
+    /// lease). Negatives: the same rows with a session and sync on are offered, and `f` gives the fork with the row's words and group.
+    #[test]
+    fn fork_here_says_why_in_order_and_is_offered_where_continue_is_not() {
+        const ID: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let row = |host: &str, command: &str, id: Option<&str>, continues: bool| {
+            let id = id.map_or("null".to_owned(), |i| format!("\"{i}\""));
+            let health = if host == "host-c" {
+                r#""ok":false,"error":{"code":"host_timeout","message":"no"},"age_ms":90000000"#
+            } else {
+                r#""age_ms":1"#
+            };
+            let answer = format!(
+                r#"{{"hosts":[{{"host":"{host}","current":true,{health},"server":{{"pid":1,"start_time":2}},"panes":[{{"session":"s","window":1,"pane_id":3,"window_name":"w","command":"{command}","state":"done","path":"/srv/example","title":"","claude_session":{id},"group":"infra"}}]}}]}}"#
+            );
+            let mut p = panel();
+            p.continues = continues;
+            p.news(
+                from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+            p.cur.meant();
+            p
+        };
+        let said = |p: &Panel| why(p, Do::Fork);
+        let is = |t: &daneel_i18n::T| Some(t.en.to_owned());
+        // sync none: feature_disabled, before anything else
+        assert_eq!(
+            said(&row("host-b", "opencode", Some(ID), false)),
+            is(&t::FORKING_IS_OFF)
+        );
+        assert_eq!(
+            said(&row("host-b", "opencode", Some(ID), true)),
+            is(&t::OPENCODE_NEVER_COPIED)
+        );
+        // a view: Daneel's own pane
+        assert_eq!(
+            said(&row("host-a", "daneel", Some(ID), true)),
+            is(&t::IS_A_VIEW)
+        );
+        let mut unsynced = row("host-b", "claude", Some(ID), true);
+        unsynced.unsynced(vec!["host-b".to_owned()]);
+        assert_eq!(
+            said(&unsynced).as_deref(),
+            Some("hosts.host-b.sync is false: its sessions are not moved")
+        );
+        // dim, not left out: only Continue here is
+        assert!(!unsynced.hidden(Do::Fork, &unsynced.hosts[0]));
+        // this machine of sync = false: the fork's program does not run here, its own session and another host's alike, named by it
+        for host in ["host-a", "host-b"] {
+            let mut p = row(host, "claude", Some(ID), true);
+            p.unsynced(vec!["host-a".to_owned()]);
+            assert_eq!(
+                said(&p).as_deref(),
+                Some("hosts.host-a.sync is false: its sessions are not moved"),
+                "{host}"
+            );
+        }
+        assert_eq!(
+            said(&row("host-b", "bash", None, true)),
+            is(&t::NO_SESSION_TO_FORK)
+        );
+        // where Continue here is refused, Fork here is offered
+        for (host, command) in [
+            ("host-a", "claude"),
+            ("host-b", "claude"),
+            ("host-c", "bash"),
+        ] {
+            let p = row(host, command, Some(ID), true);
+            assert!(why(&p, Do::Continue).is_some(), "{host} {command}");
+            assert_eq!(said(&p), None, "{host} {command}");
+        }
+        let mut p = row("host-b", "claude", Some(ID), true);
+        assert_eq!(
+            p.key(Key::Char('f')),
+            Then::Fork {
+                host: "host-b".to_owned(),
+                id: daneel_client::SessionId::parse(ID).expect("an id"),
+                path: "/srv/example".to_owned(),
+                group: Some("infra".to_owned()),
+            }
+        );
+        // from the menu too, which closes
+        p.key(Key::Char('.'));
+        assert!(matches!(p.key(Key::Char('f')), Then::Fork { .. }));
+        assert!(p.menu.is_none());
+        // a dim one does nothing but say why
+        let mut off = row("host-b", "claude", Some(ID), false);
+        assert_eq!(off.key(Key::Char('f')), Then::Stay);
+        assert!(
+            off.message
+                .as_deref()
+                .is_some_and(|m| m.contains(t::FORKING_IS_OFF.en)),
+            "{:?}",
+            off.message
+        );
+    }
+
     /// hosts.<name>.sync = false: nothing ever moves that host's sessions, so its rows' menu has no Continue here at all, not even dim (the
     /// one item board 29 lets go); its key says why, naming the setting, and ↑↓ never land where it was.
     #[test]
@@ -1310,7 +1449,7 @@ mod tests {
         p.key(Key::Char('.'));
         let t = text(&mut p, 64, 24);
         assert!(!t.contains("Continue here"), "{t}");
-        assert!(t.contains("Rename…") && t.contains("Fork here…"), "{t}");
+        assert!(t.contains("Rename…") && t.contains("Fork here "), "{t}");
         let at = ITEMS.iter().position(|i| *i == Some(Do::Continue));
         for _ in 0..ITEMS.len() {
             p.key(Key::Down);

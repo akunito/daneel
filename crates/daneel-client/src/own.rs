@@ -612,7 +612,55 @@ pub fn continue_open(
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
     let pane = local_tmux(config, &args, DEADLINE).ok_or("tmux did not open the tab")?;
     if let Some(name) = &asked.group {
-        continue_in_group(config, &c.name, pane.trim(), name);
+        continue_in_group(config, &c.name, pane.trim(), name, "continue");
+    }
+    Ok(())
+}
+
+/// Fork here: a new conversation from that session's, in a new tab on this machine, whatever the parent is (closed, open here or open on
+/// another machine): one tmux call opens the tab whose program is the sync program's wrap asked for a fork (folder.rs fork_argv: the parent's
+/// lease is never asked nor taken, so nothing is asked of the hub first), in the parent's folder by Continue here's rules, in the group its
+/// tab has on its own machine (`group`, the row's or the ended entry's). `host`: where the session ended or runs; refused when it or this
+/// machine has `sync = false`.
+pub fn fork_open(
+    config: &Config,
+    host: &str,
+    id: &SessionId,
+    path: &str,
+    group: Option<&str>,
+) -> Result<(), std::borrow::Cow<'static, str>> {
+    let sync = config
+        .sync_command
+        .as_deref()
+        .ok_or("forking is off: set sync.command")?;
+    // the session's host of sync = false (its transcript never reaches the hub), or this machine's (the fork's program does not run here)
+    let unsynced = |h: &&Host| !h.sync;
+    if let Some(h) = config
+        .hosts
+        .iter()
+        .filter(unsynced)
+        .find(|h| h.name == host)
+        .or_else(|| config.hosts.iter().filter(unsynced).find(|h| h.local))
+    {
+        return Err(daneel_i18n::rowmenu::NO_SYNC_THERE
+            .fill(&[&h.name])
+            .to_string()
+            .into());
+    }
+    let real = continue_folder(config, path)?;
+    let c = client(config)?;
+    let argv = crate::folder::fork_argv(
+        &c.session,
+        &real,
+        sync,
+        id,
+        crate::continue_here::fork_end(),
+    )
+    .ok_or("that folder's name is not UTF-8 here")?;
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let pane = local_tmux(config, &args, DEADLINE).ok_or("tmux did not open the tab")?;
+    if let Some(name) = continue_group(group) {
+        continue_in_group(config, &c.name, pane.trim(), &name, "fork");
     }
     Ok(())
 }
@@ -620,7 +668,7 @@ pub fn continue_open(
 /// The continued tab put in its conversation's group, as `daneel group set` puts one (the option, and the tab moved next to its group's
 /// tabs), through this machine's tmux only. The tab is open whatever this does: a failure is told to the client (a refused part of the list
 /// may have left the option set, the move not done); a tab already gone (the wrap ended at once, well) has nothing to put anywhere.
-fn continue_in_group(config: &Config, client: &str, pane: &str, name: &str) {
+fn continue_in_group(config: &Config, client: &str, pane: &str, name: &str, subject: &str) {
     let window = [
         "display-message",
         "-p",
@@ -648,7 +696,7 @@ fn continue_in_group(config: &Config, client: &str, pane: &str, name: &str) {
             config,
             client,
             crate::toast::Kind::Failure,
-            "continue",
+            subject,
             // the English, as every answer here: `tell` draws it in ui.lang (daneel-i18n own.rs, looked up by its head)
             &format!("the tab is open, but not in the group {name}"),
         );
@@ -2335,6 +2383,78 @@ mod tests {
         super::continue_ask(&config, "host-c", &id, path, None).expect("another host's is asked");
         assert!(ran.exists());
     }
+
+    /// Fork here's refusals come before tmux is asked anything: sync none, the session's host of `sync = false`, this machine of `sync = false`
+    /// (the fork's program does not run here), whosever the session, a folder that is not here; the sync program is never run by the panel
+    /// for a fork (no lease to ask). Negative: with this machine synced, its own session and another host's pass every check and reach tmux,
+    /// whose socket here has no server.
+    #[test]
+    fn a_fork_is_refused_before_tmux_and_never_runs_the_sync_program() {
+        let lab = daneel_lab::LabRoot::new("forkno");
+        std::fs::create_dir_all(lab.path()).expect("mkdir");
+        let root = std::fs::canonicalize(lab.path()).expect("real");
+        let (a, sync, ran) = (root.join("a"), root.join("sync"), root.join("ran"));
+        std::fs::create_dir_all(&a).expect("mkdir");
+        daneel_lab::write_program(&sync, &format!("#!/bin/sh\n: > '{}'\n", ran.display()));
+        let config = |here_sync: bool, sync_part: &str| {
+            let json = format!(
+                r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{"new_roots":["{}"],"sync":{here_sync}}},"host-b":{{"sync":false}},"host-c":{{}}}}{sync_part},"tmux":{{"socket":"{}"}}}}"#,
+                root.display(),
+                root.join("none").display()
+            );
+            daneel_core::config::from_value(daneel_json::parse(&json).expect("JSON"))
+                .expect("valid")
+        };
+        let sync_part = format!(r#","sync":{{"command":"{}"}}"#, sync.display());
+        let on = config(true, &sync_part);
+        let here_unsynced = config(false, &sync_part);
+        let id = super::SessionId::parse("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3").expect("an id");
+        let path = a.to_str().expect("UTF-8");
+        let fork = |c: &daneel_core::config::Config, host: &str, path: &str| {
+            super::fork_open(c, host, &id, path, Some("infra"))
+                .err()
+                .map(|e| e.into_owned())
+        };
+        assert_eq!(
+            fork(&config(true, ""), "host-c", path).as_deref(),
+            Some("forking is off: set sync.command")
+        );
+        assert_eq!(
+            fork(&on, "host-b", path).as_deref(),
+            Some("hosts.host-b.sync is false: its sessions are not moved")
+        );
+        // this machine of sync = false: its own session and another host's alike, named by this machine; the session's host first
+        for host in ["host-a", "host-c"] {
+            assert_eq!(
+                fork(&here_unsynced, host, path).as_deref(),
+                Some("hosts.host-a.sync is false: its sessions are not moved"),
+                "{host}"
+            );
+        }
+        assert_eq!(
+            fork(&here_unsynced, "host-b", path).as_deref(),
+            Some("hosts.host-b.sync is false: its sessions are not moved")
+        );
+        let gone = root.join("gone");
+        assert_eq!(
+            fork(&on, "host-c", gone.to_str().expect("UTF-8")).as_deref(),
+            Some("that folder does not exist here")
+        );
+        assert_eq!(
+            fork(&on, "host-c", "srv/example").as_deref(),
+            Some("that folder is not an absolute path")
+        );
+        // past every check: tmux is asked, and there is no server on that socket
+        for host in ["host-a", "host-c"] {
+            assert_eq!(
+                fork(&on, host, path).as_deref(),
+                Some("there is no tmux server on this machine"),
+                "{host}"
+            );
+        }
+        assert!(!ran.exists(), "the sync program was run");
+    }
+
     /// `prefix a` goes first to the ask that has waited longest, not the one quiet longest.
     #[test]
     fn prefix_a_takes_the_longest_wait_first() {

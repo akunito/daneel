@@ -14,8 +14,8 @@ crate::texts! {
     SEND_FILE = "Send a file…", "Enviar un archivo…", "Wyślij plik…";
     /// item, dim beside "not built yet": would move the session to another machine
     MOVE_TO = "Move to ▸", "Mover a ▸", "Przenieś do ▸";
-    /// item, dim beside "not built yet": would start a copy of the agent's conversation on this machine
-    FORK_HERE = "Fork here…", "Bifurcar aquí…", "Rozwidl tutaj…";
+    /// item: starts a new conversation from the agent's conversation, in a new tab on this machine (a copy; the original goes on where it is); no ellipsis: it acts at once, asking nothing
+    FORK_HERE = "Fork here", "Bifurcar aquí", "Rozwidl tutaj";
     /// item, dim beside "not built yet": the agent's conversation would go on on this machine
     CONTINUE_HERE = "Continue here", "Continuar aquí", "Kontynuuj tutaj";
     /// item: renames the pane's tab
@@ -59,6 +59,12 @@ crate::texts! {
     OPEN_THERE = "open there";
     /// why Continue here is dim: the pane has no session id
     NO_SESSION = "no session to continue";
+    /// why Fork here is dim: no sync.command in the configuration
+    FORKING_IS_OFF = "forking is off: set sync.command";
+    /// why Fork here is dim on a pane of Daneel's own (a view of another machine's pane): the pane it shows is forked from its own row
+    IS_A_VIEW = "it is a view: fork it from its own row";
+    /// why Fork here is dim: the pane has no session id
+    NO_SESSION_TO_FORK = "no session id";
     /// why Continue here is not offered for a host whose sessions are never moved; {0}: the host's name, as in the configuration key (also the
     /// refusal of the verb itself)
     NO_SYNC_THERE = "hosts.{0}.sync is false: its sessions are not moved";

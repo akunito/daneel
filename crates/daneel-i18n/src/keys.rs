@@ -102,6 +102,8 @@ crate::texts! {
     PANEL_KEYS_CLOSE_VIEW_UNSET = "the preset's", "las del preajuste", "z presetu";
     /// settings: what an unset panel.keys.missed amounts to
     PANEL_KEYS_MISSED_UNSET = "the preset's", "las del preajuste", "z presetu";
+    /// settings: what an unset panel.keys.fork amounts to
+    PANEL_KEYS_FORK_UNSET = "the preset's";
     /// settings: what an unset panel.keys.continue amounts to
     PANEL_KEYS_CONTINUE_UNSET = "the preset's";
     /// settings: what an unset panel.keys.ended amounts to
@@ -138,9 +140,9 @@ crate::texts! {
     SSH_IDENTITY = "the key the service logs in with (absolute, no \" or %)", "la clave con la que inicia sesión el servicio (absoluta, sin \" ni %)", "klucz, którym loguje się usługa (bezwzględna ścieżka, bez \" ani %)";
     /// settings: what an unset ssh.identity amounts to
     SSH_IDENTITY_UNSET = "the user's keys", "las claves del usuario", "klucze użytkownika";
-    SYNC_COMMAND = "the program that moves a session's files between machines, a lease-based sync program, spoken to by its lease and wrap-strict commands (one that never forks), never through a shell";
+    SYNC_COMMAND = "the program that moves a session's files between machines, a lease-based sync program, spoken to by its lease and wrap-strict commands (one that never forks) for Continue here and by its wrap with --fork-session for Fork here, never through a shell";
     /// settings: what an unset sync.command amounts to
-    SYNC_COMMAND_UNSET = "none: continuing a session of another machine is off";
+    SYNC_COMMAND_UNSET = "none: continuing and forking a session are off";
     /// settings, window: the program `daneel window` starts
     WINDOW_TERMINAL = "the terminal that daneel window starts: kitty, a program name or an absolute path; none: start nothing, say how to open one by hand";
     /// settings, window: the session `daneel window` attaches to

@@ -1,6 +1,8 @@
 //! Continue here's two calls of the sync program (sync.command), the contract measured in the plan of this phase: `lease ID` asked by
 //! the panel before anything opens, its answer said there; then the tab, whose program is the strict wrap itself (folder.rs tab_argv), its
 //! refusals said in words on the dead pane (tab_end). Nothing is fetched by Daneel: the strict wrap pulls, takes the lease and fetches.
+//! Fork here is a third: no lease asked, a tab whose program is the ordinary wrap with `--fork-session` (folder.rs fork_argv), its end
+//! said by fork_end.
 
 use daneel_proto::SessionId;
 use std::fmt::Write as _;
@@ -138,6 +140,13 @@ pub fn tab_end() -> String {
     }
     f.push_str(" · a key closes this tab");
     f
+}
+
+/// Fork here's tab end: the ordinary wrap has no refusal of its own (it always execs claude, read in the installed sync program), so a code
+/// that is not 0 is claude's (1 for "No conversation found with session ID", measured on 2.1.354), whose words stay on the dead
+/// pane above this line. It says fork, never continued.
+pub fn fork_end() -> &'static str {
+    "the fork ended with code #{pane_dead_status}: its own words are above · a key closes this tab"
 }
 
 #[cfg(test)]
