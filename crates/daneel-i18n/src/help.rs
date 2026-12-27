@@ -50,7 +50,7 @@ crate::texts! {
     VIEW_ONLY_I_TYPES = "view only · i types into it", "solo ver · i escribe en él", "tylko podgląd · i pisze";
     PEEK_NO_TAB = "peek, no tab", "vistazo, sin pestaña", "zerknij, bez karty";
     SEND_FILE_HELP = "send a file, its path into the prompt", "enviar un archivo, su ruta al prompt", "wyślij plik, ścieżka do promptu";
-    MOVE_TO_HELP = "move to ▸", "mover a ▸", "przenieś do ▸";
+    MOVE_HERE_HELP = "move here…";
     FORK_HERE_HELP = "fork here", "bifurcar aquí", "rozwidl tutaj";
     CONTINUE_HERE_HELP = "continue here", "continuar aquí", "kontynuuj tutaj";
     TAKE_IT_OVER = "take it over here", "tomar el control aquí", "przejmij tutaj";

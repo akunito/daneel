@@ -160,6 +160,7 @@ fn an_agent_the_service_saw_without_the_verb_is_counted_out() {
         ended_since: 0,
         usage: false,
         can_group: Some(false),
+        can_move: None,
     };
     let host = c.enabled_hosts().find(|x| x.name == "host-b").expect("b");
     assert_eq!(

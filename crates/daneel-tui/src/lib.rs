@@ -22,6 +22,7 @@ mod folders_tests;
 mod fuzzy;
 mod help;
 mod model;
+mod move_ask;
 mod newsession;
 mod palette;
 mod peek;

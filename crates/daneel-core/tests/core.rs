@@ -1627,6 +1627,46 @@ fn a_host_may_move_no_session() {
     assert!(daneel_core::config::edit::set(&d.0, "hosts.host-b.sync", "maybe", false).is_err());
 }
 
+/// hosts.<name>.sync_name: unset unless a host says it, a word of the sync program's lease line; set, read back, explained and refused as
+/// its rule says. Negative: a word with a blank, `-` alone (the line's "no holder"), 33 bytes and a control are each refused at that key.
+#[test]
+fn a_hosts_sync_name_is_a_word_of_the_lease_line() {
+    let c = cfg(r#"{"hosts":{"host-a":{"sync_name":"HOST_A"},"host-b":{}}}"#).expect("valid");
+    assert_eq!(c.open.sync_name("host-a"), Some("HOST_A"));
+    assert_eq!(c.open.sync_name("host-b"), None, "unset by default");
+    for bad in ["HOST A", "-", "-X", &"A".repeat(33), "A\\u0001", ""] {
+        let e = cfg(&format!(
+            r#"{{"hosts":{{"host-a":{{"sync_name":"{bad}"}}}}}}"#
+        ))
+        .expect_err(bad);
+        assert_eq!(
+            e.path.as_deref(),
+            Some("hosts.host-a.sync_name"),
+            "{bad}: {}",
+            e.message
+        );
+    }
+    assert!(cfg(r#"{"hosts":{"host-a":{"sync_name":"lab-a_2"}}}"#).is_ok());
+    let d = Dir::new("host-sync-name");
+    d.put("config.toml", "[hosts.host-a]\n[hosts.host-b]\n");
+    daneel_core::config::edit::set(&d.0, "hosts.host-b.sync_name", "HOST_B", false)
+        .expect("valid")
+        .write()
+        .expect("written");
+    let c = load_dir(&d.0).expect("valid");
+    assert_eq!(c.open.sync_name("host-b"), Some("HOST_B"));
+    assert_eq!(c.open.sync_name("host-a"), None);
+    let said = daneel_core::config::Layers::load(&d.0)
+        .expect("layers")
+        .explain(Some("hosts.host-b.sync_name"))
+        .expect("a key");
+    assert_eq!(
+        said.first().and_then(|x| x.value.as_ref()),
+        Some(&Value::Str("HOST_B".to_owned()))
+    );
+    assert!(daneel_core::config::edit::set(&d.0, "hosts.host-b.sync_name", "a b", false).is_err());
+}
+
 /// The settings popup's Apply (D6): several keys of one file in one change, each value typed by its key's kind, an unset among them.
 #[test]
 fn many_keys_in_one_change_typed_by_kind() {

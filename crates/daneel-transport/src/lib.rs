@@ -18,10 +18,12 @@ pub use local::{
 };
 pub use run::{Finished, RunError, run, run_with};
 pub use ssh::{
-    Ended, GROUP_MAX, Grouped, How, Offered, Retitled, Role, close_view, group as remote_group,
-    group_name_ok, history as remote_history, key_file, offered_in, offered_key,
-    paste as remote_paste, private_dir, rename as remote_rename, retitle as remote_retitle,
-    seen as remote_seen, sendable_command, unrename as remote_unrename, unseen as remote_unseen,
+    Ended, GROUP_MAX, Grouped, How, MoveEnded, Offered, Retitled, Role,
+    close_moved as remote_close_moved, close_view, end_agent as remote_end_agent,
+    group as remote_group, group_name_ok, history as remote_history, key_file, offered_in,
+    offered_key, paste as remote_paste, private_dir, rename as remote_rename,
+    retitle as remote_retitle, seen as remote_seen, sendable_command,
+    unmark_moved as remote_unmark_moved, unrename as remote_unrename, unseen as remote_unseen,
     view, view_number,
 };
 

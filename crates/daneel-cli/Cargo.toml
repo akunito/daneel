@@ -89,6 +89,11 @@ path = "../../tests/continue_tab.rs"
 required-features = ["client"]
 
 [[test]]
+name = "move_here"
+path = "../../tests/move_here.rs"
+required-features = ["client"]
+
+[[test]]
 name = "threads"
 path = "../../tests/threads.rs"
 required-features = ["client"]

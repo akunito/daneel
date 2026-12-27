@@ -12,8 +12,8 @@ crate::texts! {
     PEEK = "Peek", "Vistazo", "Zerknij";
     /// the item that opens the popup which sends a file to the pane's machine and pastes its path into the pane's prompt
     SEND_FILE = "Send a file…", "Enviar un archivo…", "Wyślij plik…";
-    /// item, dim beside "not built yet": would move the session to another machine
-    MOVE_TO = "Move to ▸", "Mover a ▸", "Przenieś do ▸";
+    /// item: continues another machine's Claude session here and ends it there, after one question
+    MOVE_HERE = "Move here…";
     /// item: starts a new conversation from the agent's conversation, in a new tab on this machine (a copy; the original goes on where it is); no ellipsis: it acts at once, asking nothing
     FORK_HERE = "Fork here", "Bifurcar aquí", "Rozwidl tutaj";
     /// item, dim beside "not built yet": the agent's conversation would go on on this machine
@@ -59,6 +59,20 @@ crate::texts! {
     OPEN_THERE = "open there";
     /// why Continue here is dim: the pane has no session id
     NO_SESSION = "no session to continue";
+    /// why Move here… is dim: no sync.command in the configuration
+    MOVING_IS_OFF = "moving is off: set sync.command";
+    /// why Move here… is dim: the host has no sync_name; {0}: the host's name, as in the configuration key
+    NO_SYNC_NAME = "hosts.{0}.sync_name is not set";
+    /// why Move here… is dim: the host's agent has no end-agent verb (an older one); {0}: the host
+    AGENT_TOO_OLD_TO_MOVE = "{0}'s agent is older: update it there";
+    /// why Move here… is dim: the pane has no session id
+    NO_SESSION_TO_MOVE = "no session id";
+    /// why Move here… is dim: no agent runs in the pane any more (its session has ended there)
+    ENDED_THERE = "it has ended there: Continue here takes it";
+    /// why Move here… is dim: the same session is in another pane too
+    OPEN_TWICE = "that session is in another tab too: close one first";
+    /// why Move here… is dim on a pane of Daneel's own (a view of another machine's pane)
+    IS_A_VIEW_MOVE = "it is a view: move it from its own row";
     /// why Fork here is dim: no sync.command in the configuration
     FORKING_IS_OFF = "forking is off: set sync.command";
     /// why Fork here is dim on a pane of Daneel's own (a view of another machine's pane): the pane it shows is forked from its own row

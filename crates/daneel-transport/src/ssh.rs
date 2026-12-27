@@ -1108,6 +1108,129 @@ pub fn group(
     Ok(group_answers(&f.stdout, panes).unwrap_or_else(unread))
 }
 
+/// What `daneel-agent end-agent` answered (Move, plans/move.md): Claude there ended by its one TERM, or not within the deadline (the agent
+/// gave its mark back and sent nothing more), or refused before any signal, with the agent's id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MoveEnded {
+    Ended,
+    NotEnded,
+    Refused(String),
+    ServerChanged,
+}
+
+/// Move: `daneel-agent end-agent SERVER PANE SESSION NONCE DEADLINE` over the person's own login (the forced key's list has no end-agent).
+/// `session` must be a lowercase UUID and `nonce` 8 to 32 of [0-9a-z]; the call waits up to `wait` seconds (1 to 60) there, plus a margin.
+pub fn end_agent(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    session: &str,
+    nonce: &str,
+    wait: u32,
+) -> Result<MoveEnded, Error> {
+    if !(1..=60).contains(&wait) || !move_words_ok(server, session, nonce) {
+        return Err(Error::new(Code::Usage, "not a move's words"));
+    }
+    let (p, w) = (pane.to_string(), wait.to_string());
+    let deadline = Duration::from_secs(u64::from(wait) + 15);
+    let f = change_run(
+        config,
+        host,
+        &["end-agent", server, &p, session, nonce, &w],
+        Stdio::null(),
+        deadline,
+    )?;
+    if f.status.code() == Some(20) {
+        return Ok(MoveEnded::ServerChanged);
+    }
+    match changed(&f)?.as_str() {
+        "OK ended" => Ok(MoveEnded::Ended),
+        "OK not_ended" => Ok(MoveEnded::NotEnded),
+        l => match l
+            .strip_prefix("NO ")
+            .filter(|c| daneel_proto::is_token(c, 32))
+        {
+            Some(id) => Ok(MoveEnded::Refused(id.to_owned())),
+            None => Err(Error::new(
+                Code::AgentError,
+                "its agent said something else",
+            )),
+        },
+    }
+}
+
+/// Move: `daneel-agent close-moved SERVER PANE SESSION NONCE`: `Ok(true)` the tab the move left is closed, `Ok(false)` it was left as it is.
+pub fn close_moved(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    session: &str,
+    nonce: &str,
+    deadline: Duration,
+) -> Result<bool, Error> {
+    if !move_words_ok(server, session, nonce) {
+        return Err(Error::new(Code::Usage, "not a move's words"));
+    }
+    let p = pane.to_string();
+    match change(
+        config,
+        host,
+        &["close-moved", server, &p, session, nonce],
+        deadline,
+    )?
+    .as_str()
+    {
+        "OK closed" => Ok(true),
+        "OK left" => Ok(false),
+        _ => Err(Error::new(
+            Code::AgentError,
+            "its agent said something else",
+        )),
+    }
+}
+
+/// Move: `daneel-agent unmark-moved SERVER PANE NONCE`, after a failure past the end with nothing opened here: the pane on the other machine
+/// gets its remain-on-exit back and loses the move's mark (re-audit R5). `Ok(true)` given back, `Ok(false)` the mark was not this move's.
+pub fn unmark_moved(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    nonce: &str,
+    deadline: Duration,
+) -> Result<bool, Error> {
+    if !move_words_ok(server, "00000000-0000-0000-0000-000000000000", nonce) {
+        return Err(Error::new(Code::Usage, "not a move's words"));
+    }
+    let p = pane.to_string();
+    match change(config, host, &["unmark-moved", server, &p, nonce], deadline)?.as_str() {
+        "OK given_back" => Ok(true),
+        "OK left" => Ok(false),
+        _ => Err(Error::new(
+            Code::AgentError,
+            "its agent said something else",
+        )),
+    }
+}
+
+/// The words a move sends, checked as the agent checks them, before ssh.
+fn move_words_ok(server: &str, session: &str, nonce: &str) -> bool {
+    let uuid = session.len() == 36
+        && session.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        });
+    !server.is_empty()
+        && server.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+        && uuid
+        && (8..=32).contains(&nonce.len())
+        && nonce
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+}
+
 /// What tmux on the other machine would mishandle, as the agent's group_ok: a control character, `#` (a format where the bar draws it), `%`
 /// (strftime), more than 96 bytes, none, a blank at either end.
 pub fn group_name_ok(n: &str) -> Result<(), Error> {
@@ -2009,6 +2132,27 @@ mod tests {
                 None,
                 "{:?}",
                 String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    /// A move's words are checked as the agent checks them, before ssh: each refused shape is one the agent refuses too.
+    #[test]
+    fn a_moves_words_are_checked_as_the_agent_checks_them() {
+        let sid = "5a1c3e7b-2d4f-4a6b-9c8d-0e1f2a3b4c5d";
+        assert!(move_words_ok("12-34", sid, "nonce0001"));
+        for (server, session, nonce) in [
+            ("", sid, "nonce0001"),
+            ("12 34", sid, "nonce0001"),
+            ("12-34", "5A1C3E7B-2D4F-4A6B-9C8D-0E1F2A3B4C5D", "nonce0001"),
+            ("12-34", "5a1c3e7b2d4f4a6b9c8d0e1f2a3b4c5d", "nonce0001"),
+            ("12-34", sid, "short"),
+            ("12-34", sid, "Nonce0001"),
+            ("12-34", sid, &"n".repeat(33)),
+        ] {
+            assert!(
+                !move_words_ok(server, session, nonce),
+                "{server:?} {session:?} {nonce:?}"
             );
         }
     }

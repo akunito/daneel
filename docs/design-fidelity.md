@@ -84,7 +84,7 @@ tmux has no submenus: a ▸ item of the tab menu opens a second display-menu at 
 |---|---|---|
 | Export as ▸: 1 Plain text, 2 Markdown transcript, 3 Rebuilt screen, v View it in a tab, y Copy as Markdown, "saved to …" | 1 (txt), 2 (md) and 3 (ansi: the capture with its colours) save into export.dir and say where (a toast from the tab menu, the footer in the panel); "saved to" names the folder without making it. y copies the Markdown transcript (its newest 1 MiB) to the clipboard, in the panel and in the tab menu (`daneel export @W --format md --copy`; a toast says so) | The transcript is the screen and scrollback, never an agent's own log (decided); its heading names the pane and what was redacted, its fence is longer than any run of backticks in it. v: greyed, "not built yet" (the viewer) |
 | Host ▸: exactly the host chip menu | The same items and hidden ones per host state (board 27) as the bar's chip menu: the tab menu opens that very menu; the panel draws it, with Settings for HOST… (`,`) and What to do… (`w` in the panel, no key on the chip; ⚠ only). Doctor, Settings and What to do… from the panel close the panel, and their popup takes its place | As the chip menu |
-| Move to ▸ | Greyed (the tab menu, R1b) and dim in the panel | The Move board |
+| Move to ▸ | Greyed in the tab menu (R1b); the panel's row menu has Move here… (built: one question, the move done by a detached child, `crates/daneel-client/src/move_here.rs`) | The tab menu's: the Move board |
 | Split ▸ (the pane menu) | A second menu at the pane: Right, Below, Left, Above | |
 
 ## Pane titles and the pane menu (board 21)
@@ -241,7 +241,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | A: the bar's hosts row after `prefix b`: `desk here · nothing running`, `laptop ● 21 ms · nothing running`, `server ● 34 ms · nothing open` | `desk here · nothing running` (shells or idle agents only), `server ● · nothing open` (no pane at all); a host with panes the service could not read says neither | The delay (`21 ms`): a host answers in rounds, nothing is measured per answer (R1b: it waits for kept connections) |
 | A: toast of `prefix a` on an empty queue: `nothing needs you · 2 working · 1 snoozed, listed in the panel` | `next nothing needs you · 2 working · 1 snoozed`; the tail does not fit in 48 cells | |
 | B: tab menu hides Move to ▸, Continue here, Fork here… on a lone machine | No | The three are not built (greyed "not built yet" in the panel row menu); they come with R1b |
-| B: panel row menu Move to ▸ greyed `no other host is configured`; palette `move` offers `+ add a host` | greyed "not built yet", which is true until Move is built | Move itself (R1b) |
+| B: panel row menu Move to ▸ greyed `no other host is configured`; palette `move` offers `+ add a host` | Move here… is built: on this machine's own row it is dim with "it is here already", and with no other host there is no row to move | — |
 | B: `bar.hosts_line = auto`, `+ add a host` | The line of a machine alone has its own chip and no offer: that is in the bar's menu and in the panel, as for 42 B | a bar is for states (release check of f893cde) |
 | C: `Searched host, project, branch, state and title on 3 hosts.` | `Searched host, tab, folder, program, state and title on N hosts.` names what is searched, which is not branch or project | |
 | C: the state button on: `✗ only · 0 of 7 · no error anywhere · all shows every state` | Yes | |

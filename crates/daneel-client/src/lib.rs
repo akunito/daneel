@@ -41,6 +41,7 @@ mod line;
 mod list;
 pub mod menu;
 pub mod missed;
+pub mod move_here;
 pub mod new;
 pub mod own;
 pub mod pane_wait;

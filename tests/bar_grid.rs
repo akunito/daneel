@@ -4432,10 +4432,14 @@ fn a_mixed_selection_dropped_on_a_groups_name_takes_both_parts() {
     );
 }
 
-/// The repository's agent as an older one: without `group` in its CAPABILITIES line.
+/// The repository's agent as an older one: one from before `group`, which has none of the verbs after it in its CAPABILITIES line either.
 fn older_agent() -> String {
     let agent = include_str!("../agent/daneel-agent");
-    let older = agent.replacen(",paste,put,group\n", ",paste,put\n", 1);
+    let older = agent.replacen(
+        ",paste,put,group,end-agent,close-moved,unmark-moved\n",
+        ",paste,put\n",
+        1,
+    );
     assert_ne!(older, agent, "the agent's CAPABILITIES line moved");
     older
 }

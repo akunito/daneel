@@ -96,6 +96,19 @@ pub struct OnOpen {
     /// text on more screens is the owner's choice. The asker sends it with its request, and the service reads it again
     /// before a poll (daneel-client ask_text.rs), so it needs no reload for it.
     pub ask_text: bool,
+    /// `hosts.<name>.sync_name`, by host name, sorted: the word the sync program's lease line names that machine by. Move here (daneel-client
+    /// move_here.rs) offers a session of a host only where it is set, and goes on only from a lease held by that word to one released by it.
+    pub sync_names: Vec<(String, String)>,
+}
+
+impl OnOpen {
+    /// hosts.<name>.sync_name of `host`.
+    pub fn sync_name(&self, host: &str) -> Option<&str> {
+        self.sync_names
+            .iter()
+            .find(|(h, _)| h == host)
+            .map(|(_, w)| w.as_str())
+    }
 }
 
 impl std::hash::Hash for OnOpen {
@@ -826,7 +839,8 @@ fn build(tree: &Value) -> Result<Config, Error> {
     }
     let window_session = window_session.to_owned();
 
-    let open = OnOpen {
+    let mut open = OnOpen {
+        sync_names: Vec::new(),
         window_terminal,
         window_session,
         preview_lines: t.table("panel")?.int("preview_lines", 0, 20)?.unwrap_or(6) as u8,
@@ -914,6 +928,15 @@ fn build(tree: &Value) -> Result<Config, Error> {
             }
             Some(v) => return Err(wrong(&path_roots, "a list of absolute folders", v)),
         };
+        if let Some(w) = h.str("sync_name")? {
+            if !valid_holder(w) {
+                return Err(invalid(
+                    &format!("{path}.sync_name"),
+                    "must be 1 to 32 of A-Z, a-z, 0-9, _ and -, not starting with -: the sync program's word for that machine",
+                ));
+            }
+            open.sync_names.push((name.clone(), w.to_owned()));
+        }
         hosts.push(Host {
             name: name.clone(),
             ssh: ssh.to_owned(),
@@ -942,6 +965,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         });
     }
     hosts.sort_by(|a, b| a.name.cmp(&b.name));
+    open.sync_names.sort();
     // bar.remote.hosts: machines of hosts.<name>, each once
     let remote_show = choice(&remote, "show", &["all", "chosen", "off"])?;
     let bar_remote_hosts = match remote.get("hosts") {
@@ -1197,6 +1221,16 @@ pub fn valid_conversation(s: &str) -> bool {
     (1..=128).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// hosts.<n>.sync_name: one word of a lease line (`STATE HOLDER AGE TTL FREE`), never `-` (the line's "no holder"): 1 to 32 of A-Z, a-z,
+/// 0-9, `_` and `-`, not starting with `-`. The installed lease-based sync program writes its machine word as `[A-Z0-9_]{1,32}` (read in
+/// it: plans' audit of Move, M2); the rule takes that and a little more, nothing that could split or end the line.
+pub fn valid_holder(s: &str) -> bool {
+    (1..=32).contains(&s.len())
+        && !s.starts_with('-')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// A label (hosts.<n>.alias): 1 to 12 columns, counted from above (anything from U+1100 on as two, which tmux may draw as one), so that it

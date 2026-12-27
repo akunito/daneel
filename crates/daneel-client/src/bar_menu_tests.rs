@@ -1053,6 +1053,7 @@ fn far_sessions_are_read_by_checked_keys() {
         ended_since: 0,
         usage: false,
         can_group: None,
+        can_move: None,
     };
     let answered = far_of(&config, &keys, Some(std::slice::from_ref(&h)));
     assert_eq!(answered.len(), 1, "{answered:?}");

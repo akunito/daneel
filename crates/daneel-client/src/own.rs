@@ -527,7 +527,7 @@ fn continue_group(said: Option<&str>) -> Option<String> {
 }
 
 /// The other machine's folder as it is here now: there, in the home or a new root, and itself (not what a link leads to).
-fn continue_folder(
+pub(crate) fn continue_folder(
     config: &Config,
     path: &str,
 ) -> Result<std::path::PathBuf, std::borrow::Cow<'static, str>> {
@@ -615,6 +615,43 @@ pub fn continue_open(
         continue_in_group(config, &c.name, pane.trim(), name, "continue");
     }
     Ok(())
+}
+
+/// The client this runs for (DANEEL_CLIENT, else whoever looks at `$TMUX_PANE`) and its session: Move's child opens its tab there and tells
+/// it what it does, after the panel has gone.
+pub(crate) fn client_session(config: &Config) -> Result<(String, String), &'static str> {
+    let c = client(config)?;
+    Ok((c.name, c.session))
+}
+
+/// Move here's tab: Continue here's (the folder checked again, one tmux call, the strict wrap as its program and its end in words), in the
+/// session the panel's client had (its client may be gone by now), named as host-b's tab where name_ok takes it, then into its group. The
+/// pane, `%N`.
+pub(crate) fn move_open(
+    config: &Config,
+    sync: &str,
+    plan: &crate::move_here::Plan,
+) -> Result<String, std::borrow::Cow<'static, str>> {
+    let real = continue_folder(config, &plan.path)?;
+    let argv = crate::folder::tab_argv(
+        &plan.session,
+        &real,
+        &crate::move_here::tab_name(&plan.name),
+        sync,
+        &plan.id,
+        &crate::continue_here::tab_end(),
+    )
+    .ok_or("that folder's name is not UTF-8 here")?;
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let pane = local_tmux(config, &args, DEADLINE).ok_or("tmux did not open the tab")?;
+    let pane = pane.trim().to_owned();
+    if !pane.starts_with('%') {
+        return Err("tmux did not say which tab it opened".into());
+    }
+    if let Some(name) = plan.group.as_deref().filter(|g| crate::group::name_ok(g)) {
+        continue_in_group(config, &plan.client, &pane, name, "move");
+    }
+    Ok(pane)
 }
 
 /// Fork here: a new conversation from that session's, in a new tab on this machine, whatever the parent is (closed, open here or open on
@@ -2767,6 +2804,7 @@ mod tests {
             ended_since: 0,
             usage: false,
             can_group: None,
+            can_move: None,
         }
     }
 

@@ -26,6 +26,10 @@ crate::texts! {
     HOSTS_NAME_NEW_ROOTS_UNSET = "the login's home only", "solo el home del usuario", "tylko katalog domowy loginu";
     /// settings, hosts: false where the sync program does not run: none of its sessions is moved, Continue here is not offered for them
     HOSTS_NAME_SYNC = "false where the sync program does not run: none of its sessions is moved, Continue here is not offered for them";
+    /// settings, hosts: the word the sync program's lease line names that machine by; Move here checks that machine holds the lease, then that it released it
+    HOSTS_NAME_SYNC_NAME = "the sync program's word for that machine, as its lease line names the holder: Move here asks that it holds the session's lease, then that it released it";
+    /// settings: what an unset hosts.<name>.sync_name amounts to
+    HOSTS_NAME_SYNC_NAME_UNSET = "not set: Move here is not offered for its sessions";
     /// settings, tmux: the service keeps the bar's lines in the local tmux server
     TMUX_PUSH = "the service keeps the bar's lines in the local tmux server", "el servicio guarda las líneas de la barra en el servidor tmux local", "usługa przechowuje linie paska na lokalnym serwerze tmux";
     /// settings, tmux: the local tmux server's socket
@@ -108,6 +112,8 @@ crate::texts! {
     PANEL_KEYS_FORK_UNSET = "the preset's";
     /// settings: what an unset panel.keys.continue amounts to
     PANEL_KEYS_CONTINUE_UNSET = "the preset's";
+    /// settings, panel keys: what an unset panel.keys.move amounts to
+    PANEL_KEYS_MOVE_UNSET = "the preset's";
     /// settings: what an unset panel.keys.ended amounts to
     PANEL_KEYS_ENDED_UNSET = "the preset's";
     /// settings: what an unset panel.keys.new amounts to

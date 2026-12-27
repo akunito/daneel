@@ -297,7 +297,7 @@ pub static ACTIONS: &[Action] = &[
         id: "panel.move",
         args: &[],
         risk: Risk::None,
-        summary: "move the pane to another machine (not built yet)",
+        summary: "continue another machine's Claude session here and end it there, after one question",
         panel: true,
     },
     Action {

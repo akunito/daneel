@@ -152,6 +152,21 @@ pub enum Then {
         path: String,
         group: Option<String>,
     },
+    /// Move here…: that session of another machine, its row's words; the panel asks what only the hub can say on a thread, then the one
+    /// question (move_ask.rs), then the detached child does it (daneel-client move_here.rs).
+    Move {
+        host: String,
+        /// `PID-START`.
+        server: String,
+        pane: u32,
+        id: SessionId,
+        session: String,
+        window: i64,
+        window_name: String,
+        path: String,
+        group: Option<String>,
+        state: Option<daneel_core::state::AgentState>,
+    },
     /// Fork here: a new conversation from that session's, in a new tab on this machine; the same words as `Continue`.
     Fork {
         host: String,
@@ -401,6 +416,8 @@ pub struct Panel {
     pub(crate) streamed: Vec<String>,
     /// The hosts of `sync = false`: none of their sessions is moved, so Continue here is not offered for them, not even dim.
     pub(crate) unsynced: Vec<String>,
+    /// The hosts that have a `hosts.<name>.sync_name`: Move here… is dim for every other one's sessions.
+    pub(crate) sync_named: Vec<String>,
     /// Seconds east of UTC here, for "back at HH:MM".
     pub(crate) utc_offset: i64,
     pub(crate) lines: Vec<Line>,
@@ -512,6 +529,7 @@ impl Panel {
             ask_text: false,
             streamed: Vec::new(),
             unsynced: Vec::new(),
+            sync_named: Vec::new(),
             utc_offset: 0,
             lines: Vec::new(),
             inbox: Vec::new(),

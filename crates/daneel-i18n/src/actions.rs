@@ -46,7 +46,7 @@ crate::texts! {
     PANEL_MENU = "the menu of the selected pane", "el menú del panel seleccionado", "menu wybranego panelu";
     /// the missed notifications, shown where the queue is
     PANEL_MISSED = "the notifications that were missed, in place of the queue", "los avisos perdidos, en lugar de la cola", "nieodebrane powiadomienia zamiast kolejki";
-    PANEL_MOVE = "move the pane to another machine (not built yet)", "mover el panel a otro equipo (aún no disponible)", "przenieś panel na inny komputer (jeszcze niedostępne)";
+    PANEL_MOVE = "continue another machine's Claude session here and end it there, after one question";
     PANEL_NEW = "a new session on the selected row's host, in its folder", "una sesión nueva en el equipo de la fila seleccionada, en su carpeta", "nowa sesja na komputerze z wybranego wiersza, w jego katalogu";
     PANEL_NEXT_GROUP = "the first pane of the next machine", "el primer panel del siguiente equipo", "pierwszy panel następnego komputera";
     PANEL_OPEN = "open the pane", "abrir el panel", "otwórz panel";

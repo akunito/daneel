@@ -353,6 +353,22 @@ pub fn new_session(cmd: &mut Command) {
     unsafe { cmd.pre_exec(setup) };
 }
 
+/// Makes the program run in a session of its own and outlive its starter: `new_session` without the parent-death signal. Move's child
+/// (daneel-client move_here.rs) is started from the panel's popup and must go on once the popup closes, which hangs up the popup's pty
+/// (measured on tmux 3.8a, plans' move measurement 6: a setsid child lived on in 15 of 15 popup ends, 11 of 11 `display-popup -C`, 10 of 10
+/// detaches; a plain child died each time).
+pub fn detach(cmd: &mut Command) {
+    let setup = || {
+        // SAFETY: setsid takes no pointer and is async-signal-safe, as what runs between fork and exec has to be.
+        if unsafe { setsid() } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    };
+    // SAFETY: `setup` only makes the system call above; it does not allocate, lock or touch shared state.
+    unsafe { cmd.pre_exec(setup) };
+}
+
 /// SIGWINCH to one process: a view tab's frame reads its pane again on it (r1b-2c). Any other process ignores it unless it asked for it.
 pub fn nudge(pid: u32) {
     let Ok(pid) = c_int::try_from(pid) else {

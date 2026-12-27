@@ -9,7 +9,7 @@
     reason = "test code: a panic is the test failing, and the test runner has the deadline"
 )]
 
-use daneel_lab::{Server, tmux_present};
+use daneel_lab::{Server, tmux_present, until};
 use daneel_proto::{Reply, WireError, parse};
 use std::process::{Command, Output};
 
@@ -2325,6 +2325,10 @@ fn the_forced_key_never_marks_or_renames() {
         "daneel-agent peek abc",
         // B4: grouping another machine's tabs is the person's own login only
         "x group abc",
+        // Move: ending Claude here and closing the tab it left, the person's own login only
+        "x end-agent abc",
+        "x close-moved abc",
+        "x unmark-moved abc",
         "daneel-agent group 1-1 set 0 abc",
         "daneel-agent group 1-1 clear 0 abc",
     ];
@@ -4000,6 +4004,9 @@ fn a_frozen_server_holds_up_no_verb_a_person_starts() {
         vec!["paste", &server, pane],
         vec!["group", &server, "set", pane],
         vec!["group", &server, "clear", pane],
+        vec!["end-agent", &server, pane, SID, "nonce0001", "2"],
+        vec!["close-moved", &server, pane, SID, "nonce0001"],
+        vec!["unmark-moved", &server, pane, "nonce0001"],
     ]
     .into_iter()
     .map(|v| v.into_iter().map(str::to_owned).collect())
@@ -4523,4 +4530,609 @@ fn find_keeps_what_it_found_when_its_time_is_over() {
         let u = r.unread.expect("not all");
         assert_eq!((u.read, u.all), (1, 3), "{shell}");
     }
+}
+
+/// A stand-in for Claude in `dir`: a script named `claude` (its command's name is the file's, as ps shows it), which ends on TERM where
+/// `ends`, and else ignores it (the agent must then say not_ended and send nothing more).
+fn fake_claude(dir: &std::path::Path, ends: bool) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).expect("mkdir");
+    let f = dir.join("claude");
+    let trap = if ends {
+        "trap 'exit 0' TERM"
+    } else {
+        "trap '' TERM"
+    };
+    std::fs::write(
+        &f,
+        format!("#!/bin/sh\n{trap}\nwhile :; do sleep 0.1; done\n"),
+    )
+    .expect("write");
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    f.display().to_string()
+}
+
+const SID: &str = "5a1c3e7b-2d4f-4a6b-9c8d-0e1f2a3b4c5d";
+
+/// Move's end-agent: refused where the pane is not that session's Claude, where it works or asks, or where another move holds it; else the
+/// one TERM, `OK ended` once Claude is gone (the pane kept, dead, by remain-on-exit on), or `OK not_ended` past the deadline with the mark and
+/// remain-on-exit given back and no second signal (the stand-in that ignores TERM still runs).
+#[test]
+fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-end");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let dir = std::path::Path::new(s.sock()).with_extension("claude");
+    let ends = fake_claude(&dir.join("ends"), true);
+    let stays = fake_claude(&dir.join("stays"), false);
+    let pane_of = |w: &str| {
+        s.ok(&["display-message", "-p", "-t", w, "#{pane_id}"])
+            .trim()
+            .trim_start_matches('%')
+            .to_owned()
+    };
+    s.ok(&["new-window", "-t", "lab:1", &ends]);
+    s.ok(&["new-window", "-t", "lab:2", &stays]);
+    let (p1, p2, p0) = (pane_of("lab:1"), pane_of("lab:2"), pane_of("lab:0"));
+    for p in [&p1, &p2, &p0] {
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "@claude_session",
+            SID,
+        ]);
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "@claude",
+            "idle",
+        ]);
+    }
+    let opt = |p: &str, o: &str| {
+        s.ok(&["show-options", "-pqv", "-t", &format!("%{p}"), o])
+            .trim_end()
+            .to_owned()
+    };
+    let end = |p: &str, sid: &str| mark(s.sock(), &["end-agent", id, p, sid, "nonce0001", "2"]);
+    // refusals: another session, a busy and an asking one, a pane with no Claude (lab:0 runs sleep), another move's fresh mark
+    assert_eq!(
+        end(&p1, "00000000-0000-4000-8000-000000000000"),
+        (Some(0), "NO not_that_session\n".into())
+    );
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@claude",
+        "busy",
+    ]);
+    assert_eq!(end(&p1, SID), (Some(0), "NO working\n".into()));
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@claude",
+        "blocked:permission",
+    ]);
+    assert_eq!(end(&p1, SID), (Some(0), "NO asking\n".into()));
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@claude",
+        "idle",
+    ]);
+    assert_eq!(end(&p0, SID), (Some(0), "NO no_agent\n".into()));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_secs();
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@daneel_moving",
+        &format!("other001:{now}:-"),
+    ]);
+    assert_eq!(end(&p1, SID), (Some(0), "NO moving\n".into()));
+    // a mark older than five minutes is no move any more (its negative: the fresh one above)
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@daneel_moving",
+        &format!("other001:{}:-", now - 301),
+    ]);
+    assert_eq!(
+        mark(s.sock(), &["end-agent", "1-1", &p1, SID, "nonce0001", "2"]),
+        (Some(20), String::new())
+    );
+    // the end: Claude gone, the pane kept dead, the mark this move's
+    assert_eq!(end(&p1, SID), (Some(0), "OK ended\n".into()));
+    assert_eq!(
+        s.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("%{p1}"),
+            "#{pane_dead}"
+        ])
+        .trim(),
+        "1"
+    );
+    assert!(
+        opt(&p1, "@daneel_moving").starts_with("nonce0001:"),
+        "{}",
+        opt(&p1, "@daneel_moving")
+    );
+    // past the deadline: not_ended, the mark and remain-on-exit back as they were, the stand-in still there (one TERM only)
+    assert_eq!(end(&p2, SID), (Some(0), "OK not_ended\n".into()));
+    assert_eq!(
+        (opt(&p2, "@daneel_moving"), opt(&p2, "remain-on-exit")),
+        (String::new(), String::new())
+    );
+    assert_eq!(
+        s.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("%{p2}"),
+            "#{pane_dead}"
+        ])
+        .trim(),
+        "0"
+    );
+    // shapes refused before tmux
+    for args in [
+        vec!["end-agent", id, &p1, "not-a-uuid", "nonce0001", "2"],
+        vec!["end-agent", id, &p1, SID, "short", "2"],
+        vec!["end-agent", id, &p1, SID, "nonce0001", "61"],
+        vec!["end-agent", id, &p1, SID, "nonce0001", "0"],
+        vec!["end-agent", id, "%1", SID, "nonce0001", "2"],
+    ] {
+        assert_eq!(mark(s.sock(), &args).0, Some(2), "{args:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Move's close-moved: the tab a move left closes only under that move's mark, as the window's only pane, dead (or running nothing under
+/// its shell), its session id empty or that one; else it is left, its mark and remain-on-exit given back.
+#[test]
+fn close_moved_closes_only_the_tab_its_move_left() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-closemv");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    s.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    s.ok(&["new-window", "-t", "lab:1", "true"]);
+    s.ok(&["new-window", "-t", "lab:2", "true"]);
+    s.ok(&["split-window", "-t", "lab:2", "true"]);
+    let pane_of = |w: &str| {
+        s.ok(&["display-message", "-p", "-t", w, "#{pane_id}"])
+            .trim()
+            .trim_start_matches('%')
+            .to_owned()
+    };
+    let (p1, p2) = (pane_of("lab:1.0"), pane_of("lab:2.0"));
+    for p in [&p1, &p2] {
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "@daneel_moving",
+            "nonce0002:1:-",
+        ]);
+    }
+    let windows = || s.ok(&["list-windows", "-t", "lab", "-F", "#{window_index}"]);
+    // another move's nonce: left
+    assert_eq!(
+        mark(s.sock(), &["close-moved", id, &p1, SID, "nonce0003"]),
+        (Some(0), "OK left\n".into())
+    );
+    assert!(windows().contains('1'));
+    // two panes in its window: left, the mark given back
+    assert_eq!(
+        mark(s.sock(), &["close-moved", id, &p2, SID, "nonce0002"]),
+        (Some(0), "OK left\n".into())
+    );
+    assert!(windows().contains('2'));
+    assert_eq!(
+        s.ok(&[
+            "show-options",
+            "-pqv",
+            "-t",
+            &format!("%{p2}"),
+            "@daneel_moving"
+        ])
+        .trim(),
+        ""
+    );
+    // another session's id in it: left
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@claude_session",
+        "00000000-0000-4000-8000-000000000000",
+    ]);
+    assert_eq!(
+        mark(s.sock(), &["close-moved", id, &p1, SID, "nonce0002"]),
+        (Some(0), "OK left\n".into())
+    );
+    // unmark-moved: another move's nonce leaves the mark; its own gives remain-on-exit back as the pane had it and takes the mark away
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p2}"),
+        "@daneel_moving",
+        "nonce0004:1:off",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p2}"),
+        "remain-on-exit",
+        "on",
+    ]);
+    assert_eq!(
+        mark(s.sock(), &["unmark-moved", id, &p2, "nonce0005"]),
+        (Some(0), "OK left\n".into())
+    );
+    assert_eq!(
+        s.ok(&[
+            "show-options",
+            "-pqv",
+            "-t",
+            &format!("%{p2}"),
+            "@daneel_moving"
+        ])
+        .trim(),
+        "nonce0004:1:off"
+    );
+    assert_eq!(
+        mark(s.sock(), &["unmark-moved", id, &p2, "nonce0004"]),
+        (Some(0), "OK given_back\n".into())
+    );
+    assert_eq!(
+        (
+            s.ok(&[
+                "show-options",
+                "-pqv",
+                "-t",
+                &format!("%{p2}"),
+                "@daneel_moving"
+            ])
+            .trim()
+            .to_owned(),
+            s.ok(&[
+                "show-options",
+                "-pqv",
+                "-t",
+                &format!("%{p2}"),
+                "remain-on-exit"
+            ])
+            .trim()
+            .to_owned()
+        ),
+        (String::new(), "off".to_owned())
+    );
+    assert_eq!(
+        mark(s.sock(), &["unmark-moved", "1-1", &p2, "nonce0004"]),
+        (Some(20), String::new())
+    );
+    // its own move, dead, alone, the session id cleared: closed
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@daneel_moving",
+        "nonce0002:1:-",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-pu",
+        "-t",
+        &format!("%{p1}"),
+        "@claude_session",
+    ]);
+    assert_eq!(
+        mark(s.sock(), &["close-moved", id, &p1, SID, "nonce0002"]),
+        (Some(0), "OK closed\n".into())
+    );
+    assert!(!windows().lines().any(|l| l == "1"), "{}", windows());
+}
+
+const W: std::time::Duration = std::time::Duration::from_secs(10);
+const E: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Move's guards of the audit of its build: a client at that window with input in the last 60 s refuses the end and the close (at_it); two
+/// claudes apart in one pane are refused (two_agents); a claude wrapper that does not exec gets no signal, its claude does (M1); a pane whose
+/// shell still runs something is left, not closed.
+#[test]
+fn the_moves_guards_refuse_someone_at_it_two_claudes_and_a_busy_shell() {
+    if !tmux_present() {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let b = start("agent-mvb");
+    let a = start("agent-mva");
+    let id = b.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let dir = std::path::Path::new(b.sock()).with_extension("claude");
+    let ends = fake_claude(&dir.join("ends"), true);
+    let pane_of = |w: &str| {
+        b.ok(&["display-message", "-p", "-t", w, "#{pane_id}"])
+            .trim()
+            .trim_start_matches('%')
+            .to_owned()
+    };
+    let idle = |p: &str| {
+        b.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "@claude_session",
+            SID,
+        ]);
+        b.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "@claude",
+            "idle",
+        ]);
+    };
+    // two claudes apart in one pane
+    b.ok(&[
+        "new-window",
+        "-t",
+        "lab:2",
+        &format!("sh -c '{ends} & {ends} & wait'"),
+    ]);
+    let p2 = pane_of("lab:2");
+    idle(&p2);
+    b.wait(&["list-panes", "-t", "lab:2", "-F", "#{pane_pid}"], |o| {
+        !o.trim().is_empty()
+    });
+    let two = || mark(b.sock(), &["end-agent", id, &p2, SID, "nonce0011", "2"]);
+    until("both claudes running", W, E, || {
+        let r = two();
+        if r.1 == "NO two_agents\n" {
+            Ok(())
+        } else {
+            Err(format!("{r:?}"))
+        }
+    });
+    // a wrapper named claude that runs the real one without exec: the TERM goes to the inner one, which says so
+    let inner_dir = dir.join("inner");
+    std::fs::create_dir_all(&inner_dir).expect("mkdir");
+    let got = dir.join("inner-got-term");
+    let inner = inner_dir.join(".claude-wrapped");
+    std::fs::write(
+        &inner,
+        format!(
+            "#!/bin/sh\ntrap 'echo term > \"{}\"; exit 0' TERM\nwhile :; do sleep 0.1; done\n",
+            got.display()
+        ),
+    )
+    .expect("write");
+    std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let wrap_dir = dir.join("wrap");
+    std::fs::create_dir_all(&wrap_dir).expect("mkdir");
+    let wrap = wrap_dir.join("claude");
+    std::fs::write(&wrap, format!("#!/bin/sh\n\"{}\"\n", inner.display())).expect("write");
+    std::fs::set_permissions(&wrap, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    b.ok(&["new-window", "-t", "lab:3", &wrap.display().to_string()]);
+    let p3 = pane_of("lab:3");
+    idle(&p3);
+    until("the inner claude running", W, E, || {
+        let running = std::process::Command::new("pgrep")
+            .args(["-f", &inner.display().to_string()])
+            .output()
+            .is_ok_and(|o| !o.stdout.is_empty());
+        if running {
+            Ok(())
+        } else {
+            Err("not yet".to_owned())
+        }
+    });
+    assert_eq!(
+        mark(b.sock(), &["end-agent", id, &p3, SID, "nonce0012", "5"]),
+        (Some(0), "OK ended\n".into())
+    );
+    until("the inner claude's own TERM handler ran", W, E, || {
+        if got.exists() {
+            Ok(())
+        } else {
+            Err("no file".to_owned())
+        }
+    });
+    // a claude that started another through a shell (a Bash tool's background claude, or a child of its own): two, never the inner one
+    // (re-audit of the repairs, HIGH)
+    let nest_dir = dir.join("nest");
+    std::fs::create_dir_all(&nest_dir).expect("mkdir");
+    let nest = nest_dir.join("claude");
+    std::fs::write(
+        &nest,
+        format!(
+            "#!/bin/sh
+sh -c '\"{ends}\"; :' &
+while :; do sleep 0.1; done
+"
+        ),
+    )
+    .expect("write");
+    std::fs::set_permissions(&nest, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    b.ok(&["new-window", "-t", "lab:5", &nest.display().to_string()]);
+    // and a claude whose direct child is a claude (claude mcp serve): two as well, only .claude-wrapped is a wrapped one
+    let direct_dir = dir.join("direct");
+    std::fs::create_dir_all(&direct_dir).expect("mkdir");
+    let direct = direct_dir.join("claude");
+    std::fs::write(
+        &direct,
+        format!(
+            "#!/bin/sh
+\"{ends}\" &
+while :; do sleep 0.1; done
+"
+        ),
+    )
+    .expect("write");
+    std::fs::set_permissions(&direct, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    b.ok(&["new-window", "-t", "lab:6", &direct.display().to_string()]);
+    let p6 = pane_of("lab:6");
+    idle(&p6);
+    until("the direct child claude running", W, E, || {
+        let r = mark(b.sock(), &["end-agent", id, &p6, SID, "nonce0017", "2"]);
+        if r.1 == "NO two_agents\n" {
+            Ok(())
+        } else {
+            Err(format!("{r:?}"))
+        }
+    });
+    let p5 = pane_of("lab:5");
+    idle(&p5);
+    let nested = || mark(b.sock(), &["end-agent", id, &p5, SID, "nonce0016", "2"]);
+    until("the nested claude running", W, E, || {
+        let r = nested();
+        if r.1 == "NO two_agents\n" {
+            Ok(())
+        } else {
+            Err(format!("{r:?}"))
+        }
+    });
+    // someone at it: a real client of b, attached to lab:1 from a pane of a, typed into a moment ago
+    b.ok(&["new-window", "-t", "lab:1", &ends]);
+    let p1 = pane_of("lab:1");
+    idle(&p1);
+    a.ok(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        "lab:0",
+        &format!(
+            "env -u TMUX tmux -S '{}' -f /dev/null attach -t lab:1",
+            b.sock()
+        ),
+    ]);
+    b.wait(&["list-clients", "-F", "#{window_id}"], |o| {
+        !o.trim().is_empty()
+    });
+    let win1 = b.ok(&["display-message", "-p", "-t", "lab:1", "#{window_id}"]);
+    b.wait(&["list-clients", "-F", "#{window_id}"], |o| {
+        o.trim() == win1.trim()
+    });
+    a.press_when("lab:0", "[lab]", &["x"]); // b's status line: the client is drawn
+    assert_eq!(
+        mark(b.sock(), &["end-agent", id, &p1, SID, "nonce0013", "2"]),
+        (Some(0), "NO at_it\n".into())
+    );
+    // close-moved under the same client: a dead tab with the move's mark is left, its mark given back
+    b.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@daneel_moving",
+        "nonce0014:1:-",
+    ]);
+    // remain-on-exit before the respawn: `true` can end before a later set (red once)
+    b.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "remain-on-exit",
+        "on",
+    ]);
+    b.ok(&["respawn-pane", "-k", "-t", &format!("%{p1}"), "true"]);
+    b.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("%{p1}"),
+            "#{pane_dead}",
+        ],
+        |o| o.trim() == "1",
+    );
+    a.press_when("lab:0", "[lab]", &["x"]); // b's status line: the client is drawn
+    assert_eq!(
+        mark(b.sock(), &["close-moved", id, &p1, SID, "nonce0014"]),
+        (Some(0), "OK left\n".into())
+    );
+    assert_eq!(
+        b.ok(&[
+            "show-options",
+            "-pqv",
+            "-t",
+            &format!("%{p1}"),
+            "@daneel_moving"
+        ])
+        .trim(),
+        ""
+    );
+    // the client elsewhere: the same close goes through (its negative)
+    b.ok(&["select-window", "-t", "lab:0"]);
+    b.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@daneel_moving",
+        "nonce0014:1:-",
+    ]);
+    assert_eq!(
+        mark(b.sock(), &["close-moved", id, &p1, SID, "nonce0014"]),
+        (Some(0), "OK closed\n".into())
+    );
+    // a shell that still runs something: left
+    b.ok(&["new-window", "-t", "lab:4", "sh -c 'sleep 1000; :'"]);
+    let p4 = pane_of("lab:4");
+    // without job control the pane's command stays the shell (measured on 3.8a): its child is what is waited for
+    let sh4 = b.ok(&["display-message", "-p", "-t", "lab:4", "#{pane_pid}"]);
+    until("the shell's sleep running", W, E, || {
+        let o = std::process::Command::new("pgrep")
+            .args(["-P", sh4.trim()])
+            .output();
+        if o.is_ok_and(|o| !o.stdout.is_empty()) {
+            Ok(())
+        } else {
+            Err("no child".to_owned())
+        }
+    });
+    b.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p4}"),
+        "@daneel_moving",
+        "nonce0015:1:-",
+    ]);
+    assert_eq!(
+        mark(b.sock(), &["close-moved", id, &p4, SID, "nonce0015"]),
+        (Some(0), "OK left\n".into())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

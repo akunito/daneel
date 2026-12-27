@@ -658,6 +658,23 @@ fn run(a: &Args) -> Result<Output, Error> {
             HELP.to_owned(),
             Value::object([("help", Value::from(HELP))]),
         )),
+        // Move here's child (daneel-client move_here.rs): started by the panel with its plan's file and no command word; not a verb, and
+        // nothing in the help. It says what it does in toasts; its exit says whether it moved.
+        #[cfg(feature = "client")]
+        [] if std::env::var_os(daneel_client::move_here::PLAN_VAR).is_some() => {
+            let plan = std::env::var_os(daneel_client::move_here::PLAN_VAR).unwrap_or_default();
+            let config = load(a)?;
+            let exit = match daneel_client::move_here::child(&config, Path::new(&plan)) {
+                0 => Exit::Ok,
+                2 => Exit::Usage,
+                _ => Exit::Error,
+            };
+            Ok(Output {
+                text: String::new(),
+                json: Value::Null,
+                exit,
+            })
+        }
         [] => Err(usage("no command; try `daneel help`")),
         ["actions"] => Ok(actions()),
         ["errors"] => Ok(errors()),
@@ -783,6 +800,7 @@ fn run(a: &Args) -> Result<Output, Error> {
                 host.as_deref(),
                 a.keys,
                 a.missed,
+                a.config.as_deref(),
             )?;
             Ok(Output::ok(String::new(), Value::Null))
         }
@@ -2806,6 +2824,10 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::Names => "a list of hosts.<name>, each once · ".to_owned(),
         Kind::Conversation => "a conversation id or none · ".to_owned(),
         Kind::Groups => "a list of group names, each once · ".to_owned(),
+        Kind::Holder => {
+            "1 to 32 of A-Z, a-z, 0-9, _ and -, the sync program's word for that machine · "
+                .to_owned()
+        }
         _ => String::new(),
     }
 }

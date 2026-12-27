@@ -122,7 +122,7 @@ pub(crate) fn label(d: Do, p: &PaneRow, snooze_minutes: i64, shown: &str) -> Cow
         Do::View => t::VIEW_ONLY.get(),
         Do::Peek => t::PEEK.get(),
         Do::SendFile => t::SEND_FILE.get(),
-        Do::Move => t::MOVE_TO.get(),
+        Do::Move => t::MOVE_HERE.get(),
         Do::Fork => t::FORK_HERE.get(),
         Do::Continue => t::CONTINUE_HERE.get(),
         Do::Rename => t::RENAME.get(),
@@ -152,6 +152,71 @@ impl Panel {
             return Some(Cow::Owned(t::NO_SYNC_THERE.fill(&[&h.name]).to_string()));
         }
         self.continue_why_static(h, id, pane).map(Cow::Borrowed)
+    }
+
+    /// Why that pane's Claude session cannot be moved here, or `None`: what the snapshot and the configuration say before anything is asked.
+    /// What only the hub and that machine can say (the lease held by its sync_name, the folder here, working or asking at that moment, someone
+    /// at it) is asked after the click, and again there at the end step. Built nothing but a reason that names the host.
+    pub(crate) fn move_why(&self, h: &HostPanes, p: &PaneRow) -> Option<Cow<'static, str>> {
+        let b = |s: &'static str| Some(Cow::Borrowed(s));
+        if !self.continues {
+            return b(t::MOVING_IS_OFF.get());
+        }
+        if p.command == "opencode" {
+            return b(t::OPENCODE_NEVER_COPIED.get());
+        }
+        if p.command == "daneel" {
+            return b(t::IS_A_VIEW_MOVE.get());
+        }
+        if self.here(h) {
+            return b(t::HERE_ALREADY.get());
+        }
+        match state_of(h, self.own.name.as_deref()) {
+            HostState::Online => {}
+            HostState::Reconnecting => return b(t::NOT_ANSWERING_NOW.get()),
+            HostState::Auth => return b(t::MUST_BE_FIXED.get()),
+            HostState::Off => return b(t::OFF_MAYBE_OPEN.get()),
+            HostState::Here => return b(t::HERE_ALREADY.get()),
+            HostState::Asleep => return b(t::ASLEEP_OR_OFF.get()),
+        }
+        if h.server.is_none() {
+            return b(t::NO_SERVER.get());
+        }
+        // its end goes over the person's own login, to the agent's verb installed there
+        if self.streamed.contains(&h.name) {
+            return b(t::AGENT_SENT_CHANGE.get());
+        }
+        // its agent's hello had no end-agent: nothing is asked of it (`None`: a service that does not say; the agent refuses then)
+        if h.can_move == Some(false) {
+            return Some(Cow::Owned(
+                t::AGENT_TOO_OLD_TO_MOVE.fill(&[&h.name]).to_string(),
+            ));
+        }
+        let unsynced = |n: &&str| self.unsynced.iter().any(|u| u == n);
+        if let Some(n) = [Some(h.name.as_str()), self.own.name.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(unsynced)
+        {
+            return Some(Cow::Owned(t::NO_SYNC_THERE.fill(&[&n]).to_string()));
+        }
+        if !self.sync_named.contains(&h.name) {
+            return Some(Cow::Owned(t::NO_SYNC_NAME.fill(&[&h.name]).to_string()));
+        }
+        let Some(id) = p.claude_session.as_ref() else {
+            return b(t::NO_SESSION_TO_MOVE.get());
+        };
+        let open = AGENT_COMMANDS.contains(&p.command.as_str())
+            || matches!(p.state, Some(AgentState::Working | AgentState::Blocked(_)));
+        if !open {
+            return b(t::ENDED_THERE.get());
+        }
+        let twice = self.hosts.iter().any(|o| {
+            o.panes
+                .iter()
+                .any(|q| q.claude_session.as_ref() == Some(id) && !std::ptr::eq(p, q))
+        });
+        twice.then(|| Cow::Borrowed(t::OPEN_TWICE.get()))
     }
 
     /// Whether `d` is left out of the menu of that host's rows, not dimmed: only Continue here, for a host of `sync = false`. Not this
@@ -375,6 +440,7 @@ impl Panel {
             Do::Host => None,
             Do::Continue => self.continue_why(h, p.claude_session.as_ref(), Some(p)),
             Do::Fork => self.fork_why(h, p.claude_session.as_ref(), Some(p)),
+            Do::Move => self.move_why(h, p),
             // no wake address in the configuration yet (hosts.<n>.wake)
             Do::Wake if here => Some(Cow::Borrowed(t::MACHINE_YOU_ARE_ON.get())),
             Do::Wake if state_of(h, None) == HostState::Online => Some(Cow::Owned(
@@ -471,6 +537,21 @@ impl Panel {
                 path: p.path.clone(),
                 group: p.group.clone(),
             }),
+            Do::Move => {
+                let s = server?;
+                then(Then::Move {
+                    host: h.name.clone(),
+                    server: format!("{}-{}", s.pid, s.start_time),
+                    pane: u32::try_from(p.pane_id).ok()?,
+                    id: p.claude_session?,
+                    session: p.session.clone(),
+                    window: p.window,
+                    window_name: p.window_name.clone(),
+                    path: p.path.clone(),
+                    group: p.group.clone(),
+                    state: p.state,
+                })
+            }
             Do::CloseView => then(Then::CloseView {
                 host: h.name.clone(),
                 server: server?,
@@ -998,6 +1079,8 @@ mod tests {
             },
         );
         p.continues = true;
+        // host-b's sync_name is set: Move here…'s reason on its rows is what the row says
+        p.sync_named = vec!["host-b".to_owned()];
         p.news(
             from_wire(&daneel_json::parse(ANSWER).expect("JSON")).expect("an answer"),
             0,
@@ -1033,7 +1116,6 @@ mod tests {
     /// Board 29: every item, whatever the row, in the same place; what cannot be done says why.
     #[test]
     fn the_menu_never_hides_an_item() {
-        let not_built = Some(t::NOT_BUILT.en.to_owned());
         let p = on("host-a", 1);
         assert_eq!(why(&p, Do::Open), None);
         assert_eq!(why(&p, Do::Rename), None);
@@ -1053,8 +1135,8 @@ mod tests {
             why(&p, Do::Wake).as_deref(),
             Some("it is the machine you are on")
         );
-        // Move is not built; Fork here is, and says why it is dim on a row with no session id
-        assert_eq!(why(&p, Do::Move), not_built);
+        // Move here… and Fork here say why they are dim: this machine's own row, a row with no session id
+        assert_eq!(why(&p, Do::Move), Some(t::HERE_ALREADY.en.to_owned()));
         assert_eq!(why(&p, Do::Fork), Some(t::NO_SESSION_TO_FORK.en.to_owned()));
         // Peek of this machine's pane: its built-in agent shows it
         assert_eq!(why(&p, Do::Peek), None);
@@ -1104,7 +1186,7 @@ mod tests {
             "Open here",
             "View only",
             "Peek",
-            "Move to ▸",
+            "Move here…",
             "Fork here",
             "Continue here",
             "Rename…",
@@ -1188,6 +1270,150 @@ mod tests {
         assert_eq!(continued(r#","group":"in#fra""#), None);
         assert_eq!(continued(r#","group":"infra ""#), None);
         assert_eq!(continued(r#","group":"abcdefghijklmnopqrstuvwxy""#), None);
+    }
+
+    #[test]
+    fn move_here_says_why_in_order_and_hands_the_row_over() {
+        const ID: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        // one row of `host` (another machine, unless host-a), its command, state and id; `named`: whether it has a sync_name
+        let row = |host: &str, command: &str, state: &str, id: Option<&str>, named: bool| {
+            let id = id.map_or("null".to_owned(), |i| format!("\"{i}\""));
+            let health = match host {
+                "host-c" => {
+                    r#""ok":false,"error":{"code":"host_timeout","message":"no"},"age_ms":90000000"#
+                }
+                _ => r#""age_ms":1"#,
+            };
+            let answer = format!(
+                r#"{{"hosts":[{{"host":"{host}","current":true,{health},"server":{{"pid":11,"start_time":22}},"panes":[{{"session":"main","window":3,"pane_id":9,"window_name":"dbx","command":"{command}","state":"{state}","path":"/srv/example/proj","title":"","claude_session":{id}}}]}}]}}"#
+            );
+            let mut p = panel();
+            p.sync_named = if named {
+                vec![host.to_owned()]
+            } else {
+                Vec::new()
+            };
+            p.news(
+                from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+            p
+        };
+        let said = |p: &Panel| why(p, Do::Move);
+        let is = |t: &daneel_i18n::T| Some(t.en.to_owned());
+        let mut off = row("host-b", "claude", "idle", Some(ID), true);
+        off.continues = false;
+        assert_eq!(said(&off), is(&t::MOVING_IS_OFF));
+        assert_eq!(
+            said(&row("host-b", "opencode", "idle", Some(ID), true)),
+            is(&t::OPENCODE_NEVER_COPIED)
+        );
+        assert_eq!(
+            said(&row("host-b", "daneel", "idle", Some(ID), true)),
+            is(&t::IS_A_VIEW_MOVE)
+        );
+        assert_eq!(
+            said(&row("host-a", "claude", "idle", Some(ID), true)),
+            is(&t::HERE_ALREADY)
+        );
+        assert_eq!(
+            said(&row("host-c", "claude", "idle", Some(ID), true)),
+            is(&t::OFF_MAYBE_OPEN)
+        );
+        let mut streamed = row("host-b", "claude", "idle", Some(ID), true);
+        streamed.streamed(vec!["host-b".to_owned()]);
+        assert_eq!(said(&streamed), is(&t::AGENT_SENT_CHANGE));
+        // an older agent there (its hello had no end-agent): dim, and nothing is asked of it; a service that does not say leaves it to the agent
+        let mut older = row("host-b", "claude", "idle", Some(ID), true);
+        older.hosts[0].can_move = Some(false);
+        assert_eq!(
+            said(&older).as_deref(),
+            Some("host-b's agent is older: update it there")
+        );
+        older.hosts[0].can_move = None;
+        assert_eq!(said(&older), None);
+        let mut unsynced = row("host-b", "claude", "idle", Some(ID), true);
+        unsynced.unsynced(vec!["host-b".to_owned()]);
+        assert_eq!(
+            said(&unsynced).as_deref(),
+            Some("hosts.host-b.sync is false: its sessions are not moved")
+        );
+        // this machine of sync = false: the move's tab here would not run its program
+        let mut here_unsynced = row("host-b", "claude", "idle", Some(ID), true);
+        here_unsynced.unsynced(vec!["host-a".to_owned()]);
+        assert_eq!(
+            said(&here_unsynced).as_deref(),
+            Some("hosts.host-a.sync is false: its sessions are not moved")
+        );
+        // the coordinator's words: dim, with the key named
+        assert_eq!(
+            said(&row("host-b", "claude", "idle", Some(ID), false)).as_deref(),
+            Some("hosts.host-b.sync_name is not set")
+        );
+        assert_eq!(
+            said(&row("host-b", "claude", "idle", None, true)),
+            is(&t::NO_SESSION_TO_MOVE)
+        );
+        // a shell with the id: its claude has ended there, which is Continue here's
+        assert_eq!(
+            said(&row("host-b", "sh", "done", Some(ID), true)),
+            is(&t::ENDED_THERE)
+        );
+        // working or asking is not dim: the question offers the wait
+        for state in ["idle", "done", "working", "blocked"] {
+            assert_eq!(
+                said(&row("host-b", "claude", state, Some(ID), true)),
+                None,
+                "{state}"
+            );
+        }
+        // the row's words go to the panel's thread, the window name and the folder as they came
+        let mut p = row("host-b", "claude", "working", Some(ID), true);
+        let got = p.act(Do::Move);
+        let Then::Move {
+            host,
+            server,
+            pane,
+            id,
+            session,
+            window,
+            window_name,
+            path,
+            state,
+            ..
+        } = got
+        else {
+            panic!("{got:?}");
+        };
+        assert_eq!(
+            (
+                host.as_str(),
+                server.as_str(),
+                pane,
+                id.as_str(),
+                session.as_str(),
+                window,
+                window_name.as_str(),
+                path.as_str()
+            ),
+            (
+                "host-b",
+                "11-22",
+                9,
+                ID,
+                "main",
+                3,
+                "dbx",
+                "/srv/example/proj"
+            )
+        );
+        assert_eq!(state, Some(AgentState::Working));
+        // the same id in another pane too: dim
+        let mut twice = row("host-b", "claude", "idle", Some(ID), true);
+        let mut more = twice.hosts[0].panes[0].clone();
+        more.pane_id = 10;
+        twice.hosts[0].panes.push(more);
+        assert_eq!(said(&twice), is(&t::OPEN_TWICE));
     }
 
     #[test]

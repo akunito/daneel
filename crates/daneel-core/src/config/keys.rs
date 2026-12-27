@@ -42,6 +42,8 @@ pub enum Kind {
     Conversation,
     /// A list of group names (`config::valid_group`), each once.
     Groups,
+    /// The sync program's word for a machine, as its lease line names the holder (`config::valid_holder`).
+    Holder,
 }
 
 /// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
@@ -133,8 +135,8 @@ const fn key(
 
 use Apply::{Open, Reload, Restart, Tmux};
 use Kind::{
-    Bool, Colour, Conversation, Enum, Groups, Hours, Int, Keys, Label, Milli, Name, Names, Path,
-    Paths, PrefixKey, Program, Size, Url, Words,
+    Bool, Colour, Conversation, Enum, Groups, Holder, Hours, Int, Keys, Label, Milli, Name, Names,
+    Path, Paths, PrefixKey, Program, Size, Url, Words,
 };
 use Scope::{Local, Machine, Shared};
 
@@ -211,6 +213,15 @@ pub const ALL: &[Key] = &[
         Shared,
         Open,
         &daneel_i18n::keys::HOSTS_NAME_SYNC,
+    ),
+    key(
+        "hosts.<name>.sync_name",
+        Holder,
+        None,
+        Some(&daneel_i18n::keys::HOSTS_NAME_SYNC_NAME_UNSET),
+        Shared,
+        Open,
+        &daneel_i18n::keys::HOSTS_NAME_SYNC_NAME,
     ),
     key(
         "tmux.push",
@@ -487,6 +498,15 @@ pub const ALL: &[Key] = &[
         Keys,
         None,
         Some(&daneel_i18n::keys::PANEL_KEYS_FORK_UNSET),
+        Machine,
+        Open,
+        &daneel_i18n::keys::PANEL_KEY,
+    ),
+    key(
+        "panel.keys.move",
+        Keys,
+        None,
+        Some(&daneel_i18n::keys::PANEL_KEYS_MOVE_UNSET),
         Machine,
         Open,
         &daneel_i18n::keys::PANEL_KEY,
@@ -1688,7 +1708,8 @@ mod tests {
                 | Kind::Label
                 | Kind::Keys
                 | Kind::Url
-                | Kind::Conversation => d.starts_with('"') && d.ends_with('"') && d.len() > 2,
+                | Kind::Conversation
+                | Kind::Holder => d.starts_with('"') && d.ends_with('"') && d.len() > 2,
                 Kind::PrefixKey => crate::keymap::tmux_key(d.trim_matches('"')).is_ok(),
             };
             assert!(ok, "{}: default {d} is not a {:?}", k.name, k.kind);
@@ -1745,7 +1766,8 @@ mod tests {
                 "enabled",
                 "alias",
                 "new_roots",
-                "sync"
+                "sync",
+                "sync_name"
             ]
         );
         assert!(

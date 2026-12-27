@@ -76,6 +76,12 @@ fn configure(panel: &mut Panel, config: &Config) {
             .map(|h| h.name.clone())
             .collect(),
     );
+    panel.sync_named = config
+        .open
+        .sync_names
+        .iter()
+        .map(|(h, _)| h.clone())
+        .collect();
     // what the export menu says: "saved to ~/…" (not made until something is saved)
     panel.export_dir(
         daneel_client::export::place_shown(config.open.export_dir.as_deref()).unwrap_or_default(),
@@ -210,7 +216,12 @@ fn act_aside<W: Write + Send + 'static>(
     }
 }
 
-/// Until somebody closes it. `reload`: the configuration as it is by then.
+/// Until somebody closes it. `reload`: the configuration as it is by then. `config_file`: the `--config` it was started with, which Move
+/// here's child is given too.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the panel's options as main.rs reads them, each one word; a struct of them would be built once, here"
+)]
 pub fn run(
     config: &Config,
     reload: impl Fn() -> Option<Config> + Send + 'static,
@@ -219,6 +230,7 @@ pub fn run(
     host: Option<&str>,
     keys: bool,
     missed: bool,
+    config_file: Option<&Path>,
 ) -> Result<(), Error> {
     if config.enabled_hosts().next().is_none() {
         return Err(Error::new(
@@ -349,6 +361,9 @@ pub fn run(
     })?;
     let asked_wake = waker.try_clone().map_err(failed)?;
     let mut asked: Asked<Result<own::Continued, Cow<'static, str>>> = Asked(None);
+    // Move here…: what only the hub can say, before its question (the lease, the folder here), on a thread as Continue here's lease
+    let mut moving: Asked<Result<daneel_client::move_here::Asked, Cow<'static, str>>> = Asked(None);
+    let mut question: Option<daneel_client::move_here::Asked> = None;
     // the selection's Mark seen, Snooze, Export and Put in group…: tmux calls with 3 s deadlines each, captures and files, on a thread of
     // their own, the panel drawing and taking keys meanwhile (audit); what each says comes back for the footer
     let mut acting: Asked<String> = Asked(None);
@@ -423,6 +438,7 @@ pub fn run(
                 panel.looked = true;
             }
             asked.keep_saying(&mut panel);
+            moving.keep_saying(&mut panel);
             let (w, h) = terminal.size();
             // Gone, and nobody left to tell.
             if terminal.show(panel.render(w, h)).is_err() {
@@ -483,6 +499,36 @@ pub fn run(
                                 own::continue_ask(&config, &host, &id, &path, group.as_deref())
                             };
                             asked.start_or_say(&mut panel, asked_wake.try_clone(), ask);
+                        }
+                        Then::Move {
+                            host,
+                            server,
+                            pane,
+                            id,
+                            session,
+                            window,
+                            window_name,
+                            path,
+                            group,
+                            state,
+                        } => {
+                            let config = mine.clone();
+                            let ask = move || {
+                                let row = daneel_client::move_here::Row {
+                                    host: &host,
+                                    server: &server,
+                                    pane,
+                                    id,
+                                    session: &session,
+                                    window,
+                                    window_name: &window_name,
+                                    path: &path,
+                                    group: group.as_deref(),
+                                    state,
+                                };
+                                daneel_client::move_here::ask(&config, &row)
+                            };
+                            moving.start_or_say(&mut panel, asked_wake.try_clone(), ask);
                         }
                         // no question to ask first (no lease): the folder checks and one tmux call, as Open's
                         Then::Fork {
@@ -1068,6 +1114,16 @@ pub fn run(
                                 Err(why) => panel.say(why),
                             }
                         }
+                        // the question is drawn once the list has gone, in this same popup (one question, no verb: move_ask.rs)
+                        match moving.take() {
+                            Some(Ok(a)) => {
+                                question = Some(a);
+                                end.why = "the move's question";
+                                return Ok(());
+                            }
+                            Some(Err(why)) => panel.say(why),
+                            None => {}
+                        }
                         if let Some(said) = acting.take() {
                             panel.say(said);
                         }
@@ -1077,6 +1133,25 @@ pub fn run(
         }
     })();
     leave(&mine, &service, &panel);
+    let Some(mut a) = question else {
+        return result;
+    };
+    // the panel's terminal went with the loop's closure (it owns it): the question opens its own on the same popup
+    let does = match crate::move_ask::ask(std::mem::take(&mut a.lines), a.waits())? {
+        crate::move_ask::Answer::Keep => return result,
+        crate::move_ask::Answer::Move => daneel_client::move_here::Does::Move,
+        crate::move_ask::Answer::Wait => daneel_client::move_here::Does::Wait,
+    };
+    a.plan.does = does;
+    if let Err(why) = daneel_client::move_here::start(&a.plan, config_file) {
+        own::tell(
+            &mine,
+            &a.plan.client,
+            daneel_client::toast::Kind::Failure,
+            "move",
+            &format!("not moved: {why}"),
+        );
+    }
     result
 }
 
@@ -1416,7 +1491,7 @@ mod tests {
             socket.display()
         ));
         let after = c(&format!(
-            r#"{{"hosts":{{"host-a":{{"alias":"alpha","sync":false}}}},"panel":{{"keys":{{"filter":["F"]}}}},"tmux":{{"socket":"{}"}}}}"#,
+            r#"{{"hosts":{{"host-a":{{"alias":"alpha","sync":false,"sync_name":"HOST_A"}}}},"panel":{{"keys":{{"filter":["F"]}}}},"tmux":{{"socket":"{}"}}}}"#,
             socket.display()
         ));
         let mut panel = super::Panel::new(
@@ -1429,6 +1504,7 @@ mod tests {
         super::configure(&mut panel, &mine);
         panel.hidden = vec!["host-z".to_owned()];
         assert!(panel.unsynced.is_empty());
+        assert!(panel.sync_named.is_empty());
         assert_eq!(panel.keys.claim("filter", "F"), Claim::Free);
         let news = super::News {
             config: Some(after.clone()),
@@ -1448,6 +1524,8 @@ mod tests {
         );
         // hosts.<name>.sync reaches the panel, or its menu and ended list offer Continue here again (audit: no test held this line)
         assert_eq!(panel.unsynced, ["host-a"]);
+        // hosts.<name>.sync_name too, or Move here… stays dim with "is not set" after the person set it
+        assert_eq!(panel.sync_named, ["host-a"]);
         assert_eq!(
             panel.hidden,
             ["host-z"],
