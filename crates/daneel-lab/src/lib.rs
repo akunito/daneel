@@ -203,8 +203,72 @@ pub fn lab_env_from<'c>(
 static LIVE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// A lab root private to one test (cargo runs tests in parallel; the leak check of one must not see another's servers).
-/// Drop stops every server left in it and removes it, also when the test panics.
-pub struct LabRoot(PathBuf);
+/// Drop stops every server left in it and removes it, also when the test panics. A root made by `new` holds a lock on its `.run` for its
+/// life: a run killed outright (a timeout, SIGKILL) never reaches Drop and its servers lived on for days (27 Dec: 16 servers of 3 runs,
+/// 9.2 GB of folders with probes'), and the next run's `sweep` knows them by that lock being free.
+pub struct LabRoot(
+    PathBuf,
+    #[allow(
+        dead_code,
+        reason = "held, not read: the lock on the root's .run lasts as long as it"
+    )]
+    Option<std::fs::File>,
+);
+
+/// How long a folder of the lab without a `.run` (a shell lab of tmux-lab.sh, a probe's mktemp, a root of before) is left: older is a leftover.
+const LEFT_FOR: std::time::Duration = std::time::Duration::from_secs(48 * 3600);
+
+/// The root made and its `.run` locked, for as long as the File lives: by a name of this process's first, locked, then renamed, so that no
+/// sweep ever sees a `.run` that is free before its owner holds it. std's File is close-on-exec: no tmux server this run starts holds it.
+fn hold(root: &Path) -> Option<std::fs::File> {
+    std::fs::create_dir_all(root).ok()?;
+    let tmp = root.join(format!(".run.{}", std::process::id()));
+    let f = std::fs::File::create(&tmp).ok()?;
+    f.try_lock().ok()?;
+    std::fs::rename(&tmp, root.join(".run")).ok()?;
+    Some(f)
+}
+
+/// Every folder of `base` that no run holds goes, its servers first, each by its own socket (dtl_stop: only a server started on that path,
+/// and a socket that is no tmux server's only removed): one whose `.run` can be locked (its run is gone), one without a `.run` untouched for
+/// `left_for`. Never a lab that `daneel-lab up` keeps for a person (a `daneel-lab-current*` pointer names it), nor a folder whose run lives.
+pub(crate) fn sweep(base: &Path, left_for: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    let entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let kept: Vec<PathBuf> = entries
+        .iter()
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("daneel-lab-current"))
+        })
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .map(|t| PathBuf::from(t.trim()))
+        .collect();
+    for dir in entries {
+        if !dir.is_dir() || kept.contains(&dir) {
+            continue;
+        }
+        let lock = std::fs::File::open(dir.join(".run")).ok();
+        let gone = match &lock {
+            Some(f) => f.try_lock().is_ok(),
+            None => std::fs::metadata(&dir)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > left_for),
+        };
+        if gone {
+            let r = LabRoot(dir.clone(), None);
+            let _ = r.sh(r#"for s in $(find "$DANEEL_LAB_ROOT" -type s); do dtl_stop "$s" 2>/dev/null || :; done"#);
+            let _ = std::fs::remove_dir_all(&dir);
+            drop(r);
+        }
+        drop(lock);
+    }
+}
 
 /// A lab root's last part: the name's first 3 characters (to tell roots apart by eye) and 6 hex digits of the whole name and the process:
 /// 10 characters, so `/tmp/dt-<uid>/<it>/r/daneel/c` stays at most 40 bytes with a uid of 4 digits and at most 7 (Linux's default range).
@@ -236,7 +300,13 @@ impl LabRoot {
             "lab root {name:?} is in use by another test of this binary: give each test a name of its own"
         );
         live.push(root.clone());
-        LabRoot(root)
+        drop(live);
+        static SWEPT: std::sync::Once = std::sync::Once::new();
+        if let Some(base) = root.parent() {
+            SWEPT.call_once(|| sweep(base, LEFT_FOR));
+        }
+        let held = hold(&root);
+        LabRoot(root, held)
     }
 
     /// Where `new(name)` puts its root, without owning it (a LabRoot removes its folder when dropped). Its last part is short whatever the
@@ -268,7 +338,7 @@ impl LabRoot {
             .canonicalize()
             .map_err(|e| format!("{}: {e}", path.display()))?;
         match real.strip_prefix(&base) {
-            Ok(rest) if rest.components().count() == 1 && real.is_dir() => Ok(LabRoot(real)),
+            Ok(rest) if rest.components().count() == 1 && real.is_dir() => Ok(LabRoot(real, None)),
             _ => Err(format!(
                 "{} is not a lab root under {}",
                 path.display(),
@@ -602,8 +672,76 @@ mod popups {
 
 #[cfg(test)]
 mod roots {
-    use super::{LabRoot, short};
+    use super::{LabRoot, short, sweep};
     use std::path::Path;
+
+    /// The sweep a run makes at its start: a folder whose run was killed outright goes, its tmux server ended by its socket; the folder of a
+    /// live run stays, and so does its server; a folder without a `.run` stays while it is younger than the limit; a lab that `daneel-lab up`
+    /// keeps (its pointer names it) stays whatever its age. In a base of the test's own, never /tmp/dt-<uid> itself.
+    #[test]
+    fn a_run_killed_outright_is_swept_by_the_next_and_a_live_one_never() {
+        let base = LabRoot::new("sweep-base");
+        let base = base.path().to_path_buf();
+        std::fs::create_dir_all(&base).expect("mkdir");
+        let dead = base.join("dead");
+        std::fs::create_dir_all(&dead).expect("mkdir");
+        // a run that holds its lock, as a test process does: util-linux's flock on the folder's .run
+        // -o: the lock is flock's alone, not its sleep's (without it the sleep held it after flock was killed: measured)
+        let mut run = std::process::Command::new("flock")
+            .arg("-o")
+            .arg(dead.join(".run"))
+            .args(["sleep", "60"])
+            .spawn()
+            .expect("spawn flock");
+        crate::until(
+            "the run holds its lock",
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(20),
+            || match std::fs::File::open(dead.join(".run")).map(|f| f.try_lock().is_err()) {
+                Ok(true) => Ok(()),
+                other => Err(format!("{other:?}")),
+            },
+        );
+        let r = LabRoot(dead.clone(), None);
+        let out = r.sh("dtl_start");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::mem::forget(r);
+        let sock = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        let alive = || {
+            std::process::Command::new("tmux")
+                .args(["-S", &sock, "display-message", "-p", "x"])
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        assert!(alive(), "no server on {sock}");
+        let fresh = base.join("fresh");
+        std::fs::create_dir_all(&fresh).expect("mkdir");
+        let kept = base.join("kept-up");
+        std::fs::create_dir_all(&kept).expect("mkdir");
+        std::fs::write(
+            base.join("daneel-lab-current-x"),
+            kept.to_str().expect("utf-8"),
+        )
+        .expect("pointer");
+        // the run lives: nothing of it goes
+        sweep(&base, super::LEFT_FOR);
+        assert!(dead.is_dir() && alive(), "a live run's folder was touched");
+        assert!(fresh.is_dir() && kept.is_dir());
+        // the run killed outright: its folder and its server go at the next sweep
+        let _ = run.kill();
+        let _ = run.wait();
+        sweep(&base, super::LEFT_FOR);
+        assert!(!dead.exists(), "a dead run's folder stayed");
+        assert!(!alive(), "a dead run's server lives on");
+        assert!(fresh.is_dir(), "a young folder without .run went");
+        // past the limit (here 0): a folder without .run goes; up's lab stays
+        sweep(&base, std::time::Duration::ZERO);
+        assert!(!fresh.exists() && kept.is_dir());
+    }
 
     /// Every test's control dir leaves room for ssh's socket: the longest names in use and longer, two names apart, the root in /tmp/dt-<uid>.
     #[test]
