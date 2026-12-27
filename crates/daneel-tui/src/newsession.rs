@@ -38,7 +38,7 @@ pub struct Offer {
     pub why: Option<String>,
     /// The window names in use on it: a name typed or made from the folder that is among them is said to be taken.
     pub taken: Vec<String>,
-    /// Its agents that are not idle: folder and window name (a start in one of these folders says so, never stops).
+    /// Its live agents (same.rs `live`): folder, and the name its panel row gives it (a start in one of these folders says so, never stops).
     pub working: Vec<(String, String)>,
 }
 
@@ -84,8 +84,13 @@ pub fn offers(
             working: known.map_or_else(Vec::new, |h| {
                 h.panes
                     .iter()
-                    .filter(|p| crate::same::busy(p) && !p.path.is_empty())
-                    .map(|p| (p.path.clone(), p.window_name.clone()))
+                    .filter(|p| crate::same::live(p) && !p.path.is_empty())
+                    .map(|p| {
+                        (
+                            p.path.clone(),
+                            crate::view::place(h, p, crate::view::Say::Apart),
+                        )
+                    })
                     .collect()
             }),
             why,
@@ -170,6 +175,8 @@ pub struct Dialog {
     pub maybe: Option<String>,
     /// The folder last asked for, so that each key does not ask again while the answer is awaited.
     asked: Option<String>,
+    /// `works_here`'s line, made again when the host, the folder or the host's home changes, never at a redraw.
+    works: Option<String>,
 }
 
 /// A folder handed over (`daneel new --popup FOLDER`, `n` on a panel row) is the one to start in, so its own folders are listed, as if it
@@ -218,7 +225,7 @@ impl Dialog {
                 .and_then(|n| hosts.iter().position(|h| h.name == n))
                 .unwrap_or(first),
         };
-        Dialog {
+        let mut d = Dialog {
             hosts,
             host,
             folder: folder.to_owned(),
@@ -234,7 +241,16 @@ impl Dialog {
             note: None,
             maybe: None,
             asked: None,
-        }
+            works: None,
+        };
+        d.rework();
+        d
+    }
+
+    /// What the host said of its folders.
+    pub fn saw(&mut self, seen: Seen) {
+        self.seen = Some(seen);
+        self.rework();
     }
 
     pub fn host_name(&self) -> &str {
@@ -338,8 +354,11 @@ impl Dialog {
             .then_some(n)
     }
 
-    /// Board 46's note under the folder: the agents of the chosen host that are not idle and stand in the folder typed (same.rs); never in
-    /// the way of ⏎.
+    /// Board 46's note under the folder: the live agents of the chosen host that stand in the folder typed (same.rs); never in the way of ⏎.
+    fn rework(&mut self) {
+        self.works = self.works_here();
+    }
+
     fn works_here(&self) -> Option<String> {
         let o = self.hosts.get(self.host)?;
         let home = self.seen.as_ref().and_then(|s| s.home.as_deref());
@@ -421,6 +440,12 @@ impl Dialog {
 
     /// A paste: as typed, one ask at the end.
     pub fn paste(&mut self, text: &str) -> Option<Ask> {
+        let ask = self.paste_in(text);
+        self.rework();
+        ask
+    }
+
+    fn paste_in(&mut self, text: &str) -> Option<Ask> {
         for c in text.chars().filter(|c| !c.is_control()) {
             match self.at {
                 Field::Folder => self.folder.push(c),
@@ -436,6 +461,12 @@ impl Dialog {
     }
 
     pub fn key(&mut self, k: Key) -> Option<Ask> {
+        let ask = self.key_in(k);
+        self.rework();
+        ask
+    }
+
+    fn key_in(&mut self, k: Key) -> Option<Ask> {
         match k {
             Key::Esc | Key::Ctrl('c' | 'g') => return Some(Ask::Cancel),
             Key::Tab => {
@@ -687,8 +718,8 @@ impl Dialog {
             line!(col, n, dim_style());
             y += 1;
         }
-        if let Some(n) = self.works_here() {
-            line!(col, &n, dim_style());
+        if let Some(n) = &self.works {
+            line!(col, n, dim_style());
             y += 1;
         }
         if self.at == Field::Folder {
@@ -939,7 +970,7 @@ pub fn popup(
         }
         match daneel_transport::new::dirs(config, h, asked, Duration::from_secs(5)) {
             Ok(l) => {
-                d.seen = Some(Seen {
+                d.saw(Seen {
                     at: at.to_owned(),
                     programs: l.programs,
                     home: l.home,
@@ -1722,36 +1753,81 @@ mod tests {
         assert!(text(&d.render(&[], None, 100, 40)).contains(note));
     }
 
-    /// A start in a folder where an agent of that host works says so on one line, and ⏎ still creates; `~/…` by the host's home, a
-    /// trailing / the same folder; a folder that only shares a prefix, another host, or an idle agent's folder says nothing.
+    /// A start in a folder where a live agent of that host is (working, asking, done, error, or idle with its program there) says so on one
+    /// line, naming it as the panel's row does, and ⏎ still creates; `~/…` by the host's home, a trailing / the same folder; a folder that
+    /// only shares a prefix, another host, an ended agent's or a shell's folder says nothing.
     #[test]
     fn new_session_says_an_agent_already_works_here() {
         use daneel_client::panel::{Answer, from_wire};
-        let wire = r#"{"hosts":[{"host":"laptop","current":true,"age_ms":1,"server":{"pid":7,"start_time":9},"panes":[{"session":"s","window":1,"pane_id":1,"window_name":"web-agent","command":"claude","state":"working","path":"/h/alice/src/web","title":"t","activity":5},{"session":"s","window":2,"pane_id":2,"window_name":"resting","command":"claude","state":"idle","path":"/h/alice/src/mobile","title":"t","activity":5}]},{"host":"desk","current":true,"age_ms":1,"server":{"pid":7,"start_time":9},"panes":[]}]}"#;
-        let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(wire).expect("JSON")) else {
+        let pane = |id: u32, name: &str, command: &str, state: &str, path: &str, more: &str| {
+            format!(
+                r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"{name}","command":"{command}","state":{state},"path":"{path}","title":"t","activity":5{more}}}"#
+            )
+        };
+        let panes = [
+            pane(
+                1,
+                "web-agent",
+                "claude",
+                r#""working""#,
+                "/h/alice/src/web",
+                "",
+            ),
+            pane(
+                2,
+                "resting",
+                "claude",
+                r#""idle""#,
+                "/h/alice/src/mobile",
+                "",
+            ),
+            pane(
+                3,
+                "gone",
+                "zsh",
+                r#""working""#,
+                "/h/alice/src/gone",
+                r#","degree":"ended","why":"ended""#,
+            ),
+            pane(4, "a-shell", "zsh", "null", "/h/alice/src/sh", ""),
+        ]
+        .join(",");
+        let wire = format!(
+            r#"{{"hosts":[{{"host":"laptop","current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[{panes}]}},{{"host":"desk","current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[]}}]}}"#
+        );
+        let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
             panic!("no hosts")
         };
         let o = super::offers(&["laptop", "desk"], None, &h, None);
         assert_eq!(
             o[0].working,
-            [("/h/alice/src/web".to_owned(), "web-agent".to_owned())]
+            [
+                ("/h/alice/src/web".to_owned(), "1 web-agent".to_owned()),
+                ("/h/alice/src/mobile".to_owned(), "2 resting".to_owned())
+            ]
         );
         assert!(o[1].working.is_empty());
-        const SAYS: &str = "an agent already works here: web-agent";
+        let seen = |folder: &str| Seen {
+            at: base(folder).to_owned(),
+            programs: vec!["claude".into()],
+            home: Some("/h/alice".into()),
+            ..Seen::default()
+        };
         let at = |folder: &str, host: &str| {
             let mut d = Dialog::new(o.clone(), Some(host), None, folder, true);
-            d.seen = Some(Seen {
-                at: base(folder).to_owned(),
-                programs: vec!["claude".into()],
-                home: Some("/h/alice".into()),
-                ..Seen::default()
-            });
+            d.saw(seen(folder));
             d
         };
-        for folder in ["~/src/web", "~/src/web/", "/h/alice/src/web"] {
+        for (folder, name) in [
+            ("~/src/web", "1 web-agent"),
+            ("~/src/web/", "1 web-agent"),
+            ("/h/alice/src/web", "1 web-agent"),
+            ("~/src/mobile", "2 resting"),
+        ] {
+            let says = format!("an agent already works here: {name}");
             let mut d = at(folder, "laptop");
             let t = text(&d.render(&[], None, 80, 30));
-            assert_eq!(t.matches(SAYS).count(), 1, "{folder}: {t}");
+            assert_eq!(t.matches(&says).count(), 1, "{folder}: {t}");
             // a note, not a question: ⏎ goes on
             assert!(d.blocked().is_none(), "{folder}: {t}");
             assert!(
@@ -1762,14 +1838,28 @@ mod tests {
         for (folder, host) in [
             ("~/src/we", "laptop"),
             ("~/src/webx", "laptop"),
-            ("~/src/mobile", "laptop"),
+            ("~/src/gone", "laptop"),
+            ("~/src/sh", "laptop"),
             ("~/src/web", "desk"),
         ] {
             let t = text(&at(folder, host).render(&[], None, 80, 30));
             assert!(!t.contains("already works here"), "{folder} {host}: {t}");
         }
-        // the home not known yet: a `~/…` folder is not guessed at
-        let d = Dialog::new(o.clone(), Some("laptop"), None, "~/src/web", true);
+        // the home not known yet: a `~/…` folder is not guessed at; once the host says it, the line comes
+        let mut d = Dialog::new(o.clone(), Some("laptop"), None, "~/src/web", true);
+        assert!(!text(&d.render(&[], None, 80, 30)).contains("already works here"));
+        d.saw(seen("~/src/web"));
+        assert!(text(&d.render(&[], None, 80, 30)).contains("already works here: 1 web-agent"));
+        // it follows what is typed and the host chosen
+        let mut d = at("~/src/we", "laptop");
+        typed(&mut d, "b");
+        assert!(text(&d.render(&[], None, 80, 30)).contains("already works here: 1 web-agent"));
+        d.key(Key::Backspace);
+        assert!(!text(&d.render(&[], None, 80, 30)).contains("already works here"));
+        typed(&mut d, "b");
+        d.at = Field::Host;
+        d.key(Key::Right);
+        assert_eq!(d.host_name(), "desk");
         assert!(!text(&d.render(&[], None, 80, 30)).contains("already works here"));
     }
 }

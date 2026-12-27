@@ -1,15 +1,24 @@
-//! Two agents in one folder (decided 2026-12-27): the panel's rows of the agents of one host that are not idle and stand in the same
-//! folder get a dim note, and the New session dialog says so before a start there. Exact folders only, a trailing `/` aside: `/a/b` and
-//! `/a/bc` are two. Read from the snapshot alone: no git, no tmux call, nothing written.
+//! Two agents in one folder (decided 2026-12-27): the panel's rows of the agents of one host that work or ask and stand in the same folder
+//! get a dim note, and the New session dialog says so before a start where a live agent of that host is. Exact folders only, a trailing
+//! `/` aside: `/a/b` and `/a/bc` are two. The other is named as its row names it (`place`, `Say::Apart`: session where there are several,
+//! `%N` where another pane of that window reads the same). Read from the snapshot alone: no git, no tmux call, nothing written.
 
+use crate::view::{Say, place};
 use daneel_client::panel::{HostPanes, PaneRow};
 use daneel_core::state::AgentState;
 use daneel_core::theme;
 use daneel_i18n::panelview as pv;
 
-/// An agent that is not idle: working, asking, done or in error. An ended agent, or a pane with none, has no state.
+/// What the panel's note counts: working or asking. Done, error and idle do not (decided 2026-12-27): a done agent turns idle when seen and
+/// writes nothing until it is prompted, and then it is working again.
 pub(crate) fn busy(p: &PaneRow) -> bool {
-    p.state.is_some_and(|s| s != AgentState::Idle)
+    matches!(p.state, Some(AgentState::Working | AgentState::Blocked(_)))
+}
+
+/// What the New session line counts: any agent that has not ended, idle with its program there too (decided 2026-12-27): a second session
+/// beside one that will be resumed is the clash.
+pub(crate) fn live(p: &PaneRow) -> bool {
+    p.agent() && !p.ended()
 }
 
 /// A folder without its trailing `/`, but `/` itself.
@@ -63,8 +72,8 @@ pub(crate) fn notes(hosts: &[HostPanes]) -> Vec<Vec<Option<String>>> {
             let mark = theme::glyph("⑂");
             if let [(_, a), (_, b)] = run {
                 for (me, other) in [(*a, *b), (*b, *a)] {
-                    let name = &h.panes[other].window_name;
-                    of[me] = Some(format!("{mark} {}", pv::SAME_FOLDER_AS.fill(&[name])));
+                    let name = place(h, &h.panes[other], Say::Apart);
+                    of[me] = Some(format!("{mark} {}", pv::SAME_FOLDER_AS.fill(&[&name])));
                 }
             } else {
                 let n = pv::SAME_FOLDER_COUNT.fill(&[&run.len()]).to_string();

@@ -2696,7 +2696,7 @@ struct Columns {
 
 /// How a row names its pane.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Say {
+pub(crate) enum Say {
     /// A queue row under 80 columns (board 48): `4 mobile`, never the session.
     Short,
     Plain,
@@ -2715,7 +2715,7 @@ impl Say {
 }
 
 /// The number and the name of its window, and the session where there are several.
-fn place(h: &HostPanes, p: &PaneRow, say: Say) -> String {
+pub(crate) fn place(h: &HostPanes, p: &PaneRow, say: Say) -> String {
     let mut s = if say != Say::Short && h.panes.iter().any(|o| o.session != p.session) {
         format!("{}:{} {}", p.session, p.window, p.window_name)
     } else {
@@ -3396,9 +3396,10 @@ mod tests {
     /// F6: two panes of one window read alike in the queue; from 80 columns the row names the pane too.
     #[test]
     fn alike_panes_of_one_window_name_the_pane_at_80() {
+        // each in a folder of its own: two in one would add a note that names the other's pane (same.rs) at any width
         let alike = |id: u32| {
             format!(
-                r#"{{"session":"s","window":1,"pane_id":{id},"window_name":"agent","command":"claude","state":"blocked","path":"/","title":"","activity":5}}"#
+                r#"{{"session":"s","window":1,"pane_id":{id},"window_name":"agent","command":"claude","state":"blocked","path":"/srv/{id}","title":"","activity":5}}"#
             )
         };
         let answer = format!(
@@ -5609,8 +5610,8 @@ mod same_folder_tests {
             .unwrap_or_else(|| panic!("no row of {name}:\n{t}"))
     }
 
-    /// Two agents not idle in one folder (a trailing / is the same folder) each name the other; a third elsewhere says nothing; an
-    /// asking one in NEED YOU is marked there.
+    /// Two agents working or asking in one folder (a trailing / is the same folder) each name the other as its row does; a third elsewhere
+    /// says nothing; an asking one in NEED YOU is marked there.
     #[test]
     fn two_working_in_one_folder_are_both_marked() {
         let mut p = panel(&[host(
@@ -5623,11 +5624,11 @@ mod same_folder_tests {
         )]);
         let t = text(&mut p, 160, 24);
         assert!(
-            row(&t, "alpha", "t1").contains("⑂ same folder as beta"),
+            row(&t, "alpha", "t1").contains("⑂ same folder as 2 beta"),
             "{t}"
         );
         assert!(
-            row(&t, "beta", "t2").contains("⑂ same folder as alpha"),
+            row(&t, "beta", "t2").contains("⑂ same folder as 1 alpha"),
             "{t}"
         );
         assert!(!row(&t, "gamma", "t3").contains('⑂'), "{t}");
@@ -5636,7 +5637,7 @@ mod same_folder_tests {
         let y = (0..f.height())
             .find(|&y| {
                 let l: String = f.row(y).iter().map(|c| c.ch).collect();
-                l.contains("same folder as beta")
+                l.contains("same folder as 2 beta")
             })
             .expect("the row");
         let l: Vec<char> = f.row(y).iter().map(|c| c.ch).collect();
@@ -5653,10 +5654,12 @@ mod same_folder_tests {
             &[
                 agent(1, "alpha", r#""working""#, "/srv/x"),
                 agent(2, "beta", r#""working""#, "/srv/x"),
-                agent(3, "gamma", r#""done""#, "/srv/x"),
+                agent(3, "gamma", r#""blocked""#, "/srv/x"),
+                agent(4, "delta", r#""done""#, "/srv/x"),
             ],
         )]);
         let t = text(&mut p, 160, 24);
+        assert!(!row(&t, "delta", "t4").contains('⑂'), "{t}");
         for (n, title) in [("alpha", "t1"), ("beta", "t2"), ("gamma", "t3")] {
             let r = row(&t, n, title);
             assert!(
@@ -5666,7 +5669,8 @@ mod same_folder_tests {
         }
     }
 
-    /// No mark: one of the two idle; folders that only share a prefix; the same folder on two machines; an agent that ended (no state).
+    /// No mark: the other one idle, done or in error (a done agent writes nothing until it is prompted, and then it works again); folders
+    /// that only share a prefix; the same folder on two machines; an agent that ended (no state).
     #[test]
     fn no_mark_for_idle_prefix_or_another_machine() {
         for hosts in [
@@ -5675,6 +5679,14 @@ mod same_folder_tests {
                 &[
                     agent(1, "alpha", r#""working""#, "/srv/x"),
                     agent(2, "beta", r#""idle""#, "/srv/x"),
+                ],
+            )],
+            vec![host(
+                "host-a",
+                &[
+                    agent(1, "alpha", r#""working""#, "/srv/x"),
+                    agent(2, "beta", r#""done""#, "/srv/x"),
+                    agent(3, "gamma", r#""error""#, "/srv/x"),
                 ],
             )],
             vec![host(
@@ -5713,7 +5725,7 @@ mod same_folder_tests {
                 agent(2, "a-window-with-a-long-name", r#""working""#, "/srv/x"),
             ],
         )]);
-        const WHOLE: &str = "⑂ same folder as a-window-with-a-long-name";
+        const WHOLE: &str = "⑂ same folder as 2 a-window-with-a-long-name";
         let mut fitted = None;
         for w in 30..=200 {
             let t = text(&mut p, w, 24);
@@ -5734,5 +5746,108 @@ mod same_folder_tests {
         }
         let w = fitted.expect("whole at some width");
         assert!(w > 56, "{w}");
+    }
+
+    /// The other is named as its row names it: a pane split off in the same window with the same name says its pane (`%N`), so that neither
+    /// reads as pointing at itself; the session where there are several.
+    #[test]
+    fn a_split_pane_is_named_apart() {
+        let split =
+            agent(5, "delta", r#""working""#, "/srv/z").replace(r#""window":5"#, r#""window":4"#);
+        let mut p = panel(&[host(
+            "host-a",
+            &[
+                agent(4, "delta", r#""working""#, "/srv/z"),
+                split,
+                agent(6, "eps", r#""working""#, "/srv/q")
+                    .replace(r#""session":"s""#, r#""session":"web""#),
+                agent(7, "zeta", r#""blocked""#, "/srv/q"),
+            ],
+        )]);
+        let t = text(&mut p, 160, 24);
+        assert!(
+            t.contains("⑂ same folder as s:4 delta %5")
+                && t.contains("⑂ same folder as s:4 delta %4"),
+            "{t}"
+        );
+        assert!(
+            t.contains("⑂ same folder as web:6 eps") && t.contains("⑂ same folder as s:7 zeta"),
+            "{t}"
+        );
+    }
+
+    /// A review and the note on one row: both where both fit, the note after it; where only the review fits, the review whole and no note;
+    /// never the note without the review, never either cut.
+    #[test]
+    fn a_review_and_the_note_share_a_row() {
+        let reviewed = agent(1, "alpha", r#""blocked""#, "/srv/x").replace(
+            r#""activity":5"#,
+            r#""activity":5,"review":"fine to allow it""#,
+        );
+        let mut p = panel(&[host(
+            "host-a",
+            &[reviewed, agent(2, "beta", r#""working""#, "/srv/x")],
+        )]);
+        const REVIEW: &str = "review: fine to allow it";
+        const NOTE: &str = "⑂ same folder as 2 beta";
+        let (mut both, mut review_only) = (false, false);
+        for w in 80..=200 {
+            let t = text(&mut p, w, 24);
+            let r = t
+                .lines()
+                .find(|l| {
+                    l.split('⑂').next().unwrap_or("").contains(" alpha") && l.contains("asks")
+                })
+                .unwrap_or_else(|| panic!("no row at {w}:\n{t}"));
+            let (has_review, has_note) = (r.contains(REVIEW), r.contains(NOTE));
+            assert!(has_note || !r.contains('⑂'), "a cut note at {w}:\n{t}");
+            assert!(
+                !has_note || has_review,
+                "the note without the review at {w}:\n{t}"
+            );
+            if has_note {
+                assert!(r.find(REVIEW) < r.find(NOTE), "{t}");
+            }
+            both |= has_review && has_note;
+            review_only |= has_review && !has_note;
+        }
+        assert!(both && review_only, "{both} {review_only}");
+    }
+
+    /// A wide name (two columns a character) is whole or absent at every width, never cut; a control character in a name never reaches the
+    /// frame.
+    #[test]
+    fn wide_and_control_names_in_the_note() {
+        let mut p = panel(&[host(
+            "host-a",
+            &[
+                agent(1, "alpha", r#""working""#, "/srv/x"),
+                agent(2, "設計の窓", r#""working""#, "/srv/x"),
+                agent(3, "gamma", r#""working""#, "/srv/y"),
+                agent(4, "a\\u0001b\\u009bc", r#""working""#, "/srv/y"),
+            ],
+        )]);
+        const WIDE: &str = "⑂ same folder as 2 設計の窓";
+        let mut seen = false;
+        for w in 56..=200 {
+            let f = p.render(w, 24);
+            let t: String = (0..f.height())
+                .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>() + "\n")
+                .collect();
+            // `\0` is the frame's second cell of a wide character
+            assert!(
+                !t.chars().any(|c| !matches!(c, '\n' | '\0')
+                    && (c < ' ' || ('\u{7f}'..='\u{9f}').contains(&c))),
+                "a control character at {w}:\n{t}"
+            );
+            let t: String = t.chars().filter(|c| *c != '\0').collect();
+            let r = t
+                .lines()
+                .find(|l| l.split('⑂').next().unwrap_or("").contains(" alpha"))
+                .unwrap_or_else(|| panic!("no row at {w}:\n{t}"));
+            assert!(r.contains(WIDE) || !r.contains('⑂'), "cut at {w}:\n{t}");
+            seen |= r.contains(WIDE);
+        }
+        assert!(seen, "the wide note is drawn somewhere");
     }
 }
