@@ -363,7 +363,7 @@ fn nothing_word(v: &[u8]) -> bool {
 }
 
 fn skip_blanks(p: &[u8], mut i: usize) -> usize {
-    while i < p.len() && (p[i] == b' ' || p[i] == b'\t') {
+    while i < p.len() && matches!(p[i], b' ' | b'\t' | b'\n') {
         i += 1;
     }
     i
@@ -441,7 +441,7 @@ impl Ends {
         while e < p.len()
             && !matches!(
                 p[e],
-                b' ' | b'\t' | b'"' | b'\'' | b';' | b'&' | b'|' | b'`'
+                b' ' | b'\t' | b'\n' | b'"' | b'\'' | b';' | b'&' | b'|' | b'`'
             )
         {
             // a shell's escaped blank or separator is of the word
@@ -570,10 +570,10 @@ impl Ends {
         (q + 1, end.max(q + 1), true)
     }
 
-    /// Whether more than what closes a value follows this run on its line.
-    fn goes_on(&mut self, p: &[u8], run: Run) -> bool {
+    /// Whether more than what closes a value follows this run on its line, whose text ends at `last`.
+    fn goes_on(&mut self, p: &[u8], run: Run, last: usize) -> bool {
         if self.after.0 != run.trim {
-            let more = p[run.trim..].iter().any(|c| {
+            let more = p[run.trim..last.max(run.trim)].iter().any(|c| {
                 !matches!(
                     c,
                     b' ' | b'\t' | b',' | b')' | b']' | b'}' | b'"' | b'\'' | b'`' | b';' | b'\\'
@@ -665,6 +665,7 @@ const TRIGGER: [bool; 256] = {
     t
 };
 
+/// `p` may be several lines (`around`): a line's end ends a bare value, but a value may stand on the line after its name.
 fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
     let mut push = |s: usize, e: usize, k| {
         if e > s {
@@ -673,14 +674,17 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
     };
     let mut ends = Ends::new();
     let n = p.len();
-    let last = p.trim_ascii_end().len();
+    // the line of the value last looked at: its end, and the end of its text
+    let mut line: Option<(usize, usize)> = None;
+    // up to here all is taken
+    let mut taken = 0;
     // `-pSECRET` is a password only after mysql's name.
     let mut mysql: Option<bool> = None;
     let mut jwt_end = 0;
     for i in 0..n {
         let c = p[i];
         // Most bytes start nothing: one look in a table for them (measured, release build: 2.7 MB of coloured history, 20k lines, 23 → 17 ms; tmux takes 66 ms to capture it).
-        if !TRIGGER[c as usize] {
+        if !TRIGGER[c as usize] || i < taken {
             continue;
         }
         let word_start = i == 0 || !token_byte(p[i - 1]);
@@ -756,7 +760,7 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
                 }
             }
         }
-        if c == b'-' && (i == 0 || p[i - 1] == b' ') {
+        if c == b'-' && (i == 0 || matches!(p[i - 1], b' ' | b'\n')) {
             // `curl -u user:secret`, `-uuser:secret`, `--user user:secret`, `--user=user:secret`.
             let user = if p[i..].starts_with(b"-u ") {
                 Some(skip_blanks(p, i + 3))
@@ -818,7 +822,12 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
         if c == b':' && p[i..].starts_with(b"://") {
             let s = i + 3;
             let mut e = s;
-            while e < n && !matches!(p[e], b'/' | b' ' | b'\t' | b'"' | b'\'' | b'<' | b'>') {
+            while e < n
+                && !matches!(
+                    p[e],
+                    b'/' | b' ' | b'\t' | b'\n' | b'"' | b'\'' | b'<' | b'>'
+                )
+            {
                 e += 1;
             }
             if let Some(at) = p[s..e].iter().rposition(|&c| c == b'@') {
@@ -879,12 +888,21 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
             let run = ends.run(p, s);
             // `password: a b`: how far an unquoted value goes after a colon cannot be told, so all the rest of the line is the value. Text that is
             // hidden without need costs little, half a passphrase shown is the secret. Not a reference or a type alone.
-            if c == b':' && ends.goes_on(p, run) {
+            let last = match line {
+                Some((end, last)) if s <= end => last,
+                _ => {
+                    let end = p[s..].iter().position(|c| *c == b'\n').map_or(n, |k| s + k);
+                    let last = s + p[s..end].trim_ascii_end().len();
+                    line = Some((end, last));
+                    last
+                }
+            };
+            if c == b':' && ends.goes_on(p, run, last) {
                 let rest = &p[s..last];
                 if !is_reference(rest) && !typed(rest) {
                     push(s, last, kind);
-                    // the rest of the line is taken
-                    return;
+                    taken = last;
+                    continue;
                 }
             }
             // `NAME=value` as a shell has it; `password=password)` is a call's argument.
@@ -908,80 +926,172 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
     }
 }
 
-/// Where a private key starts in a text whose lines were joined into one (a question): PEM's header with its dashes, in any case, ssh.com's
-/// `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY`, PuTTY's file. Read without blanks, U+FFFD and drawn lines, which a break inside the header became.
-/// `Redactor` is made for lines, and reads a header with more after it as code that names one.
-pub fn key_start(text: &str) -> Option<usize> {
-    let pem = find_loose(text, "--BEGIN").and_then(|(start, end)| {
-        find_loose(&text[end..], "PRIVATEKEY")?;
-        Some(
-            text[..start]
-                .trim_end_matches(|c| c == '-' || between(c))
-                .len(),
-        )
-    });
-    ["PuTTY-User-Key-File", "Private-Lines:"]
-        .iter()
-        .filter_map(|n| find_loose(text, n).map(|(start, _)| start))
-        .chain(pem)
-        .min()
+/// Where a private key block starts (`begin`) or ends, as its header says it. `whole`: nothing the form asks for is missing (PuTTY's count).
+#[derive(Clone, Copy)]
+struct KeyMark {
+    start: usize,
+    end: usize,
+    begin: bool,
+    whole: bool,
 }
 
-fn between(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{fffd}' | '|' | '\u{2500}'..='\u{257f}')
-}
-
-/// The first `needle` (ASCII, any case) whatever `between` characters stand inside it: its start and end.
-fn find_loose(text: &str, needle: &str) -> Option<(usize, usize)> {
-    text.char_indices().find_map(|(start, c)| {
-        if between(c) {
-            return None;
-        }
-        let mut left = text[start..].char_indices().filter(|(_, c)| !between(*c));
-        let mut end = start;
-        for n in needle.chars() {
-            let (i, c) = left.next()?;
-            if !c.eq_ignore_ascii_case(&n) {
-                return None;
-            }
-            end = start + i + 1;
-        }
-        Some((start, end))
-    })
-}
-
-/// The key markers of a line, in order: `-----BEGIN … PRIVATE KEY…-----` (true) and `-----END …` (false), with where each starts and ends. Linear:
-/// each `PRIVATE KEY` is looked at once, with at most 40 bytes before it.
-fn key_markers(p: &[u8], from: usize, mut each: impl FnMut(usize, usize, bool) -> bool) {
-    const PK: &[u8] = b"PRIVATE KEY";
-    let mut at = from;
-    while let Some(k) = find(p, PK, at) {
-        at = k + PK.len();
-        let window = &p[k.saturating_sub(40).max(from)..k];
-        let found = [(&b"-----BEGIN "[..], true), (b"-----END ", false)]
-            .into_iter()
-            .find_map(|(w, begin)| {
-                let s = window.windows(w.len()).rposition(|x| x == w)?;
-                // Only the key's type between: `RSA `, `OPENSSH `, `ENCRYPTED `.
-                let between = &window[s + w.len()..];
-                between
+/// The forms of a private key's header and end, in order, in any case; the only place that knows them: PEM's `-----BEGIN … PRIVATE KEY…-----`,
+/// ssh.com's `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`, PuTTY's `Private-Lines: 14`. (The agent's awk has the same for `find`'s window.)
+/// `loose`: for a text whose lines were joined or broken anywhere, read without its blanks (`key_blocks`): two dashes are enough, PuTTY's file
+/// starts a block with its first line, and its `Private-MAC:` ends one. Linear: each `private` is looked at once, with 48 bytes before it at most.
+fn key_marks(p: &[u8], from: usize, loose: bool, mut each: impl FnMut(KeyMark) -> bool) {
+    const WORD: usize = b"private".len();
+    let has = |at: usize, w: &[u8]| {
+        p.get(at..at + w.len())
+            .is_some_and(|x| x.eq_ignore_ascii_case(w))
+    };
+    let blank = |c: &u8| matches!(c, b' ' | b'\t');
+    let skip = |at: usize| at + p[at..].iter().take_while(|c| blank(c)).count();
+    let least = if loose { 2 } else { 4 };
+    let mut i = from;
+    while let Some(k) = p[i..].iter().position(|c| c | 0x20 == b'p').map(|x| i + x) {
+        i = k + 1;
+        let mark = if has(k, b"private") {
+            let at = k + WORD;
+            if has(at, b"-lines:") {
+                let n = skip(at + b"-lines:".len());
+                let end = n + p[n..].iter().take_while(|c| c.is_ascii_digit()).count();
+                KeyMark {
+                    start: k,
+                    end,
+                    begin: true,
+                    whole: end > n,
+                }
+            } else if loose && has(at, b"-mac:") {
+                KeyMark {
+                    start: k,
+                    end: k,
+                    begin: false,
+                    whole: true,
+                }
+            } else {
+                let key = skip(at);
+                if !has(key, b"key") {
+                    continue;
+                }
+                // Only the key's type between: `RSA `, `OPENSSH `, `SSH2 ENCRYPTED `.
+                let low = k.saturating_sub(48).max(from);
+                let word = p[low..k]
                     .iter()
-                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b' ')
-                    .then_some((k - window.len() + s, begin))
-            });
-        let Some((s, begin)) = found else {
+                    .rposition(|c| !(c.is_ascii_alphanumeric() || blank(c)))
+                    .map_or(low, |x| low + x + 1);
+                let dashes = p[from..word]
+                    .iter()
+                    .rev()
+                    .take(5)
+                    .take_while(|c| **c == b'-')
+                    .count();
+                let said = skip(word);
+                let begin = has(said, b"begin");
+                if dashes < least || !(begin || has(said, b"end")) {
+                    continue;
+                }
+                let mut end = key + b"key".len();
+                let block = skip(end);
+                if has(block, b"block") {
+                    end = block + b"block".len();
+                }
+                let close = skip(end);
+                let closing = p[close..].iter().take_while(|c| **c == b'-').count();
+                if closing > 0 {
+                    // the blanks after it too: a secret right behind it is of the same mark
+                    end = skip(close + closing);
+                }
+                KeyMark {
+                    start: word - dashes,
+                    end,
+                    begin,
+                    whole: true,
+                }
+            }
+        } else if loose && has(k, b"putty-user-key-file") {
+            KeyMark {
+                start: k,
+                end: k,
+                begin: true,
+                whole: true,
+            }
+        } else {
             continue;
         };
-        let tail = &p[at..];
-        let e = at
-            + tail
-                .iter()
-                .take(24)
-                .position(|&c| !(c.is_ascii_uppercase() || c == b' ' || c == b'-'))
-                .unwrap_or(tail.len().min(24));
-        if !each(s, e, begin) {
+        if !each(mark) {
             return;
         }
+        i = i.max(mark.end);
+    }
+}
+
+/// The private key blocks of a text whose lines may be joined into one, or broken in the middle of a header: read without blanks, drawn lines and
+/// what `unquoted` takes out. One without its end runs to the text's, one without its header from the text's start; `in_key`: a header stands
+/// before the text.
+fn key_blocks(p: &[u8], in_key: bool) -> Vec<(usize, usize)> {
+    let (plain, from) = unquoted(p);
+    let (mut tight, mut at) = (Vec::with_capacity(plain.len()), Vec::new());
+    let mut i = 0;
+    while i < plain.len() {
+        match plain[i] {
+            b' ' | b'\t' | b'\n' | b'\r' | b'|' => i += 1,
+            // U+2500 to U+257F
+            0xe2 if matches!(plain.get(i + 1..i + 3), Some([0x94 | 0x95, _])) => i += 3,
+            0xc2 if plain.get(i + 1) == Some(&0xa0) => i += 2,
+            c => {
+                tight.push(c);
+                at.push(from[i] as usize);
+                i += 1;
+            }
+        }
+    }
+    let mut open = in_key.then_some(0);
+    let mut blocks = Vec::new();
+    key_marks(&tight, 0, true, |m| {
+        if m.begin {
+            open.get_or_insert(at[m.start]);
+        } else {
+            let end = if m.end > m.start {
+                at[m.end - 1] + 1
+            } else {
+                at[m.start]
+            };
+            blocks.push((open.take().unwrap_or(0), end));
+        }
+        true
+    });
+    if let Some(s) = open {
+        blocks.push((s, p.len()));
+    }
+    blocks
+}
+
+/// Where a private key starts in a text whose lines were joined into one (a question). `Redactor` is made for lines, and reads a header with more
+/// after it as code that names one.
+pub fn key_start(text: &str) -> Option<usize> {
+    let (start, _) = *key_blocks(text.as_bytes(), false).first()?;
+    Some(text[..start].trim_end_matches('-').len())
+}
+
+/// The lines of a key's inside with no header anywhere (a message that is only a piece of one): one word of base64 of 48 bytes or more with
+/// capitals, small letters and digits, and what goes on after it as a key's inside does.
+fn bare_key_lines(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
+    let (mut at, mut inside) = (0, false);
+    for line in p.split(|c| *c == b'\n') {
+        let t = line.trim_ascii();
+        let has = |f: fn(&u8) -> bool| t.iter().any(f);
+        inside = (inside && !t.is_empty() && key_body(line))
+            || t.len() >= 48
+                && t.iter()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='))
+                && has(u8::is_ascii_uppercase)
+                && has(u8::is_ascii_lowercase)
+                && has(u8::is_ascii_digit);
+        if inside {
+            out.push((at as u32, (at + line.len()) as u32, "private_key"));
+        }
+        at += line.len() + 1;
     }
 }
 
@@ -1106,6 +1216,176 @@ fn prefixed_body(prefix: &[u8], p: &[u8]) -> bool {
     w > 0 && frame_after(&rest[w..])
 }
 
+/// What was left out round a text that was cut from a longer one (`around`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cuts {
+    /// Text before it.
+    pub start: bool,
+    /// Text after it.
+    pub end: bool,
+    /// It starts inside a private key block, whose BEGIN is in what was left out.
+    pub in_key: bool,
+}
+
+/// At most `most` bytes of `text` round the byte `at`, without what looks secret. The secrets are taken out of the whole text first and it is
+/// cut then: a token cut before is not known for one (audit: the end of a token whose start lay outside the piece was shown). So `text` is to
+/// reach far past what is shown. What touches an edge where text was left out goes, since how it goes on is not known. A key block with no
+/// end is taken to run to the text's end, one with no beginning from its start.
+///
+/// A line break ends a value that goes to its line's end, and is shown as a blank. It is looked at twice: as it is, and
+/// with the escapes read that a string within a string has left (`\n`, `\"`: a tool's JSON quoted in a message) and colours taken out, because
+/// the letter before a token (`\nghp_…`, `[32mghp_…`) hides its start.
+pub fn around(text: &str, at: usize, cuts: Cuts, most: usize) -> String {
+    let p = text.as_bytes();
+    if p.len() > u32::MAX as usize {
+        return String::new();
+    }
+    let blocks = key_blocks(p, cuts.in_key);
+    let mut lo = 0;
+    if cuts.in_key {
+        let end = blocks.first().map_or(p.len(), |b| b.1);
+        // the word is of the key: what follows the block is not what was looked for
+        if at < end {
+            return String::new();
+        }
+        lo = end;
+    }
+    // At a cut the line it goes through is left out (a quote may have been opened before it); with the word on that line, what touches the cut.
+    let blank = |c: &u8| matches!(c, b' ' | b'\t' | b'\n');
+    if cuts.start {
+        let first = p[..at.min(p.len())].iter().position(|c| *c == b'\n');
+        lo = lo.max(
+            first
+                .or_else(|| p.iter().position(blank))
+                .unwrap_or(p.len()),
+        );
+    }
+    let hi = if cuts.end {
+        let after = at.min(p.len());
+        let last = p[after..].iter().rposition(|c| *c == b'\n');
+        last.map(|i| after + i)
+            .or_else(|| p.iter().rposition(blank))
+            .map_or(0, |i| i + 1)
+    } else {
+        p.len()
+    };
+    if lo >= hi {
+        return String::new();
+    }
+    let mut found: Vec<(u32, u32, &'static str)> = blocks
+        .iter()
+        .map(|b| (b.0 as u32, b.1 as u32, "private_key"))
+        .collect();
+    bare_key_lines(p, &mut found);
+    spans(p, &mut found);
+    let (plain, from) = unquoted(p);
+    let first = found.len();
+    spans(&plain, &mut found);
+    for s in &mut found[first..] {
+        s.0 = from[s.0 as usize];
+        s.1 = from[s.1 as usize - 1] + 1;
+    }
+    found.sort_unstable_by_key(|s| (s.0, std::cmp::Reverse(s.1)));
+
+    let mut out = String::with_capacity(hi - lo);
+    let mut here = if at < lo { Some(0) } else { None };
+    let mut pos = lo;
+    for (s, e, kind) in found {
+        // on a character's edge, whatever a span's ends are
+        let (mut s, mut e) = (s as usize, (e as usize).min(hi));
+        while !text.is_char_boundary(s) {
+            s -= 1;
+        }
+        while !text.is_char_boundary(e) {
+            e += 1;
+        }
+        if s >= hi {
+            break;
+        }
+        if e <= pos {
+            continue;
+        }
+        if s > pos {
+            if here.is_none() && at < s {
+                here = Some(out.len() + at - pos);
+            }
+            out.push_str(&text[pos..s]);
+        }
+        // what overlaps the one before is of its mark
+        if s >= pos {
+            if here.is_none() && at < e {
+                here = Some(out.len());
+            }
+            out.push_str("«redacted:");
+            out.push_str(kind);
+            out.push('»');
+        } else if here.is_none() && at < e {
+            here = Some(out.len());
+        }
+        pos = e;
+    }
+    if pos < hi {
+        if here.is_none() && at < hi {
+            here = Some(out.len() + at.saturating_sub(pos));
+        }
+        out.push_str(&text[pos..hi]);
+    }
+    let here = here.unwrap_or(out.len()).min(out.len());
+    let mut from = here.saturating_sub(most * 3 / 8);
+    while !out.is_char_boundary(from) {
+        from += 1;
+    }
+    let mut to = (from + most).min(out.len());
+    while !out.is_char_boundary(to) {
+        to -= 1;
+    }
+    out[from..to.max(from)].trim().replace('\n', " ")
+}
+
+/// `p` with what hides a token's start or a name's end read or left out, and where each of its bytes was: the escapes of a string within the
+/// string, colours (`ESC [ … m`, whose ESC is a blank or an escape's letters by now), and U+FFFD, which an invisible character became.
+fn unquoted(p: &[u8]) -> (Vec<u8>, Vec<u32>) {
+    let mut out = Vec::with_capacity(p.len());
+    let mut from = Vec::with_capacity(p.len());
+    let mut i = 0;
+    while i < p.len() {
+        let (byte, next) = match p[i] {
+            b'\\' => {
+                let mut j = i;
+                while p.get(j) == Some(&b'\\') {
+                    j += 1;
+                }
+                match p.get(j) {
+                    Some(b'n') => (Some(b'\n'), j + 1),
+                    Some(b'r' | b't') => (Some(b' '), j + 1),
+                    Some(b'"' | b'\'' | b'/') => (None, j),
+                    _ => (Some(b'\\'), i + 1),
+                }
+            }
+            b'[' => {
+                let mut j = i + 1;
+                while j < p.len() && j - i < 24 && matches!(p[j], b'0'..=b'9' | b';' | b':') {
+                    j += 1;
+                }
+                if matches!(p.get(j), Some(b'm' | b'K')) {
+                    (Some(b' '), j + 1)
+                } else {
+                    (Some(b'['), i + 1)
+                }
+            }
+            0xef if p[i..].starts_with("\u{fffd}".as_bytes()) => (None, i + 3),
+            _ if invisible(p, i) > 0 => (None, i + invisible(p, i)),
+            c => (Some(c), i + 1),
+        };
+        if let Some(c) = byte {
+            out.push(c);
+            from.push(i as u32);
+        }
+        i = next;
+    }
+    (out, from)
+}
+
 /// A piece of a line: its text (when `text`) in runs, and of the terminal's sequences only the colours, and those only when they are kept.
 fn copy(seg: &[u8], text: bool, raw: bool, keep: Keep, out: &mut Vec<u8>) {
     if raw {
@@ -1196,12 +1476,11 @@ impl Redactor {
             let mut from = 0;
             if let Some(lines) = self.in_key {
                 let mut end = None;
-                key_markers(p, 0, |_, e, begin| {
-                    if begin {
-                        return true;
+                key_marks(p, 0, false, |m| {
+                    if !m.begin {
+                        end = Some(m.end);
                     }
-                    end = Some(e);
-                    false
+                    m.begin
                 });
                 match end {
                     Some(e) => {
@@ -1225,11 +1504,12 @@ impl Redactor {
             let mut open: Option<(usize, usize)> = None;
             let mut blocks = 0;
             let found = &mut self.spans;
-            key_markers(p, from, |s, e, begin| {
-                match (begin, open) {
-                    (true, _) => open = Some((s, e)),
+            key_marks(p, from, false, |m| {
+                match (m.begin, open) {
+                    (true, _) if m.whole => open = Some((m.start, m.end)),
+                    (true, _) => {}
                     (false, Some((b, _))) => {
-                        found.push((b as u32, e as u32, "private_key"));
+                        found.push((b as u32, m.end as u32, "private_key"));
                         blocks += 1;
                         open = None;
                     }
@@ -1247,19 +1527,6 @@ impl Redactor {
                     self.key_prefix.extend_from_slice(&p[..b]);
                     blocks += 1;
                 }
-            }
-            // PuTTY's key file: base64 lines after their count
-            if self.in_key.is_none()
-                && let Some(b) = find(p, b"Private-Lines:", from)
-                && let count = p[b + 14..].trim_ascii()
-                && !count.is_empty()
-                && count.iter().all(u8::is_ascii_digit)
-            {
-                self.spans.push((b as u32, p.len() as u32, "private_key"));
-                self.in_key = Some(0);
-                self.key_prefix.clear();
-                self.key_prefix.extend_from_slice(&p[..b]);
-                blocks += 1;
             }
             for _ in 0..blocks {
                 self.found.add("private_key");
@@ -1785,6 +2052,37 @@ mod tests {
             text("Private-Lines: and more words"),
             "Private-Lines: and more words"
         );
+    }
+
+    /// The header forms in lines, as an export has them: any case, ssh.com's four dashes. A header that only code names is text, as before.
+    #[test]
+    fn a_key_block_of_any_case_goes_from_its_lines() {
+        let pk = ["PRIVATE", "KEY"].join(" ");
+        let low = pk.to_lowercase();
+        for (begin, end) in [
+            (
+                format!("-----begin rsa {low}-----"),
+                format!("-----end rsa {low}-----"),
+            ),
+            (
+                format!("---- BEGIN SSH2 ENCRYPTED {pk} ----"),
+                format!("---- END SSH2 ENCRYPTED {pk} ----"),
+            ),
+            (
+                format!("-----Begin PGP {pk} Block-----"),
+                format!("-----End PGP {pk} Block-----"),
+            ),
+        ] {
+            let got = text(&format!(
+                "a\n{begin}\nMIIEowIBAAKCAQEAq9\nxGd0b1\n{end}\nb\n"
+            ));
+            assert_eq!(
+                got, "a\n«redacted:private_key»\n«redacted:private_key»\nb\n",
+                "{begin}"
+            );
+        }
+        let code = format!("if l == \"-----begin {low}-----\" {{");
+        assert_eq!(text(&code), code);
     }
 
     /// Each secret at the start, middle and end of a line, inside colours and with a colour inside it: the secret's bytes never reach the file, the
@@ -2812,5 +3110,285 @@ mod tests {
             !got.contains(body) && !got.contains("-----END") && got.ends_with("after\n"),
             "{got}"
         );
+    }
+
+    /// One of each kind that `spans` and the key blocks know, as a conversation holds them: (the text, the secret in it).
+    fn secrets() -> Vec<(String, String)> {
+        let body = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+        let mut v: Vec<(String, String)> = Vec::new();
+        for (prefix, _, _) in SHAPES {
+            let prefix = String::from_utf8_lossy(prefix);
+            let s = if prefix.ends_with("IA") {
+                format!("{prefix}Q3EGRCVTKZ5W7H2J")
+            } else {
+                format!("{prefix}{body}")
+            };
+            v.push((s.clone(), s));
+        }
+        let jwt = format!("eyJhbGciOiJIUzI1NiJ9.{body}.{body}");
+        v.push((jwt.clone(), jwt));
+        let one = "hunter2horse9staple";
+        for t in [
+            "Bearer {}",
+            "Authorization: Basic {}",
+            "authorization: Digest {}",
+            "curl -u me:{} there",
+            "curl --user=me:{} there",
+            "--password {} next",
+            "mysql -p{} next",
+            "https://me:{}@example.org/x",
+            "API_TOKEN={}",
+            "password: {}",
+            "\"client_secret\": \"{}\",",
+            "api_key = '{}'",
+            // a string within the string, once and twice
+            r#"{\"token\":\"{}\",\"a\":1}"#,
+            r#"{\\\"apiKey\\\":\\\"{}\\\"}"#,
+        ] {
+            v.push((t.replace("{}", one), one.to_owned()));
+        }
+        // the letter before a token that is not its own
+        let ghp = format!("ghp_{body}");
+        for t in [
+            r"line\n{}\nnext",
+            r"\\n{}",
+            "[32m{} [0m",
+            "[m{}",
+            r"\u001b[1;32m{}",
+        ] {
+            v.push((t.replace("{}", &ghp), ghp.clone()));
+        }
+        let lines = "MIIEpAIBAAKCAQEA3VSmrw1cQ7hZl0n9 ".repeat(12);
+        for (nl, kind) in [(" ", "RSA "), (r"\n", ""), (" ", "OPENSSH ")] {
+            let key = format!(
+                "-----BEGIN {kind}PRIVATE KEY-----{nl}{}-----END {kind}PRIVATE KEY-----",
+                lines.replace(' ', nl)
+            );
+            v.push((key, lines.replace(' ', nl)));
+        }
+        v
+    }
+
+    /// `text` as the agent cuts it for the word at `at`: `edge` bytes to each side, what was left out said.
+    fn window(text: &str, at: usize, edge: usize) -> (&str, usize, Cuts) {
+        let from = at.saturating_sub(edge);
+        let to = (at + edge).min(text.len());
+        let head = &text[..from];
+        let cuts = Cuts {
+            start: from > 0,
+            end: to < text.len(),
+            in_key: head.rfind("-----BEGIN") > head.rfind("-----END"),
+        };
+        (&text[from..to], at - from, cuts)
+    }
+
+    fn leaks(shown: &str, secret: &str) -> bool {
+        secret.len() >= 8
+            && (0..=secret.len() - 8)
+                .any(|i| secret.is_char_boundary(i) && shown.contains(&secret[i..i + 8]))
+    }
+
+    /// Wherever a secret stands round the word that was searched, and wherever the window's edges cut it, no 8 characters in a row of it are
+    /// shown: every kind, every offset. The window's edges lie past what is shown (the agent's 4096 to 160); at 300 here they come as near as
+    /// they may for each offset to be tried.
+    #[test]
+    fn no_piece_of_a_secret_is_shown_wherever_it_stands() {
+        let filler = "and some more plain words here ".repeat(40);
+        let filler = &filler[..1200];
+        for (text, secret) in secrets() {
+            let mut hidden = 0;
+            // the secret after the word: it starts `gap` bytes after; before it: it ends `gap` bytes before
+            for gap in 0..=420 {
+                let mid = &filler[..gap];
+                for (whole, at) in [
+                    (
+                        format!("{filler} zebra {mid} {text} {filler}"),
+                        filler.len() + 1,
+                    ),
+                    (
+                        format!("{filler} {text} {mid} zebra {filler}"),
+                        filler.len() + text.len() + gap + 3,
+                    ),
+                ] {
+                    assert_eq!(&whole[at..at + 5], "zebra");
+                    let (w, here, cuts) = window(&whole, at, 300);
+                    let shown = around(w, here, cuts, 160);
+                    assert!(!leaks(&shown, &secret), "{gap} {text}: {shown}");
+                    assert!(shown.len() <= 160);
+                    hidden += usize::from(shown.contains("«redacted:"));
+                }
+            }
+            assert!(hidden > 0, "{text}: never even marked");
+        }
+    }
+
+    /// Key forms beside upper-case PEM, and what hides a token's start (second audit, each shown in clear before): the word in the body, after a
+    /// header in the window, or behind one that the window left out (`in_key`).
+    #[test]
+    fn every_key_form_is_known_round_a_word() {
+        let pk = ["PRIVATE", "KEY"].join(" ");
+        let body = "MIIEowIBAAKCAQEAq9xGd0b1Q8wZ\n".repeat(6);
+        for header in [
+            "PuTTY-User-Key-File-3: ssh-ed25519".to_owned(),
+            "Private-Lines: 3".to_owned(),
+            format!("-----begin rsa {}-----", pk.to_lowercase()),
+            format!("---- BEGIN SSH2 ENCRYPTED {pk} ----"),
+            format!("-----BEGIN PGP {pk} BLOCK-----"),
+        ] {
+            for text in [
+                format!("{header}\n{body}zebra\n"),
+                format!("the zebra has\n{header}\n{body}"),
+                format!("{}\n{}\n{body} zebra", &header[..14], &header[14..]),
+            ] {
+                let at = text.find("zebra").expect("it");
+                let shown = around(&text, at, Cuts::default(), 160);
+                assert!(!leaks(&shown, &body), "{text}: {shown}");
+            }
+        }
+        for z in ["\u{fe0f}", "\u{34f}", "\u{200b}"] {
+            let text = format!("zebra ghp_0123456789{z}abcdefghijklmnopqrstuv on");
+            assert_eq!(
+                around(&text, 0, Cuts::default(), 160),
+                "zebra «redacted:github» on"
+            );
+        }
+        // a piece of a key with no header at all
+        let line = "MIIEowIBAAKCAQEAq9xGd0b1Q8wZMIIEowIBAAKCAQEAq9xGd0b1Q8wZMIIEowIB";
+        let text = format!("{line}\n{line}\nQ8wZMIIEow==\nthe zebra");
+        let shown = around(&text, text.len() - 5, Cuts::default(), 160);
+        assert!(!leaks(&shown, line) && !shown.contains("Q8wZ"), "{shown}");
+        assert!(shown.ends_with("the zebra"), "{shown}");
+    }
+
+    /// `password: a b` takes its line's rest, not the lines after it, also where a string within the string has them; a value on the next line
+    /// goes; and at a cut the line it goes through is left out, since a quote may have been opened before it.
+    #[test]
+    fn a_value_ends_with_its_line_round_a_word() {
+        let show = |t: &str, cuts| around(t, t.find("zebra").expect("it"), cuts, 160);
+        let whole = Cuts::default();
+        assert_eq!(
+            show(
+                "password: correct horse battery\nthen the zebra came",
+                whole
+            ),
+            "password: «redacted:password» then the zebra came"
+        );
+        assert_eq!(
+            show("password:\ncorrect horse\nthen the zebra came", whole),
+            "password: «redacted:password» then the zebra came"
+        );
+        assert_eq!(
+            show(
+                "the zebra\nPASSWORD=\"correct horse\nbattery staple\" and on",
+                whole
+            ),
+            "the zebra PASSWORD=\"«redacted:password»\" and on"
+        );
+        let cut = Cuts {
+            start: true,
+            end: true,
+            in_key: false,
+        };
+        assert_eq!(
+            show("horse battery staple\" run\nthe zebra came\nand PASS", cut),
+            "the zebra came"
+        );
+    }
+
+    /// The word is in the secret itself, or in the block: still nothing of it.
+    #[test]
+    fn a_word_within_a_secret_shows_nothing_of_it() {
+        let filler = "and some more plain words here ".repeat(40);
+        for (text, secret) in secrets() {
+            let whole = format!("{filler}{text} {filler}");
+            let start = filler.len() + text.find(&secret).expect("the secret");
+            for i in 0..secret.len() {
+                for edge in [100, 300, 4096] {
+                    let (w, here, cuts) = window(&whole, start + i, edge);
+                    let shown = around(w, here, cuts, 160);
+                    // a window of 100 is narrower than what is shown: only what an edge cuts is judged there
+                    if edge > 160 || cuts.in_key {
+                        assert!(!leaks(&shown, &secret), "{i} {edge} {text}: {shown}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_inside_a_key_block_shows_nothing_until_its_end() {
+        let k = Cuts {
+            start: true,
+            end: true,
+            in_key: true,
+        };
+        assert_eq!(around("QEA3VSmrw lynx 1cQ7hZl0n9 more", 10, k, 160), "");
+        let t = "QEA3VSmrw 1cQ7hZl0n9 -----END RSA PRIVATE KEY----- then the lynx came home";
+        assert_eq!(around(t, 10, k, 160), "");
+        assert_eq!(
+            around(t, t.find("lynx").expect("it"), k, 160),
+            "then the lynx came"
+        );
+        // an END whose BEGIN nobody saw, and a BEGIN that nothing ends
+        assert_eq!(
+            around(
+                "QEA3VSmrw -----END RSA PRIVATE KEY----- a lynx",
+                42,
+                Cuts::default(),
+                160
+            ),
+            "«redacted:private_key» a lynx"
+        );
+        assert_eq!(
+            around(
+                &["a lynx -----BEGIN", "PRIVATE KEY----- QEA3VSmrw and on"].join(" "),
+                2,
+                Cuts::default(),
+                160
+            ),
+            "a lynx «redacted:private_key»"
+        );
+    }
+
+    /// What holds no secret is shown as it is, cut round the word on a character's edge.
+    #[test]
+    fn plain_text_is_cut_round_the_word() {
+        assert_eq!(
+            around("the parked host", 4, Cuts::default(), 160),
+            "the parked host"
+        );
+        let t = format!("{}zebra{}", "é".repeat(300), "長".repeat(300));
+        let shown = around(&t, 600, Cuts::default(), 160);
+        assert!(
+            shown.contains("zebra") && shown.len() <= 160 && shown.starts_with('é'),
+            "{shown}"
+        );
+        assert_eq!(around("", 0, Cuts::default(), 160), "");
+        // no blank to an edge that was cut: nothing is known to be whole
+        let c = Cuts {
+            start: true,
+            ..Cuts::default()
+        };
+        assert_eq!(around("abcdefzebra", 6, c, 160), "");
+        assert_eq!(around("cut a zebra C:\\new", 6, c, 160), "a zebra C:\\new");
+    }
+
+    /// Every offset and every pair of ends of text of all kinds of characters: no panic, never more than asked.
+    #[test]
+    fn around_takes_any_text() {
+        let t = ["é\\n\u{fffd}[1m長 token=é長é長é長1 \\\\\" -----END X PRIVATE KEY----- ghp_\u{fffd}x -----BEGIN", "PRIVATE KEY----- 長"].join(" ");
+        let t = t.as_str();
+        for at in 0..=t.len() + 2 {
+            for bits in 0..8 {
+                for most in [0, 1, 7, 160] {
+                    let c = Cuts {
+                        start: bits & 1 > 0,
+                        end: bits & 2 > 0,
+                        in_key: bits & 4 > 0,
+                    };
+                    assert!(around(t, at, c, most).len() <= most);
+                }
+            }
+        }
     }
 }
