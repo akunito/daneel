@@ -4606,13 +4606,54 @@ fn a_double_click_is_one_however_slow_the_server_and_two_late_writes_are_none() 
     let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m");
     std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: what came before is no first click of this one
     let both = format!("\x1b[<35;{x};{y}M{click}{click}");
+    // the server goes on whatever happens below, a failure too: a stopped lab server would outlive the test (audit)
+    struct Cont<'a>(&'a str);
+    impl Drop for Cont<'_> {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("kill")
+                .args(["-CONT", self.0])
+                .status();
+        }
+    }
     signal("-STOP");
+    let cont = Cont(pid.trim());
     // the outer server is not stopped, and its pane still shows the inner client's last frame
     d.out.press_when("lab:0", READY, &["-l", &both]);
     std::thread::sleep(std::time::Duration::from_millis(600)); // sleep: the server stopped, as a busy machine holds it
-    signal("-CONT");
+    drop(cont);
     d.here.wait(&["show-environment", "-gh"], |_| {
         renaming(&d, &log, "foxtrot")
     });
+    assert_eq!(chosen(&d), "");
+}
+
+/// A double click whose second press comes 100 ms after the first, as a hand's does: past drag.nix's 48 ms timer (`fourth`), so the first
+/// release's end of the selection runs on that timer, not on the second press (`finishNow`), which a one-write double click always takes
+/// (audit of the one-write helper). Both presses still in one tmux call, so the 100 ms is tmux's own wait (run-shell -d) and no client round
+/// trip under load can push the second past tmux's 300 ms (press_when_then).
+#[test]
+fn a_double_click_a_hand_makes_ends_the_selection_on_its_timer_and_renames() {
+    let Some(d) = grid("droptimer", &TABS) else {
+        return;
+    };
+    let log = d.here.root().join("stub.log");
+    d.here.ok(&[
+        "set-environment",
+        "-g",
+        "DANEEL_STUB_LOG",
+        log.to_str().expect("UTF-8"),
+    ]);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    choose(&d, &["echo", "foxtrot"]);
+    let (x, y) = d.at_settled("echo");
+    let (x, y) = (x + 1, y);
+    let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m");
+    let first = format!("\x1b[<35;{x};{y}M{click}");
+    std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: what came before is no first click of this one
+    d.out
+        .press_when_then("lab:0", READY, &["-l", &first], "0.1", &["-l", &click]);
+    d.here
+        .wait(&["show-environment", "-gh"], |_| renaming(&d, &log, "echo"));
+    current(&d, "echo");
     assert_eq!(chosen(&d), "");
 }

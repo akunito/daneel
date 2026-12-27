@@ -1763,7 +1763,7 @@ save_filter_verb() {
 	tab=$(printf '\t')
 	# the server and the file before and after: a server gone or changed, or a file another save rewrote meanwhile, and this save is not
 	# checked (save_filter_unchecked)
-	if ! server=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) || ! save_filter_views || ! sum=$(cksum <"$file"); then
+	if ! server=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) || ! save_filter_views || ! layout_sum=$(cksum <"$file"); then
 		views=
 		own=
 		save_filter_unchecked "$file"
@@ -1793,7 +1793,7 @@ save_filter_verb() {
 		fail filter_failed
 	fi
 	if ! again=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) || [ "$again" != "${server-}" ] ||
-		[ "$(cksum <"$file")" != "${sum-}" ]; then
+		[ "$(cksum <"$file")" != "${layout_sum-}" ]; then
 		save_filter_unchecked "$file" "$filtered"
 	fi
 	# (`filtered`, not `tmp`: save_filter_groups has a tmp of its own)

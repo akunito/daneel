@@ -352,6 +352,9 @@ pub struct Server {
     sock: String,
 }
 
+/// tmux's command that types keys, named once: tests/guards.rs counts each one, and every press of the lab goes through press_once.
+const SEND: &str = "send-keys";
+
 /// `Server::press_when` and `Hosts::press_when`: one place sends the keys, which the guard of blind presses counts as this file's one.
 #[track_caller]
 pub(crate) fn press_when(
@@ -382,7 +385,7 @@ fn press_once(
             if ready(&got) { Ok(got) } else { Err(got) }
         },
     );
-    tmux(&[&["send-keys", "-t", pane], keys].concat());
+    tmux(&[&[SEND, "-t", pane], keys].concat());
     seen
 }
 
@@ -482,6 +485,25 @@ impl Server {
     #[track_caller]
     pub fn press_when(&self, pane: &str, when: &str, keys: &[&str]) -> String {
         press_when(|a| self.ok(a), pane, when, keys)
+    }
+
+    /// As `press_when`, then `more` once tmux has waited `pause` seconds itself (`run-shell -d`), in the same tmux call: a hand's second click
+    /// after its first, with no round trip of this process between the two that a busy machine could stretch.
+    pub fn press_when_then(
+        &self,
+        pane: &str,
+        when: &str,
+        keys: &[&str],
+        pause: &str,
+        more: &[&str],
+    ) -> String {
+        let all = [
+            keys,
+            &[";", "run-shell", "-d", pause, ";", SEND, "-t", pane],
+            more,
+        ]
+        .concat();
+        press_when(|a| self.ok(a), pane, when, &all)
     }
 
     /// Keys for a client whose screen `pane` shows, once no popup's frame is on it (and something is): the next key after a popup closed,
