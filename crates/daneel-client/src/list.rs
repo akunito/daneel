@@ -42,15 +42,25 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
             unanswered_since: None,
         })
         .collect();
-    let mut r = render(&rows, Source::Hosts, config.open.ask_text);
+    // without the service no marks are known: the key with the setting, and no question
+    let everything = crate::private::Privacy::everything();
+    let mut r = render(
+        &rows,
+        Source::Hosts,
+        config.open.ask_text.then_some(&everything),
+    );
     // what a running service last cut of the bar: it knows that, whoever was asked for the panes
     let budget = runtime.and_then(|rt| crate::service::budget(config, rt));
     r.push_data("bar_budget", crate::status::Cut::json(budget));
     Ok(r)
 }
 
-/// `ask_text`: panel.ask_text of the asker, which says whether each pane gets `question` (pane_json).
-pub(crate) fn render(rows: &[Row], source: Source, ask_text: bool) -> Report {
+/// `questions`: with the asker's panel.ask_text, what keeps a pane's question back (pane_json); none: no `question` key.
+pub(crate) fn render(
+    rows: &[Row],
+    source: Source,
+    questions: Option<&crate::private::Privacy>,
+) -> Report {
     let mut text = String::new();
     let mut hosts = Vec::with_capacity(rows.len());
     let mut total = Counts::default();
@@ -77,7 +87,7 @@ pub(crate) fn render(rows: &[Row], source: Source, ask_text: bool) -> Report {
             }
             describe(&mut text, row.host, r);
         }
-        hosts.push(Value::Object(host_json(row, true, ask_text)));
+        hosts.push(Value::Object(host_json(row, true, questions)));
     }
     let data = Value::object([
         ("source", Value::from(source.name())),
@@ -92,7 +102,11 @@ pub(crate) fn render(rows: &[Row], source: Source, ask_text: bool) -> Report {
 }
 
 /// `counts`: they take a while where there are very many panes.
-pub(crate) fn host_json(row: &Row, counts: bool, ask_text: bool) -> Vec<(String, Value)> {
+pub(crate) fn host_json(
+    row: &Row,
+    counts: bool,
+    questions: Option<&crate::private::Privacy>,
+) -> Vec<(String, Value)> {
     let mut o = vec![
         ("host".to_owned(), Value::from(row.host)),
         ("ok".to_owned(), Value::Bool(row.error.is_none())),
@@ -126,7 +140,16 @@ pub(crate) fn host_json(row: &Row, counts: bool, ask_text: bool) -> Vec<(String,
                 Value::Array(
                     r.panes
                         .iter()
-                        .map(|p| pane_json(p, &row.snoozed, ask_text))
+                        .map(|p| {
+                            let private = |p: &Pane| {
+                                questions.map(|q| {
+                                    r.server
+                                        .as_ref()
+                                        .is_none_or(|s| q.pane(row.host, (s.pid, s.start_time), p))
+                                })
+                            };
+                            pane_json(p, &row.snoozed, private(p))
+                        })
                         .collect(),
                 ),
             ),
@@ -198,9 +221,10 @@ fn server_json(s: &Server) -> Value {
     ])
 }
 
-/// `snoozed`: when its snooze ends (Unix time), 0 when none holds it (the panel's rows say it so too; hand check, 2026-12-14). `ask_text`
-/// (panel.ask_text): the pane gets `question`, its agent's question (`question_of`), null when none; without it no such key, and the text nowhere.
-pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)], ask_text: bool) -> Value {
+/// `snoozed`: when its snooze ends (Unix time), 0 when none holds it (the panel's rows say it so too; hand check, 2026-12-14). `private`:
+/// with panel.ask_text, whether the pane is private (`private::Privacy`): the pane gets `question`, its agent's question (`question_of`), null
+/// when none or private; none (the setting off): no such key, and the text nowhere.
+pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)], private: Option<bool>) -> Value {
     let until = snoozed.iter().find(|z| z.0 == p.pane_id).map_or(0, |z| z.1);
     let state = AgentState::from_wire(&p.state);
     let shown = believe(p);
@@ -251,11 +275,9 @@ pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)], ask_text: bool) -> Val
         let named = Some(g.as_str()).filter(|g| crate::group::name_ok(g));
         o.push(("group".to_owned(), named.map_or(Value::Null, Value::from)));
     }
-    if ask_text && let Value::Object(o) = &mut v {
-        o.push((
-            "question".to_owned(),
-            question_of(p).map_or(Value::Null, Value::from),
-        ));
+    if let (Some(private), Value::Object(o)) = (private, &mut v) {
+        let q = if private { None } else { question_of(p) };
+        o.push(("question".to_owned(), q.map_or(Value::Null, Value::from)));
     }
     v
 }
@@ -343,7 +365,7 @@ mod tests {
                 asleep_since: None,
                 unanswered_since: None,
             };
-            let v = render(&[row], Source::Hosts, false).json;
+            let v = render(&[row], Source::Hosts, None).json;
             let data = v.get("data").expect("data").clone();
             let pane = data
                 .get("hosts")
@@ -426,7 +448,7 @@ mod tests {
             unanswered_since: None,
         };
         let counts = |rows: &[Row]| {
-            let v = render(rows, Source::Service, false).json;
+            let v = render(rows, Source::Service, None).json;
             let data = v.get("data").expect("data").clone();
             let get = |c: &Value, k: &str| c.get(k).and_then(Value::as_i64);
             let total = data.get("counts").expect("counts").clone();
@@ -459,7 +481,7 @@ mod tests {
             [Some(0), Some(2), Some(0), Some(2), Some(1)]
         );
         // and each pane says whether, and until when
-        let v = render(&[row(1)], Source::Service, false).json;
+        let v = render(&[row(1)], Source::Service, None).json;
         let panes = v
             .get("data")
             .and_then(|d| d.get("hosts"))
@@ -510,7 +532,13 @@ mod tests {
             unanswered_since: None,
         };
         let panes = |on: bool| {
-            let v = render(std::slice::from_ref(&row), Source::Service, on).json;
+            let nothing = crate::private::Privacy::default();
+            let v = render(
+                std::slice::from_ref(&row),
+                Source::Service,
+                on.then_some(&nothing),
+            )
+            .json;
             let panes = v
                 .get("data")
                 .and_then(|d| d.get("hosts"))

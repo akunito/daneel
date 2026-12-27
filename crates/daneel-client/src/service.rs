@@ -2474,30 +2474,34 @@ fn asks_in(
         _ => (None, false),
     };
     let withhold = withheld(config, place(hosts, states, caller));
-    // before the inbox's lock: it is never taken under a host's
+    // the inbox's lock apart from the hosts': it is never taken under one
     let questions = if ask_text {
-        questions(hosts, states)
+        let privacy = lock(&toasting.asks).privacy();
+        questions(hosts, states, &privacy)
     } else {
         Vec::new()
     };
     lock(&toasting.asks).wire_with(stale_after(config), since_boot(), withhold, &questions)
 }
 
-/// Every asking pane's question in the hosts' last answers (`list::question_of`), by host, server and pane, for `daneel asks` with panel.ask_text.
-fn questions(hosts: &[&Host], states: &[Mutex<State>]) -> Vec<crate::asks::Reviewed> {
+/// Every asking pane's question in the hosts' last answers (`list::question_of`), by host, server and pane, for `daneel asks` with panel.ask_text;
+/// never a private pane's (`private::Privacy`), whoever asks.
+fn questions(
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    privacy: &crate::private::Privacy,
+) -> Vec<crate::asks::Reviewed> {
     let mut out = Vec::new();
     for (h, s) in hosts.iter().zip(states) {
         let held = lock(s);
         let Some((r, _)) = &held.last else { continue };
         let Some(server) = &r.server else { continue };
+        let server = (server.pid, server.start_time);
         for p in &r.panes {
-            if let Some(q) = crate::list::question_of(p) {
-                out.push((
-                    h.name.clone(),
-                    (server.pid, server.start_time),
-                    p.pane_id,
-                    q.to_owned(),
-                ));
+            if let Some(q) = crate::list::question_of(p)
+                && !privacy.pane(&h.name, server, p)
+            {
+                out.push((h.name.clone(), server, p.pane_id, q.to_owned()));
             }
         }
     }
@@ -3287,6 +3291,8 @@ fn answer(
         _ => return Ok(()),
     }
     let (now, limit) = (since_boot(), age_limit(config));
+    // before the hosts' states: the inbox's lock is never taken under one
+    let privacy = ask_text.then(|| lock(&toasting.asks).privacy());
     let report = {
         let held: Vec<_> = states.iter().map(lock).collect();
         if !held.iter().all(|s| s.is_current(now, limit)) {
@@ -3297,7 +3303,7 @@ fn answer(
             .zip(&held)
             .map(|(h, s)| row(h, s, now))
             .collect();
-        let mut r = render(&rows, Source::Service, ask_text);
+        let mut r = render(&rows, Source::Service, privacy.as_ref());
         r.push_data("bar_budget", status::Cut::json(Some(*lock(&toasting.cut))));
         r
     };
@@ -3836,8 +3842,8 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
     }
 }
 
-/// `ask_text`: the panel asked with panel.ask_text on (ASK_TEXT), and each asking pane gets its question. Anything else that reads this
-/// answer (a notification's button) asks without.
+/// `ask_text`: the panel asked with panel.ask_text on (ASK_TEXT), and each asking pane gets its question, but a private one's. Anything else
+/// that reads this answer (a notification's button) asks without.
 fn panel_text(
     config: &Config,
     hosts: &[&Host],
@@ -3847,7 +3853,10 @@ fn panel_text(
 ) -> String {
     let (now, limit) = (since_boot(), age_limit(config));
     // before the hosts' states: the inbox's lock is never taken under one
-    let reviews = lock(&toasting.asks).reviews();
+    let (reviews, privacy) = {
+        let inbox = lock(&toasting.asks);
+        (inbox.reviews(), ask_text.then(|| inbox.privacy()))
+    };
     let held: Vec<_> = states.iter().map(lock).collect();
     let at = unix_now();
     let rows = hosts.iter().zip(&held).map(|(h, s)| {
@@ -3864,7 +3873,7 @@ fn panel_text(
             .collect();
         (row(h, s, now), s.is_current(now, limit), snoozed, s.down)
     });
-    let mut wire = panel::to_wire(rows, crate::Stale::of(config), ask_text);
+    let mut wire = panel::to_wire(rows, crate::Stale::of(config), privacy.as_ref());
     let missed = lock(&toasting.missed).to_json(|name| {
         let i = hosts.iter().position(|h| h.name == name)?;
         held[i].last.as_ref().map(|(r, _)| r)
@@ -5891,6 +5900,138 @@ mod tests {
         assert_eq!(q, [Some(Q), None]);
         // a notification's button reads the panel's answer without the question
         assert!(!panel_text(&config, &[&host], &states, &toasting, false).contains(Q));
+    }
+
+    /// A private pane's question (its group one of asks.private_groups, or a mark on it) is never handed out on the socket, to any caller:
+    /// `ls`, the panel's answer and `asks` with ASK_TEXT give null for it, as for a pane that does not ask, while another asking pane's
+    /// question still goes out. With no reviewer set nothing withholds the private ask itself: only its question is kept back.
+    #[test]
+    fn a_private_panes_question_never_goes_out() {
+        use std::os::unix::net::UnixStream;
+        const OPEN: &str = "Allow Read: README.md?";
+        const KEPT: &str = "Allow Bash: deploy the private thing?";
+        let (config, host) = missed_config();
+        let line = |pane: &str, group: &str, question: &str| {
+            let f = [
+                "s",
+                "3",
+                if pane == "%5" { "@7" } else { "@8" },
+                pane,
+                "w",
+                "claude",
+                "blocked:permission",
+                "",
+                "",
+                "1",
+                "1",
+                "0",
+                "17",
+                "/tmp",
+                "t",
+                "0",
+                "1",
+                "-",
+                group,
+                question,
+            ];
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        };
+        let text = format!(
+            "DANEEL 1 0 hello,snapshot5 UP 42 99 3.8a\n{}\n{}\nEND n\n",
+            line("%5", "", OPEN),
+            line("%6", "secret", KEPT)
+        );
+        let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let toasting = Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
+            usage: Mutex::default(),
+            asks: Mutex::new(
+                crate::asks::Inbox::load(None, &["host-a"])
+                    .with_private(vec!["secret".to_owned()], None),
+            ),
+            asks_written: Mutex::default(),
+            private_written: Mutex::default(),
+            remote: Mutex::new(None),
+        };
+        lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
+        let states = [Mutex::new(State {
+            last: Some((r, since_boot())),
+            ..State::default()
+        })];
+        let changed = Changed::default();
+        let said = |l: String| {
+            let (a, b) = UnixStream::pair().expect("pair");
+            (&a).write_all(l.as_bytes()).expect("write");
+            a.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            answer(
+                b,
+                &config,
+                "",
+                &[&host],
+                &states,
+                &changed,
+                &toasting,
+                &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
+            )
+            .expect("answered");
+            let mut out = String::new();
+            let mut a = a;
+            let _ = a.read_to_string(&mut out);
+            out
+        };
+        let questions = |v: &Value, list: &str, id: &str| -> Vec<(i64, Value)> {
+            let mut out = Vec::new();
+            let mut walk = vec![v.clone()];
+            while let Some(v) = walk.pop() {
+                match &v {
+                    Value::Object(o) => {
+                        if let (Some(i), Some(q)) =
+                            (v.get(id).and_then(Value::as_i64), v.get("question"))
+                        {
+                            out.push((i, q.clone()));
+                        }
+                        walk.extend(o.iter().map(|(_, x)| x.clone()));
+                    }
+                    Value::Array(a) => walk.extend(a.iter().cloned()),
+                    _ => {}
+                }
+            }
+            out.sort_by_key(|q| q.0);
+            assert!(!out.is_empty(), "{list}: {v}");
+            out
+        };
+        for (what, text, id) in [
+            ("ls", said(request_q("ls", &config, true)), "pane_id"),
+            ("panel", said(request_q("panel", &config, true)), "pane_id"),
+            (
+                "asks",
+                said(format!(
+                    "{} - - ask_text\n",
+                    request("asks", &config).trim_end()
+                )),
+                "pane",
+            ),
+        ] {
+            assert!(text.contains(OPEN), "{what}: {text}");
+            assert!(
+                !text.contains(KEPT) && !text.contains("private thing"),
+                "{what}: {text}"
+            );
+            let v = daneel_json::parse(&text).expect("JSON");
+            assert_eq!(
+                questions(&v, what, id),
+                [(5, Value::from(OPEN)), (6, Value::Null)],
+                "{what}: {text}"
+            );
+        }
     }
 
     /// `daneel wait state`'s request: the pane's judged state on the server asked for, its host's freshness by the asks' rule, and the poll

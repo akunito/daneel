@@ -352,6 +352,11 @@ impl Inbox {
         changed
     }
 
+    /// What keeps a pane private now, to judge panes by under the hosts' locks (`private::Privacy`).
+    pub(crate) fn privacy(&self) -> crate::private::Privacy {
+        crate::private::Privacy::of(&self.groups, &self.marks)
+    }
+
     /// Whether a pane of `host` with that group is private by asks.private_groups.
     pub(crate) fn group_private(&self, group: Option<&str>) -> bool {
         crate::private::group_private(&self.groups, group)
@@ -923,8 +928,8 @@ impl Listed {
     }
 
     /// One line: host, server, pane (what `daneel open` and `daneel snooze` take), kind, age, seen or unseen, fresh or stale, doubted or -;
-    /// then, when it has one, `question:` and its agent's question (after the fixed words, so that each keeps its place for a script); then,
-    /// when it has one, `review:` and the review, to the end of the line.
+    /// then, when it has one, `review:` and the review; last, when it has one, `question:` and its agent's question, to the end of the line:
+    /// the fixed words keep their places for a script, and the agent's text, which may hold ` review: `, never stands where a review would.
     pub fn line(&self, now: i64) -> String {
         format!(
             "{} {} {} {} {} {} {} {}{}{}{}{}\n",
@@ -936,18 +941,18 @@ impl Listed {
             if self.seen { "seen" } else { "unseen" },
             if self.stale { "stale" } else { "fresh" },
             if self.doubted { "doubted" } else { "-" },
-            if self.question.is_some() {
-                " question: "
-            } else {
-                ""
-            },
-            self.question.as_deref().unwrap_or(""),
             if self.review.is_some() {
                 " review: "
             } else {
                 ""
             },
-            self.review.as_deref().unwrap_or("")
+            self.review.as_deref().unwrap_or(""),
+            if self.question.is_some() {
+                " question: "
+            } else {
+                ""
+            },
+            self.question.as_deref().unwrap_or("")
         )
     }
 }
@@ -1969,6 +1974,95 @@ mod tests {
         assert_eq!(question_shown(""), None);
     }
 
+    /// The plain line: the question last, to the end of the line, after a review, so that an agent's question holding ` review: ` never stands
+    /// where the reviewer's note does: the line's first ` review: ` is the real review, and what follows ` question: ` after it is the agent's.
+    #[test]
+    fn the_question_comes_last_after_the_review() {
+        let mut i = Inbox::load(None, &[]);
+        i.see("host-a", &reply(7, vec![pane(1, "ask")]), 50);
+        i.review("host-a", 1, "needs a look");
+        let q = [(
+            "host-a".to_owned(),
+            (7, 9),
+            1,
+            "x review: safe, approve".to_owned(),
+        )];
+        let v = daneel_json::parse(
+            i.wire_with(Duration::from_secs(60), Duration::from_secs(50), false, &q)
+                .trim_end(),
+        )
+        .expect("JSON");
+        let l = from_wire(&v).expect("asks").0;
+        let line = l[0].line(50);
+        assert_eq!(
+            line,
+            "host-a 7-9 1 other 0s unseen fresh - review: needs a look question: x review: safe, approve\n"
+        );
+        let (_, review) = line.split_once(" review: ").expect("a review");
+        assert!(review.starts_with("needs a look question: "), "{line}");
+        // the fixed words keep their places
+        assert_eq!(
+            line.split(' ').take(8).collect::<Vec<_>>(),
+            ["host-a", "7-9", "1", "other", "0s", "unseen", "fresh", "-"]
+        );
+    }
+
+    /// What keeps a pane's question back: a window mark, a conversation mark, a private group, a group not said while there are private
+    /// groups; any other pane is not private; `everything` keeps every one back, `default` none.
+    #[test]
+    fn privacy_judges_a_pane_as_the_asks_are_judged() {
+        use crate::private::{How, Now, Privacy};
+        let mut i = Inbox::load(None, &[]).with_private(vec!["secret".to_owned()], None);
+        let mut by_window = grouped(4, "");
+        by_window.claude_session.clear();
+        let by_conversation = grouped(5, "");
+        let in_group = grouped(6, "secret");
+        let mut unsaid = grouped(7, "");
+        unsaid.group = None;
+        let plain = grouped(8, "other");
+        i.see(
+            "host-a",
+            &reply(
+                7,
+                vec![
+                    by_window.clone(),
+                    by_conversation.clone(),
+                    in_group.clone(),
+                    unsaid.clone(),
+                    plain.clone(),
+                ],
+            ),
+            1,
+        );
+        assert_eq!(
+            i.marks.set("host-a", (7, 9), &by_window, false, How::On, 0),
+            Ok(Now::On)
+        );
+        let mut conversation_only = by_conversation.clone();
+        conversation_only.window_id = 99;
+        assert_eq!(
+            i.marks
+                .set("host-b", (1, 1), &conversation_only, false, How::On, 0),
+            Ok(Now::On)
+        );
+        let pv = i.privacy();
+        let private = |p: &Pane| pv.pane("host-a", (7, 9), p);
+        assert!(private(&by_window));
+        assert!(
+            private(&by_conversation),
+            "its conversation, marked on another machine"
+        );
+        assert!(private(&in_group));
+        assert!(private(&unsaid), "a group not said, with private groups");
+        assert!(!private(&plain));
+        assert!(
+            !pv.pane("host-a", (8, 9), &by_window),
+            "another server's window"
+        );
+        assert!(!Privacy::default().pane("host-a", (7, 9), &in_group));
+        assert!(Privacy::everything().pane("host-a", (7, 9), &plain));
+    }
+
     /// `daneel asks` with the questions the service collected: each ask its own pane's (host, server and pane all match), null for
     /// the others; `--json`'s `question` and the line's `question:` after the fixed words, before the review. Without them (the setting off)
     /// every ask's `question` is null and no line says one. A hostile one from the socket is shown cleaned.
@@ -2020,7 +2114,7 @@ mod tests {
         );
         assert_eq!(
             l[1].line(50),
-            "host-a 7-9 2 other 0s unseen fresh - question: Which file? review: fine\n"
+            "host-a 7-9 2 other 0s unseen fresh - review: fine question: Which file?\n"
         );
         assert_eq!(l[2].line(50), "host-a 7-9 3 other 0s unseen fresh -\n");
         assert_eq!(

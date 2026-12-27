@@ -268,14 +268,14 @@ impl HostPanes {
 /// The second says whether what is known about the host still holds.
 /// The third: the panes of it that are snoozed, and until when (Unix time).
 /// With `stale_ms` and `stale_counts`, so that the panel judges a silent host as the service does.
-/// `ask_text`: the panel asked with panel.ask_text on, and each pane gets its question (`list::pane_json`).
+/// `questions`: the panel asked with panel.ask_text on, and each pane gets its question but a private one's (`list::pane_json`).
 pub(crate) fn to_wire<'a>(
     rows: impl Iterator<Item = (Row<'a>, bool, Vec<(u32, i64)>, Option<i64>)>,
     stale: Stale,
-    ask_text: bool,
+    questions: Option<&crate::private::Privacy>,
 ) -> Value {
     let hosts = rows.map(|(row, current, snoozed, down)| {
-        let mut o = host_json(&row, false, ask_text);
+        let mut o = host_json(&row, false, questions);
         if !snoozed.is_empty()
             && let Some((_, Value::Array(panes))) = o.iter_mut().find(|(k, _)| k == "panes")
         {
@@ -699,7 +699,7 @@ mod tests {
         let wire = to_wire(
             [(row, true, vec![], None)].into_iter(),
             Stale::DEFAULT,
-            false,
+            None,
         )
         .to_string();
         let v = daneel_json::parse(&wire).expect("JSON");
@@ -766,7 +766,7 @@ mod tests {
             (row(Some(&e), None), false, vec![], None),
             (row(None, None), false, vec![], None),
         ];
-        let wire = to_wire(rows.into_iter(), Stale::DEFAULT, false).to_string();
+        let wire = to_wire(rows.into_iter(), Stale::DEFAULT, None).to_string();
         let v = daneel_json::parse(&wire).expect("JSON");
         let Some(Answer::Hosts(hosts)) = from_wire(&v) else {
             panic!("{wire}");
@@ -786,7 +786,7 @@ mod tests {
         let wire = to_wire(
             [(row(Some(&auth), None), true, vec![], None)].into_iter(),
             Stale::DEFAULT,
-            false,
+            None,
         )
         .to_string();
         let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
@@ -803,7 +803,7 @@ mod tests {
             let wire = to_wire(
                 [(row(Some(e), None), true, vec![], None)].into_iter(),
                 Stale::DEFAULT,
-                false,
+                None,
             )
             .to_string();
             let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON"))
@@ -856,7 +856,7 @@ mod tests {
         let wire = to_wire(
             [(row(Some(&e), Some(&reply)), true, vec![], None)].into_iter(),
             short,
-            false,
+            None,
         )
         .to_string();
         let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
@@ -871,7 +871,7 @@ mod tests {
         let wire = to_wire(
             [(row(Some(&e), Some(&reply)), true, vec![], None)].into_iter(),
             off,
-            false,
+            None,
         )
         .to_string();
         let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
@@ -950,7 +950,7 @@ mod tests {
         let wire = to_wire(
             [(sent, true, vec![], None)].into_iter(),
             Stale::DEFAULT,
-            false,
+            None,
         );
         let Some(Answer::Hosts(h)) = from_wire(&wire) else {
             panic!("{wire}");
@@ -1074,7 +1074,7 @@ mod tests {
                 question: None,
                 group: None,
             };
-            super::pane(&crate::list::pane_json(&p, &[], false))
+            super::pane(&crate::list::pane_json(&p, &[], None))
                 .expect("a pane")
                 .claude_session
         };
@@ -1137,7 +1137,7 @@ mod tests {
         let mut wire = to_wire(
             [(row, true, vec![], None)].into_iter(),
             Stale::DEFAULT,
-            false,
+            None,
         );
         let Some(Answer::Hosts(h)) = from_wire(&wire) else {
             panic!("{wire}");
@@ -1199,7 +1199,7 @@ mod tests {
                 )]
                 .into_iter(),
                 Stale::DEFAULT,
-                false,
+                None,
             );
             let Value::Object(mut e) = item("host-a", id) else {
                 panic!("an object");

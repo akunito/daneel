@@ -487,6 +487,43 @@ fn covers(m: &Mark, host: &str, server: (u32, u64), p: &Pane) -> bool {
     }
 }
 
+/// What keeps a pane private (its marks, asks.private_groups), copied out of the ask inbox so that a pane is judged under the hosts' locks,
+/// under which the inbox's lock is never taken. Its one use: an asking pane's question is never handed out for a private pane, to any caller
+/// on any request (`list::pane_json`, `service::questions`): `ls` and the panel's answer withhold nothing else, and any process of the user
+/// can ask the socket. `Default`: nothing private.
+#[derive(Default)]
+pub(crate) struct Privacy {
+    groups: Vec<String>,
+    marks: Vec<Mark>,
+    all: bool,
+}
+
+impl Privacy {
+    pub(crate) fn of(groups: &[String], marks: &Marks) -> Self {
+        Privacy {
+            groups: groups.to_vec(),
+            marks: marks.list.iter().map(|(m, _)| m.clone()).collect(),
+            all: false,
+        }
+    }
+
+    /// Every pane private: `ls` without the service, which knows no marks, gives no question.
+    pub(crate) fn everything() -> Self {
+        Privacy {
+            all: true,
+            ..Privacy::default()
+        }
+    }
+
+    /// Whether that pane of `host`'s `server` is private: a mark covers it (its conversation or its window), or its group keeps it (a group
+    /// not said is private as soon as there are private groups, as for an ask).
+    pub(crate) fn pane(&self, host: &str, server: (u32, u64), p: &Pane) -> bool {
+        self.all
+            || self.marks.iter().any(|m| covers(m, host, server, p))
+            || group_private(&self.groups, p.group.as_deref())
+    }
+}
+
 /// Whether a group keeps a pane private: one of `groups`; a group not known (an agent that does not say it, an ask not polled yet since the
 /// file brought it back) is private as soon as there are private groups at all.
 pub(crate) fn group_private(groups: &[String], group: Option<&str>) -> bool {
