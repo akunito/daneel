@@ -291,20 +291,17 @@ fn question_text(s: &str) -> String {
         Some(s) => (s, true),
         None => (s, false),
     };
-    let text = clean(s);
-    let text = if marked {
-        text.trim_start()
-    } else {
-        text.trim()
-    };
-    let mut kept = match text.char_indices().nth(QUESTION_MOST) {
-        Some((i, _)) => text.get(..i).unwrap_or(""),
-        None => text,
+    // counted as it came: blanks and what is dropped below were of the text that was cut
+    let mut kept = match s.char_indices().nth(QUESTION_MOST) {
+        Some((i, _)) => s.get(..i).unwrap_or(""),
+        None => s,
     };
     if marked || kept.chars().count() == QUESTION_MOST {
         kept = kept.trim_end_matches(|c| !ends_word(c));
     }
-    kept.trim_end().to_owned()
+    // an invisible character is dropped, not drawn: as U+FFFD inside a token it would hide it from the redactor
+    let seen: String = kept.chars().filter(|c| !invisible(*c)).collect();
+    clean(seen.trim()).trim().to_owned()
 }
 
 /// A blank, or the punctuation of the scripts that are written without blanks.
@@ -366,5 +363,14 @@ pub fn clean(s: &str) -> String {
 /// Control characters (C0, DEL, C1), line and paragraph separators, and the invisible characters that reorder or hide text.
 fn hostile(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
+        || invisible(c)
+        || matches!(
+            c,
+            '\u{115f}' | '\u{1160}' | '\u{2028}' | '\u{2029}' | '\u{3164}'
+        )
+}
+
+/// Of those, the ones that take no room.
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
 }

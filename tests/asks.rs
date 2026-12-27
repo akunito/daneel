@@ -2095,6 +2095,74 @@ fn a_wait_right_after_a_prompt_never_takes_last_turns_done() {
     assert!((1..=2).contains(&after), "{after} polls after the set");
 }
 
+/// Least data: with panel.ask_text off the service asks no host for `snapshot5`, though its agent offers it, so no question's text leaves that
+/// host; on, it asks it. A change of the setting counts from the next poll, with no restart. The stand-in is the service's ssh program, which
+/// writes down each call's words.
+#[test]
+fn questions_are_asked_for_only_with_the_setting() {
+    const ON: &str = r#","panel":{"ask_text":true}"#;
+    let Some(l) = Lab::new("askv", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let verbs = l.h.path("verbs");
+    daneel_lab::write_program(
+        &l.h.path("ssh"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\nexec ssh \"$@\"\n",
+            verbs.display()
+        ),
+    );
+    let file = l.h.path("c/daneel/config.json");
+    let off = std::fs::read_to_string(&file).expect("read");
+    let on = off.replacen(r#","ssh""#, &format!(r#"{ON},"ssh""#), 1);
+    assert_ne!(on, off);
+    // renamed over it, as an editor and `daneel config set` do
+    let write = |text: &str| {
+        let new = l.h.path("c/daneel/.new");
+        std::fs::write(&new, text).expect("write");
+        std::fs::rename(&new, &file).expect("rename");
+    };
+    let asked = || -> Vec<String> {
+        std::fs::read_to_string(&verbs)
+            .unwrap_or_default()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| w.starts_with("snapshot"))
+            .map(str::to_owned)
+            .collect()
+    };
+    // eight polls (both hosts') in a row with `verb`, after `from`
+    let settled = |from: usize, verb: &str| {
+        daneel_lab::until(
+            verb,
+            Duration::from_secs(15),
+            Duration::from_millis(20),
+            || {
+                let a = asked();
+                match a.iter().skip(from).rposition(|v| v != verb) {
+                    None if a.len() >= from + 8 => Ok(()),
+                    Some(i) if a.len() >= from + i + 9 => Ok(()),
+                    _ => Err(format!("{a:?}")),
+                }
+            },
+        );
+    };
+    let _service = l.service();
+    settled(0, "snapshot4");
+    let a = asked();
+    assert!(!a.iter().any(|v| v == "snapshot5"), "{a:?}");
+    write(&on);
+    settled(a.len(), "snapshot5");
+    let n = asked().len();
+    write(&off);
+    settled(n, "snapshot4");
+    // one that does not load asks for none
+    write(&on);
+    settled(asked().len(), "snapshot5");
+    let n = asked().len();
+    write("{");
+    settled(n, "snapshot4");
+}
+
 /// End to end through the lab (real sshd, the repo's agent, the service): a pane asks with a question that holds a token. With
 /// panel.ask_text (the asker's own configuration) `daneel asks --json` gives it in `question`, the token taken out where the snapshot arrived
 /// (the transport's redaction, on the service's path), `ls --json` too, and the plain line says it after the fixed words. The same service
@@ -2190,7 +2258,40 @@ fn asks_give_the_question_only_with_the_setting() {
     // answered, @claude_q left as it was: the ask closes, and no pane has a question
     l.set_state("host-a", "busy");
     wait_asks(&l, "answered", |v| v.is_empty());
+    // a poll closes the ask before `ls` has its answer (service.rs watch): the last one still stood there once in 20 slow rounds
+    l.wait("the pane working in ls", |v| {
+        pane_of(v).get("state").and_then(Value::as_str) == Some("working")
+    });
     let (_, v) = l.ls();
     assert_eq!(pane_of(&v).get("question"), Some(&Value::Null), "{v}");
     assert!(!v.to_string().contains("Allow Bash"), "{v}");
+    // given to who asked for it, and written nowhere: no file of the lab (the service's log, its state, the runtime dir) holds the text
+    let holding = |what: &str| {
+        let (mut dirs, mut read, mut found) = (vec![l.h.path("")], 0, Vec::new());
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let Ok(t) = e.file_type() else { continue };
+                if t.is_dir() {
+                    dirs.push(e.path());
+                } else if t.is_file()
+                    && let Ok(b) = std::fs::read(e.path())
+                {
+                    read += 1;
+                    if b.windows(what.len()).any(|w| w == what.as_bytes()) {
+                        found.push(e.path());
+                    }
+                }
+            }
+        }
+        assert!(read > 5, "{read} files read");
+        found
+    };
+    assert_eq!(holding("Allow Bash"), Vec::<std::path::PathBuf>::new());
+    assert_eq!(holding("hunter2"), Vec::<std::path::PathBuf>::new());
+    assert!(
+        holding("\"ask_text\":true")
+            .iter()
+            .any(|f| f.ends_with("config.json")),
+        "the search finds what is there"
+    );
 }

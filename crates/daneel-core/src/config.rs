@@ -93,7 +93,8 @@ pub struct OnOpen {
     /// `panel.groups`: the rows of a group stand under its folder.
     pub groups: bool,
     /// `panel.ask_text`: an asking row shows its agent's question, and `daneel asks` and `ls --json` give it. Off by default: conversation
-    /// text on more screens is the owner's choice. The asker sends it with its request, so the service needs no reload for it.
+    /// text on more screens is the owner's choice. The asker sends it with its request, and the service reads it again
+    /// before a poll (daneel-client ask_text.rs), so it needs no reload for it.
     pub ask_text: bool,
 }
 

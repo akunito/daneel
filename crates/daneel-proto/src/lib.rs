@@ -100,6 +100,8 @@ pub const GROUP_FIELD: &str = "@daneel_group";
 /// Sent only while `@claude` is one of ASKING's words (an option left behind by a hook that did not clear it never shows on a pane that no longer
 /// asks), at most QUESTION_MOST cells (tmux's `=120`), control characters as blanks, QUESTION_CUT after it when it was
 /// longer. Conversation text: the client shows it only where its setting says so (off by default), never logs it, never puts it in the inbox report.
+/// For whoever writes the hook: never cut it below 121 characters. A cut at 120 or less cannot be told from a whole question, and half a token at
+/// its end goes unknown.
 pub const QUESTION_FIELD: &str = "@claude_q";
 
 /// The most of a question that is sent (cells, as tmux counts) and kept (characters).

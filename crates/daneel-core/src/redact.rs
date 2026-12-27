@@ -62,7 +62,7 @@ const KEY_LINES: u32 = 1000;
 const NAME_MAX: usize = 128;
 
 /// Prefixes of known credentials, the kind, and the shortest such token.
-const SHAPES: [(&[u8], &str, usize); 17] = [
+const SHAPES: [(&[u8], &str, usize); 18] = [
     (b"sk-ant-", "anthropic", 20),
     (b"sk-", "openai", 20),
     (b"github_pat_", "github", 30),
@@ -80,6 +80,7 @@ const SHAPES: [(&[u8], &str, usize); 17] = [
     (b"AIza", "google", 39),
     (b"AKIA", "aws", 20),
     (b"ASIA", "aws", 20),
+    (b"AGE-SECRET-KEY-", "age", 30),
 ];
 
 /// The word before `key` in a name that is a key for something else, not a secret.
@@ -113,6 +114,30 @@ fn special(b: &[u8], i: usize) -> bool {
     (c < 0x20 && c != b'\t')
         || c == 0x7f
         || (c == 0xc2 && !b.get(i + 1).is_some_and(|c| (0xa0..=0xbf).contains(c)))
+}
+
+/// The length of an invisible character at `i` (zero-width, bidirectional, soft hyphen, variation selector, tag), 0 for any other: text, so it
+/// stays where nothing is taken out, but matching looks past it, or one inside a token would hide it.
+fn invisible(b: &[u8], i: usize) -> usize {
+    match b[i] {
+        0xc2 if b.get(i + 1) == Some(&0xad) => 2,
+        0xcd if b.get(i + 1) == Some(&0x8f) => 2,
+        0xd8 if b.get(i + 1) == Some(&0x9c) => 2,
+        0xe1 if b[i + 1..].starts_with(&[0xa0, 0x8e]) => 3,
+        0xe2 => match b[i + 1..] {
+            [0x80, 0x8b..=0x8f | 0xaa..=0xae, ..] | [0x81, 0xa0..=0xaf, ..] => 3,
+            _ => 0,
+        },
+        0xef => match b[i + 1..] {
+            [0xbb, 0xbf, ..] | [0xb8, 0x80..=0x8f, ..] => 3,
+            _ => 0,
+        },
+        0xf3 => match b[i + 1..] {
+            [0xa0, 0x80..=0xbf, 0x80..=0xbf, ..] => 4,
+            _ => 0,
+        },
+        _ => 0,
+    }
 }
 
 /// The end of the sequence at `i` (`special(b, i)`), and whether it is a colour (SGR with only digits, `;` and `:`; `ESC [ > 4 ; 2 m` sets a
@@ -289,8 +314,41 @@ fn secret_name(name: &[u8]) -> Option<&'static str> {
 
 /// A value that is only a word for nothing (`true`, `none`), or a reference to another (`$TOKEN`, `${X}`).
 fn not_a_value(v: &[u8]) -> bool {
+    v.first() == Some(&b'$') || nothing_word(v)
+}
+
+/// As `not_a_value`, of a value with a known end (a quoted one): only a reference and nothing more, not one that starts with it (`$X secret`).
+fn not_a_whole_value(v: &[u8]) -> bool {
+    nothing_word(v) || is_reference(v)
+}
+
+/// `$X`, `$1`, `${…}`, `$(…)` and nothing after it.
+fn is_reference(v: &[u8]) -> bool {
+    let (open, close) = match v {
+        [b'$', b'{', ..] => (b'{', b'}'),
+        [b'$', b'(', ..] => (b'(', b')'),
+        [b'$', name @ ..] => {
+            return !name.is_empty()
+                && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
+        }
+        _ => return false,
+    };
+    let mut depth = 0usize;
+    for (i, c) in v.iter().enumerate() {
+        if *c == open {
+            depth += 1;
+        } else if *c == close {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return i + 1 == v.len();
+            }
+        }
+    }
+    false
+}
+
+fn nothing_word(v: &[u8]) -> bool {
     v.is_empty()
-        || v[0] == b'$'
         || [
             &b"true"[..],
             b"false",
@@ -345,9 +403,16 @@ impl Run {
 /// more than a few times over however it repeats a pattern.
 struct Ends {
     run: Run,
-    /// From here on there is no closing `"` (0) or `'` (1).
-    open: [usize; 2],
+    /// From here on there is no closing `"` (0) or `'` (1), nor the `'` of a `$'…'` (2).
+    open: [usize; 3],
+    /// The same for a quote behind backslashes (a string within a string), by their number and the quote.
+    escaped: [[usize; ESCAPES + 1]; 2],
+    /// Where a run's value ends, and whether more than closers and quotes follows it on the line (`goes_on`).
+    after: (usize, bool),
 }
+
+/// Backslashes before a quote that are told apart: 1, 3, 7 and 15 are a string within one, two, three and four others.
+const ESCAPES: usize = 15;
 
 impl Ends {
     fn new() -> Self {
@@ -361,7 +426,9 @@ impl Ends {
                 code: None,
                 not_digit: None,
             },
-            open: [usize::MAX; 2],
+            open: [usize::MAX; 3],
+            escaped: [[usize::MAX; ESCAPES + 1]; 2],
+            after: (usize::MAX, false),
         }
     }
 
@@ -377,7 +444,10 @@ impl Ends {
                 b' ' | b'\t' | b'"' | b'\'' | b';' | b'&' | b'|' | b'`'
             )
         {
-            e += 1;
+            // a shell's escaped blank or separator is of the word
+            let of_it =
+                p[e] == b'\\' && matches!(p.get(e + 1), Some(b' ' | b'\t' | b';' | b'&' | b'|'));
+            e += 1 + usize::from(of_it);
         }
         let mut trim = e;
         while trim > j && matches!(p[trim - 1], b',' | b')' | b']' | b'}') {
@@ -439,13 +509,79 @@ impl Ends {
         p.len()
     }
 
+    /// The end of bash's `$'…'` whose quote is at `q`: a backslash escapes here, as in double quotes.
+    fn ansi(&mut self, p: &[u8], q: usize) -> usize {
+        if q + 1 >= self.open[2] {
+            return p.len();
+        }
+        let mut j = q + 1;
+        while j < p.len() {
+            match p[j] {
+                b'\\' => j += 2,
+                b'\'' => return j,
+                _ => j += 1,
+            }
+        }
+        self.open[2] = q + 1;
+        p.len()
+    }
+
+    /// The end of a string whose opening quote at `q` has `n` backslashes before it (JSON within a string, `"` in `sh -c "…"`): before the
+    /// backslashes of the next such quote with as many or fewer; with more it is a quote inside. Linear: a scan for `n` ends at the latest where
+    /// the next one for `n` starts, and one that found none is remembered.
+    fn escaped(&mut self, p: &[u8], q: usize, n: usize) -> usize {
+        let n = n.min(ESCAPES);
+        let none = &mut self.escaped[usize::from(p[q] == b'\'')][n];
+        if q + 1 >= *none {
+            return p.len();
+        }
+        let mut run = 0;
+        for (j, &c) in p.iter().enumerate().skip(q + 1) {
+            if c == b'\\' {
+                run += 1;
+                continue;
+            }
+            if c == p[q] && run <= n {
+                return j - run;
+            }
+            run = 0;
+        }
+        *none = q + 1;
+        p.len()
+    }
+
     /// A value at `s`: quoted (without its quotes) or bare.
     fn value(&mut self, p: &[u8], s: usize) -> (usize, usize, bool) {
-        if s < p.len() && (p[s] == b'"' || p[s] == b'\'') {
-            (s + 1, self.quoted(p, s).max(s + 1), true)
-        } else {
-            (s, self.bare(p, s), false)
+        let from = s + usize::from(p.get(s) == Some(&b'$'));
+        let mut q = from;
+        while p.get(q) == Some(&b'\\') {
+            q += 1;
         }
+        if !matches!(p.get(q), Some(b'"' | b'\'')) {
+            return (s, self.bare(p, s), false);
+        }
+        let end = if q > from {
+            self.escaped(p, q, q - from)
+        } else if from > s && p[q] == b'\'' {
+            self.ansi(p, q)
+        } else {
+            self.quoted(p, q)
+        };
+        (q + 1, end.max(q + 1), true)
+    }
+
+    /// Whether more than what closes a value follows this run on its line.
+    fn goes_on(&mut self, p: &[u8], run: Run) -> bool {
+        if self.after.0 != run.trim {
+            let more = p[run.trim..].iter().any(|c| {
+                !matches!(
+                    c,
+                    b' ' | b'\t' | b',' | b')' | b']' | b'}' | b'"' | b'\'' | b'`' | b';' | b'\\'
+                )
+            });
+            self.after = (run.trim, more);
+        }
+        self.after.1
     }
 }
 
@@ -498,6 +634,20 @@ fn type_word(v: &[u8]) -> bool {
     .any(|w| v.eq_ignore_ascii_case(w.as_bytes()))
 }
 
+/// A type name that is all the value: what follows it is code's (`password: String, user: String`, `password: str = None`), not a word more
+/// (`password: string theory`).
+fn typed(rest: &[u8]) -> bool {
+    let n = rest
+        .iter()
+        .take(16)
+        .take_while(|c| c.is_ascii_alphabetic() || **c == b'&')
+        .count();
+    type_word(&rest[..n])
+        && !rest[skip_blanks(rest, n)..]
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+}
+
 /// Digits and colons only: a user and group, a port mapping (`-u 1000:1000`, `-p3306:3306`).
 fn numbers(v: &[u8]) -> bool {
     !v.is_empty() && v.iter().all(|c| c.is_ascii_digit() || *c == b':')
@@ -523,6 +673,7 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
     };
     let mut ends = Ends::new();
     let n = p.len();
+    let last = p.trim_ascii_end().len();
     // `-pSECRET` is a password only after mysql's name.
     let mut mysql: Option<bool> = None;
     let mut jwt_end = 0;
@@ -639,7 +790,11 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
                 {
                     let (s, e, quoted) = ends.value(p, skip_blanks(p, e));
                     let v = &p[s..e];
-                    if !not_a_value(v) && (quoted || v.first() != Some(&b'-')) {
+                    if if quoted {
+                        !not_a_whole_value(v)
+                    } else {
+                        !not_a_value(v) && v.first() != Some(&b'-')
+                    } {
                         push(s, e, kind);
                     }
                 }
@@ -694,6 +849,10 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
             let quoted_name = j > 0 && (p[j - 1] == b'"' || p[j - 1] == b'\'');
             if quoted_name {
                 j -= 1;
+                // JSON within a string
+                while j > 0 && i - j < NAME_MAX && p[j - 1] == b'\\' {
+                    j -= 1;
+                }
             }
             let name_end = j;
             while j > 0 && name_end - j <= NAME_MAX && name_byte(p[j - 1]) {
@@ -712,12 +871,22 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
                 let v = &p[s..e];
                 let shell = c == b'=' && !spaced && !quoted_name;
                 // a type is no secret, quoted as a schema or a log writes it (audit: `token: "string"` went once a bare token was a name)
-                if !not_a_value(v) && !type_word(v) && (shell || strong || v.len() >= 4) {
+                if !not_a_whole_value(v) && !type_word(v) && (shell || strong || v.len() >= 4) {
                     push(s, e, kind);
                 }
                 continue;
             }
             let run = ends.run(p, s);
+            // `password: a b`: how far an unquoted value goes after a colon cannot be told, so all the rest of the line is the value. Text that is
+            // hidden without need costs little, half a passphrase shown is the secret. Not a reference or a type alone.
+            if c == b':' && ends.goes_on(p, run) {
+                let rest = &p[s..last];
+                if !is_reference(rest) && !typed(rest) {
+                    push(s, last, kind);
+                    // the rest of the line is taken
+                    return;
+                }
+            }
             // `NAME=value` as a shell has it; `password=password)` is a call's argument.
             let shell = c == b'=' && !spaced && !quoted_name && s == i + 1 && run.trim == run.end;
             let e = if shell { e } else { run.trim.max(s) };
@@ -737,6 +906,48 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
             }
         }
     }
+}
+
+/// Where a private key starts in a text whose lines were joined into one (a question): PEM's header with its dashes, in any case, ssh.com's
+/// `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY`, PuTTY's file. Read without blanks, U+FFFD and drawn lines, which a break inside the header became.
+/// `Redactor` is made for lines, and reads a header with more after it as code that names one.
+pub fn key_start(text: &str) -> Option<usize> {
+    let pem = find_loose(text, "--BEGIN").and_then(|(start, end)| {
+        find_loose(&text[end..], "PRIVATEKEY")?;
+        Some(
+            text[..start]
+                .trim_end_matches(|c| c == '-' || between(c))
+                .len(),
+        )
+    });
+    ["PuTTY-User-Key-File", "Private-Lines:"]
+        .iter()
+        .filter_map(|n| find_loose(text, n).map(|(start, _)| start))
+        .chain(pem)
+        .min()
+}
+
+fn between(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{fffd}' | '|' | '\u{2500}'..='\u{257f}')
+}
+
+/// The first `needle` (ASCII, any case) whatever `between` characters stand inside it: its start and end.
+fn find_loose(text: &str, needle: &str) -> Option<(usize, usize)> {
+    text.char_indices().find_map(|(start, c)| {
+        if between(c) {
+            return None;
+        }
+        let mut left = text[start..].char_indices().filter(|(_, c)| !between(*c));
+        let mut end = start;
+        for n in needle.chars() {
+            let (i, c) = left.next()?;
+            if !c.eq_ignore_ascii_case(&n) {
+                return None;
+            }
+            end = start + i + 1;
+        }
+        Some((start, end))
+    })
 }
 
 /// The key markers of a line, in order: `-----BEGIN … PRIVATE KEY…-----` (true) and `-----END …` (false), with where each starts and ends. Linear:
@@ -956,7 +1167,7 @@ impl Redactor {
             self.found.add("too_long");
             return true;
         }
-        let raw = !(0..line.len()).any(|i| special(line, i));
+        let raw = !(0..line.len()).any(|i| special(line, i) || invisible(line, i) > 0);
         let p: &[u8] = if raw {
             line
         } else {
@@ -970,6 +1181,8 @@ impl Redactor {
                     } else {
                         i + 1
                     };
+                } else if let n @ 1.. = invisible(line, i) {
+                    i += n;
                 } else {
                     self.plain.push(line[i]);
                     self.at.push(i as u32);
@@ -1034,6 +1247,19 @@ impl Redactor {
                     self.key_prefix.extend_from_slice(&p[..b]);
                     blocks += 1;
                 }
+            }
+            // PuTTY's key file: base64 lines after their count
+            if self.in_key.is_none()
+                && let Some(b) = find(p, b"Private-Lines:", from)
+                && let count = p[b + 14..].trim_ascii()
+                && !count.is_empty()
+                && count.iter().all(u8::is_ascii_digit)
+            {
+                self.spans.push((b as u32, p.len() as u32, "private_key"));
+                self.in_key = Some(0);
+                self.key_prefix.clear();
+                self.key_prefix.extend_from_slice(&p[..b]);
+                blocks += 1;
             }
             for _ in 0..blocks {
                 self.found.add("private_key");
@@ -1390,10 +1616,7 @@ mod tests {
             ("token=abc", "token=«redacted:token»"),
             // accepted: prose hidden as well
             ("token: expired", "token: «redacted:token»"),
-            (
-                "Token: invalid or expired",
-                "Token: «redacted:token» or expired",
-            ),
+            ("Token: invalid or expired", "Token: «redacted:token»"),
             ("access token: refreshed", "access token: «redacted:token»"),
             ("Token: Bearer", "Token: «redacted:token»"),
             // as for a password: under four bytes, code, a placeholder, a count, a reference
@@ -1442,6 +1665,126 @@ mod tests {
             assert_eq!(got, want, "{line}");
             assert!(!got.contains(secret), "{line}");
         }
+    }
+
+    /// Values of several words, in the quoting they come in (audit, each shown in clear before): JSON within a string, once and twice; bash's
+    /// `$'…'`; a string that only starts with a reference; an escaped blank; a YAML value or a person's `password: …` with none at all.
+    #[test]
+    fn a_value_of_several_words_goes_whole() {
+        for (line, want) in [
+            (
+                r#"{\"password\": \"abc def\", \"n\": 1}"#,
+                r#"{\"password\": \"«redacted:password»\", \"n\": 1}"#,
+            ),
+            (
+                r#"\\\"password\\\": \\\"abc def\\\", x"#,
+                r#"\\\"password\\\": \\\"«redacted:password»\\\", x"#,
+            ),
+            (
+                r#"\"password\": \"ab \\\"cd\\\" ef\", x"#,
+                r#"\"password\": \"«redacted:password»\", x"#,
+            ),
+            (
+                r#"sh -c "PASSWORD=\"a b\" run""#,
+                r#"sh -c "PASSWORD=\"«redacted:password»\" run""#,
+            ),
+            ("PASSWORD=$'a b' run", "PASSWORD=$'«redacted:password»' run"),
+            (
+                r"PASSWORD=$'a\'b c' run",
+                "PASSWORD=$'«redacted:password»' run",
+            ),
+            (
+                "PASSWORD=\"$X secret\" run",
+                "PASSWORD=\"«redacted:password»\" run",
+            ),
+            (
+                "PASSWORD=\"${X}secret\" run",
+                "PASSWORD=\"«redacted:password»\" run",
+            ),
+            (
+                "tool --password \"$X secret\" run",
+                "tool --password \"«redacted:password»\" run",
+            ),
+            (
+                "tool --password $'a b' run",
+                "tool --password $'«redacted:password»' run",
+            ),
+            (r"PASSWORD=a\ b run", "PASSWORD=«redacted:password» run"),
+            (
+                r"tool --password a\ b run",
+                "tool --password «redacted:password» run",
+            ),
+            ("password: a b", "password: «redacted:password»"),
+            ("password: no way in", "password: «redacted:password»"),
+            ("password: string theory", "password: «redacted:password»"),
+            ("password: abc;def", "password: «redacted:password»"),
+            ("password: a.b c  ", "password: «redacted:password»  "),
+            ("api_key: some words", "api_key: «redacted:api_key»"),
+        ] {
+            assert_eq!(text(line), want, "{line}");
+        }
+        // a reference alone, a type in a signature
+        for line in [
+            "PASSWORD=\"$X\"",
+            "PASSWORD=\"${X}\"",
+            "PASSWORD=\"$(pass show it)\"",
+            r#"{\"token\": \"string\"}"#,
+            "token: ${{ secrets.GITHUB_TOKEN }}",
+            "fn login(password: &str) -> bool {",
+            "    password: String, // what the user typed",
+            "def login(password: str = None):",
+        ] {
+            assert_eq!(text(line), line, "{line}");
+        }
+    }
+
+    /// An invisible character inside a name or a token does not hide it; elsewhere it stays (an emoji's joiner is text).
+    #[test]
+    fn an_invisible_character_hides_nothing() {
+        for z in [
+            "\u{200b}",
+            "\u{200d}",
+            "\u{2060}",
+            "\u{feff}",
+            "\u{ad}",
+            "\u{202e}",
+            "\u{61c}",
+            "\u{34f}",
+            "\u{180e}",
+            "\u{fe0f}",
+            "\u{e0041}",
+        ] {
+            let got = text(&format!("push ghp_0123456789{z}abcdefghijklmnopqrstuv on"));
+            assert_eq!(got, "push «redacted:github» on", "{z:?}");
+            let got = text(&format!("PASS{z}WORD=hun{z}ter22"));
+            assert!(got.ends_with("=«redacted:password»"), "{z:?}: {got}");
+            let plain = format!("a{z}b c");
+            assert_eq!(text(&plain), plain);
+        }
+        assert_eq!(
+            text("\u{1f469}\u{200d}\u{1f4bb} ok"),
+            "\u{1f469}\u{200d}\u{1f4bb} ok"
+        );
+    }
+
+    /// age's identities, and PuTTY's key file: its lines after `Private-Lines:`, which name no key type.
+    #[test]
+    fn age_and_putty_keys() {
+        let age = concat!("AGE-SECRET", "-KEY-1QZ9QZ9QZ9QZ9QZ9QZ9QZ9QZ9QZ9QZ9");
+        assert_eq!(text(&format!("x {age} y")), "x «redacted:age» y");
+        let (got, found) = run(
+            Keep::Text,
+            "Public-Lines: 1\nAAAAB3Nz\nPrivate-Lines: 2\nMIIEowIBAAKCAQEAq9xGd0b1\nQ8w==\nPrivate-MAC: x\nafter\n",
+        );
+        assert_eq!(
+            got,
+            "Public-Lines: 1\nAAAAB3Nz\n«redacted:private_key»\nPrivate-MAC: x\nafter\n"
+        );
+        assert_eq!(found.0, vec![("private_key", 1)]);
+        assert_eq!(
+            text("Private-Lines: and more words"),
+            "Private-Lines: and more words"
+        );
     }
 
     /// Each secret at the start, middle and end of a line, inside colours and with a colour inside it: the secret's bytes never reach the file, the
@@ -1670,6 +2013,16 @@ mod tests {
             "eyJ.",
             "a://b",
             "AAAAAAAA",
+            "token:\\\"",
+            "token:\\\\\\\"x\\\"",
+            "PASSWORD=$'",
+            "PASSWORD=\"${",
+            "PASSWORD=a\\ ",
+            "token:)",
+            "token: ",
+            "token:a ",
+            "\\\\\\\\",
+            "a\u{200b}",
         ] {
             let took = time(&unit.repeat(size / unit.len()));
             // Measured: about 2× at most; quadratic was 10 000× (44 s against 3 ms).

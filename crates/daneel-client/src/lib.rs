@@ -10,6 +10,7 @@
 )]
 
 pub mod again;
+mod ask_text;
 pub mod asks;
 mod asleep;
 mod bar;
@@ -229,7 +230,8 @@ fn ask_all<'c>(
                 std::thread::Builder::new().spawn_scoped(s, move || {
                     // snapshot2 where the agent knows it, snapshot from one of before
                     if verb == "snapshot" {
-                        agents.snapshot(h)
+                        // no question: `ls` without the service gives none (list.rs), as no marks are known here
+                        agents.snapshot(h, false)
                     } else {
                         agents.ask(h, verb)
                     }

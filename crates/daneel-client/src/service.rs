@@ -906,9 +906,11 @@ fn start<'s, T: Send + 's>(
 }
 
 /// Runs until the process is killed.
-/// `running`: one JSON line of what it runs, key by key (`config diff`), answered to a bare `config` line.
+/// `running`: one JSON line of what it runs, key by key (`config diff`), answered to a bare `config` line. `settings`: where `config` came from,
+/// a directory or one file, for what is read again (ask_text.rs).
 pub fn serve(
     config: &Config,
+    settings: &Path,
     runtime: &Path,
     running: &str,
 ) -> Result<std::convert::Infallible, Error> {
@@ -924,6 +926,7 @@ pub fn serve(
         ));
     }
     let agents = Agents::new(config, Role::Ctl, Some(runtime));
+    let ask_text = crate::ask_text::AskText::new(settings);
     let (listener, _lock) = listen(runtime)?;
     let log: Log = Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client"));
     let states: Vec<Mutex<State>> = hosts
@@ -1098,8 +1101,17 @@ pub fn serve(
         }
         for (at, (host, state)) in hosts.iter().zip(&states).enumerate() {
             let (agents, log, changed, toasting) = (&agents, &log, &changed, &toasting);
+            let ask_text = &ask_text;
             start(s, log, &host.name, move || {
-                watch(config, agents, (at, host), state, changed, log, toasting)
+                watch(
+                    config,
+                    (agents, ask_text),
+                    (at, host),
+                    state,
+                    changed,
+                    log,
+                    toasting,
+                )
             });
         }
         loop {
@@ -1945,7 +1957,7 @@ impl Changed {
 
 fn watch(
     config: &Config,
-    agents: &Agents,
+    (agents, ask_text): (&Agents, &crate::ask_text::AskText),
     (at, host): (usize, &Host),
     state: &Mutex<State>,
     changed: &Changed,
@@ -1968,7 +1980,7 @@ fn watch(
     loop {
         let (start, boot) = (Instant::now(), since_boot());
         // numbered as it starts: `daneel wait state` takes a state only from a poll that started after the wait began
-        let (poll, answer) = numbered(state, || agents.snapshot(host));
+        let (poll, answer) = numbered(state, || agents.snapshot(host, ask_text.wanted()));
         let now = Instant::now();
         // Only changes are logged: at one line a poll a host would fill 20 MB a day.
         let code = answer.as_ref().err().map(|e| e.code);

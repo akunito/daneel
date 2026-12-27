@@ -70,8 +70,11 @@ impl<'a> Agents<'a> {
     /// (snapshot3's and each window's group), `snapshot3` where it offered that (and
     /// whether a shell in front is the pane's own), `snapshot2` (a pane's death
     /// and an agent in its start command, for daneel-core's believe), or `snapshot` from an agent of before, whose panes then say neither.
-    pub fn snapshot(&self, host: &Host) -> Result<Reply, Error> {
-        let mut r = snapshot_with(&self.old, &host.name, |verb| self.ask(host, verb));
+    /// `questions`: panel.ask_text; without it `snapshot5` is never asked, so that no question's text leaves the host for nobody.
+    pub fn snapshot(&self, host: &Host, questions: bool) -> Result<Reply, Error> {
+        let mut r = snapshot_with(&self.old, &host.name, questions, |verb| {
+            self.ask(host, verb)
+        });
         if let Ok(r) = &mut r {
             redact_questions(r);
         }
@@ -110,49 +113,16 @@ fn redact_questions(r: &mut Reply) {
     for p in &mut r.panes {
         let Some(q) = &p.question else { continue };
         out.clear();
-        let key = private_key(q);
+        let key = daneel_core::redact::key_start(q);
         daneel_core::redact::Redactor::new(daneel_core::redact::Keep::Text, true)
             .line(&q.as_bytes()[..key.unwrap_or(q.len())], &mut out);
         if key.is_some() {
+            out.truncate(out.trim_ascii_end().len());
             out.extend_from_slice(" «redacted:private_key»".as_bytes());
         }
         p.question =
             Some(String::from_utf8_lossy(&out).trim().to_owned()).filter(|q| !q.is_empty());
     }
-}
-
-/// Where a private key's header starts, its dashes included: `-----BEGIN … PRIVATE KEY`, `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY`. Read without
-/// blanks and U+FFFD: a line break inside the header is one of them by now.
-fn private_key(q: &str) -> Option<usize> {
-    let (start, end) = find_loose(q, "--BEGIN")?;
-    find_loose(&q[end..], "PRIVATEKEY")?;
-    Some(
-        q[..start]
-            .trim_end_matches(|c| c == '-' || between(c))
-            .len(),
-    )
-}
-
-fn between(c: char) -> bool {
-    c.is_whitespace() || c == '\u{fffd}'
-}
-
-/// The first `needle` (ASCII) in `q` whatever `between` characters stand inside it: its start and end.
-fn find_loose(q: &str, needle: &str) -> Option<(usize, usize)> {
-    q.char_indices()
-        .filter(|(_, c)| needle.starts_with(*c))
-        .find_map(|(start, _)| {
-            let mut left = q[start..].char_indices().filter(|(_, c)| !between(*c));
-            let mut end = start;
-            for n in needle.chars() {
-                let (i, c) = left.next()?;
-                if c != n {
-                    return None;
-                }
-                end = start + i + 1;
-            }
-            Some((start, end))
-        })
 }
 
 /// An agent of before refuses a verb it does not know so, on a login of the user's and on the polling key's forced command alike.
@@ -170,11 +140,12 @@ struct Verbs {
     offers5: Vec<String>,
 }
 
-/// The newest snapshot a host's agent takes: `snapshot5`, else `snapshot4`, else `snapshot3`, once an answer offered it (the first poll of a new agent asks `snapshot2`, which
+/// The newest snapshot a host's agent takes: `snapshot5` where `questions` are wanted, else `snapshot4`, else `snapshot3`, once an answer offered it (the first poll of a new agent asks `snapshot2`, which
 /// every agent of believable states answers), back to `snapshot2` when it is refused (an agent put back), and `snapshot` for an agent of before.
 fn snapshot_with(
     old: &std::sync::Mutex<Verbs>,
     host: &str,
+    questions: bool,
     ask: impl Fn(&str) -> Result<Reply, Error>,
 ) -> Result<Reply, Error> {
     let lock = || {
@@ -207,7 +178,7 @@ fn snapshot_with(
             }
         }
     };
-    if lock().offers5.iter().any(|h| h == host) {
+    if questions && lock().offers5.iter().any(|h| h == host) {
         match ask("snapshot5") {
             Err(e) if unknown_verb(&e) => lock().offers5.retain(|h| h != host),
             r => {
@@ -291,17 +262,17 @@ mod snapshot_tests {
                 }
             }
         };
-        assert!(snapshot_with(&old, "host-a", ask(false)).is_ok());
-        assert!(snapshot_with(&old, "host-a", ask(false)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(false)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(false)).is_ok());
         assert_eq!(*asked.borrow(), ["snapshot2", "snapshot", "snapshot"]);
         // another host is not taken for this one
         asked.borrow_mut().clear();
-        assert!(snapshot_with(&old, "host-b", ask(true)).is_ok());
+        assert!(snapshot_with(&old, "host-b", true, ask(true)).is_ok());
         assert_eq!(*asked.borrow(), ["snapshot2"]);
         // updated: its snapshot offers snapshot2, which the next poll asks
         asked.borrow_mut().clear();
-        assert!(snapshot_with(&old, "host-a", ask(true)).is_ok());
-        assert!(snapshot_with(&old, "host-a", ask(true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(true)).is_ok());
         assert_eq!(*asked.borrow(), ["snapshot", "snapshot2"]);
         // negative: a host that does not answer is that answer
         asked.borrow_mut().clear();
@@ -312,7 +283,7 @@ mod snapshot_tests {
                 "the host did not answer in time",
             ))
         };
-        let e = snapshot_with(&old, "host-c", down).expect_err("down");
+        let e = snapshot_with(&old, "host-c", true, down).expect_err("down");
         assert_eq!(
             (e.code, asked.borrow().len()),
             (daneel_core::Code::HostTimeout, 1)
@@ -340,23 +311,23 @@ mod snapshot_tests {
         };
         let new = "hello,snapshot,snapshot2,snapshot3";
         for _ in 0..3 {
-            assert!(snapshot_with(&old, "host-a", ask(new, false)).is_ok());
+            assert!(snapshot_with(&old, "host-a", true, ask(new, false)).is_ok());
         }
         assert_eq!(*asked.borrow(), ["snapshot2", "snapshot3", "snapshot3"]);
         // put back: refused, then snapshot2 at once, and snapshot2 after
         asked.borrow_mut().clear();
         let back = "hello,snapshot,snapshot2";
-        assert!(snapshot_with(&old, "host-a", ask(back, true)).is_ok());
-        assert!(snapshot_with(&old, "host-a", ask(back, true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(back, true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(back, true)).is_ok());
         assert_eq!(*asked.borrow(), ["snapshot3", "snapshot2", "snapshot2"]);
         // offered again, then an answer of snapshot3 that no longer offers it
         asked.borrow_mut().clear();
-        assert!(snapshot_with(&old, "host-a", ask(new, false)).is_ok());
-        assert!(snapshot_with(&old, "host-a", ask(back, false)).is_ok());
-        assert!(snapshot_with(&old, "host-a", ask(back, false)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(new, false)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(back, false)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(back, false)).is_ok());
         assert_eq!(*asked.borrow(), ["snapshot2", "snapshot3", "snapshot2"]);
         // negative: a host that does not answer snapshot3 is that answer
-        assert!(snapshot_with(&old, "host-a", ask(new, false)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(new, false)).is_ok());
         asked.borrow_mut().clear();
         let down = |verb: &str| -> Result<Reply, Error> {
             asked.borrow_mut().push(verb.to_owned());
@@ -365,7 +336,7 @@ mod snapshot_tests {
                 "the host did not answer in time",
             ))
         };
-        let e = snapshot_with(&old, "host-a", down).expect_err("down");
+        let e = snapshot_with(&old, "host-a", true, down).expect_err("down");
         assert_eq!(
             (e.code, asked.borrow().clone()),
             (daneel_core::Code::HostTimeout, vec!["snapshot3".to_owned()])
@@ -455,6 +426,8 @@ mod snapshot_tests {
             "https://deploy:Zq9Zq9Zq9Zq9Zq9@host-a/x",
             "eyJZq9Zq9Zq9Zq9.Zq9Zq9Zq9Zq9.Zq9Zq9Zq9",
             "AKIAZQ9ZQ9ZQ9ZQ9ZQ9Z",
+            concat!("AGE-SECRET", "-KEY-1ZQ9ZQ9ZQ9ZQ9ZQ9ZQ9ZQ9ZQ9ZQ9"),
+            "ghp_Zq9Zq9Zq9Zq9\u{200b}Zq9Zq9Zq9Zq9Zq9Zq9Zq9Zq9",
         ] {
             for lead in 60..120 {
                 let q = format!("{} {secret} tail", "\u{e9}".repeat(lead));
@@ -484,12 +457,16 @@ mod snapshot_tests {
             format!("-----BEGIN OPENSSH {pk}-----"),
             format!("-----BEGIN PGP {pk} BLOCK-----"),
             format!("---- BEGIN SSH2 ENCRYPTED {pk} ----"),
+            format!("-----begin rsa {}-----", pk.to_lowercase()),
+            "PuTTY-User-Key-File-3: ssh-ed25519".to_owned(),
+            "Private-Lines: 4".to_owned(),
         ] {
             let mut all = vec![header.clone()];
             for i in 1..header.len() {
                 all.push(format!("{}\n{}", &header[..i], &header[i..]));
                 all.push(format!("{}\r\n{}", &header[..i], &header[i..]));
                 all.push(format!("{}\u{200b}{}", &header[..i], &header[i..]));
+                all.push(format!("{}\u{2502}{}", &header[..i], &header[i..]));
             }
             for h in all {
                 for join in ["\n", " ", "\\n", ""] {
@@ -537,23 +514,47 @@ mod snapshot_tests {
         };
         let five = "hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5";
         for _ in 0..3 {
-            assert!(snapshot_with(&old, "host-a", ask(five, false)).is_ok());
+            assert!(snapshot_with(&old, "host-a", true, ask(five, false)).is_ok());
         }
         assert_eq!(*asked.borrow(), ["snapshot2", "snapshot5", "snapshot5"]);
         asked.borrow_mut().clear();
         let four = "hello,snapshot,snapshot2,snapshot3,snapshot4";
-        assert!(snapshot_with(&old, "host-a", ask(four, true)).is_ok());
-        assert!(snapshot_with(&old, "host-a", ask(four, true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(four, true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(four, true)).is_ok());
         assert_eq!(*asked.borrow(), ["snapshot5", "snapshot4", "snapshot4"]);
         let only4 = std::sync::Mutex::new(Verbs::default());
         asked.borrow_mut().clear();
         for _ in 0..3 {
-            assert!(snapshot_with(&only4, "host-b", ask(four, false)).is_ok());
+            assert!(snapshot_with(&only4, "host-b", true, ask(four, false)).is_ok());
         }
         assert!(
             !asked.borrow().iter().any(|v| v == "snapshot5"),
             "{:?}",
             asked.borrow()
+        );
+    }
+
+    /// Without the questions wanted, an agent that offers snapshot5 is asked snapshot4; wanted from one poll on, snapshot5 at that poll, and back.
+    #[test]
+    fn snapshot5_is_asked_only_for_wanted_questions() {
+        let old = std::sync::Mutex::new(Verbs::default());
+        let asked = RefCell::new(Vec::new());
+        for questions in [false, false, true, true, false] {
+            let r = snapshot_with(&old, "host-a", questions, |verb| {
+                asked.borrow_mut().push(verb.to_owned());
+                reply("hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5")
+            });
+            assert!(r.is_ok());
+        }
+        assert_eq!(
+            *asked.borrow(),
+            [
+                "snapshot2",
+                "snapshot4",
+                "snapshot5",
+                "snapshot5",
+                "snapshot4"
+            ]
         );
     }
 
@@ -575,19 +576,19 @@ mod snapshot_tests {
         };
         let four = "hello,snapshot,snapshot2,snapshot3,snapshot4";
         for _ in 0..3 {
-            assert!(snapshot_with(&old, "host-a", ask(four, false)).is_ok());
+            assert!(snapshot_with(&old, "host-a", true, ask(four, false)).is_ok());
         }
         assert_eq!(*asked.borrow(), ["snapshot2", "snapshot4", "snapshot4"]);
         asked.borrow_mut().clear();
         let three = "hello,snapshot,snapshot2,snapshot3";
-        assert!(snapshot_with(&old, "host-a", ask(three, true)).is_ok());
-        assert!(snapshot_with(&old, "host-a", ask(three, true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(three, true)).is_ok());
+        assert!(snapshot_with(&old, "host-a", true, ask(three, true)).is_ok());
         assert_eq!(*asked.borrow(), ["snapshot4", "snapshot3", "snapshot3"]);
         // negative: offering only snapshot3, it is never asked snapshot4
         let only3 = std::sync::Mutex::new(Verbs::default());
         asked.borrow_mut().clear();
         for _ in 0..3 {
-            assert!(snapshot_with(&only3, "host-b", ask(three, false)).is_ok());
+            assert!(snapshot_with(&only3, "host-b", true, ask(three, false)).is_ok());
         }
         assert!(
             !asked.borrow().iter().any(|v| v == "snapshot4"),

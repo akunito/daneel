@@ -732,7 +732,11 @@ fn run(a: &Args) -> Result<Output, Error> {
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let l = layers(a)?;
             let c = l.config()?;
-            match daneel_client::serve(&c, &runtime, &running_line(&l)?)? {}
+            let settings = match &a.config {
+                Some(f) => std::path::PathBuf::from(f),
+                None => dir()?,
+            };
+            match daneel_client::serve(&c, &settings, &runtime, &running_line(&l)?)? {}
         }
         #[cfg(feature = "client")]
         ["panel", state @ ..] if !a.json && state.len() <= 1 => {

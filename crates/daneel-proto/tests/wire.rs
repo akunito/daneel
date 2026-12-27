@@ -453,9 +453,22 @@ fn a_cut_question_loses_its_partial_word() {
         Some(fill(38, "").trim_end()),
         "exactly the bound"
     );
-    // blanks at the ends are not a cut
-    let blanks = format!("  {}{}", fill(38, "xxxxx"), " ".repeat(40));
-    assert_eq!(q(&blanks).as_deref(), Some(&*fill(38, "xxxxx")));
+    // blanks count: a hook that cut at the bound counted them too
+    assert_eq!(
+        q(&format!("  {}", fill(38, "half"))).as_deref(),
+        Some(fill(38, "").trim_end())
+    );
+    assert_eq!(
+        q(&format!("push{}ghp_abc", " ".repeat(109))).as_deref(),
+        Some("push")
+    );
+    let blanks = format!(" {}{}", fill(38, "xxx"), " ".repeat(40));
+    assert_eq!(q(&blanks).as_deref(), Some(&*fill(38, "xxx")));
+    // an invisible character is dropped, so that it splits no token
+    assert_eq!(
+        q("ghp_ab\u{200b}cd e\u{202e}f").as_deref(),
+        Some("ghp_abcd ef")
+    );
     // multi-byte: cut between characters, a wide sentence at its punctuation, one without any gone
     let wide = "\u{8a31}\u{53ef}\u{3002}\u{5b9f}\u{884c}\u{1}";
     assert_eq!(q(wide).as_deref(), Some("\u{8a31}\u{53ef}\u{3002}"));
