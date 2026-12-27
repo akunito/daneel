@@ -74,8 +74,9 @@ usage: daneel [--json] [--config FILE] COMMAND
                           after the wait began; --timeout SECONDS (1 to 86400; none: no end), then exit 124. It only watches:
                           nothing is ever answered, typed or pasted into a pane
   wait state HOST SERVER PANE --until STATES  until that pane's agent reports one of STATES (a comma list of done, asks, idle,
-                          busy, error, wait: idle), then that state, one line (--json: one object); at once when it is already in one;
-                          only the agent's own state counts, never quiet output. wait done HOST SERVER PANE: --until done. --timeout
+                          busy, error, wait: idle), then that state, one line (--json: one object); a state counts only from a poll
+                          that started after the wait began (already there: at the next poll), and only the agent's own state, never
+                          quiet output. wait done HOST SERVER PANE: --until done. --timeout
                           SECONDS, then 124; exit 8 when it can no longer be known: its host stops answering, the pane closes, its tmux
                           server is another one
   private HOST SERVER PANE on|off  that pane's asks private, or not: with asks.reviewer set, every caller but a shell's pane of this

@@ -1837,7 +1837,7 @@ fn wait_done_ends_within_a_poll_of_the_agents_done() {
     let pane: i64 = p.parse().expect("pane");
     l.set_state("host-a", "busy");
     seen_as(&l, "host-a", pane, "working");
-    // already there: at once, before the wait's first step of 500 ms
+    // already there: at the first poll that started after the wait began (500 ms, its ssh at most 600), one step of the wait after it
     let t = Instant::now();
     let (rc, v) = run(
         &l,
@@ -1853,7 +1853,7 @@ fn wait_done_ends_within_a_poll_of_the_agents_done() {
     );
     assert_eq!((rc, reached(&v)), (Some(0), Some("busy")), "{v}");
     assert!(
-        t.elapsed() < Duration::from_millis(450),
+        t.elapsed() < Duration::from_millis(2600),
         "{:?}",
         t.elapsed()
     );
@@ -2062,4 +2062,37 @@ fn wait_state_is_not_known_when_its_pane_cannot_be() {
     l.h.start_tmux("host-a");
     not_known(&ended(waiting, Duration::from_secs(10)), "server");
     assert_ne!(s, server(&l, "host-a"));
+}
+
+/// The audit's false done: right after a prompt the service still holds last turn's answer, `done`, fresh by the stale rule until its next
+/// poll (3 s here). A `wait done` begun then, the pane busy again, takes no state from that answer: only from a poll that started after the
+/// wait began. It ends when done is set again.
+#[test]
+fn a_wait_right_after_a_prompt_never_takes_last_turns_done() {
+    let Some(l) = Lab::new("waitprompt", r#"{"interval_ms":3000,"timeout_ms":1000}"#) else {
+        return;
+    };
+    let p = pane_id(&l, "host-a", "main:0").to_string();
+    let pane: i64 = p.parse().expect("pane");
+    let s = server(&l, "host-a");
+    l.set_state("host-a", "done");
+    let _service = l.service();
+    // just after the poll that saw it
+    seen_as(&l, "host-a", pane, "done");
+    // the prompt: the agent works again; the service's answer says done until its next poll
+    l.set_state("host-a", "busy");
+    let mut waiting = spawn_wait(&l, &["done", "host-a", &s, &p, "--timeout", "30"]);
+    std::thread::sleep(Duration::from_millis(4000)); // sleep: past the next poll, that it keeps waiting through last turn's done is what is tested
+    if waiting.try_wait().expect("wait").is_some() {
+        let o = waiting.wait_with_output().expect("output");
+        panic!("the wait took last turn's done: {:?}", envelope(&o));
+    }
+    let set = Instant::now();
+    l.set_state("host-a", "done");
+    let o = ended(waiting, Duration::from_secs(15));
+    let took = set.elapsed();
+    let (rc, v) = envelope(&o);
+    assert_eq!((rc, reached(&v)), (Some(0), Some("done")), "{v}");
+    // the next poll (3 s, its ssh at most 1 s) and one step of the wait
+    assert!(took < Duration::from_millis(5500), "{took:?}");
 }

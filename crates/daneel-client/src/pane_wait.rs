@@ -69,12 +69,20 @@ pub struct Seen {
     pub server: Option<(u32, u64)>,
     /// The pane is in that answer, on that server.
     pub found: bool,
+    /// Lines were left out of that answer (a bad line, past MAX_PANES): a pane it lacks may be there still.
+    pub partial: bool,
     /// Its state as judged: none when its agent ended or says none.
     pub state: Option<AgentState>,
     /// Seconds since its host last answered the service; none since the service started.
     pub answered_s: Option<i64>,
     /// The asks' rule (service.rs `stale_after`): not answered within three polls, and never less than 5 s.
     pub stale: bool,
+    /// The number of the host's poll that answer came from (0: none), and how many of its polls had started when the service answered, both
+    /// counted by the service in its run.
+    pub poll: u64,
+    pub polls: u64,
+    /// The service's run (its process id and start): another one counts its polls from 0.
+    pub run: (u32, i64),
 }
 
 impl Seen {
@@ -88,9 +96,16 @@ impl Seen {
             }
             _ => return None,
         };
+        let count = |k| {
+            v.get(k)
+                .and_then(Value::as_i64)
+                .and_then(|n| u64::try_from(n).ok())
+        };
+        let (pid, at) = v.get("run")?.as_str()?.split_once('-')?;
         Some(Seen {
             server,
             found: v.get("found")?.as_bool()?,
+            partial: v.get("partial")?.as_bool()?,
             // a word this version does not know is no state: never one waited for
             state: v
                 .get("state")
@@ -98,6 +113,9 @@ impl Seen {
                 .and_then(AgentState::from_wire),
             answered_s: v.get("answered_s").and_then(Value::as_i64),
             stale: v.get("stale")?.as_bool()?,
+            poll: count("poll")?,
+            polls: count("polls")?,
+            run: (pid.parse().ok()?, at.parse().ok()?),
         })
     }
 }
@@ -122,19 +140,45 @@ pub enum Step {
     Gone(Gone),
 }
 
+/// Where the wait began on the service's count of the host's polls: the `polls` of its first answer, in that run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Began {
+    run: (u32, i64),
+    polls: u64,
+}
+
+impl Began {
+    pub fn at(first: &Seen) -> Began {
+        Began {
+            run: first.run,
+            polls: first.polls,
+        }
+    }
+}
+
 /// One answer against what is waited for. Freshness first: a stale answer may show a state that is over, so it ends nothing but the wait.
-pub fn step(seen: &Seen, server: (u32, u64), until: Until) -> Step {
+/// Then only an answer of a poll that started after the wait began counts, for a state, a closed pane or another server alike: the service
+/// holds an answer up to `stale_after` old and fresh, so a wait begun right after a prompt saw last turn's `done` in it (audit of the first
+/// version). Another run of the service started after the wait began: every poll of it counts.
+pub fn step(seen: &Seen, began: Began, server: (u32, u64), until: Until) -> Step {
     if seen.answered_s.is_none() {
         return Step::NotYet;
     }
     if seen.stale {
         return Step::Gone(Gone::Silent);
     }
+    if seen.run == began.run && seen.poll <= began.polls {
+        return Step::Wait;
+    }
     if seen.server != Some(server) {
         return Step::Gone(Gone::Server);
     }
     if !seen.found {
-        return Step::Gone(Gone::Closed);
+        return if seen.partial {
+            Step::Wait
+        } else {
+            Step::Gone(Gone::Closed)
+        };
     }
     match seen.state {
         Some(s) if until.holds(s) => Step::Reached(s),
@@ -162,8 +206,10 @@ fn not_known(why: Gone, seen: Option<&Seen>) -> Error {
     Error::new(Code::NotKnown, text)
 }
 
-/// Until the pane is in one of `until`'s states: that state. `seen_now` is the service's answer; it is asked again every WAIT_STEP (no poll
-/// interval is shorter: `poll.interval_ms` is 500 at least), so the wait ends within one poll after the service saw the change; the socket
+/// Until the pane is in one of `until`'s states: that state. `seen_now` is the service's answer; the first one says where the wait began
+/// (`Began`), and a state counts only from a later poll (`step`), so a pane already there returns at the first poll after that. It is asked
+/// again every WAIT_STEP (no poll interval is shorter: `poll.interval_ms` is 500 at least), so the wait ends within one poll after the
+/// service saw the change; the socket
 /// answers one peer at a time, so a request held open would hold up `ls` and the bar (asks.rs `wait`, measured). `NotKnown` when the pane
 /// can no longer be known (`step`); a service that stops answering after it had is waited for WAIT_GAP (a restart), then its error.
 pub fn wait(
@@ -173,12 +219,14 @@ pub fn wait(
     timeout: Option<Duration>,
 ) -> Result<AgentState, Error> {
     let start = Instant::now();
-    let mut seen = Some(seen_now()?);
+    let first = seen_now()?;
+    let began = Began::at(&first);
+    let mut seen = Some(first);
     let mut failing: Option<Instant> = None;
     let mut unanswered: Option<Instant> = None;
     loop {
         if let Some(s) = &seen {
-            match step(s, server, until) {
+            match step(s, began, server, until) {
                 Step::Reached(state) => return Ok(state),
                 Step::Gone(why) => return Err(not_known(why, Some(s))),
                 Step::NotYet => {
@@ -222,14 +270,34 @@ mod tests {
     use std::cell::Cell;
 
     const S: (u32, u64) = (42, 99);
+    const RUN: (u32, i64) = (7, 100);
+    /// A wait that began before any poll of the run.
+    const B0: Began = Began { run: RUN, polls: 0 };
 
+    /// An answer of poll 1, the only one started.
     fn seen(state: Option<AgentState>) -> Seen {
         Seen {
             server: Some(S),
             found: true,
+            partial: false,
             state,
             answered_s: Some(0),
             stale: false,
+            poll: 1,
+            polls: 1,
+            run: RUN,
+        }
+    }
+
+    /// `f`'s answer as poll n of n at the n-th ask: each ask sees a poll that started after the one before.
+    fn polled(f: impl Fn(u64) -> Seen) -> impl Fn() -> Result<Seen, Error> {
+        let n = Cell::new(0);
+        move || {
+            n.set(n.get() + 1);
+            let mut s = f(n.get());
+            s.poll = n.get();
+            s.polls = n.get();
+            Ok(s)
         }
     }
 
@@ -285,62 +353,155 @@ mod tests {
         }
     }
 
-    /// A pane already in one of the states returns at once; one in another waits; one with no state (its agent ended, or says none) waits.
+    /// A pane in one of the states in a poll after the wait began returns; one in another waits; one with no state (its agent ended, or says
+    /// none) waits. Already there: at the first poll after the wait began, one step of the wait.
     #[test]
-    fn already_there_returns_and_another_state_waits() {
+    fn already_there_returns_at_the_next_poll_and_another_state_waits() {
         let done = Until::DONE;
         assert_eq!(
-            step(&seen(Some(AgentState::Done)), S, done),
+            step(&seen(Some(AgentState::Done)), B0, S, done),
             Step::Reached(AgentState::Done)
         );
-        assert_eq!(step(&seen(Some(AgentState::Working)), S, done), Step::Wait);
-        assert_eq!(step(&seen(None), S, done), Step::Wait);
+        assert_eq!(
+            step(&seen(Some(AgentState::Working)), B0, S, done),
+            Step::Wait
+        );
+        assert_eq!(step(&seen(None), B0, S, done), Step::Wait);
         let t = Instant::now();
-        let got = wait(|| Ok(seen(Some(AgentState::Done))), S, done, None);
+        let got = wait(polled(|_| seen(Some(AgentState::Done))), S, done, None);
         assert_eq!(got, Ok(AgentState::Done));
-        assert!(t.elapsed() < WAIT_STEP, "{:?}", t.elapsed());
+        assert!(
+            t.elapsed() >= WAIT_STEP && t.elapsed() < 2 * WAIT_STEP,
+            "{:?}",
+            t.elapsed()
+        );
         let asks = Until::parse("asks,error").expect("words");
         assert_eq!(
-            step(&seen(Some(AgentState::Blocked(Block::Permission))), S, asks),
+            step(
+                &seen(Some(AgentState::Blocked(Block::Permission))),
+                B0,
+                S,
+                asks
+            ),
             Step::Reached(AgentState::Blocked(Block::Permission))
         );
     }
 
+    /// The false done after a prompt: the service holds an answer up to a few seconds old, fresh by the stale rule, so the first answer of a
+    /// wait may show last turn's done. A state, a closed pane or another server counts only from a poll that started after the wait began
+    /// (a poll under way at the first ask started before it); a stale answer is not known whatever its poll; another run of the service
+    /// started after the wait began, so every poll of it counts.
+    #[test]
+    fn a_state_counts_only_from_a_poll_that_started_after_the_wait_began() {
+        let done = Until::DONE;
+        let began = Began { run: RUN, polls: 5 };
+        let at = |poll: u64, f: &dyn Fn(&mut Seen)| {
+            let mut s = seen(Some(AgentState::Done));
+            s.poll = poll;
+            s.polls = poll;
+            f(&mut s);
+            step(&s, began, S, done)
+        };
+        assert_eq!(at(4, &|_| {}), Step::Wait);
+        assert_eq!(at(5, &|_| {}), Step::Wait);
+        assert_eq!(at(6, &|_| {}), Step::Reached(AgentState::Done));
+        assert_eq!(at(5, &|s| s.found = false), Step::Wait);
+        assert_eq!(at(6, &|s| s.found = false), Step::Gone(Gone::Closed));
+        assert_eq!(at(5, &|s| s.server = None), Step::Wait);
+        assert_eq!(at(6, &|s| s.server = None), Step::Gone(Gone::Server));
+        assert_eq!(
+            at(5, &|s| {
+                s.stale = true;
+                s.answered_s = Some(9);
+            }),
+            Step::Gone(Gone::Silent)
+        );
+        assert_eq!(
+            at(1, &|s| s.run = (8, 200)),
+            Step::Reached(AgentState::Done)
+        );
+        // the wait: last turn's done at the first ask (poll 3 of 4 started) and while poll 4 is under way, then the prompt's busy in poll
+        // 5, then done in poll 6
+        let asked = Cell::new(0);
+        let got = wait(
+            || {
+                asked.set(asked.get() + 1);
+                let (poll, state) = match asked.get() {
+                    1 | 2 => (3, AgentState::Done),
+                    3 => (4, AgentState::Done),
+                    4 => (5, AgentState::Working),
+                    _ => (6, AgentState::Done),
+                };
+                let mut s = seen(Some(state));
+                s.poll = poll;
+                s.polls = poll.max(4);
+                Ok(s)
+            },
+            S,
+            done,
+            Some(Duration::from_secs(10)),
+        );
+        assert_eq!(got, Ok(AgentState::Done));
+        assert_eq!(asked.get(), 5);
+    }
+
     /// Stale (its host has not answered within the rule), closed (not in the answer), another server or none: not known, never reached, even
-    /// when the stale answer shows the state waited for. Not answered since the service started: not yet.
+    /// when the stale answer shows the state waited for. Not answered since the service started: not yet. A partial answer that lacks the
+    /// pane says nothing of it: the wait goes on.
     #[test]
     fn stale_closed_and_another_server_are_not_known() {
         let done = Until::DONE;
         let mut s = seen(Some(AgentState::Done));
         s.stale = true;
         s.answered_s = Some(30);
-        assert_eq!(step(&s, S, done), Step::Gone(Gone::Silent));
+        assert_eq!(step(&s, B0, S, done), Step::Gone(Gone::Silent));
         let mut s = seen(Some(AgentState::Done));
         s.found = false;
         s.state = None;
-        assert_eq!(step(&s, S, done), Step::Gone(Gone::Closed));
+        assert_eq!(step(&s, B0, S, done), Step::Gone(Gone::Closed));
+        s.partial = true;
+        assert_eq!(step(&s, B0, S, done), Step::Wait);
         let mut s = seen(Some(AgentState::Done));
         s.server = Some((43, 99));
-        assert_eq!(step(&s, S, done), Step::Gone(Gone::Server));
+        assert_eq!(step(&s, B0, S, done), Step::Gone(Gone::Server));
         s.server = Some((42, 100));
-        assert_eq!(step(&s, S, done), Step::Gone(Gone::Server));
+        assert_eq!(step(&s, B0, S, done), Step::Gone(Gone::Server));
         s.server = None;
-        assert_eq!(step(&s, S, done), Step::Gone(Gone::Server));
+        assert_eq!(step(&s, B0, S, done), Step::Gone(Gone::Server));
         let mut s = seen(Some(AgentState::Done));
         s.answered_s = None;
         s.stale = true;
-        assert_eq!(step(&s, S, done), Step::NotYet);
+        assert_eq!(step(&s, B0, S, done), Step::NotYet);
         // the stale answer that shows done ends the wait as not known, exit 8
         let mut s = seen(Some(AgentState::Done));
         s.stale = true;
         let e = wait(|| Ok(s.clone()), S, done, None).expect_err("not known");
         assert_eq!(e.code, Code::NotKnown);
         assert_eq!(e.code.exit() as u8, 8);
-        let mut s = seen(Some(AgentState::Working));
-        s.found = false;
-        let e = wait(|| Ok(s.clone()), S, done, None).expect_err("closed");
+        let e = wait(
+            polled(|_| Seen {
+                found: false,
+                ..seen(Some(AgentState::Working))
+            }),
+            S,
+            done,
+            None,
+        )
+        .expect_err("closed");
         assert_eq!(e.code, Code::NotKnown, "{e}");
         assert!(e.message.contains("closed"), "{e}");
+        // partial, then whole with the pane done
+        let got = wait(
+            polled(|n| Seen {
+                found: n >= 3,
+                partial: n < 3,
+                ..seen(Some(AgentState::Done))
+            }),
+            S,
+            done,
+            Some(Duration::from_secs(10)),
+        );
+        assert_eq!(got, Ok(AgentState::Done));
     }
 
     /// The wait goes on until the state comes, asked every WAIT_STEP; a host that goes silent during it ends it not known; the time up is
@@ -350,33 +511,31 @@ mod tests {
         let done = Until::DONE;
         let asked = Cell::new(0);
         let got = wait(
-            || {
-                asked.set(asked.get() + 1);
-                Ok(seen(Some(if asked.get() < 3 {
+            polled(|n| {
+                asked.set(n);
+                seen(Some(if n < 3 {
                     AgentState::Working
                 } else {
                     AgentState::Done
-                })))
-            },
+                }))
+            }),
             S,
             done,
             Some(Duration::from_secs(10)),
         );
         assert_eq!(got, Ok(AgentState::Done));
         assert_eq!(asked.get(), 3);
-        let asked = Cell::new(0);
         let e = wait(
-            || {
-                asked.set(asked.get() + 1);
+            polled(|n| {
                 let mut s = seen(Some(AgentState::Working));
-                if asked.get() >= 2 {
+                if n >= 2 {
                     s.stale = true;
                     s.answered_s = Some(20);
                     // what it showed last was done: still never 0
                     s.state = Some(AgentState::Done);
                 }
-                Ok(s)
-            },
+                s
+            }),
             S,
             done,
             Some(Duration::from_secs(10)),
@@ -385,7 +544,7 @@ mod tests {
         assert_eq!(e.code, Code::NotKnown, "{e}");
         let t = Instant::now();
         let e = wait(
-            || Ok(seen(Some(AgentState::Working))),
+            polled(|_| seen(Some(AgentState::Working))),
             S,
             done,
             Some(Duration::from_secs(1)),
@@ -402,22 +561,21 @@ mod tests {
         .expect_err("no service");
         assert_eq!(e.code, Code::NoService);
         // never answered, then it answers: the wait goes on to the state
-        let asked = Cell::new(0);
         let got = wait(
-            || {
-                asked.set(asked.get() + 1);
-                let mut s = seen(Some(AgentState::Done));
-                if asked.get() < 3 {
-                    s = Seen {
+            polled(|n| {
+                if n < 3 {
+                    Seen {
                         server: None,
                         found: false,
                         state: None,
                         answered_s: None,
                         stale: true,
-                    };
+                        ..seen(None)
+                    }
+                } else {
+                    seen(Some(AgentState::Done))
                 }
-                Ok(s)
-            },
+            }),
             S,
             done,
             Some(Duration::from_secs(10)),
@@ -431,31 +589,41 @@ mod tests {
         let v = |t: &str| daneel_json::parse(t).expect("JSON");
         assert_eq!(
             Seen::from_wire(&v(
-                r#"{"server":"42-99","found":true,"state":"blocked:permission","answered_s":1,"stale":false}"#
+                r#"{"server":"42-99","found":true,"partial":false,"state":"blocked:permission","answered_s":1,"stale":false,"poll":3,"polls":4,"run":"7-100"}"#
             )),
             Some(Seen {
                 server: Some(S),
                 found: true,
+                partial: false,
                 state: Some(AgentState::Blocked(Block::Permission)),
                 answered_s: Some(1),
                 stale: false,
+                poll: 3,
+                polls: 4,
+                run: RUN,
             })
         );
         assert_eq!(
             Seen::from_wire(&v(
-                r#"{"server":null,"found":false,"state":"later","answered_s":null,"stale":true}"#
+                r#"{"server":null,"found":false,"partial":true,"state":"later","answered_s":null,"stale":true,"poll":0,"polls":0,"run":"7-100"}"#
             )),
             Some(Seen {
                 server: None,
                 found: false,
+                partial: true,
                 state: None,
                 answered_s: None,
                 stale: true,
+                poll: 0,
+                polls: 0,
+                run: RUN,
             })
         );
         for bad in [
             r#"{"asks":[],"next":1}"#,
             r#"{"server":"x","found":true,"stale":false}"#,
+            // the first version of the answer, with no poll: never taken as fresh
+            r#"{"server":"42-99","found":true,"state":"done","answered_s":1,"stale":false}"#,
             "{}",
         ] {
             assert_eq!(Seen::from_wire(&v(bad)), None, "{bad}");
