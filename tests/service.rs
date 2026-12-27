@@ -1788,6 +1788,9 @@ fn a_host_whose_agent_stays_gone_is_renewed_once() {
         stops() > before,
         "the connection whose agent answered was not renewed"
     );
+    // one more call first: a renewal by the usage thread that saw the agent gone together with the poll has ended by then (the audit)
+    let n = l.calls("host-a");
+    l.wait("one more call", |_| l.calls("host-a") > n);
     let before = stops();
     // the polls of a host that is down, with the backoff's tries (reconnect.max_s defaults above this): some more failing polls
     let n = l.calls("host-a");
