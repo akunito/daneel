@@ -70,20 +70,45 @@ pub struct Reply {
     pub usage: Vec<Use>,
     /// `find`: the conversations that hold the words, newest first, at most MAX_FOUND; only from a DOWN answer, as `usage`'s.
     pub found: Vec<Found>,
-    /// `find` stopped at a bound before it had read everything (`L` line): what was not read may hold more, so none found is not "nothing".
-    pub cut: bool,
+    /// `find`: what it did not read (`L` line): none found is not "nothing" then.
+    pub unread: Option<Unread>,
 }
 
-/// One conversation `find` found: its id (a lowercase UUID), the message's timestamp and folder as the transcript says them, and a line of its
-/// text round the first word. Cleaned as every text field; the context is conversation text that may hold a secret: the client takes out what
-/// looks secret before it shows it.
+/// One conversation `find` found: its id (a lowercase UUID), the message's timestamp and folder as the transcript says them, and the text round
+/// the first word. That is conversation text that may hold secrets, far more of it than is shown so that they can be told: it goes through
+/// daneel-core's redact::around (daneel-transport find.rs) and nowhere else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub session: String,
     pub time: String,
     pub folder: String,
-    pub context: String,
+    pub window: Window,
 }
+
+/// A piece of a message's text, cut before the first word's place: what is before it and what is from it on, and what was left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub before: String,
+    pub rest: String,
+    /// `s`, `e`: there is text before the piece, after it.
+    pub cut_start: bool,
+    pub cut_end: bool,
+    /// `k`: the piece starts inside a private key block.
+    pub in_key: bool,
+}
+
+/// What `find` did not read: `read` of `all` transcripts were read (the newest first), of `ends` of them only the end; `more`: some could not
+/// be listed or read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unread {
+    pub read: u64,
+    pub all: u64,
+    pub ends: u64,
+    pub more: bool,
+}
+
+/// The longest side of a window taken: the agent's FIND_EDGE, which an awk that counts characters may make four times as many bytes.
+const MAX_WINDOW: usize = 4 * 4096;
 
 /// At most this many conversations in a `find` answer (the agent prints no more).
 pub const MAX_FOUND: usize = 20;
@@ -159,7 +184,7 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
         rejected: 0,
         usage: Vec::new(),
         found: Vec::new(),
-        cut: false,
+        unread: None,
     };
     loop {
         // The last piece, after the final newline, is empty; running out of pieces is a missing END.
@@ -185,10 +210,13 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
             }
             continue;
         }
-        if l.strip_prefix('L').and_then(|l| l.strip_prefix(nonce)) == Some("")
-            && reply.server.is_none()
-        {
-            reply.cut = true;
+        if let Some(f) = l.strip_prefix('L').and_then(|l| l.strip_prefix(nonce)) {
+            match f.strip_prefix(US).and_then(unread_line) {
+                Some(u) if reply.server.is_none() && reply.unread.is_none() => {
+                    reply.unread = Some(u)
+                }
+                _ => reply.rejected += 1,
+            }
             continue;
         }
         let fields = l.strip_prefix('P').and_then(|l| l.strip_prefix(nonce));
@@ -205,24 +233,55 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
     Ok(reply)
 }
 
-/// `SESSION US TIME US FOLDER US CONTEXT`: a lowercase UUID, a timestamp of digits and `T Z : . + -` (or none), and two text fields.
+/// `SESSION US TIME US FOLDER US FLAGS US BEFORE US REST`: a lowercase UUID, a timestamp of digits and `T Z : . + -` (or none), a text field,
+/// some of the letters `s e k`, and the window's two halves.
 fn found_line(line: &str) -> Option<Found> {
     let mut f = line.split(US);
     let session = f.next()?;
     let time = f.next()?;
     let folder = f.next()?;
-    let context = f.next()?;
+    let flags = f.next()?;
+    let before = f.next()?;
+    let rest = f.next()?;
     (is_uuid(session)
         && f.next().is_none()
         && time.len() <= 40
         && time
             .bytes()
-            .all(|b| b.is_ascii_digit() || b"TZ:.+-".contains(&b)))
-    .then(|| Found {
-        session: session.to_owned(),
-        time: time.to_owned(),
-        folder: clean(folder),
-        context: clean(context.trim()),
+            .all(|b| b.is_ascii_digit() || b"TZ:.+-".contains(&b))
+        && flags.bytes().all(|b| b"sek".contains(&b))
+        && before.len() <= MAX_WINDOW
+        && rest.len() <= MAX_WINDOW)
+        .then(|| Found {
+            session: session.to_owned(),
+            time: time.to_owned(),
+            folder: clean(folder),
+            window: Window {
+                before: shown(before),
+                rest: shown(rest),
+                cut_start: flags.contains('s'),
+                cut_end: flags.contains('e'),
+                in_key: flags.contains('k'),
+            },
+        })
+}
+
+/// `READ US ALL US ENDS US MORE`.
+fn unread_line(line: &str) -> Option<Unread> {
+    let mut f = line.split(US);
+    let read = uint(f.next()?)?;
+    let all = uint(f.next()?)?;
+    let ends = uint(f.next()?)?;
+    let more = match f.next()? {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    (f.next().is_none() && ends <= read && read <= all).then_some(Unread {
+        read,
+        all,
+        ends,
+        more,
     })
 }
 
@@ -419,6 +478,17 @@ pub fn clean(s: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// `clean` of a text whose length was looked at already, with its line breaks (U+001E on the wire).
+fn shown(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\u{1e}' => '\n',
+            c if hostile(c) => '\u{fffd}',
+            c => c,
+        })
+        .collect()
 }
 
 /// Control characters (C0, DEL, C1), line and paragraph separators, and the invisible characters that reorder or hide text.

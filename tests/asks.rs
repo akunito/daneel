@@ -2295,3 +2295,235 @@ fn asks_give_the_question_only_with_the_setting() {
         "the search finds what is there"
     );
 }
+
+/// One conversation of a user message in `home`'s Claude folder.
+fn transcript(home: &std::path::Path, id: &str, folder: &str, text: &str) {
+    let dir = home.join(".claude/projects/-w");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(
+        dir.join(format!("{id}.jsonl")),
+        format!(
+            "{{\"type\":\"user\",\"cwd\":\"{folder}\",\"timestamp\":\"2026-12-26T10:00:00.000Z\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}}}}\n"
+        ),
+    )
+    .expect("write");
+}
+
+/// `daneel find WORD` from `pane`: the conversations found, and how many private ones were left out.
+fn find_from(l: &Lab, pane: Option<&str>, word: &str) -> (Vec<Value>, i64) {
+    let (rc, v) = from_pane(l, pane, &["find", word]);
+    assert_eq!(rc, Some(0), "{v}");
+    let d = v.get("data").unwrap_or_else(|| panic!("{v}"));
+    (
+        field(d, "found").as_array().unwrap_or_default().to_vec(),
+        field(d, "private").as_i64().unwrap_or(-1),
+    )
+}
+
+fn found_text(l: &Lab, pane: Option<&str>, args: &[&str]) -> (Option<i32>, String) {
+    let o = in_pane(l, pane, args).output().expect("spawn");
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+    )
+}
+
+/// `daneel find` over the person's own login of every host, from a shell's pane and with no service: a host's conversation that holds the word
+/// is listed for that host, its context without the secret it held (also one whose start is further from the word than what is shown), and
+/// where a pane holds it (`live`, from one `ls`); a word nobody wrote gives none and nothing unread, said "nothing found"; an empty word is
+/// none; a host that refuses is said not read, never "nothing found".
+#[test]
+fn find_lists_a_hosts_conversation_without_its_secret() {
+    let Some(l) = with_private_groups("find", "[]") else {
+        return;
+    };
+    let me = shell_pane(&l);
+    let id = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    // the host's own HOME (lab hosts.rs: SetEnv HOME=<host>/homedir), where the agent reads ~/.claude
+    transcript(
+        &l.h.path("host-a/homedir"),
+        id,
+        "/w/a",
+        "token ghp_abcdefghijklmnopqrstuvwxyz0123456789 and with it the parked host has API_TOKEN=hunter2 in its env",
+    );
+    l.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:0", "@claude_session", id],
+    );
+    let (server, pane) = (server(&l, "host-a"), pane_id(&l, "host-a", "main:0"));
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+    let (rc, v) = from_pane(&l, Some(&me), &["find", "", "parked"]);
+    assert_eq!(rc, Some(0), "{v}");
+    let d = field(&v, "data");
+    let f = field(d, "found").as_array().unwrap_or_default();
+    assert_eq!(f.len(), 1, "{v}");
+    assert_eq!(text(&f[0], "host").as_deref(), Some("host-a"), "{v}");
+    assert_eq!(text(&f[0], "session").as_deref(), Some(id), "{v}");
+    assert_eq!(text(&f[0], "folder").as_deref(), Some("/w/a"), "{v}");
+    assert_eq!(
+        text(&f[0], "time").as_deref(),
+        Some("2026-12-26T10:00:00.000Z"),
+        "{v}"
+    );
+    assert_eq!(
+        text(&f[0], "context").as_deref(),
+        Some(
+            "token «redacted:github» and with it the parked host has API_TOKEN=«redacted:token» in its env"
+        )
+    );
+    let live = field(&f[0], "live");
+    assert_eq!(text(live, "host").as_deref(), Some("host-a"), "{v}");
+    assert_eq!(text(live, "server"), Some(server.clone()), "{v}");
+    assert_eq!(field(live, "pane").as_i64(), Some(pane), "{v}");
+    for h in field(d, "hosts").as_array().unwrap_or_default() {
+        assert_eq!(
+            (field(h, "unread"), field(h, "error")),
+            (&Value::Null, &Value::Null),
+            "{v}"
+        );
+    }
+    let (_, said) = found_text(&l, Some(&me), &["find", "parked"]);
+    assert!(
+        said.starts_with("host-a  ")
+            && said.contains(&format!("  /w/a  live: host-a {server} %{pane}  "))
+            && !said.contains("hunter2"),
+        "{said}"
+    );
+    // a word nobody wrote: none, nothing unread, and that is "nothing found"
+    let (rc, said) = found_text(&l, Some(&me), &["find", "nobody-wrote-this"]);
+    assert_eq!((rc, said.as_str()), (Some(0), "nothing found\n"));
+    // host-b refuses the verb (an agent of before): said not read, never "nothing found"; what host-a has is listed all the same
+    l.h.install_agent("host-b", "#!/bin/sh\necho ERR unknown_verb\nexit 2\n");
+    let (rc, v) = from_pane(&l, Some(&me), &["find", "parked"]);
+    assert_eq!(rc, Some(4), "{v}");
+    assert!(v.to_string().contains("agent_missing"), "{v}");
+    assert_eq!(
+        field(field(&v, "data"), "found")
+            .as_array()
+            .map(<[Value]>::len),
+        Some(1),
+        "{v}"
+    );
+    let (rc, said) = found_text(&l, Some(&me), &["find", "nobody-wrote-this"]);
+    assert_eq!(rc, Some(4), "{said}");
+    assert!(
+        said.starts_with("host-b  -  ")
+            && said.ends_with("\nnothing found in what was read; not read: host-b\n"),
+        "{said}"
+    );
+}
+
+/// An agent's `daneel find` gets the private conversations only as a number: one that a pane of a private group holds, one that was marked and
+/// that no pane holds any more; so does a caller outside this machine's tmux. The person's shell gets every one. Without a service nobody
+/// knows which are private: the agent is refused and told why, the shell is not.
+#[test]
+fn find_only_counts_private_conversations_for_an_agent() {
+    let Some(l) = with_private_groups("findpriv", r#"["secret work"]"#) else {
+        return;
+    };
+    let id = |i: u32| format!("{i:08x}-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+    let home = l.h.path("host-a/homedir");
+    transcript(&home, &id(1), "/w/grouped", "parked in the group");
+    transcript(&home, &id(2), "/w/marked", "parked and marked zebra");
+    transcript(&home, &id(3), "/w/open", "parked for all");
+    let me = shell_pane(&l);
+    let agent = conversation_pane(&l, "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+    let hold = |i: u32| {
+        l.h.tmux(
+            "host-a",
+            &[
+                "set-option",
+                "-p",
+                "-t",
+                "main:0",
+                "@claude_session",
+                &id(i),
+            ],
+        );
+    };
+    hold(2);
+
+    // no service
+    for caller in [Some(agent.as_str()), None] {
+        let (rc, v) = from_pane(&l, caller, &["find", "parked"]);
+        assert_ne!(rc, Some(0), "{v}");
+        let text = v.to_string();
+        assert!(
+            text.contains("\"no_service\"") && text.contains("which are private"),
+            "{text}"
+        );
+        assert!(!text.contains("/w/"), "{text}");
+    }
+    let (found, private) = find_from(&l, Some(&me), "parked");
+    assert_eq!((found.len(), private), (3, 0));
+
+    let _service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    let a_server = server(&l, "host-a");
+    let a0 = pane_id(&l, "host-a", "main:0").to_string();
+    daneel_lab::until(
+        "the mark",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let (rc, v) = from_pane(&l, Some(&me), &["private", "host-a", &a_server, &a0, "on"]);
+            if rc == Some(0) {
+                Ok(())
+            } else {
+                Err(v.to_string())
+            }
+        },
+    );
+    // the marked one ended (its conversation's mark stays); another is in that pane now, whose tab is marked too: off that
+    hold(1);
+    l.h.tmux("host-a", &["new-window", "-d", "-t", "main:7", "sleep 600"]);
+    l.h.tmux(
+        "host-a",
+        &[
+            "set-option",
+            "-w",
+            "-t",
+            "main:7",
+            "@daneel_group",
+            "secret work",
+        ],
+    );
+    l.h.tmux(
+        "host-a",
+        &[
+            "set-option",
+            "-p",
+            "-t",
+            "main:7",
+            "@claude_session",
+            &id(1),
+        ],
+    );
+    l.h.tmux(
+        "host-a",
+        &["set-option", "-pu", "-t", "main:0", "@claude_session"],
+    );
+    let found = daneel_lab::until(
+        "both private ones left out for the agent",
+        Duration::from_secs(20),
+        Duration::from_millis(100),
+        || match find_from(&l, Some(&agent), "parked") {
+            (found, 2) => Ok(found),
+            other => Err(format!("{other:?}")),
+        },
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(field(&found[0], "folder").as_str(), Some("/w/open"));
+    let (found, private) = find_from(&l, None, "parked");
+    assert_eq!((found.len(), private), (1, 2), "outside tmux");
+    let (rc, v) = from_pane(&l, Some(&agent), &["find", "parked"]);
+    let text = v.to_string();
+    assert_eq!(rc, Some(0));
+    for never in ["/w/marked", "/w/grouped", &id(1), &id(2), "zebra"] {
+        assert!(!text.contains(never), "{never} in {text}");
+    }
+    let (_, said) = found_text(&l, Some(&agent), &["find", "zebra"]);
+    assert_eq!(said, "1 in private sessions\n");
+    let (found, private) = find_from(&l, Some(&me), "parked");
+    assert_eq!((found.len(), private), (3, 0), "the person's shell");
+}

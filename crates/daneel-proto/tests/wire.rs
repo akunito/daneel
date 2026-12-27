@@ -522,41 +522,76 @@ fn usage_lines_say_each_sessions_use() {
     assert_eq!((got.len(), rejected), (daneel_proto::MAX_USES, 3));
 }
 
-/// `find`'s lines: a lowercase UUID, a timestamp of its own characters or none, a folder and a context, cleaned; `L` says a bound stopped the
-/// reading. Only in a DOWN answer (that verb runs no tmux), as `usage`'s; any other shape is rejected and counted, never read in part.
+/// `find`'s lines: a lowercase UUID, a timestamp of its own characters or none, a folder, the window's flags and its two halves, cleaned; `L`
+/// says what was not read. Only in a DOWN answer (that verb runs no tmux), as `usage`'s; any other shape is rejected and counted, never read
+/// in part.
 #[test]
-fn find_lines_say_each_conversation_and_a_cut() {
+fn find_lines_say_each_conversation_and_what_was_not_read() {
     const DOWN: &str = "DANEEL 1 0.0.0 hello,find DOWN\n";
     const A: &str = "3f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
-    let r = read(format!("{DOWN}F{N}\u{1f}{A}\u{1f}2026-12-27T08:00:00.000Z\u{1f}/w/p\u{1f} the parked\u{1b}[31m host \nEND {N}\n").as_bytes()).expect("parses");
-    assert_eq!((r.found.len(), r.rejected, r.cut), (1, 0, false));
+    const T: &str = "2026-12-27T08:00:00.000Z";
+    let long = "x".repeat(16 * 1024);
+    let r = read(
+        format!("{DOWN}F{N}\u{1f}{A}\u{1f}{T}\u{1f}/w/p\u{1f}sk\u{1f}{long}\u{1f}the parked\u{1b}[31m host\u{1e}on \nEND {N}\n")
+            .as_bytes(),
+    )
+    .expect("parses");
+    assert_eq!((r.found.len(), r.rejected, r.unread), (1, 0, None));
     let f = &r.found[0];
     assert_eq!(
         (f.session.as_str(), f.time.as_str(), f.folder.as_str()),
-        (A, "2026-12-27T08:00:00.000Z", "/w/p")
+        (A, T, "/w/p")
     );
-    assert!(
-        f.context.starts_with("the parked") && !f.context.contains('\u{1b}'),
-        "{:?}",
-        f.context
+    let w = &f.window;
+    assert_eq!((w.cut_start, w.cut_end, w.in_key), (true, false, true));
+    assert_eq!(w.before, long, "a window is longer than a text field");
+    assert_eq!(w.rest, "the parked\u{fffd}[31m host\non ");
+    let r = read(
+        format!("{DOWN}F{N}\u{1f}{A}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}x\nL{N}\u{1f}228\u{1f}596\u{1f}20\u{1f}1\nEND {N}\n")
+            .as_bytes(),
+    )
+    .expect("parses");
+    assert_eq!(
+        (r.found.len(), r.rejected, r.unread),
+        (
+            1,
+            0,
+            Some(daneel_proto::Unread {
+                read: 228,
+                all: 596,
+                ends: 20,
+                more: true
+            })
+        )
     );
-    let r = read(format!("{DOWN}F{N}\u{1f}{A}\u{1f}\u{1f}\u{1f}x\nL{N}\nEND {N}\n").as_bytes())
-        .expect("parses");
-    assert_eq!((r.found.len(), r.cut), (1, true));
     for bad in [
-        format!("F{N}\u{1f}{}\u{1f}t\u{1f}d\u{1f}c", A.to_uppercase()),
-        format!("F{N}\u{1f}{A}\u{1f}now\u{1f}d\u{1f}c"),
-        format!("F{N}\u{1f}{A}\u{1f}\u{1f}d"),
-        format!("F{N}\u{1f}{A}\u{1f}\u{1f}d\u{1f}c\u{1f}more"),
-        format!("Fother\u{1f}{A}\u{1f}\u{1f}d\u{1f}c"),
+        format!(
+            "F{N}\u{1f}{}\u{1f}\u{1f}d\u{1f}\u{1f}b\u{1f}c",
+            A.to_uppercase()
+        ),
+        format!("F{N}\u{1f}{A}\u{1f}now\u{1f}d\u{1f}\u{1f}b\u{1f}c"),
+        format!("F{N}\u{1f}{A}\u{1f}\u{1f}d\u{1f}x\u{1f}b\u{1f}c"),
+        format!("F{N}\u{1f}{A}\u{1f}\u{1f}d\u{1f}\u{1f}c"),
+        format!("F{N}\u{1f}{A}\u{1f}\u{1f}d\u{1f}\u{1f}b\u{1f}c\u{1f}more"),
+        format!("F{N}\u{1f}{A}\u{1f}\u{1f}d\u{1f}\u{1f}{long}x\u{1f}c"),
+        format!("Fother\u{1f}{A}\u{1f}\u{1f}d\u{1f}\u{1f}b\u{1f}c"),
+        format!("L{N}"),
+        format!("L{N}\u{1f}5\u{1f}4\u{1f}0\u{1f}0"),
+        format!("L{N}\u{1f}4\u{1f}5\u{1f}0\u{1f}2"),
+        format!("L{N}\u{1f}4\u{1f}5\u{1f}0"),
     ] {
         let r = read(format!("{DOWN}{bad}\nEND {N}\n").as_bytes()).expect("parses");
-        assert_eq!((r.found.len(), r.rejected), (0, 1), "{bad:?}");
+        assert_eq!(
+            (r.found.len(), r.unread, r.rejected),
+            (0, None, 1),
+            "{:?}",
+            &bad[..bad.len().min(200)]
+        );
     }
     // not from an answer of a running server
     let up = format!(
-        "DANEEL 1 0.0.0 hello,find UP 1 2 3.8a\nF{N}\u{1f}{A}\u{1f}\u{1f}d\u{1f}c\nL{N}\nEND {N}\n"
+        "DANEEL 1 0.0.0 hello,find UP 1 2 3.8a\nF{N}\u{1f}{A}\u{1f}\u{1f}d\u{1f}\u{1f}b\u{1f}c\nL{N}\u{1f}1\u{1f}2\u{1f}0\u{1f}0\nEND {N}\n"
     );
     let r = read(up.as_bytes()).expect("parses");
-    assert_eq!((r.found.len(), r.cut, r.rejected), (0, false, 2));
+    assert_eq!((r.found.len(), r.unread, r.rejected), (0, None, 2));
 }

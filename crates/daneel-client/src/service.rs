@@ -60,6 +60,9 @@ const _: () = assert!(
 );
 /// A clear line: `missed`, a space, 16 hex digits, a space and at most 20 ids of about 13 digits and a comma each (20 × 14 + 25 = 305).
 const _: () = assert!(20 * 21 + 25 < MAX_REQUEST as usize);
+/// A `found` line: the verb, its hash, two numbers and at most FOUND_IDS conversation ids.
+const FOUND_IDS: usize = 20;
+const _: () = assert!("found ".len() + 16 + 2 * 11 + FOUND_IDS * 37 + 1 < MAX_REQUEST as usize);
 /// What a toast request may carry after its header, at most.
 const TOAST_BYTES: usize = 384;
 
@@ -2444,21 +2447,23 @@ fn runs_agent(p: &daneel_proto::Pane) -> bool {
 
 /// The caller's place, under this machine's state's lock alone (the inbox's is taken after it is let go).
 fn place(hosts: &[&Host], states: &[Mutex<State>], caller: Option<(u32, u32)>) -> Place {
-    let Some((pid, pane)) = caller else {
-        return Place::Unplaced;
-    };
     let Some(here) = hosts.iter().position(|h| h.local).map(|i| lock(&states[i])) else {
         return Place::Unplaced;
     };
-    let found = here.last.as_ref().and_then(|(r, _)| {
-        (r.server.as_ref().map(|s| s.pid) == Some(pid))
-            .then(|| r.panes.iter().find(|p| p.pane_id == pane))
-            .flatten()
-            .map(|p| !runs_agent(p))
-    });
-    match found {
-        Some(true) => Place::Plain,
-        Some(false) => Place::Agent,
+    place_in(here.last.as_ref().map(|(r, _)| r), caller)
+}
+
+/// The caller's place in an answer of this machine.
+fn place_in(here: Option<&Reply>, caller: Option<(u32, u32)>) -> Place {
+    let (Some((pid, pane)), Some(r)) = (caller, here) else {
+        return Place::Unplaced;
+    };
+    if r.server.as_ref().map(|s| s.pid) != Some(pid) {
+        return Place::Unplaced;
+    }
+    match r.panes.iter().find(|p| p.pane_id == pane) {
+        Some(p) if runs_agent(p) => Place::Agent,
+        Some(_) => Place::Plain,
         None => Place::Unplaced,
     }
 }
@@ -2517,6 +2522,72 @@ fn questions(
             }
         }
     }
+    out
+}
+
+/// `daneel find`'s request after its header: `PID PANE` (the caller, `-` for not known), then the ids of at most FOUND_IDS Claude Code
+/// conversations it found. `ok all` for a caller that may see every one: a placed pane of this machine with no agent in it, whether
+/// asks.reviewer is set or not (what it would be kept from is a person's conversation, not the reviewer's work alone). Else `ok withheld` and
+/// those of the ids that are private here: marked (`daneel private`), or held by a pane, of any host, whose tab is marked or whose group is one
+/// of asks.private_groups, or not known yet: no pane known holds it and a host was not heard since the start. What this cannot know: another machine's marks, and the group a conversation had when no pane holds it now. A
+/// label as asks's: a process of the user can read the transcripts themselves.
+fn found_in(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    toasting: &Toasting,
+    args: &str,
+) -> String {
+    let mut f = args.split(' ');
+    let (Some(pid), Some(at)) = (f.next(), f.next()) else {
+        return "ERR usage\n".to_owned();
+    };
+    let ids: Vec<&str> = f.collect();
+    if ids.len() > FOUND_IDS || !ids.iter().all(|i| crate::private::id_ok(i)) {
+        return "ERR usage\n".to_owned();
+    }
+    if place(hosts, states, caller_in(pid, at)) == Place::Plain {
+        return "ok all\n".to_owned();
+    }
+    // the panes that hold one, each host's state under its own lock; the inbox's is taken after they are let go
+    let mut held: Vec<(&str, (u32, u64), daneel_proto::Pane)> = Vec::new();
+    let mut unheard = false;
+    for (h, state) in hosts.iter().zip(states) {
+        let state = lock(state);
+        unheard |= state.last.is_none();
+        if let Some((r, _)) = &state.last
+            && let Some(server) = r.server.as_ref().map(|s| (s.pid, s.start_time))
+        {
+            for p in r
+                .panes
+                .iter()
+                .filter(|p| ids.contains(&p.claude_session.as_str()))
+            {
+                held.push((&h.name, server, p.clone()));
+            }
+        }
+    }
+    let mut out = "ok withheld".to_owned();
+    let inbox = lock(&toasting.asks);
+    // a pane of a host not heard since the service started may hold it, in a group nobody knows yet
+    let unknown = unheard && crate::private::group_private(&config.asks_private_groups, None);
+    for id in ids {
+        if inbox.marks.has_conversation("claude", id)
+            || unknown && !held.iter().any(|(_, _, p)| p.claude_session == id)
+            || held.iter().any(|(host, server, p)| {
+                p.claude_session == id
+                    && (inbox.marks.covers(host, *server, p)
+                        || crate::private::group_private(
+                            &config.asks_private_groups,
+                            p.group.as_deref(),
+                        ))
+            })
+        {
+            out.push(' ');
+            out.push_str(id);
+        }
+    }
+    out.push('\n');
     out
 }
 
@@ -3176,6 +3247,14 @@ fn answer(
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
             let text = asks_in(config, hosts, states, toasting, rest);
             return peer.write_all(text.as_bytes());
+        }
+        // `daneel find`: which of the found conversations this caller does not get (found_in)
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("found", config).trim_end())) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            let said = found_in(config, hosts, states, toasting, rest);
+            return peer.write_all(said.as_bytes());
         }
         // `daneel wait state`: one pane's state and its host's freshness, read only (pane_in)
         g if g.ends_with('\n')
@@ -4018,6 +4097,68 @@ pub fn asks_now(
             format!("no service answers: {e}"),
         )),
     }
+}
+
+/// `daneel find`: which of these conversations the running service keeps from `caller` (`asks::caller_from`); `None`: the caller gets all.
+pub(crate) fn private_found(
+    config: &Config,
+    runtime: &Path,
+    caller: Option<(u32, u32)>,
+    ids: &[&str],
+) -> Result<Option<Vec<String>>, Error> {
+    let (pid, at) = caller.map_or_else(
+        || ("-".to_owned(), "-".to_owned()),
+        |(p, a)| (p.to_string(), a.to_string()),
+    );
+    let mut private = Vec::new();
+    let mut rest = ids;
+    // one request at least: with no id it says whether the caller gets all
+    loop {
+        let (some, more) = rest.split_at(rest.len().min(FOUND_IDS));
+        let mut line = format!("{} {pid} {at}", request("found", config).trim_end());
+        for id in some {
+            line.push(' ');
+            line.push_str(id);
+        }
+        line.push('\n');
+        let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
+            .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
+        let said = String::from_utf8_lossy(&said);
+        if said == "ok all\n" {
+            return Ok(None);
+        }
+        let Some(these) = said
+            .strip_suffix('\n')
+            .and_then(|l| l.strip_prefix("ok withheld"))
+        else {
+            return Err(Error::new(
+                Code::NoService,
+                "the service does not answer it: restart it (it is older, or its configuration changed)",
+            ));
+        };
+        private.extend(these.split_whitespace().map(str::to_owned));
+        if more.is_empty() {
+            return Ok(Some(private));
+        }
+        rest = more;
+    }
+}
+
+/// Whether `caller` is a pane of this machine with no agent in it, asked of its terminal server itself: for when no service runs to say it.
+pub(crate) fn plain_here(
+    config: &Config,
+    runtime: Option<&Path>,
+    caller: Option<(u32, u32)>,
+) -> bool {
+    let Some(here) = config.enabled_hosts().find(|h| h.local) else {
+        return false;
+    };
+    let agents = Agents::new(config, Role::Check, runtime);
+    // the first snapshot learns what the agent offers, the second says it all (whether its start command names an agent, for runs_agent)
+    let r = agents
+        .snapshot(here, false)
+        .and_then(|_| agents.snapshot(here, false));
+    place_in(r.as_ref().ok(), caller) == Place::Plain
 }
 
 /// `daneel wait state`: what the running service says of `host`'s pane `pane` on its terminal server `server` (`PID-START`), as `pane_in`
@@ -6045,6 +6186,33 @@ mod tests {
                 "{what}: {text}"
             );
         }
+
+        // `daneel find` for an agent: a conversation that no pane known holds may be in a private group on a host not heard yet, and is kept
+        // back as one whose group is not known; every host heard, it is not, nor without private groups
+        const ID: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let of = |groups: &str| {
+            let text = format!(
+                r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}},"asks":{{"private_groups":{groups}}}}}"#
+            );
+            daneel_core::config::from_value(daneel_json::parse(&text).expect("JSON"))
+                .expect("config")
+        };
+        let found = |groups: &str, states: &[Mutex<State>]| {
+            found_in(
+                &of(groups),
+                &[&host],
+                states,
+                &toasting,
+                &format!("- - {ID}"),
+            )
+        };
+        let unheard = [Mutex::new(State::default())];
+        assert_eq!(found(r#"["secret"]"#, &states), "ok withheld\n");
+        assert_eq!(
+            found(r#"["secret"]"#, &unheard),
+            format!("ok withheld {ID}\n")
+        );
+        assert_eq!(found("[]", &unheard), "ok withheld\n");
     }
 
     /// `daneel wait state`'s request: the pane's judged state on the server asked for, its host's freshness by the asks' rule, and the poll

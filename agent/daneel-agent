@@ -105,6 +105,8 @@
 #   daneel-agent dirs FOLDER NONCE [ROOT...]
 #                                     board 46's folders and programs, read only (see dirs_verb), under the same rule as new: FOLDER in
 #                                     the login's home or under a ROOT. Over the user's own login only
+#   daneel-agent find NONCE COUNT     the Claude Code conversations here that hold COUNT words, given on stdin (see find_verb). Over the user's own
+#                                     login only: never on the forced key's list
 #   daneel-agent forced               for authorized_keys: `restrict,command="daneel-agent forced"` gives that key these verbs and nothing else
 # DANEEL_TMUX_SOCKET: the server's socket; default, the `default` socket of this user. DANEEL_TMUX_TIMEOUT: seconds to wait for it, default 4.
 # One group, read whole before anything in it runs: streamed, a script cut on its way ran the word it was cut in (tests/agent.rs half_a_script).
@@ -242,111 +244,409 @@ usage_verb() {
 	exit 0
 }
 
-# find NONCE WORD...: the person's Claude Code conversations on this machine that hold every WORD (case ignored, in one message), newest
-# first, one line each: `F<nonce> US SESSION US TIME US FOLDER US CONTEXT`, the session's UUID (its file's name), the message's timestamp and
-# cwd as the transcript says them, and up to 160 bytes round the first word with JSON's escapes read as blanks or their character. No WORD:
-# every conversation, newest first (what the Ended list is refilled from after a restart). Over the person's own login only: not in the
-# forced key's list. Bounded: the newest 2000 files, 64 MiB read, 20 results, 8 seconds; a stop at a bound before the end says so with
-# `L<nonce>` before END, so that "nothing found" is never said of what was not read. Nothing is kept, no index. Where: $CLAUDE_CONFIG_DIR
-# when absolute, else an absolute HOME's .claude (as the client's usage reader). The context may hold a secret: the client takes out what
-# looks secret before it shows it (redact.rs). Words: 1 to 64 bytes, at most 8, no control character.
+# find NONCE COUNT, the words on stdin, a line each (COUNT of them, so that a cut stdin is never fewer words; never in argv, which every user
+# of the machine reads in ps): the person's Claude Code conversations on this machine that hold every word (ASCII case ignored, in one
+# message), the newest file first, one line each: `F<nonce> US SESSION US TIME US FOLDER US FLAGS US BEFORE US REST`: the session's UUID (its
+# file's name), the timestamp and cwd of the newest such message as the transcript says them, and its text with JSON's escapes read (a line
+# break is \036): up to FIND_EDGE bytes before the first word's place and as many from it on. The person sees 160 bytes of that: the client takes out what looks
+# secret from the whole window first and cuts then (a token cut here would no longer look like one). FLAGS: `s` text before the window was
+# left out, `e` text after it, `k` the window starts inside a private key block. COUNT 0: every conversation, by its newest message. Over the
+# person's own login only: not in the forced key's list. Nothing is kept, no index. Where: $CLAUDE_CONFIG_DIR when absolute, else an absolute
+# HOME's .claude (as the client's usage reader). Subagents' transcripts (SESSION/subagents/, agent-*.jsonl) are not searched.
+# The bound is time, FIND_SECONDS, and 20 found; of a file larger than FIND_CAP only its end is read (what is newest), so that one long
+# conversation does not take the time of all. Whatever was not read is said by one line before END: `L<nonce> US READ US ALL US ENDS US MORE`:
+# READ of ALL transcripts read, of ENDS of them only the end, MORE 1 when some could not be listed or read.
+# Measured 2026-12-27 (596 transcripts, 6.2 GB, a word nobody wrote, 8 s): grep -F alone 2 to 3 GB/s warm and about 0.7 GB/s cold, awk about
+# 0.16 GB/s: so grep sees every byte and awk only the lines that hold the longest word. FIND_CAP by a cold cache: 16 MiB reads all 596 (63 by
+# their end, 2.0 GB, 7 s), 32 MiB 503 to 567 (2.5 to 2.8 GB), 64 MiB 257 to 399 (2.4 to 3.0 GB); warm each reads all, in 2.5 to 5 s.
+FIND_CAP=33554432
+FIND_EDGE=4096
+FIND_SECONDS=8
+FIND_MOST=20
+
+find_left() {
+	left=$(date +%s) || left=$until
+	left=$((until - left))
+	[ "$left" -gt 0 ]
+}
+
+# find_in FILE SIZE: the newest message of FILE that holds the words, as its F line in $hit; 1 when it could not be read to its end. The last
+# MiB first: a common word is there, and the rest is not read then. A line cut by tail is dropped: what stands before the cut (a key block's
+# BEGIN) would not be known.
+find_in() {
+	hit=
+	id=${1##*/}
+	id=${id%.jsonl}
+	for depth in "$first" "$cap"; do
+		find_left || return 1
+		limit=${timer:+$timer $left}
+		# r, g: the exit status of tail and of grep, said on their own lines before awk prints anything (it prints at its input's end)
+		# shellcheck disable=SC2086 # $limit is a command and its arguments
+		out=$({
+			if [ "$depth" -lt "$2" ]; then
+				{
+					tail -c "$depth" "$1"
+					echo "r$?" >&3
+				} | tail -n +2
+			else
+				cat "$1"
+				echo "r$?" >&3
+			fi | {
+				{ printf '%s\n' "$pattern" | $limit grep -a -i -F -f - /dev/fd/5; } 5<&0
+				echo "g$?" >&3
+			} | $limit awk -v n="$nonce" -v id="$id" -v until="$until" -v edge="$FIND_EDGE" "$FIND_AWK"
+		} 3>&1)
+		status=$?
+		while :; do
+			case $out in
+			r0* | g0* | g1"$NL"* | g1) ;;
+			r* | g* | C*) status=1 ;;
+			*) break ;;
+			esac
+			case $out in *"$NL"*) out=${out#*"$NL"} ;; *) out= ;; esac
+		done
+		hit=$out
+		[ -z "$hit" ] || return 0
+		[ "$status" -eq 0 ] || return 1
+		[ "$depth" -lt "$2" ] || return 0
+	done
+}
+
+# shellcheck disable=SC2016 # awk's own fields
+FIND_AWK='
+	# n more bytes were looked at: whether the time is over, also where there is no timeout program (macOS)
+	function late(n) {
+		looked += n
+		if (looked > 4194304 && !over) {
+			looked = 0
+			now = until
+			"date +%s" | getline now
+			close("date +%s")
+			if (now + 0 >= until + 0) over = 1
+		}
+		return over
+	}
+	function hex(h,    i, n) {
+		n = 0
+		h = tolower(h)
+		for (i = 1; i <= 4; i++) n = n * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1
+		return n
+	}
+	# the character of number n as gsub is to put it
+	function utf8(n) {
+		if (n == 10) return "\036"
+		if (n < 32 || (n > 126 && n < 160)) return " "
+		if (n == 34) return "\002"
+		if (n == 38) return "\\&"
+		if (n == 92) return "\001"
+		if (n < 128) return sprintf("%c", n)
+		if (n < 2048) return byte[int(n / 64) + 65] byte[n % 64 + 1]
+		if (n > 55295 && n < 57344) return "\357\277\275"
+		if (n < 65536) return byte[int(n / 4096) + 97] byte[int(n / 64) % 64 + 1] byte[n % 64 + 1]
+		return byte[int(n / 262144) + 113] byte[int(n / 4096) % 64 + 1] byte[int(n / 64) % 64 + 1] byte[n % 64 + 1]
+	}
+	# the escapes of a JSON string whose `\\` and `\"` are \001 and \002 already: so each is read from the left, and a `\\n` is no newline. A
+	# line break is \036 from here to the client. One gsub for each character that is escaped, over all its places.
+	function plain(s,    c, n, r) {
+		if (index(s, "\\")) {
+			gsub(/\\n/, "\036", s)
+			gsub(/\\[rtbf]/, " ", s)
+			gsub(/\\\//, "/", s)
+			while (index(s, "\\u") && match(s, /\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]/)) {
+				c = substr(s, RSTART + 2, 10)
+				n = hex(c)
+				r = "\\\\u" substr(c, 1, 4)
+				if (n > 55295 && n < 56320 && c ~ /^....\\u[dD][c-fC-F][0-9a-fA-F][0-9a-fA-F]/) {
+					n = 65536 + (n - 55296) * 1024 + hex(substr(c, 7)) - 56320
+					r = r "\\\\u" substr(c, 7, 4)
+				}
+				gsub(r, utf8(n), s)
+				if (late(length(s))) return ""
+			}
+		}
+		gsub(/\002/, "\"", s)
+		gsub(/\001/, "\\", s)
+		return s
+	}
+	function field(name,    i, v) {
+		i = index(s, "\"" name "\":\"")
+		if (!i) return ""
+		v = substr(s, i + length(name) + 4)
+		i = index(v, "\"")
+		return i ? substr(v, 1, i - 1) : ""
+	}
+	# whether a private key block is open after t, `was` before it: the headers of daneel-core redact.rs (key_marks), read as there without
+	# blanks, drawn lines and case
+	function inkey(t, was,    n, i, q, h) {
+		t = tolower(t)
+		gsub(/[^!-{}~]/, "", t)
+		if (!index(t, "private")) return was
+		n = split(t, q, /private/)
+		for (i = 1; i < n; i++) {
+			h = length(q[i])
+			h = substr(q[i], h > 48 ? h - 47 : 1)
+			if (q[i + 1] ~ /^-lines:/) was = 1
+			else if (q[i + 1] ~ /^-mac:/) was = 0
+			else if (q[i + 1] ~ /^key/) {
+				if (h ~ /--begin[a-z0-9]*$/) was = 1
+				else if (h ~ /--end[a-z0-9]*$/) was = 0
+			}
+		}
+		return was
+	}
+	BEGIN {
+		k = split(ENVIRON["DANEEL_FIND_WORDS"], w, "\037") - 1
+		if (k < 0) k = 0 # no words: split says 0 of an empty text
+		split(ENVIRON["DANEEL_FIND_PIECES"], piece, "\037")
+		for (i = 1; i <= k; i++) { w[i] = tolower(w[i]); piece[i] = tolower(piece[i]) }
+		# 128 to 244, as they are written: sprintf("%c") of such a number is a character of UTF-8 in one awk and a byte in another
+		split("\200 \201 \202 \203 \204 \205 \206 \207 \210 \211 \212 \213 \214 \215 \216 \217 \220 \221 \222 \223 \224 \225 \226 \227 \230 \231 \232 \233 \234 \235 \236 \237 \240 \241 \242 \243 \244 \245 \246 \247 \250 \251 \252 \253 \254 \255 \256 \257 \260 \261 \262 \263 \264 \265 \266 \267 \270 \271 \272 \273 \274 \275 \276 \277 \300 \301 \302 \303 \304 \305 \306 \307 \310 \311 \312 \313 \314 \315 \316 \317 \320 \321 \322 \323 \324 \325 \326 \327 \330 \331 \332 \333 \334 \335 \336 \337 \340 \341 \342 \343 \344 \345 \346 \347 \350 \351 \352 \353 \354 \355 \356 \357 \360 \361 \362 \363 \364", byte, " ")
+		found = ""
+	}
+	{
+		if (late(length($0) + 1)) exit
+		if (!index($0, "\"user\"") && !index($0, "\"assistant\"")) next
+		if (k) {
+			low = tolower($0)
+			for (i = 1; i <= k; i++) if (piece[i] != "" && !index(low, piece[i])) next
+		}
+		s = $0
+		gsub(/[\001-\037\177]/, " ", s)
+		gsub(/\\\\/, "\001", s)
+		gsub(/\\"/, "\002", s)
+		# every string named text or content, each once: a message may have a hundred thousand of them
+		m = split(s, part, /"(text|content)":"/)
+		blocks = 0
+		left = k ? k : 1
+		for (i = 1; i <= left; i++) seen[i] = 0
+		for (j = 2; j <= m; j++) {
+			i = index(part[j], "\"")
+			if (!i) break # the last line of a file may be half written
+			t = plain(substr(part[j], 1, i - 1))
+			if (late(i)) exit
+			text[++blocks] = t
+			if (!left) continue
+			if (!k) {
+				if (match(t, /[^ \036]/)) { seen[1] = blocks; at = RSTART; left = 0 }
+				continue
+			}
+			low = tolower(t)
+			gsub(/\036/, " ", low)
+			for (i = 1; i <= k; i++) if (!seen[i] && (h = index(low, w[i]))) {
+				seen[i] = blocks
+				left--
+				if (i == 1) at = h
+			}
+		}
+		if (left) next
+		# the window: edge bytes to each side of the first word, over the strings beside its own, each on a line of its own
+		j = seen[1]
+		start = at > edge ? at - edge : 1
+		before = substr(text[j], start, at - start)
+		rest = substr(text[j], at, edge)
+		flags = ""
+		while (start == 1 && j > 1 && length(before) < edge) {
+			t = text[--j]
+			i = edge - length(before) - 1
+			if (length(t) > i) start = length(t) - i + 1
+			before = substr(t, start) "\036" before
+		}
+		if (start > 1 || j > 1) {
+			flags = "s"
+			i = 0
+			for (h = 1; h < j; h++) i = inkey(text[h], i)
+			if (inkey(substr(text[j], 1, start + 63), i)) flags = "sk"
+		}
+		j = seen[1]
+		i = length(text[j]) - at + 1 > edge
+		while (!i && j < blocks && length(rest) < edge) {
+			t = text[++j]
+			h = edge - length(rest) - 1
+			i = length(t) > h
+			rest = rest "\036" substr(t, 1, h)
+		}
+		if (i || j < blocks) flags = flags "e"
+		time = field("timestamp")
+		if (time ~ /[^0-9TZ:.+-]/) time = ""
+		found = "F" n "\037" id "\037" time "\037" plain(field("cwd")) "\037" flags "\037" before "\037" rest
+	}
+	END { if (over) print "C"; if (found != "") print found }
+'
+
 find_verb() {
 	nonce=${1-}
 	case $nonce in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
 	[ ${#nonce} -le 64 ] || fail bad_nonce 2
-	shift
-	[ $# -le 8 ] || fail bad_words 2
-	for w; do
-		[ -n "$w" ] && [ ${#w} -le 64 ] || fail bad_words 2
+	[ $# -eq 2 ] || fail bad_words 2
+	case $2 in [0-8]) ;; *) fail bad_words 2 ;; esac
+	# bytes everywhere: the shell's lengths and patterns, awk's and grep's, and the English fields of ls
+	LC_ALL=C
+	export LC_ALL
+	NL='
+'
+	US=$(printf '\037')
+	DANEEL_FIND_WORDS=
+	DANEEL_FIND_PIECES=
+	pattern=
+	i=0
+	while [ "$i" -lt "$2" ]; do
+		IFS= read -r w || fail bad_words 2
+		{ [ -n "$w" ] && [ ${#w} -le 64 ]; } || fail bad_words 2
 		case $w in *[[:cntrl:]]*) fail bad_words 2 ;; esac
+		# its longest piece that every writer of JSON leaves as it is: a line break, a quote, `/`, `<`, a letter that is not ASCII may be escaped
+		# in the file, so awk alone judges the word, on the text as read
+		piece=
+		run=
+		rest=$w
+		while [ -n "$rest" ]; do
+			c=${rest%"${rest#?}"}
+			rest=${rest#?}
+			case $c in
+			[a-zA-Z0-9_.,:\;@%#-])
+				run=$run$c
+				[ ${#run} -le ${#piece} ] || piece=$run
+				;;
+			*) run= ;;
+			esac
+		done
+		DANEEL_FIND_WORDS=$DANEEL_FIND_WORDS$w$US
+		DANEEL_FIND_PIECES=$DANEEL_FIND_PIECES$piece$US
+		# the longest one is looked for in every byte: it is the rarest most of the time. None: awk reads all
+		[ ${#piece} -le ${#pattern} ] || pattern=$piece
+		i=$((i + 1))
 	done
+	# to awk by the environment, which only this user's processes read (and awk -v would take a `\n` in a word for a newline)
+	export DANEEL_FIND_WORDS DANEEL_FIND_PIECES
+	for w in awk grep tail cat ls date; do command -v "$w" >/dev/null 2>&1 || fail "no_$w"; done
+	# the shell's own: another program would have the words in its argv (mksh has none)
+	case $(command -v printf) in /*) fail no_printf ;; esac
+	timer=
+	! command -v timeout >/dev/null 2>&1 || timer='timeout -s KILL'
+	until=$(date +%s) || fail no_date
+	until=$((until + ${DANEEL_FIND_TIMEOUT:-$FIND_SECONDS}))
+	cap=${DANEEL_FIND_CAP:-$FIND_CAP}
+	first=1048576
+	[ "$cap" -ge "$first" ] || first=$cap
+	printf 'DANEEL %s %s %s DOWN\n' "$PROTO" "$DANEEL_AGENT_VERSION" "$CAPABILITIES"
+	# bash says a killed child there, with the whole command
+	exec 2>/dev/null
 	root=
 	case ${CLAUDE_CONFIG_DIR-} in
 	/*) root=$CLAUDE_CONFIG_DIR ;;
 	*) case ${HOME-} in /*) root=$HOME/.claude ;; esac ;;
 	esac
-	printf 'DANEEL %s %s %s DOWN\n' "$PROTO" "$DANEEL_AGENT_VERSION" "$CAPABILITIES"
-	if [ -n "$root" ] && [ -d "$root/projects" ] && [ ! -L "$root/projects" ]; then
-		# the newest first; a file list longer than the bound is cut, and said so
-		set +f
-		# shellcheck disable=SC2012 # names are UUIDs; ls -t is the portable order by time
-		files=$(cd "$root/projects" 2>/dev/null && ls -t -- */*.jsonl 2>/dev/null | head -n 2001)
-		set -f
-		more=
-		[ "$(printf '%s\n' "$files" | grep -c .)" -le 2000 ] || more=1
-		files=$(printf '%s\n' "$files" | head -n 2000)
-		if [ -n "$files" ]; then
-			words=$(printf '%s\037' "$@")
-			# one awk over every file, so that its bounds hold for all of them (xargs could split the list); names hold no newline
-			IFS='
-'
-			# shellcheck disable=SC2086 # split on newlines, globbing off
-			set -- $files
-			IFS=' 	
-'
-			# shellcheck disable=SC2016,SC2086 # awk's own fields; $flimit is a command and its arguments
-			{ cd "$root/projects" && LC_ALL=C $flimit awk -v n="$nonce" -v words="$words" '
-				function uuid(x) {
-					return length(x) == 36 && x !~ /[^0-9a-f-]/ && substr(x, 9, 1) == "-" && substr(x, 14, 1) == "-" &&
-						substr(x, 19, 1) == "-" && substr(x, 24, 1) == "-"
-				}
-				function field(line, name,    i, v) {
-					i = index(line, "\"" name "\":\"")
-					if (!i) return ""
-					v = substr(line, i + length(name) + 4)
-					i = index(v, "\"")
-					return i ? substr(v, 1, i - 1) : ""
-				}
-				# the message text of a line: every "text" value and a "content" that is a string, escapes read, joined by blanks
-				function texts(line,    out, i, j, rest, c, v, key) {
-					out = ""
-					for (key = 1; key <= 2; key++) {
-						rest = line
-						while ((i = index(rest, key == 1 ? "\"text\":\"" : "\"content\":\""))) {
-							rest = substr(rest, i + (key == 1 ? 8 : 11))
-							v = ""
-							for (j = 1; j <= length(rest); j++) {
-								c = substr(rest, j, 1)
-								if (c == "\\") { j++; continue }
-								if (c == "\"") break
-							}
-							v = substr(rest, 1, j - 1)
-							rest = substr(rest, j + 1)
-							out = out " " v
-						}
-					}
-					return plain(out)
-				}
-				function plain(s) {
-					gsub(/\\[nrt]/, " ", s); gsub(/\\"/, "\"", s); gsub(/\\\\/, "\\", s); gsub(/[\001-\037\177]/, " ", s)
-					return s
-				}
-				BEGIN { k = split(words, w, "\037") - 1; for (i = 1; i <= k; i++) w[i] = tolower(w[i]); read = 0; found = 0 }
-				FNR == 1 { id = FILENAME; sub(/^.*\//, "", id); sub(/\.jsonl$/, "", id); good = uuid(id) }
-				{
-					read += length($0) + 1
-					if (read > 67108864) { print "L" n; exit }
-					if (!good || $0 !~ /"(user|assistant)"/) next
-					# the raw line first (cheap), then the text itself
-					low = tolower($0)
-					for (i = 1; i <= k; i++) if (!index(low, w[i])) next
-					txt = texts($0)
-					sub(/^ +/, "", txt)
-					if (txt == "") next
-					low = tolower(txt)
-					at = 0
-					for (i = 1; i <= k; i++) { j = index(low, w[i]); if (!j) next; if (i == 1) at = j }
-					ctx = substr(txt, (at > 60 ? at - 60 : 1), 160)
-					t = field($0, "timestamp"); d = field($0, "cwd")
-					if (t ~ /[^0-9TZ:.+-]/) t = ""
-					d = plain(d)
-					printf "F%s\037%s\037%s\037%s\037%s\n", n, id, t, d, substr(ctx, 1, 160)
-					if (++found >= 20) { print "L" n; exit }
-					nextfile
-				}
-			' "$@" 2>/dev/null; } || [ $? -ne 137 ] || printf 'L%s\n' "$nonce"
-			[ -z "$more" ] || printf 'L%s\n' "$nonce"
+	more=0
+	list=
+	# None there is nothing to search; one that cannot be looked into, or a link (it may lead anywhere), is not read and said so.
+	if [ -z "$root" ] || { [ -L "$root" ] && [ ! -d "$root" ]; } || { [ -d "$root" ] && [ ! -x "$root" ]; } || [ -L "$root/projects" ]; then
+		more=1
+	elif [ -e "$root/projects" ]; then
+		if cd "$root/projects" && [ -r . ]; then
+			set +f
+			for w in ./*/; do
+				[ ! -d "$w" ] || { [ -r "$w" ] && [ -x "$w" ]; } || more=1
+			done
+			set -- ./*/*.jsonl
+			set -f
+			if [ $# -gt 1 ] || [ -e "$1" ] || [ -L "$1" ]; then
+				# by time, the newest first, with type and size; a list too long for one command fails, and is said
+				list=$(ls -lnt "$@") || more=1
+				# SIZE NAME of each conversation's file, `- NAME` of one that is no plain file; a line of another shape (a newline in a
+				# folder's name) is one that could not be listed
+				list=$(printf '%s\n' "$list" | awk '
+					$0 == "" { next }
+					{
+						type = substr($0, 1, 1); size = $5; name = $0
+						for (i = 1; i <= 8; i++) sub(/^ *[^ ]+ +/, "", name)
+						if (type == "l") sub(/ -> .*$/, "", name)
+						if (name !~ /^\.\/[^\/]+\/[^\/]+\.jsonl$/) { print "?"; next }
+						id = name; sub(/^.*\//, "", id); sub(/\.jsonl$/, "", id)
+						if (length(id) != 36 || id ~ /[^0-9a-f-]/) next
+						print (type == "-" && size !~ /[^0-9]/ ? size : "-") " " name
+					}') || more=1
+			fi
+		else
+			more=1
 		fi
+	fi
+	set -f
+	IFS=$NL
+	# shellcheck disable=SC2086 # split on newlines, globbing off
+	set -- $list
+	list=
+	all=0
+	read=0
+	ends=0
+	found=0
+	stop=
+	while [ $# -gt 0 ] && [ -z "$stop" ]; do
+		# files enough for one grep: 64 of them or 64 MiB, so that the clock is looked at and what was found is said in between
+		batch=
+		names=
+		count=0
+		bytes=0
+		while [ $# -gt 0 ]; do
+			size=${1%% *}
+			f=${1#* }
+			if [ "$1" = '?' ]; then
+				more=1
+			elif [ "$size" = - ] || [ -L "$f" ] || [ ! -f "$f" ] || [ ! -r "$f" ]; then
+				all=$((all + 1))
+				more=1
+			else
+				[ "$count" -eq 0 ] || { [ "$count" -lt 64 ] && [ $((bytes + size)) -le 67108864 ]; } || break
+				batch=$batch$1$NL
+				# one that is larger than the cap is not looked through whole: find_in reads its end
+				[ "$size" -gt "$cap" ] || names=$names$f$NL
+				count=$((count + 1))
+				bytes=$((bytes + size))
+				all=$((all + 1))
+			fi
+			shift
+		done
+		find_left || stop=1
+		if [ -n "$pattern" ] && [ -n "$names" ] && [ -z "$stop" ]; then
+			limit=
+			[ -z "$timer" ] || limit="timeout${NL}-s${NL}KILL$NL$left"
+			# shellcheck disable=SC2086 # split on newlines
+			names=$(printf '%s\n' "$pattern" | $limit grep -l -i -F -f - $names)
+			# 1: none holds it; more than that: not all of them were read, so none counts as read but what is found all the same
+			[ $? -le 1 ] || count=-1
+			if ! find_left; then stop=1; elif [ "$count" -lt 0 ]; then more=1; fi
+		fi
+		IFS=' '
+		while [ -n "$batch" ] && [ "$found" -lt "$FIND_MOST" ]; do
+			size=${batch%%"$NL"*}
+			batch=${batch#*"$NL"}
+			f=${size#* }
+			size=${size%% *}
+			hit=
+			if [ "$size" -gt "$cap" ] || case $NL$names$NL in *"$NL$f$NL"*) true ;; *) false ;; esac; then
+				[ -z "$stop" ] || continue
+				if ! find_in "$f" "$size"; then
+					if find_left; then more=1; else stop=1; fi
+					continue
+				fi
+			elif [ "$count" -lt 0 ]; then
+				continue
+			fi
+			read=$((read + 1))
+			if [ -n "$hit" ]; then
+				printf '%s\n' "$hit"
+				found=$((found + 1))
+			elif [ "$size" -gt "$cap" ]; then
+				ends=$((ends + 1))
+			fi
+		done
+		IFS=$NL
+		[ "$found" -lt "$FIND_MOST" ] || stop=1
+	done
+	# those not come to
+	for f; do
+		if [ "$f" = '?' ]; then more=1; else all=$((all + 1)); fi
+	done
+	if [ "$read" -lt "$all" ] || [ "$ends" -gt 0 ] || [ "$more" -ne 0 ]; then
+		printf 'L%s\037%s\037%s\037%s\037%s\n' "$nonce" "$read" "$all" "$ends" "$more"
 	fi
 	printf 'END %s\n' "$nonce"
 	exit 0
@@ -2281,9 +2581,7 @@ main() {
 	fi
 	if [ "$verb" = find ]; then
 		shift
-		flimit=
-		if command -v timeout >/dev/null 2>&1; then flimit="timeout -s KILL ${DANEEL_FIND_TIMEOUT:-8}"; fi
-		find_verb "$@"
+		find_verb "$@" <&4
 	fi
 	if [ "$verb" = dirs ]; then
 		shift

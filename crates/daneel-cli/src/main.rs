@@ -29,7 +29,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   ls [--format fzf]       list the tmux panes of every host
   find [WORDS…]           the conversations of every host that hold every word (case ignored), newest first: host, time, folder and a
                           line of its text, secrets taken out; one open in a pane says where (live: HOST SERVER PANE, as open takes
-                          them); no WORDS: every conversation; a host that was not read, or not all of it, is said (--json too)
+                          them); no WORDS: every conversation; a host that was not read, or not all of it, is said (--json too).
+                          From an agent, or outside this machine's tmux: private sessions (daneel private) only counted
   group set NAME [WINDOW…] tabs of this tmux in a group, moved after the group's last tab; WINDOW: @ and its number (default: the current one);
                           NAME: 1 to 24 characters, no blank at an end, no control or invisible character, # or %
   group clear [WINDOW…]   take the tabs out of their groups
@@ -3654,11 +3655,17 @@ fn list(a: &Args) -> Result<Output, Error> {
 }
 
 /// `daneel find [WORDS…]`: every enabled host at once (daneel_client::find), and beside it where each found one is live: from the running
-/// service's list, else one `ls` of the hosts; that list failing leaves every one not live, and the finds are said all the same.
+/// service's list, else one `ls` of the hosts; that list failing leaves every one not live, and the finds are said all the same. An agent's call
+/// gets private sessions only as a number (`search_for`).
 #[cfg(feature = "client")]
 fn find(a: &Args, words: &[&str]) -> Result<Output, Error> {
     let config = load(a)?;
-    let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+    // an empty word (`"$x"` of nothing) is no word
+    let words: Vec<String> = words
+        .iter()
+        .filter(|w| !w.is_empty())
+        .map(|w| (*w).to_owned())
+        .collect();
     if !daneel_client::find::words_ok(&words) {
         return Err(usage(daneel_client::find::WORDS_RULE));
     }
@@ -3671,7 +3678,8 @@ fn find(a: &Args, words: &[&str]) -> Result<Output, Error> {
     };
     let (found, list) = std::thread::scope(|s| {
         let list = std::thread::Builder::new().spawn_scoped(s, live);
-        let found = daneel_client::find::search(&config, &words);
+        let found =
+            daneel_client::find::search_for(&config, runtime.as_deref(), private_caller(), &words);
         // no thread for it: after the search, on this one
         let list = match list {
             Ok(t) => t.join().ok().flatten(),
@@ -3753,7 +3761,7 @@ fn review(a: &Args, host: &str, pane: &str, text: &str) -> Result<Output, Error>
     ))
 }
 
-/// The caller of `daneel private`: its `$TMUX` and `$TMUX_PANE`.
+/// The caller of `daneel private` and `daneel find`: its `$TMUX` and `$TMUX_PANE`.
 #[cfg(feature = "client")]
 fn private_caller() -> Option<(u32, u32)> {
     let var = |k: &str| std::env::var(k).ok();

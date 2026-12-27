@@ -32,8 +32,8 @@ mod wire;
 pub use agent::{agent_constants, history_row, width_row};
 pub use session_id::SessionId;
 pub use wire::{
-    Agent, Found, MAX_FOUND, MAX_PANES, MAX_USES, Pane, Reply, Server, Use, WireError, clean,
-    is_token, nonce, parse,
+    Agent, Found, MAX_FOUND, MAX_PANES, MAX_USES, Pane, Reply, Server, Unread, Use, Window,
+    WireError, clean, is_token, nonce, parse,
 };
 
 pub const PROTO: u32 = 1;

@@ -381,7 +381,7 @@ impl Marks {
     }
 
     /// Whether a mark covers that pane: its conversation (either agent's) or its window.
-    fn covers(&self, host: &str, server: (u32, u64), p: &Pane) -> bool {
+    pub(crate) fn covers(&self, host: &str, server: (u32, u64), p: &Pane) -> bool {
         self.list.iter().any(|(m, _)| covers(m, host, server, p))
     }
 

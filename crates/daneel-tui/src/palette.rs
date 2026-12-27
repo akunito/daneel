@@ -2414,8 +2414,8 @@ mod tests {
         }
     }
 
-    fn hit(id: &str, time: &str, folder: &str, context: &str) -> daneel_proto::Found {
-        daneel_proto::Found {
+    fn hit(id: &str, time: &str, folder: &str, context: &str) -> daneel_transport::find::Found {
+        daneel_transport::find::Found {
             session: id.to_owned(),
             time: time.to_owned(),
             folder: folder.to_owned(),
@@ -2428,10 +2428,18 @@ mod tests {
         Result<daneel_transport::find::Finds, daneel_core::Error>,
     );
 
-    fn got(host: &str, found: Vec<daneel_proto::Found>, cut: bool) -> Got {
+    fn got(host: &str, found: Vec<daneel_transport::find::Found>, cut: bool) -> Got {
         (
             host.to_owned(),
-            Ok(daneel_transport::find::Finds { found, cut }),
+            Ok(daneel_transport::find::Finds {
+                found,
+                unread: cut.then_some(daneel_transport::find::Unread {
+                    read: 228,
+                    all: 596,
+                    ends: 20,
+                    more: false,
+                }),
+            }),
         )
     }
 

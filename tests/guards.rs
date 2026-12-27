@@ -1972,7 +1972,7 @@ fn the_timed_list_refuses_what_runs_nowhere() {
 /// The wall-time assertions the gate runs beside other work, outside tests/timed.txt: path, function, how many it holds, and why a load does
 /// not turn them red. Everything else goes into the list (checks.timed runs it alone on a quiet machine), or waits for what it waits for
 /// instead of timing it. A pure lower bound needs no entry (only_a_lower_bound).
-const UNTIMED_BOUNDS: [(&str, &str, usize, &str); 4] = [
+const UNTIMED_BOUNDS: [(&str, &str, usize, &str); 5] = [
     (
         "tests/support/desk.rs",
         "at_settled",
@@ -1996,6 +1996,12 @@ const UNTIMED_BOUNDS: [(&str, &str, usize, &str); 4] = [
         "a_long_line_is_linear",
         1,
         "against plain text of the same size in the same run: a load slows both, and the bound is 20 times what was measured",
+    ),
+    (
+        "tests/agent.rs",
+        "find_keeps_what_it_found_when_its_time_is_over",
+        1,
+        "that it ended, 30 s where its own bound is 3, and not after the 60 s that the reader hangs",
     ),
 ];
 

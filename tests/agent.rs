@@ -4047,120 +4047,426 @@ fn a_frozen_server_holds_up_no_verb_a_person_starts() {
     assert!(slow.is_empty(), "held up by a frozen server: {slow:#?}");
 }
 
-/// `find`: the conversations that hold every word (case ignored, in one message's text, not its JSON keys), newest first, the message's time,
-/// folder and text round the word; no word: every conversation; at the bound of 20 an `L` line, so that a client never says "nothing found" of
-/// what was not read; never under the forced key; words of another shape refused.
+/// A Claude folder in a home of its own; conversations are written into it, a higher number the newer file.
+struct Transcripts(std::path::PathBuf);
+
+impl Transcripts {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("dt-find-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".claude/projects")).expect("mkdir");
+        Transcripts(dir)
+    }
+
+    fn id(i: u32) -> String {
+        format!("{i:08x}-9b3d-4e5f-a6b7-c8d9e0f1a2b3")
+    }
+
+    fn file(&self, project: &str, i: u32) -> std::path::PathBuf {
+        self.0
+            .join(".claude/projects")
+            .join(project)
+            .join(format!("{}.jsonl", Self::id(i)))
+    }
+
+    fn write(&self, project: &str, i: u32, lines: &[&str]) {
+        let f = self.file(project, i);
+        std::fs::create_dir_all(f.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&f, lines.join("\n") + "\n").expect("write");
+        let at =
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + u64::from(i));
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .and_then(|o| o.set_modified(at))
+            .expect("mtime");
+    }
+
+    /// The agent's `find` with these words on stdin.
+    fn ask(&self, shell: &str, path: &str, words: &[&str], more: &[(&str, &str)]) -> Output {
+        let text: String = words.iter().map(|w| format!("{w}\n")).collect();
+        self.raw(shell, path, &words.len().to_string(), &text, more)
+    }
+
+    fn raw(
+        &self,
+        shell: &str,
+        path: &str,
+        count: &str,
+        stdin: &str,
+        more: &[(&str, &str)],
+    ) -> Output {
+        use std::io::Write as _;
+        // found here: the child's PATH holds no shell
+        let mut c = Command::new(which(shell).expect("a shell"))
+            .args([AGENT, "find", NONCE, count])
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", &self.0)
+            .envs(more.iter().copied())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn agent");
+        // an agent that refuses may be gone before it has read them
+        let _ = c.stdin.take().expect("stdin").write_all(stdin.as_bytes());
+        c.wait_with_output().expect("the agent's end")
+    }
+
+    /// A folder for PATH with the programs find uses: the given awk, `timeout` or not, and `stub` in place of grep.
+    fn programs(&self, name: &str, awk: Option<&str>, timeout: bool, stub: Option<&str>) -> String {
+        let dir = self.0.join(name);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let link = |program: &str, to: &str| {
+            let to = which(to).unwrap_or_else(|| panic!("no {to}"));
+            std::os::unix::fs::symlink(to, dir.join(program)).expect("link");
+        };
+        for p in ["tail", "cat", "ls", "date", "sleep"] {
+            link(p, p);
+        }
+        if let Some(awk) = awk {
+            link("awk", awk);
+        }
+        if timeout {
+            link("timeout", "timeout");
+        }
+        match stub {
+            None => link("grep", "grep"),
+            Some(s) => daneel_lab::write_program(&dir.join("grep"), s),
+        }
+        dir.display().to_string()
+    }
+}
+
+impl Drop for Transcripts {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn which(program: &str) -> Option<std::path::PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|d| d.join(program))
+        .find(|f| f.is_file())
+}
+
+fn found_in(o: &Output) -> daneel_proto::Reply {
+    assert!(o.status.success() && o.stderr.is_empty(), "{o:?}");
+    let r = read(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+    assert_eq!(r.rejected, 0, "{r:#?}");
+    r
+}
+
+const PARKED: &str = r#"{"type":"user","cwd":"/w/c","timestamp":"2026-12-27T09:00:00.000Z","message":{"role":"user","content":"parked again"}}"#;
+
+/// `find`: the conversations that hold every word (case ignored, in one message's text, not its JSON keys), the newest first, each by its
+/// newest such message: time, folder and the text round the word; no word: every conversation; at the bound of 20 it says how many it has
+/// read. In every shell, with every awk there is here, and without a `timeout` program. Never under the forced key; words of another shape,
+/// or fewer than were said, refused.
 #[test]
 fn find_lists_the_conversations_that_hold_the_words() {
-    let dir = std::env::temp_dir().join(format!("dt-find-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let projects = dir.join(".claude/projects");
-    let id = |i: u32| format!("{i:08x}-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
-    let write = |project: &str, i: u32, lines: &[&str]| {
-        let d = projects.join(project);
-        std::fs::create_dir_all(&d).expect("mkdir");
-        let f = d.join(format!("{}.jsonl", id(i)));
-        std::fs::write(&f, lines.join("\n") + "\n").expect("write");
-        // the order by time, made sure: a second apart in the past, the higher number the newer
-        let o = Command::new("touch")
-            .arg("-d")
-            .arg(format!("@{}", 1_700_000_000 + i))
-            .arg(&f)
-            .output()
-            .expect("touch");
-        assert!(o.status.success(), "{o:?}");
-    };
-    write(
+    let t = Transcripts::new("words");
+    t.write(
         "-w-a",
         1,
         &[
             r#"{"type":"summary","summary":"parked"}"#,
+            r#"{"type":"user","cwd":"/w/old","timestamp":"2026-12-25T10:00:00.000Z","message":{"role":"user","content":"parked long ago"}}"#,
             r#"{"type":"user","cwd":"/w/a","timestamp":"2026-12-26T10:00:00.000Z","message":{"role":"user","content":"please fix the flaky Parked test\nnow"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"parked, half writ"#,
         ],
     );
-    write(
+    t.write(
         "-w-b",
         2,
         &[
-            r#"{"type":"assistant","cwd":"/w/b","timestamp":"2026-12-27T08:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"The parked host is tried again"}]}}"#,
+            r#"{"type":"assistant","cwd":"/w/b","timestamp":"2026-12-27T08:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"The parked host is tried \"again\" in C:\\new \\n \u001b[1m<\u00e9\u003e a\/b \ud83d\ude00 \u4e2d"}]}}"#,
         ],
     );
-    let find = |shell: &str, words: &[&str], forced: bool| {
-        let mut c = Command::new(shell);
-        c.arg(AGENT)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").expect("PATH"))
-            .env("HOME", &dir)
-            .env("LC_ALL", "C");
-        if forced {
-            c.arg("forced").env(
-                "SSH_ORIGINAL_COMMAND",
-                format!("daneel-agent find {NONCE} {}", words.join(" ")),
-            );
-        } else {
-            c.arg("find").arg(NONCE).args(words);
+    // no conversation's: a subagent's, and a name that is no id
+    let other = t.0.join(".claude/projects/-w-b");
+    std::fs::write(other.join("agent-0a1b2c3d.jsonl"), PARKED).expect("write");
+    std::fs::write(other.join("notes.jsonl"), PARKED).expect("write");
+    let path = std::env::var("PATH").expect("PATH");
+    let mut paths = vec![
+        path.clone(),
+        t.programs("no-timeout", Some("awk"), false, None),
+    ];
+    for awk in ["gawk", "mawk", "nawk", "original-awk"] {
+        if which(awk).is_some() {
+            paths.push(t.programs(awk, Some(awk), true, None));
         }
-        c.output().expect("spawn agent")
-    };
-    for shell in shells() {
+    }
+    for (shell, path) in shells()
+        .iter()
+        .flat_map(|s| paths.iter().map(move |p| (s, p)))
+    {
         let got = |words: &[&str]| {
-            let o = find(shell, words, false);
-            assert!(
-                o.status.success() && o.stderr.is_empty(),
-                "{shell} {words:?}: {o:?}"
-            );
-            let r = read(&o.stdout).unwrap_or_else(|e| panic!("{shell}: {e}: {o:?}"));
-            assert_eq!(r.rejected, 0, "{r:#?}");
+            let r = found_in(&t.ask(shell, path, words, &[]));
+            assert_eq!(r.unread, None, "{shell} {words:?}");
+            r.found
+                .into_iter()
+                .map(|f| (f.session, f.time, f.folder, f.window.before, f.window.rest))
+                .collect::<Vec<_>>()
+        };
+        let of = |i: u32, time: &str, folder: &str, before: &str, rest: &str| {
             (
-                r.found
-                    .iter()
-                    .map(|f| (f.session.clone(), f.folder.clone(), f.context.clone()))
-                    .collect::<Vec<_>>(),
-                r.cut,
+                Transcripts::id(i),
+                time.to_owned(),
+                folder.to_owned(),
+                before.to_owned(),
+                rest.to_owned(),
             )
         };
-        let (f, cut) = got(&["parked"]);
-        assert_eq!(
-            f.iter().map(|x| x.0.clone()).collect::<Vec<_>>(),
-            [id(2), id(1)],
-            "newest first: {f:?}"
+        let a = |before: &str, rest: &str| of(1, "2026-12-26T10:00:00.000Z", "/w/a", before, rest);
+        let b = |before: &str, rest: &str| of(2, "2026-12-27T08:00:00.000Z", "/w/b", before, rest);
+        let end = r#"parked host is tried "again" in C:\new \n  [1m<é> a/b 😀 中"#;
+        let both = [
+            b("The ", end),
+            a("please fix the flaky ", "Parked test\nnow"),
+        ];
+        assert_eq!(got(&["parked"]), both, "{shell} {path}");
+        assert_eq!(got(&["PARKED", "test"]), both[1..], "{shell} {path}");
+        // a JSON key is not text
+        assert_eq!(got(&["role"]), [], "{shell} {path}");
+        assert_eq!(got(&[]).len(), 2, "{shell} {path}");
+        // as they are written, not as JSON writes them, and not as awk or a shell would read them; also where the file has an escape for a
+        // character (audit: each of these was "nothing found"), words of nothing else, and over a line break
+        for w in [
+            "\"AGAIN\"",
+            r"c:\new",
+            r"\n",
+            "<é>",
+            "The parked host",
+            "a/b",
+            "中",
+            "/",
+            "😀 中",
+            "test now",
+        ] {
+            assert_eq!(got(&[w]).len(), 1, "{w} {shell} {path}");
+        }
+        for w in ["$HOME", "test\\nnow", r"\u4e2d", ".arked", "É"] {
+            assert_eq!(got(&[w]), [], "{w} {shell} {path}");
+        }
+        let refused = |o: Output, why: &str| {
+            assert_eq!(
+                (o.status.code(), String::from_utf8_lossy(&o.stdout).trim()),
+                (Some(2), why),
+                "{shell} {path}"
+            );
+        };
+        refused(t.ask(shell, path, &["a\u{7}b"], &[]), "ERR bad_words");
+        refused(t.ask(shell, path, &[""], &[]), "ERR bad_words");
+        refused(t.ask(shell, path, &[&"x".repeat(65)], &[]), "ERR bad_words");
+        refused(
+            t.raw(shell, path, "9", &"a\n".repeat(9), &[]),
+            "ERR bad_words",
         );
-        assert_eq!(f[0].1, "/w/b");
-        assert_eq!(f[1].2, "please fix the flaky Parked test now");
-        assert!(!cut);
-        let (f, _) = got(&["PARKED", "test"]);
-        assert_eq!(f.iter().map(|x| x.0.clone()).collect::<Vec<_>>(), [id(1)]);
-        // a JSON key is not text: nothing, and not cut
-        assert_eq!(got(&["role"]), (vec![], false));
-        let (f, _) = got(&[]);
-        assert_eq!(f.len(), 2, "{f:?}");
+        refused(t.raw(shell, path, "2", "parked\n", &[]), "ERR bad_words");
+        refused(t.raw(shell, path, "1", "parke", &[]), "ERR bad_words");
         // never under the forced key
-        let o = find(shell, &["parked"], true);
-        assert_eq!(
-            (o.status.code(), String::from_utf8_lossy(&o.stdout).trim()),
-            (Some(2), "ERR unknown_verb"),
-            "{shell}"
-        );
-        let o = find(shell, &["a\u{7}b"], false);
-        assert_eq!(
-            (o.status.code(), String::from_utf8_lossy(&o.stdout).trim()),
-            (Some(2), "ERR bad_words"),
-            "{shell}"
-        );
+        let o = Command::new(which(shell).expect("a shell"))
+            .args([AGENT, "forced"])
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", &t.0)
+            .env("SSH_ORIGINAL_COMMAND", format!("daneel-agent find {NONCE}"))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("spawn agent");
+        refused(o, "ERR unknown_verb");
     }
-    // the bound: 25 conversations that hold the word give 20 and say not all was read
-    for i in 10..35 {
-        write(
-            "-w-c",
+    // a message of many strings, and the window's flags: text left out on a side, and a key block of any form open where the window starts
+    let blocks = vec![r#"{"type":"text","text":"some lines"}"#; 3000].join(",");
+    let pk = ["PRI", "VATE"].concat();
+    let body = r"MIIEabcd\n".repeat(700);
+    for (i, content, flags) in [
+        (
+            3,
+            format!(r#"[{blocks},{{"type":"text","text":"a lynx"}},{blocks}]"#),
+            (true, true, false),
+        ),
+        (
+            4,
+            format!(r#""Private-Lines: 3\n{body} lynx""#),
+            (true, false, true),
+        ),
+        (
+            5,
+            format!(
+                r#""-----begin rsa {} key-----\n{body} lynx""#,
+                pk.to_lowercase()
+            ),
+            (true, false, true),
+        ),
+        (
+            6,
+            format!(
+                r#""-----BEGIN RSA {pk} KEY-----\n{body}-----END RSA {pk} KEY-----\n{} lynx""#,
+                "x ".repeat(3000)
+            ),
+            (true, false, false),
+        ),
+    ] {
+        t.write(
+            "-w-d",
             i,
-            &[
-                r#"{"type":"user","cwd":"/w/c","timestamp":"2026-12-27T09:00:00.000Z","message":{"role":"user","content":"parked again"}}"#,
-            ],
+            &[&format!(
+                r#"{{"type":"user","message":{{"role":"user","content":{content}}}}}"#
+            )],
+        );
+        for (shell, path) in shells()
+            .iter()
+            .flat_map(|s| paths.iter().map(move |p| (s, p)))
+        {
+            let r = found_in(&t.ask(shell, path, &["lynx"], &[]));
+            let w = &r.found[0].window;
+            assert_eq!(r.found[0].session, Transcripts::id(i));
+            assert_eq!(
+                (w.cut_start, w.cut_end, w.in_key),
+                flags,
+                "{i} {shell} {path}"
+            );
+            assert!(w.before.len() == 4096, "{i} {}", w.before.len());
+        }
+        std::fs::remove_file(t.file("-w-d", i)).expect("rm");
+    }
+    // the bound: of 27 that hold the word it gives the newest 20 and says how far it came
+    for i in 10..35 {
+        t.write("-w-c", i, &[PARKED]);
+    }
+    let r = found_in(&t.ask("sh", &path, &["parked"], &[]));
+    let u = r.unread.expect("not all");
+    assert_eq!(
+        (r.found.len(), u.read, u.all, u.ends, u.more),
+        (20, 20, 27, 0, false)
+    );
+    assert_eq!(r.found[0].session, Transcripts::id(34));
+}
+
+/// "Nothing found" is never said over what was not read: a file larger than the cap (its end alone is read), one that is unreadable or no
+/// plain file, a folder that cannot be listed, a `projects` that is a link, each say so; a missing program is an error. A folder that is not
+/// there holds nothing.
+#[test]
+fn find_says_what_it_did_not_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let t = Transcripts::new("unread");
+    let path = std::env::var("PATH").expect("PATH");
+    let ask = |words: &[&str], more: &[(&str, &str)]| {
+        let r = found_in(&t.ask("sh", &path, words, more));
+        let u = r.unread.map(|u| (u.read, u.all, u.ends, u.more));
+        (r.found.len(), u)
+    };
+    let old = PARKED.replace("parked again", "a zebra once");
+    let mut lines = vec![old.as_str()];
+    lines.extend([PARKED; 40]);
+    t.write("-w", 1, &lines);
+    t.write("-w", 2, &[PARKED]);
+    assert_eq!(ask(&["zebra"], &[]), (1, None));
+    let cap = [("DANEEL_FIND_CAP", "2000")];
+    assert_eq!(
+        ask(&["zebra"], &cap),
+        (0, Some((2, 2, 1, false))),
+        "in what the cap left out"
+    );
+    assert_eq!(
+        ask(&["parked"], &cap),
+        (2, None),
+        "in its end: nothing more to find in it"
+    );
+
+    // a pipe nobody writes to does not hold it up, a link is not followed
+    let fifo = t.file("-w", 3);
+    let o = Command::new("mkfifo").arg(&fifo).output().expect("mkfifo");
+    assert!(o.status.success(), "{o:?}");
+    std::os::unix::fs::symlink(t.file("-w", 2), t.file("-w", 4)).expect("link");
+    assert_eq!(ask(&["parked"], &[]), (2, Some((2, 4, 0, true))));
+    std::fs::remove_file(&fifo).expect("rm");
+    std::fs::remove_file(t.file("-w", 4)).expect("rm");
+
+    let mode = |f: &std::path::Path, m: u32| {
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(m)).expect("chmod");
+    };
+    let f = t.file("-w", 1);
+    mode(&f, 0);
+    // root reads it all the same
+    let root = std::fs::File::open(&f).is_ok();
+    if !root {
+        assert_eq!(
+            ask(&["zebra"], &[]),
+            (0, Some((1, 2, 0, true))),
+            "unreadable"
         );
     }
-    let o = find("sh", &["parked"], false);
-    let r = read(&o.stdout).expect("parses");
-    assert_eq!((r.found.len(), r.cut), (20, true), "{o:?}");
-    assert_eq!(r.found[0].session, id(34));
-    let _ = std::fs::remove_dir_all(&dir);
+    mode(&f, 0o600);
+    let folder = f.parent().expect("parent");
+    mode(folder, 0);
+    if !root {
+        assert_eq!(
+            ask(&["zebra"], &[]),
+            (0, Some((0, 0, 0, true))),
+            "a folder closed"
+        );
+    }
+    mode(folder, 0o700);
+
+    for lacks in ["awk", "grep"] {
+        let p = if lacks == "awk" {
+            t.programs("no-awk", None, true, None)
+        } else {
+            let p = t.programs("no-grep", Some("awk"), true, None);
+            std::fs::remove_file(std::path::Path::new(&p).join("grep")).expect("rm");
+            p
+        };
+        let o = t.ask("sh", &p, &["zebra"], &[]);
+        assert_eq!(
+            (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stdout).into_owned()
+            ),
+            (Some(1), format!("ERR no_{lacks}\n"))
+        );
+    }
+
+    let projects = t.0.join(".claude/projects");
+    std::fs::rename(&projects, t.0.join("elsewhere")).expect("mv");
+    assert_eq!(ask(&["zebra"], &[]), (0, None), "no conversations at all");
+    std::os::unix::fs::symlink(t.0.join("elsewhere"), &projects).expect("link");
+    assert_eq!(ask(&["zebra"], &[]), (0, Some((0, 0, 0, true))), "a link");
+}
+
+/// The time bound: what was found before it stays, how far it came is said, and it does not wait for a reader that hangs.
+#[test]
+fn find_keeps_what_it_found_when_its_time_is_over() {
+    let t = Transcripts::new("late");
+    for i in 1..=3 {
+        t.write("-w", i, &[PARKED]);
+    }
+    // grep: the prefilter over all three, then each found file; from its third run on it hangs
+    let grep = which("grep").expect("grep");
+    let sh = which("sh").expect("sh");
+    let runs = t.0.join("runs");
+    let stub = format!(
+        "#!{}\necho >>'{r}'\nn=0\nwhile read -r _; do n=$((n + 1)); done <'{r}'\n[ $n -lt 3 ] || exec sleep 60\nexec '{}' \"$@\"\n",
+        sh.display(),
+        grep.display(),
+        r = runs.display(),
+    );
+    let path = t.programs("slow", Some("awk"), true, Some(&stub));
+    for shell in shells() {
+        let _ = std::fs::remove_file(&runs);
+        let from = std::time::Instant::now();
+        let r = found_in(&t.ask(shell, &path, &["parked"], &[("DANEEL_FIND_TIMEOUT", "3")]));
+        assert!(
+            from.elapsed() < std::time::Duration::from_secs(30),
+            "{:?}",
+            from.elapsed()
+        );
+        assert_eq!(r.found.len(), 1, "{shell}: {r:?}");
+        assert_eq!(r.found[0].session, Transcripts::id(3));
+        let u = r.unread.expect("not all");
+        assert_eq!((u.read, u.all), (1, 3), "{shell}");
+    }
 }
