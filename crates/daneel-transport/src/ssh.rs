@@ -264,14 +264,15 @@ impl<'a> Ssh<'a> {
             )),
             Err(RunError::Timeout) => {
                 // The shared connection may be dead, or its sessions used up by commands that hang on the host: start over with a new one.
-                self.disconnect(host);
+                // Given up, not torn down: a call of another thread still running on it (a poll beside a usage ask) ends as it would.
+                self.give_up(host);
                 Err(Error::new(
                     Code::HostTimeout,
                     "the host did not answer in time",
                 ))
             }
             Err(RunError::TooLarge) => {
-                self.disconnect(host);
+                self.give_up(host);
                 Err(Error::new(Code::AgentProtocol, "the answer is too large"))
             }
             Err(RunError::Io(e)) => Err(Error::new(
@@ -298,6 +299,20 @@ impl<'a> Ssh<'a> {
             c.args(["-O", "stop", "--"]).arg(&host.ssh);
             let _ = run(&mut c, Duration::from_millis(500), 4096);
         }
+    }
+
+    /// The shared connection takes no new call (`-O stop`): calls still on it end as they would, the next call makes a new one. Before, a
+    /// timeout ran `-O exit`, which ended every call on it: a usage ask that timed out killed the poll running beside it (backlog, 26 Dec).
+    /// A connection that is stuck does not answer the stop either: its socket goes, and its keepalive ends it.
+    fn give_up(&self, host: &Host) {
+        let Some(socket) = self.socket(host) else {
+            return;
+        };
+        let mut c = self.command(host);
+        c.args(["-O", "stop", "--"]).arg(&host.ssh);
+        let _ = run(&mut c, Duration::from_millis(500), 4096);
+        let _ = std::fs::remove_file(&socket);
+        self.note_answer(&socket, false);
     }
 
     /// Drops the shared connection, if there is one, so that the next call makes a new one.

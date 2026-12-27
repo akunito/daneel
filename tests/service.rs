@@ -1887,3 +1887,57 @@ fn an_agent_that_answered_an_error_is_renewed_at_its_deploy() {
         "the connection whose agent answered an error was not renewed at its deploy"
     );
 }
+
+/// A call that ends badly gives the shared connection up without tearing it down: a poll running on it beside, as the usage ask beside the
+/// polls, ends as it would. Before, a usage answer that timed out or was too large ran `-O exit`, which killed the poll in flight (a host
+/// error, maybe a toast). Here host-a's usage answer is too large (the same path as a timeout, at a moment the test chooses) while a poll is
+/// held on the connection.
+#[test]
+fn a_failed_call_beside_a_poll_leaves_the_poll_alone() {
+    let Some(l) = Lab::new("giveup", r#"{"interval_ms":500,"timeout_ms":6000}"#) else {
+        return;
+    };
+    let d = l.h.path("host-a");
+    let mark = d.join("usage-asked");
+    std::fs::create_dir(d.join("bin2")).expect("mkdir bin2");
+    // usage: say so, wait a second, then more than any answer may be; a snapshot asked after that mark: held 3 s, then answered
+    let wrapper = format!(
+        "#!/bin/sh\ncase \" $SSH_ORIGINAL_COMMAND \" in\n*' usage '*) : >'{m}'; sleep 1; head -c 5000000 /dev/zero | tr '\\0' x; exit 0 ;;\n*' snapshot'*) [ -e '{m}' ] && sleep 3 ;;\nesac\nexec '{real}' \"$@\"\n",
+        m = mark.display(),
+        real = d.join("bin/daneel-agent").display()
+    );
+    daneel_lab::write_program(&d.join("bin2/daneel-agent"), &wrapper);
+    force_command(
+        &l,
+        "host-a",
+        &format!("PATH={}/bin:", d.display()),
+        &format!("PATH={}/bin2:", d.display()),
+    );
+    let _s = l.service();
+    l.wait("both hosts", served);
+    assert_eq!(
+        control_sockets(&l, "host-a").len(),
+        1,
+        "no shared connection: this tests nothing"
+    );
+    let t = Instant::now();
+    while !mark.exists() {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "the usage ask never came"
+        );
+        let (_, v) = l.ls();
+        assert!(ok(&v, "host-a"), "{v}");
+        std::thread::sleep(Duration::from_millis(50)); // sleep: between two looks
+    }
+    // the flood comes a second after the mark and the held poll ends 3 s after it: host-a stays answered the whole time and after
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(6) {
+        let (_, v) = l.ls();
+        assert!(
+            ok(&v, "host-a"),
+            "host-a down beside a failed usage ask: {v}"
+        );
+        std::thread::sleep(Duration::from_millis(50)); // sleep: between two looks
+    }
+}
