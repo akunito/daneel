@@ -2413,9 +2413,80 @@ fn asks_in(
         _ => None,
     };
     let withhold = withheld(config, place(hosts, states, caller));
-    // three polls missed, and never less than 5 s: a poll may take a few seconds on a busy machine
-    let stale_after = (3 * config.poll_interval).max(Duration::from_secs(5));
-    lock(&toasting.asks).wire(stale_after, since_boot(), withhold)
+    lock(&toasting.asks).wire(stale_after(config), since_boot(), withhold)
+}
+
+/// How long a host may go unanswered before what it showed is stale: three polls missed, and never less than 5 s (a poll may take a few
+/// seconds on a busy machine). The asks' rule, and `daneel wait state`'s.
+fn stale_after(config: &Config) -> Duration {
+    (3 * config.poll_interval).max(Duration::from_secs(5))
+}
+
+/// `daneel wait state`'s request after its header: `HOST SERVER PANE` (SERVER as `PID-START`). Answers one JSON line of what the host's
+/// latest answer says of that pane, as judged (`believe`), and how fresh that answer is by the asks' rule (`pane_wait::Seen`): `server`
+/// (`PID-START`, null when its last answer found no terminal server running or it has none yet), `found`, `state` (the full name, null when
+/// none), `answered_s`, `stale`; or `ERR usage`, `ERR no_host`. Not filtered by the private marks: `ls` shows every pane's state to anyone.
+fn pane_in(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    toasting: &Toasting,
+    args: &str,
+) -> String {
+    let mut f = args.split(' ');
+    let (Some(host), Some(server), Some(Ok(pane)), None) = (
+        f.next(),
+        f.next(),
+        f.next().map(str::parse::<u32>),
+        f.next(),
+    ) else {
+        return "ERR usage\n".to_owned();
+    };
+    let Some(server) = server
+        .split_once('-')
+        .and_then(|(p, t)| Some((p.parse::<u32>().ok()?, t.parse::<u64>().ok()?)))
+    else {
+        return "ERR usage\n".to_owned();
+    };
+    let Some(i) = hosts.iter().position(|h| h.name == host) else {
+        return "ERR no_host\n".to_owned();
+    };
+    // the inbox's lock alone, let go before the host's state is taken: neither is taken under the other here
+    let answered = lock(&toasting.asks).answered(host, since_boot());
+    let stale = answered.is_none_or(|e| e > stale_after(config));
+    let held = lock(&states[i]);
+    // a host that answered that no terminal server runs keeps its answer of before, which is over
+    let down = held
+        .error
+        .as_ref()
+        .is_some_and(|(e, _)| e.code == Code::TmuxDown);
+    let reply = held.last.as_ref().map(|(r, _)| r).filter(|_| !down);
+    let now_server = reply
+        .and_then(|r| r.server.as_ref())
+        .map(|v| (v.pid, v.start_time));
+    let found = reply
+        .filter(|_| now_server == Some(server))
+        .and_then(|r| r.panes.iter().find(|p| p.pane_id == pane));
+    let state = found.and_then(|p| daneel_core::state::believe(p).state);
+    let mut out = Value::object([
+        (
+            "server",
+            now_server.map_or(Value::Null, |(p, t)| Value::Str(format!("{p}-{t}"))),
+        ),
+        ("found", Value::Bool(found.is_some())),
+        (
+            "state",
+            state.map_or(Value::Null, |s| Value::from(s.full_name())),
+        ),
+        (
+            "answered_s",
+            answered.map_or(Value::Null, |d| Value::Int(d.as_secs() as i64)),
+        ),
+        ("stale", Value::Bool(stale)),
+    ])
+    .to_string();
+    out.push('\n');
+    out
 }
 
 /// `daneel private`'s request after its header: `PID PANE` (the caller, `-` for not known), then `on|off|toggle HOST SERVER PANE`, `list`, or
@@ -2989,6 +3060,14 @@ fn answer(
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
             let text = asks_in(config, hosts, states, toasting, rest);
             return peer.write_all(text.as_bytes());
+        }
+        // `daneel wait state`: one pane's state and its host's freshness, read only (pane_in)
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("pane", config).trim_end())) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            let said = pane_in(config, hosts, states, toasting, rest);
+            return peer.write_all(said.as_bytes());
         }
         // `daneel private`: a mark kept in the ask inbox only (private_in)
         g if g.ends_with('\n')
@@ -3796,6 +3875,39 @@ pub fn asks_now(
             format!("no service answers: {e}"),
         )),
     }
+}
+
+/// `daneel wait state`: what the running service says of `host`'s pane `pane` on its terminal server `server` (`PID-START`), as `pane_in`
+/// answers it. A service of before answers nothing to it: restart it.
+pub fn pane_now(
+    config: &Config,
+    runtime: &Path,
+    host: &str,
+    server: &str,
+    pane: u32,
+) -> Result<crate::pane_wait::Seen, Error> {
+    let line = format!(
+        "{} {host} {server} {pane}\n",
+        request("pane", config).trim_end()
+    );
+    let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
+        .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
+    if said == b"ERR no_host\n" {
+        return Err(Error::new(
+            Code::Usage,
+            format!("the service has no host {host}"),
+        ));
+    }
+    parse_bytes(&said)
+        .ok()
+        .as_ref()
+        .and_then(crate::pane_wait::Seen::from_wire)
+        .ok_or_else(|| {
+            Error::new(
+                Code::NoService,
+                "the service does not answer it: restart it (it is older, or its configuration changed)",
+            )
+        })
 }
 
 /// `daneel review`: the review kept on `host`'s open ask on `pane`, by the running service, if `caller` (`asks::caller_from`) is the
@@ -5535,6 +5647,142 @@ mod tests {
                 6,
                 "looks fine to me".to_owned()
             )]
+        );
+    }
+
+    /// `daneel wait state`'s request: the pane's judged state on the server asked for, and its host's freshness by the asks' rule. A pane not in
+    /// the answer, or asked on another server, is not found; a host that answered no terminal server runs has none, its answer of before
+    /// notwithstanding; a host answered a minute ago is stale, one never answered has no age and is stale; bad arguments and an unknown host
+    /// are refused.
+    #[test]
+    fn the_socket_says_one_panes_state() {
+        use std::os::unix::net::UnixStream;
+        let (_, host) = missed_config();
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{}},"poll":{"interval_ms":500}}"#)
+                .expect("JSON"),
+        )
+        .expect("config");
+        let line = |pane: &str, state: &str| {
+            let f = [
+                "s", "3", "@7", pane, "w", "claude", state, "", "", "1", "1", "0", "17", "/tmp",
+                "t",
+            ];
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        };
+        let text = format!(
+            "DANEEL 1 0 hello UP 42 99 3.8a\n{}\n{}\nEND n\n",
+            line("%5", "done"),
+            line("%6", "busy")
+        );
+        let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let toasting = || Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
+            usage: Mutex::default(),
+            asks: Mutex::default(),
+            asks_written: Mutex::default(),
+            private_written: Mutex::default(),
+            remote: Mutex::new(None),
+        };
+        let said = |states: &[Mutex<State>], toasting: &Toasting, rest: &str| {
+            let (a, b) = UnixStream::pair().expect("pair");
+            let l = format!("{} {rest}\n", request("pane", &config).trim_end());
+            (&a).write_all(l.as_bytes()).expect("write");
+            a.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            answer(
+                b,
+                &config,
+                "",
+                &[&host],
+                states,
+                &Changed::default(),
+                toasting,
+                &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
+            )
+            .expect("answered");
+            let mut out = String::new();
+            let mut a = a;
+            let _ = a.read_to_string(&mut out);
+            out
+        };
+        let fresh = toasting();
+        lock(&fresh.asks).see_at("host-a", &r, 100, since_boot());
+        let states = [Mutex::new(State {
+            last: Some((r.clone(), since_boot())),
+            ..State::default()
+        })];
+        for (rest, want) in [
+            (
+                "host-a 42-99 5",
+                r#"{"server":"42-99","found":true,"state":"done","answered_s":0,"stale":false}"#,
+            ),
+            (
+                "host-a 42-99 6",
+                r#"{"server":"42-99","found":true,"state":"working","answered_s":0,"stale":false}"#,
+            ),
+            (
+                "host-a 42-99 7",
+                r#"{"server":"42-99","found":false,"state":null,"answered_s":0,"stale":false}"#,
+            ),
+            (
+                "host-a 43-99 5",
+                r#"{"server":"42-99","found":false,"state":null,"answered_s":0,"stale":false}"#,
+            ),
+            ("host-b 42-99 5", "ERR no_host"),
+            ("host-a x 5", "ERR usage"),
+            ("host-a 42 5", "ERR usage"),
+            ("host-a 42-99", "ERR usage"),
+            ("host-a 42-99 %5", "ERR usage"),
+            ("host-a 42-99 5 6", "ERR usage"),
+        ] {
+            assert_eq!(said(&states, &fresh, rest), format!("{want}\n"), "{rest:?}");
+        }
+        // what the client reads of it
+        let seen = said(&states, &fresh, "host-a 42-99 5");
+        let seen =
+            crate::pane_wait::Seen::from_wire(&daneel_json::parse(seen.trim_end()).expect("JSON"));
+        assert_eq!(
+            seen.map(|s| (s.server, s.found, s.state, s.stale)),
+            Some((Some((42, 99)), true, Some(AgentState::Done), false))
+        );
+        // answered a minute ago: stale (5 s at this poll interval)
+        let old = toasting();
+        lock(&old.asks).see_at(
+            "host-a",
+            &r,
+            100,
+            since_boot().saturating_sub(Duration::from_secs(60)),
+        );
+        let got = said(&states, &old, "host-a 42-99 5");
+        assert!(
+            got.contains(r#""stale":true"#) && got.contains(r#""answered_s":60"#),
+            "{got}"
+        );
+        // never answered since the service started
+        let none = toasting();
+        let got = said(&[Mutex::new(State::default())], &none, "host-a 42-99 5");
+        assert_eq!(
+            got,
+            "{\"server\":null,\"found\":false,\"state\":null,\"answered_s\":null,\"stale\":true}\n"
+        );
+        // no terminal server runs there now: its answer of before is over
+        let down = [Mutex::new(State {
+            last: Some((r, since_boot())),
+            error: Some((Error::new(Code::TmuxDown, "down"), since_boot())),
+            ..State::default()
+        })];
+        let got = said(&down, &fresh, "host-a 42-99 5");
+        assert!(
+            got.starts_with(r#"{"server":null,"found":false,"state":null,"#),
+            "{got}"
         );
     }
 

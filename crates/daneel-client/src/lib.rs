@@ -40,6 +40,7 @@ pub mod menu;
 pub mod missed;
 pub mod new;
 pub mod own;
+pub mod pane_wait;
 pub mod panel;
 pub mod picture;
 pub mod prefix_keys;
@@ -72,8 +73,8 @@ pub use line::TmuxLine;
 pub use list::{list, picker};
 pub use service::{
     Private, Running, Unsnoozed, alias_now, asks_now, cached, connect_now, dismiss_toast,
-    missed_clear, panel_now, private_forget_now, private_list_now, private_now, remote_now,
-    review_now, running, serve, snooze, snooze_why, status_line, toast as send_toast,
+    missed_clear, pane_now, panel_now, private_forget_now, private_list_now, private_now,
+    remote_now, review_now, running, serve, snooze, snooze_why, status_line, toast as send_toast,
 };
 pub use start::{no_service, no_service_in, start};
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};

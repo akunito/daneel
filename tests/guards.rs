@@ -1575,7 +1575,8 @@ fn reads_only(body: &str) -> Result<(), String> {
 /// word is found, the short names and a call by another name too; a word that only looks alike is not; a function's body ends at its own
 /// brace; a review body that acts on a pane is found. The private asks' path too: private.rs whole, the service's `asks_in`, `withheld`,
 /// `place`, `private_in`, `save_marks`, `private_now`, `private_ask`, `private_list_now`, `private_forget_now`, `views` and `save_asks`, the CLI's `private`, `private_pane`, `private_list`, `private_forget` and `private_tab` (its tab read and its toast let through
-/// by name); a mark is kept in the inbox's memory and its own file. A mark body that acts on a pane is found, in `private_tab` too.
+/// by name); a mark is kept in the inbox's memory and its own file. A mark body that acts on a pane is found, in `private_tab` too. And
+/// `daneel wait state`: pane_wait.rs whole, the service's `pane_in` and `pane_now`, the CLI's `wait_state`.
 #[test]
 fn the_ask_inbox_only_watches() {
     let repo = PathBuf::from(REPO);
@@ -1590,9 +1591,16 @@ fn the_ask_inbox_only_watches() {
         private.contains("pub(crate) fn set("),
         "not the marks' file"
     );
+    // `daneel wait state`'s logic (pane_wait.rs), whole
+    let pane_wait = read("crates/daneel-client/src/pane_wait.rs");
+    assert!(
+        pane_wait.contains("pub fn step("),
+        "not the pane wait's file"
+    );
     let mut scanned = vec![
         ("asks.rs", inbox.as_str()),
         ("private.rs", private.as_str()),
+        ("pane_wait.rs", pane_wait.as_str()),
     ];
     for (file, text, name) in [
         ("service.rs", &service, "keep_asks"),
@@ -1616,6 +1624,9 @@ fn the_ask_inbox_only_watches() {
         ("service.rs", &service, "private_forget_now"),
         ("service.rs", &service, "views"),
         ("service.rs", &service, "save_asks"),
+        ("service.rs", &service, "pane_in"),
+        ("service.rs", &service, "pane_now"),
+        ("main.rs", &cli, "wait_state"),
     ] {
         let body = fn_body(text, name);
         assert!(body.lines().count() > 5, "{file}: no fn {name}: {body:?}");

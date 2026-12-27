@@ -73,6 +73,11 @@ usage: daneel [--json] [--config FILE] COMMAND
   wait [asks]             wait until there is an open ask, not a stale or doubted one, and print it as asks does (--json: one object); --new: one that opened
                           after the wait began; --timeout SECONDS (1 to 86400; none: no end), then exit 124. It only watches:
                           nothing is ever answered, typed or pasted into a pane
+  wait state HOST SERVER PANE --until STATES  until that pane's agent reports one of STATES (a comma list of done, asks, idle,
+                          busy, error, wait: idle), then that state, one line (--json: one object); at once when it is already in one;
+                          only the agent's own state counts, never quiet output. wait done HOST SERVER PANE: --until done. --timeout
+                          SECONDS, then 124; exit 8 when it can no longer be known: its host stops answering, the pane closes, its tmux
+                          server is another one
   private HOST SERVER PANE on|off  that pane's asks private, or not: with asks.reviewer set, every caller but a shell's pane of this
                           machine (not panes whose poll shows an agent by id, command, start command or state, nor
                           outside tmux) gets only how many there are, in asks and never in wait; by its
@@ -124,7 +129,8 @@ usage: daneel [--json] [--config FILE] COMMAND
 --dry-run goes with config set, config unset, config import, snooze, unsnooze, new, group send and select send: what would
 change is said and nothing is done; any other command refuses it. After --, nothing is an option.
 
-Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed, 5 not the reviewer, 6 no such open ask, 7 refused (daneel private), 124 the wait's time is up.
+Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed, 5 not the reviewer, 6 no such open ask, 7 refused (daneel private), 8 not known
+(wait state: host silent, pane closed, another tmux server), 124 the wait's time is up.
 ";
 
 struct Output {
@@ -190,6 +196,8 @@ struct Args {
     timeout: Option<u64>,
     /// `wait --new`: only an ask that opened after the wait began.
     new: bool,
+    /// `wait state --until STATES`: a comma list of state words (pane_wait::Until).
+    until: Option<String>,
     /// `terminal check --inner FILE`: the popup's own program, which answers into FILE (not in the help).
     inner: Option<PathBuf>,
     /// `config set|unset --scope`: which file; local.toml when not given.
@@ -316,6 +324,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         scope: None,
         timeout: None,
         new: false,
+        until: None,
         inner: None,
         words: Vec::new(),
     };
@@ -405,6 +414,11 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
                 .ok_or_else(|| usage("--timeout is 1 to 86400 seconds"))?;
             if a.timeout.replace(s).is_some() {
                 return Err(usage("--timeout is given twice"));
+            }
+        } else if arg == "--until" {
+            let v = word(it.next().ok_or_else(|| usage("--until needs states"))?)?;
+            if a.until.replace(v).is_some() {
+                return Err(usage("--until is given twice"));
             }
         } else if arg == "--inner" {
             let f = it.next().ok_or_else(|| usage("--inner needs a file"))?;
@@ -562,17 +576,23 @@ fn run(a: &Args) -> Result<Output, Error> {
         return Err(usage("--keys goes with panel"));
     }
     let waiting = matches!(words.as_slice(), ["wait"] | ["wait", "asks"]);
+    let on_pane = matches!(words.as_slice(), ["wait", "state" | "done", ..]);
     if a.inner.is_some() && words.as_slice() != ["terminal", "check"] {
         return Err(usage("--inner goes with terminal check"));
     }
-    if a.timeout.is_some() && !waiting && words.as_slice() != ["terminal", "check"] {
+    if a.timeout.is_some() && !waiting && !on_pane && words.as_slice() != ["terminal", "check"] {
         return Err(usage("--timeout goes with terminal check and wait"));
     }
-    if a.timeout.is_some_and(|t| t > 600) && !waiting {
+    if a.timeout.is_some_and(|t| t > 600) && !waiting && !on_pane {
         return Err(usage("terminal check's --timeout is 1 to 600 seconds"));
     }
     if a.new && !waiting {
-        return Err(usage("--new goes with wait"));
+        return Err(usage("--new goes with wait and wait asks"));
+    }
+    if a.until.is_some() != matches!(words.as_slice(), ["wait", "state", ..]) {
+        return Err(usage(
+            "it is `daneel wait state HOST SERVER PANE --until STATES`, and --until goes with it alone (wait done is --until done)",
+        ));
     }
     if a.load && words.as_slice() != ["keys", "apply"] {
         return Err(usage("--load goes with keys apply"));
@@ -684,6 +704,12 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["review", host, pane, text] => review(a, host, pane, text),
         #[cfg(feature = "client")]
         ["wait"] | ["wait", "asks"] => wait(a),
+        #[cfg(feature = "client")]
+        ["wait", "state", host, server, pane] => {
+            wait_state(a, host, server, pane, a.until.as_deref().unwrap_or(""))
+        }
+        #[cfg(feature = "client")]
+        ["wait", "done", host, server, pane] => wait_state(a, host, server, pane, "done"),
         #[cfg(feature = "client")]
         ["private", host, server, pane, how @ ("on" | "off")] => {
             private_pane(a, host, server, pane, how)
@@ -1566,7 +1592,7 @@ fn run(a: &Args) -> Result<Output, Error> {
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "peek" | "rename"
             | "close-view" | "view-mode" | "next" | "back" | "palette" | "export" | "snooze"
             | "unsnooze" | "seen" | "toast" | "menu" | "connect" | "alias" | "hide" | "show"
-            | "fix" | "new" | "keys" | "theme" | "window" | "terminal",
+            | "fix" | "new" | "keys" | "theme" | "window" | "terminal" | "wait",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(
@@ -3777,7 +3803,7 @@ fn private(
     ))
 }
 
-/// `daneel wait [asks]`: the door other waits come in by later (`wait done PANE`…): 0 with what came, 124 when the time is up, 1 when no
+/// `daneel wait [asks]`: the door other waits come in by (`wait state`, `wait done`): 0 with what came, 124 when the time is up, 1 when no
 /// service answers. It never runs tmux, and sends nothing to any pane.
 #[cfg(feature = "client")]
 fn wait(a: &Args) -> Result<Output, Error> {
@@ -3797,6 +3823,51 @@ fn wait(a: &Args) -> Result<Output, Error> {
     Ok(Output::ok(
         got.line(now),
         Value::object([("ask", got.json(now))]),
+    ))
+}
+
+/// `daneel wait state HOST SERVER PANE --until STATES` and `daneel wait done HOST SERVER PANE`, in the door of `wait`: the state reached, one
+/// line (`--json`: state, host, server, pane), exit 0; 8 (`not_known`) when the pane can no longer be known (its host silent, the pane
+/// closed, another server), 124 when the time is up, 1 when no service answers, 2 on a wrong word or pane. Only the service is asked
+/// (pane_wait::wait); nothing reaches the pane.
+#[cfg(feature = "client")]
+fn wait_state(
+    a: &Args,
+    host: &str,
+    server: &str,
+    pane: &str,
+    until: &str,
+) -> Result<Output, Error> {
+    use daneel_client::pane_wait;
+    let until = pane_wait::Until::parse(until)
+        .ok_or_else(|| usage(format!("--until is a comma list of {}", pane_wait::WORDS)))?;
+    let pane = pane_number(pane)?;
+    let id = server
+        .split_once('-')
+        .and_then(|(p, t)| Some((p.parse::<u32>().ok()?, t.parse::<u64>().ok()?)))
+        .ok_or_else(|| usage("SERVER is PID-START"))?;
+    let server = format!("{}-{}", id.0, id.1);
+    let config = load(a)?;
+    if !config.enabled_hosts().any(|h| h.name == host) {
+        return Err(usage(format!("no host {host:?} in the configuration")));
+    }
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let state = pane_wait::wait(
+        || daneel_client::pane_now(&config, &runtime, host, &server, pane),
+        id,
+        until,
+        a.timeout.map(std::time::Duration::from_secs),
+    )?;
+    let word = pane_wait::word(state);
+    Ok(Output::ok(
+        format!("{word}\n"),
+        Value::object([
+            ("state", Value::from(word)),
+            ("host", Value::from(host)),
+            ("server", Value::from(server.as_str())),
+            ("pane", Value::Int(i64::from(pane))),
+        ]),
     ))
 }
 

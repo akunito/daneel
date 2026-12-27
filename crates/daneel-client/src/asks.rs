@@ -718,6 +718,15 @@ impl Inbox {
             .collect()
     }
 
+    /// How long ago `host` last answered (a poll, or one that found no terminal server), by the boot clock (`boot`: `since_boot()` now); none
+    /// since this service started.
+    pub(crate) fn answered(&self, host: &str, boot: Duration) -> Option<Duration> {
+        self.answered
+            .iter()
+            .find(|(h, _)| h == host)
+            .map(|(_, at)| boot.saturating_sub(*at))
+    }
+
     /// The socket's answer: `{"asks":[…],"next":N,"private":N}`, oldest first. An ask is stale when its host has not answered since this service
     /// started, or not within `stale_after` by the boot clock (`boot`: `since_boot()` now, which counts a suspend). `withhold`: the private
     /// asks are left out, and `private` counts them; else it is 0.
@@ -734,11 +743,7 @@ impl Inbox {
                 !out && !(withhold && a.view.is_none())
             })
             .map(|a| {
-                let since = self
-                    .answered
-                    .iter()
-                    .find(|(h, _)| *h == a.host)
-                    .map(|(_, at)| boot.saturating_sub(*at));
+                let since = self.answered(&a.host, boot);
                 let doubted = a
                     .out
                     .is_some_and(|(_, moved, read)| read.saturating_sub(moved) >= DOUBT_AFTER);
@@ -941,7 +946,7 @@ pub(crate) fn from_wire(v: &Value) -> Option<(Vec<Listed>, u64)> {
 /// How often `daneel wait` asks the service again; see `wait`.
 pub const WAIT_STEP: Duration = Duration::from_millis(500);
 /// How long `daneel wait` goes on through a service that stopped answering after it had (a restart takes about a second).
-const WAIT_GAP: Duration = Duration::from_secs(10);
+pub(crate) const WAIT_GAP: Duration = Duration::from_secs(10);
 
 /// `daneel wait asks`: the oldest open ask (with `new`, of those that opened after the call began), once there is one. It re-asks the
 /// service every WAIT_STEP: the service's socket answers one peer at a time, so a request held open until an ask came would hold up every

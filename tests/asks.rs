@@ -1776,3 +1776,290 @@ fn only_a_shell_pane_takes_a_mark_off() {
         );
     }
 }
+
+fn error_code(v: &Value) -> Option<&str> {
+    v.get("error")?.get("code")?.as_str()
+}
+
+fn reached(v: &Value) -> Option<&str> {
+    v.get("data")?.get("state")?.as_str()
+}
+
+/// Until `ls` shows `host`'s pane `pane` in `state` (as `ls --json` names it: `busy` is `working`): the service has seen it.
+#[track_caller]
+fn seen_as(l: &Lab, host: &str, pane: i64, state: &str) {
+    l.wait(&format!("{host} %{pane} {state}"), |v| {
+        support::host(v, host)
+            .and_then(|h| h.get("panes"))
+            .and_then(Value::as_array)
+            .is_some_and(|ps| {
+                ps.iter().any(|p| {
+                    p.get("pane_id").and_then(Value::as_i64) == Some(pane)
+                        && p.get("state").and_then(Value::as_str) == Some(state)
+                })
+            })
+    });
+}
+
+/// `daneel wait done` and `wait state --until`: refused at once without a service (1), on a wrong word, pane or server (2); at once when the
+/// pane is already there; otherwise it ends within a poll after the agent's hook says done (asked every 500 ms, the poll 500 ms here), with the
+/// state, as a line too; 124 when the time is up.
+#[test]
+fn wait_done_ends_within_a_poll_of_the_agents_done() {
+    let Some(l) = Lab::new("waitdone", r#"{"interval_ms":500,"timeout_ms":600}"#) else {
+        return;
+    };
+    let p = pane_id(&l, "host-a", "main:0").to_string();
+    let s = server(&l, "host-a");
+    let (rc, v) = run(&l, &["wait", "done", "host-a", &s, &p, "--timeout", "30"]);
+    assert_eq!((rc, error_code(&v)), (Some(1), Some("no_service")), "{v}");
+    for args in [
+        &["wait", "state", "host-a", &s, &p, "--until", "quiet"][..],
+        &["wait", "state", "host-a", &s, &p, "--until", "done,"],
+        &["wait", "state", "host-a", &s, &p, "--until", "doubted"],
+        &["wait", "state", "host-a", &s, &p],
+        &["wait", "done", "host-a", &s, &p, "--until", "done"],
+        &["wait", "done", "host-a", &s, "x"],
+        &["wait", "done", "host-a", "42", &p],
+        &["wait", "done", "host-z", &s, &p],
+        &["wait", "done", "host-a", &s],
+        &["wait", "done", "host-a", &s, &p, "--new"],
+    ] {
+        let (rc, v) = run(&l, args);
+        assert_eq!(
+            (rc, error_code(&v)),
+            (Some(2), Some("usage")),
+            "{args:?}: {v}"
+        );
+    }
+    let _service = l.service();
+    l.wait("both hosts", served);
+    let pane: i64 = p.parse().expect("pane");
+    l.set_state("host-a", "busy");
+    seen_as(&l, "host-a", pane, "working");
+    // already there: at once, before the wait's first step of 500 ms
+    let t = Instant::now();
+    let (rc, v) = run(
+        &l,
+        &[
+            "wait",
+            "state",
+            "host-a",
+            &s,
+            &format!("%{p}"),
+            "--until",
+            "done,busy",
+        ],
+    );
+    assert_eq!((rc, reached(&v)), (Some(0), Some("busy")), "{v}");
+    assert!(
+        t.elapsed() < Duration::from_millis(450),
+        "{:?}",
+        t.elapsed()
+    );
+    // the time up
+    let t = Instant::now();
+    let (rc, v) = run(&l, &["wait", "done", "host-a", &s, &p, "--timeout", "1"]);
+    let took = t.elapsed();
+    assert_eq!((rc, error_code(&v)), (Some(124), Some("timeout")), "{v}");
+    assert!(
+        took >= Duration::from_secs(1) && took < Duration::from_millis(2500),
+        "{took:?}"
+    );
+    // it waits through busy, and ends within a poll of done
+    let mut waiting = spawn_wait(&l, &["done", "host-a", &s, &p, "--timeout", "30"]);
+    std::thread::sleep(Duration::from_millis(1200)); // sleep: that it keeps waiting while the pane works is what is tested
+    assert!(
+        waiting.try_wait().expect("wait").is_none(),
+        "it ended while the pane worked"
+    );
+    let set = Instant::now();
+    l.set_state("host-a", "done");
+    let o = ended(waiting, Duration::from_secs(15));
+    let took = set.elapsed();
+    let (rc, v) = envelope(&o);
+    assert_eq!((rc, reached(&v)), (Some(0), Some("done")), "{v}");
+    assert_eq!(
+        field(v.get("data").expect("data"), "pane").as_i64(),
+        Some(pane),
+        "{v}"
+    );
+    assert_eq!(
+        field(v.get("data").expect("data"), "server").as_str(),
+        Some(s.as_str()),
+        "{v}"
+    );
+    // the service's poll (500 ms, its ssh at most 600) and one ask of the wait (500 ms) after it, and the processes' start and end
+    assert!(took < Duration::from_millis(2600), "{took:?}");
+    // the line without --json
+    let o = l
+        .daneel(&["wait", "done", "host-a", &s, &p])
+        .output()
+        .expect("spawn");
+    assert_eq!(
+        (o.status.code(), o.stdout.as_slice()),
+        (Some(0), &b"done\n"[..]),
+        "{o:?}"
+    );
+    // an ask is `asks`, whatever its kind; error by its word
+    l.set_state("host-a", "blocked:question");
+    let (rc, v) = run(
+        &l,
+        &[
+            "wait",
+            "state",
+            "host-a",
+            &s,
+            &p,
+            "--until",
+            "asks",
+            "--timeout",
+            "15",
+        ],
+    );
+    assert_eq!((rc, reached(&v)), (Some(0), Some("asks")), "{v}");
+    l.set_state("host-a", "error");
+    let (rc, v) = run(
+        &l,
+        &[
+            "wait",
+            "state",
+            "host-a",
+            &s,
+            &p,
+            "--until",
+            "done,error",
+            "--timeout",
+            "15",
+        ],
+    );
+    assert_eq!((rc, reached(&v)), (Some(0), Some("error")), "{v}");
+}
+
+/// The negative: a pane whose agent prints, then goes quiet with its hook saying busy, is never done (nor idle): only the agent's own state
+/// counts, never quiet output.
+#[test]
+fn a_quiet_pane_is_never_done() {
+    let Some(l) = Lab::new("waitquiet", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let agent =
+        l.h.as_agent("host-a", "printf 'QUIET-4e\\n'; sleep 600; true");
+    let p = l.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            &agent,
+        ],
+    );
+    l.h.tmux("host-a", &["set-option", "-p", "-t", &p, "@claude", "busy"]);
+    let s = server(&l, "host-a");
+    let _service = l.service();
+    let pane: i64 = p.trim_start_matches('%').parse().expect("pane");
+    seen_as(&l, "host-a", pane, "working");
+    for until in ["done", "idle,done"] {
+        let (rc, v) = run(
+            &l,
+            &[
+                "wait",
+                "state",
+                "host-a",
+                &s,
+                &p,
+                "--until",
+                until,
+                "--timeout",
+                "4",
+            ],
+        );
+        assert_eq!(
+            (rc, error_code(&v)),
+            (Some(124), Some("timeout")),
+            "{until}: {v}"
+        );
+    }
+    assert!(
+        l.h.tmux("host-a", &["capture-pane", "-p", "-t", &p])
+            .contains("QUIET-4e")
+    );
+    // the same pane's hook saying done ends it: the wait above was on the right pane
+    l.h.tmux("host-a", &["set-option", "-p", "-t", &p, "@claude", "done"]);
+    let (rc, v) = run(&l, &["wait", "done", "host-a", &s, &p, "--timeout", "15"]);
+    assert_eq!((rc, reached(&v)), (Some(0), Some("done")), "{v}");
+}
+
+/// Exit 8 (`not_known`), never 0: a server that was never the host's; the pane closes; the pane's host goes silent (its tmux server frozen:
+/// stale after 5 s at this poll), also for a wait begun after; its tmux server is another one (stopped and started again).
+#[test]
+fn wait_state_is_not_known_when_its_pane_cannot_be() {
+    let Some(l) = Lab::new("waitgone", r#"{"interval_ms":500,"timeout_ms":600}"#) else {
+        return;
+    };
+    let agent = l.h.as_agent("host-a", "sleep 600; true");
+    let p = l.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            &agent,
+        ],
+    );
+    l.h.tmux("host-a", &["set-option", "-p", "-t", &p, "@claude", "busy"]);
+    let s = server(&l, "host-a");
+    let _service = l.service();
+    l.wait("both hosts", served);
+    let not_known = |o: &Output, what: &str| {
+        let (rc, v) = envelope(o);
+        assert_eq!(
+            (rc, error_code(&v)),
+            (Some(8), Some("not_known")),
+            "{what}: {v}"
+        );
+    };
+    // never the host's server
+    let (rc, v) = run(
+        &l,
+        &["wait", "done", "host-a", "1-2", &p, "--timeout", "15"],
+    );
+    assert_eq!((rc, error_code(&v)), (Some(8), Some("not_known")), "{v}");
+    // the pane closes
+    let waiting = spawn_wait(&l, &["done", "host-a", &s, &p, "--timeout", "30"]);
+    std::thread::sleep(Duration::from_millis(800)); // sleep: the wait is asking the service when the pane goes
+    l.h.tmux("host-a", &["kill-pane", "-t", &p]);
+    not_known(&ended(waiting, Duration::from_secs(10)), "closed");
+    // the host goes silent: not known within the stale rule, not before it
+    let b = pane_id(&l, "host-b", "main:0").to_string();
+    let sb = server(&l, "host-b");
+    l.set_state("host-b", "busy");
+    seen_as(&l, "host-b", b.parse().expect("pane"), "working");
+    let waiting = spawn_wait(&l, &["done", "host-b", &sb, &b, "--timeout", "60"]);
+    std::thread::sleep(Duration::from_millis(800)); // sleep: the wait is asking the service when the host goes silent
+    let frozen = l.h.freeze_tmux("host-b");
+    let t = Instant::now();
+    not_known(&ended(waiting, Duration::from_secs(20)), "silent");
+    assert!(t.elapsed() >= Duration::from_secs(4), "{:?}", t.elapsed());
+    let (rc, v) = run(&l, &["wait", "done", "host-b", &sb, &b, "--timeout", "15"]);
+    assert_eq!((rc, error_code(&v)), (Some(8), Some("not_known")), "{v}");
+    frozen.resume();
+    l.wait("host-b back", served);
+    // another tmux server
+    let a = pane_id(&l, "host-a", "main:0").to_string();
+    l.set_state("host-a", "busy");
+    let waiting = spawn_wait(&l, &["done", "host-a", &s, &a, "--timeout", "30"]);
+    std::thread::sleep(Duration::from_millis(800)); // sleep: the wait is asking the service when the server goes
+    l.h.stop_tmux("host-a");
+    l.h.start_tmux("host-a");
+    not_known(&ended(waiting, Duration::from_secs(10)), "server");
+    assert_ne!(s, server(&l, "host-a"));
+}

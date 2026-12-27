@@ -396,11 +396,17 @@ fn codes_are_unique() {
             Exit::NotReviewer,
             Exit::NoAsk,
             Exit::Refused,
+            Exit::NotKnown,
             Exit::Timeout
         ]
         .map(|e| e as u8),
-        [0, 1, 2, 3, 4, 5, 6, 7, 124]
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 124]
     );
+    assert_eq!(Code::NotKnown.exit(), Exit::NotKnown);
+    assert_eq!(Code::NotKnown.name(), "not_known");
+    // what a wait cannot know any more is never its timeout, nor a usage
+    assert_ne!(Exit::NotKnown, Code::Timeout.exit());
+    assert_ne!(Exit::NotKnown, Code::Usage.exit());
 }
 
 #[test]
