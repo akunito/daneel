@@ -1150,6 +1150,14 @@ fn history_file(config: &Config) -> Option<std::path::PathBuf> {
 /// A search's number and its answer (palette::Then::Find).
 type Found = (u64, Result<daneel_client::find::Search, Error>);
 
+/// The answer of search `ask` left for the loop, unless a later search's is there: one that was cancelled may end after the one asked since,
+/// and before the loop has taken that one's answer (the palette then said searching… for good).
+fn newest(slot: &mut Option<Found>, ask: u64, got: Result<daneel_client::find::Search, Error>) {
+    if slot.as_ref().is_none_or(|(a, _)| *a < ask) {
+        *slot = Some((ask, got));
+    }
+}
+
 /// `daneel palette`, until somebody closes it or picks something. `Some`: the panel that is to take its place, for the caller to start once the
 /// terminal is let go of.
 pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Error> {
@@ -1223,7 +1231,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                             |mut wake| {
                                 aside(move || {
                                     let got = daneel_client::find::search(&config, &words);
-                                    *lock(&slot) = Some((ask, got));
+                                    newest(&mut lock(&slot), ask, got);
                                     let _ = wake.write_all(&[0]);
                                 })
                                 .map_err(|e| e.said_bare().to_string())
@@ -1364,6 +1372,24 @@ fn far_grouped(
 
 #[cfg(test)]
 mod tests {
+    /// Find in conversations: a cancelled search that ends late, after the one asked since and before the loop looks, leaves that one's answer.
+    #[test]
+    fn a_late_answer_does_not_take_the_place_of_a_newer_one() {
+        use daneel_client::find::Search;
+        let of = |private| {
+            Ok(Search {
+                private,
+                ..Search::default()
+            })
+        };
+        let mut slot = None;
+        super::newest(&mut slot, 2, of(2));
+        super::newest(&mut slot, 1, of(1));
+        assert!(matches!(&slot, Some((2, Ok(s))) if s.private == 2));
+        super::newest(&mut slot, 3, of(3));
+        assert!(matches!(&slot, Some((3, Ok(s))) if s.private == 3));
+    }
+
     /// privacy.palette_history false: the palette has no file to read or write.
     #[test]
     fn no_history_when_the_setting_says_so() {
