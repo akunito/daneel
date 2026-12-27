@@ -2,17 +2,17 @@
 ─────────────────────────────────────────────|
  NEED YOU · oldest first                     |
 ◆ ! host-a 0 review the change           now |
-    asks permission                          |
+    asks permission  ⑂ same folder as build  |
   ! host-b 0 agent                           |
-    asks · stale                             |
+    asks · stale  ⑂ same folder as vim       |
   ✗ host-a 4 ��31mevil                   now |
     error                                    |
   ✗ host-e 0 agent                           |
-    error                                    |
+    error  ⑂ same folder as agent            |
   ✓ host-a 12 build                      now |
-    done                                     |
+    done  ⑂ same folder as review the change |
   ✓ host-e 0 agent                       now |
-    done                                     |
+    done  ⑂ same folder as agent             |
                                              |
  host-a ● here                   !1 ✗1 ✓1 ⧗1 |
   ⧗ main:1 editor                        now |
@@ -23,17 +23,17 @@ abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccc|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 effffffffgggggggggggggggeeeeeeeeeeeeeeeeeeeee|
 hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiillli|
-iiiillllllllllllllliiiiiiiiiiiiiiiiiiiiiiiiii|
+iiiillllllllllllllliillllllllllllllllllllllii|
 eejeggggggegggggggeeeeeeeeeeeeeeeeeeeeeeeeeee|
-eeeeggggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeggggggggggggeeggggggggggggggggggggeeeeeee|
 eemennnnnnennnnnnnnnnneeeeeeeeeeeeeeeeeeeggge|
 eeeegggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eemennnnnnennnnnnneeeeeeeeeeeeeeeeeeeeeeeeeee|
-eeeegggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeegggggeeggggggggggggggggggggggeeeeeeeeeeee|
 eeoennnnnnennnnnnnneeeeeeeeeeeeeeeeeeeeeeggge|
-eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeggggeegggggggggggggggggggggggggggggggggge|
 eeoennnnnnennnnnnneeeeeeeeeeeeeeeeeeeeeeeggge|
-eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeggggeeggggggggggggggggggggggeeeeeeeeeeeee|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 ennnnnneoeggggeeeeeeeeeeeeeeeeeeejeemmeooeppe|
 eepeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|

@@ -2,17 +2,17 @@
 ─────────────────────────────────────────────|
  NEED YOU · oldest first                     |
 ◆ ! host-a 0 review the change           now |
-    asks permission                          |
+    asks permission  ⑂ same folder as build  |
   ╭─ host-a — here ────────────╮             |
-  │ ⏎   Panel for host-a       │             |
+  │ ⏎   Panel for host-a       │as vim       |
   │ n   New session on host-a… │         now |
   │ D   Doctor                 │             |
   │ r   Rename (alias)…        │             |
-  │ ,   Settings for host-a…   │             |
+  │ ,   Settings for host-a…   │t            |
   ╰────────────────────────────╯         now |
-    done                                     |
+    done  ⑂ same folder as review the change |
   ✓ host-e 0 agent                       now |
-    done                                     |
+    done  ⑂ same folder as agent             |
                                              |
  host-a ● here                   !1 ✗1 ✓1 ⧗1 |
   ⧗ main:1 editor                        now |
@@ -23,17 +23,17 @@ abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccc|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 effffffffgggggggggggggggeeeeeeeeeeeeeeeeeeeee|
 hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiillli|
-iiiillllllllllllllliiiiiiiiiiiiiiiiiiiiiiiiii|
+iiiillllllllllllllliillllllllllllllllllllllii|
 eemmnnnnnnnnnnnnnnnmmmmmmmmmmmmmeeeeeeeeeeeee|
-eemoooooooooooooooooooooooooooomeeeeeeeeeeeee|
+eemoooooooooooooooooooooooooooomggggggeeeeeee|
 eempnppppppppppppppppppppppppppmeeeeeeeeeggge|
 eempnppppppppppppppppppppppppppmeeeeeeeeeeeee|
 eempnppppppppppppppppppppppppppmeeeeeeeeeeeee|
-eempnppppppppppppppppppppppppppmeeeeeeeeeeeee|
+eempnppppppppppppppppppppppppppmgeeeeeeeeeeee|
 eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeeeeeeeeeggge|
-eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeggggeegggggggggggggggggggggggggggggggggge|
 eeqerrrrrrerrrrrrreeeeeeeeeeeeeeeeeeeeeeeggge|
-eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeggggeeggggggggggggggggggggggeeeeeeeeeeeee|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 errrrrreqeggggeeeeeeeeeeeeeeeeeeejeesseqqette|
 eeteeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|

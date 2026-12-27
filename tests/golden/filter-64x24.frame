@@ -5,7 +5,7 @@
 ◆ ⧗ main:1 editor  vim · an editor                          now |
        host-a · /srv/example/code · vim · last output now       |
  host-b ◐ stale, seen 5m ago · the host did not answer within 5…|
-  ⧗ 1 vim          vim                                      now |
+  ⧗ 1 vim          vim  ⑂ same folder as agent              now |
                                                                 |
                                                                 |
                                                                 |
@@ -30,7 +30,7 @@ doooooodldppppddddddddddddddddddddddddddddddddddddddjddkkdlldmmd|
 qrsrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrtttr|
 dddddddppppppppppppppppppppppppppppppppppppppppppppppppppddddddd|
 doooooodmdmmmmmmmmmmmmmmmmmmpppppppppppppppppppppppppppppppppppp|
-ddmdpppppddddddddddpppddddddddddddddddddddddddddddddddddddddpppd|
+ddmdpppppddddddddddpppddppppppppppppppppppppppddddddddddddddpppd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|

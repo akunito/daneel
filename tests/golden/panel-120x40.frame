@@ -2,19 +2,19 @@
  /  filter by host, project or state                                                                       all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
  NEED YOU · asks, errors, done · oldest first in each · snoozed last                                                    |
-◆ ! host-a web:0 review the change         asks permission · may it run the tests?                                  now |
+◆ ! host-a web:0 review the change         asks permission · may it run the tests?  ⑂ same folder as build          now |
        host-a · /srv/example/web · agent · last output now                                                              |
-  ! host-b 0 agent                         asks · agent                                         stale, seen 5m ago      |
+  ! host-b 0 agent                         asks · agent  ⑂ same folder as vim                   stale, seen 5m ago      |
   ✗ host-a �[2J:4 ��31mevil                error · �[1;1Hᄀ�� host-b · done                                         now |
-  ✗ host-e 0 agent %1                      error · agent                                                                |
-  ✓ host-a web:12 build                    done · agent                                                             now |
-  ✓ host-e 0 agent %0                      done · agent                                                             now |
+  ✗ host-e 0 agent %1                      error · agent  ⑂ same folder as agent                                        |
+  ✓ host-a web:12 build                    done · agent  ⑂ same folder as review the change                         now |
+  ✓ host-e 0 agent %0                      done · agent  ⑂ same folder as agent                                     now |
                                                                                                                         |
  host-a ● here                                                                                           !1 ✗1 ✓1 ⧗1 ·1 |
   ⧗ main:1 editor                   /srv/example/code         vim · an editor                                       now |
     a session with quite a long n…  /srv/example/a/path/…/to  agent                                                     |
  host-b ◐ stale, seen 5m ago · the host did not answer within 5 seconds                                           !1 ⧗1 |
-  ⧗ 1 vim                           /srv/example              vim                                                   now |
+  ⧗ 1 vim                           /srv/example              vim  ⑂ same folder as agent                           now |
  host-c … not known yet                                                                                                 |
  host-d ● no tmux server                                                                                                |
  host-e ● ?3                                                                                                      ✗1 ✓1 |
@@ -43,19 +43,19 @@ abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 fgfhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhfjjjjjfkflfmfnf|
 oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
 fppppppppqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffff|
-rsksttttttstttttttttttttttttttttttssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssuuus|
+rsksttttttstttttttttttttttttttttttssssssssssssssssssssssssssssssssssssssssssssssssssuuuuuuuuuuuuuuuuuuuuuussssssssssuuus|
 fffffffqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
-ffkfqqqqqqfqqqqqqqfffffffffffffffffffffffffqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqqffffff|
+ffkfqqqqqqfqqqqqqqfffffffffffffffffffffffffqqqqqqqqqqqqffqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffqqqqqqqqqqqqqqqqqqffffff|
 fflfvvvvvvfvvvvvvvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
-fflfvvvvvvfvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
-ffmfvvvvvvfvvvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
-ffmfvvvvvvfvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+fflfvvvvvvfvvvvvvvvvvfffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffff|
+ffmfvvvvvvfvvvvvvvvvvvvffffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffqqqf|
+ffmfvvvvvvfvvvvvvvvvvffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffqqqf|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 fvvvvvvfmfqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffkffllfmmfnnfqqf|
 ffnfffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
 ffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 fvvvvvvfnfnnnnnnnnnnnnnnnnnnqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffkffnnf|
-ffnfqqqqqfffffffffffffffffffffffffffqqqqqqqqqqqqffffffffffffffqqqfffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffnfqqqqqfffffffffffffffffffffffffffqqqqqqqqqqqqffffffffffffffqqqffqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffqqqf|
 fvvvvvvfqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 fvvvvvvfmfqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 fvvvvvvfmfqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffllfmmf|
