@@ -2527,3 +2527,101 @@ fn find_only_counts_private_conversations_for_an_agent() {
     let (found, private) = find_from(&l, Some(&me), "parked");
     assert_eq!((found.len(), private), (3, 0), "the person's shell");
 }
+
+/// A mark asked for the moment its ask is shown finds the pane: the service published a new answer's asks before it kept the answer, and
+/// between the two this machine's host, with an ask open, makes a tmux call (the output counts): a `private` there saw the ask and no pane
+/// (pane_gone; a_mark_survives_a_service_restart red now and then under load). Here that call is slowed to 0.8 s by a tmux on the service's
+/// PATH, so the window is wide open on main; the asks and the answer now change under the host's state lock together.
+#[test]
+fn a_mark_asked_as_its_ask_is_shown_finds_the_pane() {
+    let Some(l) = with_private_groups("asklast", "[]") else {
+        return;
+    };
+    let reviewer = conversation_pane(&l, REVIEWER);
+    let shell = shell_pane(&l);
+    // a tmux that takes 0.8 s for the output counts' call only (deadline 1 s)
+    let bin = l.h.path("slowtmux");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let real = std::env::split_paths(&l.h.client_path())
+        .map(|d| d.join("tmux"))
+        .find(|p| p.is_file())
+        .expect("a tmux on the lab's PATH");
+    daneel_lab::write_program(
+        &bin.join("tmux"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *pane_output_generation*) sleep 0.8 ;; esac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    );
+    let path = std::env::join_paths(
+        std::iter::once(bin.clone()).chain(std::env::split_paths(&l.h.client_path())),
+    )
+    .expect("PATH");
+    let log = std::fs::File::create(l.h.path("service.log")).expect("create");
+    let _service = Service(
+        l.daneel(&["client", "run"])
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log)
+            .spawn()
+            .expect("spawn"),
+    );
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    // an ask open on this machine's host: from now on every poll of it makes the slowed call
+    let new_ask = || {
+        let w = l.h.tmux(
+            "host-c",
+            &[
+                "new-window",
+                "-d",
+                "-P",
+                "-F",
+                "#{window_id}",
+                "-t",
+                "main:",
+                "sleep 600",
+            ],
+        );
+        let p =
+            l.h.tmux("host-c", &["display-message", "-p", "-t", &w, "#{pane_id}"]);
+        l.h.tmux(
+            "host-c",
+            &[
+                "set-option",
+                "-p",
+                "-t",
+                &p,
+                "@claude",
+                "blocked:permission",
+            ],
+        );
+        (w, p.trim_start_matches('%').to_owned())
+    };
+    let shown = |n: &str| {
+        daneel_lab::until(
+            "host-c's ask",
+            Duration::from_secs(15),
+            Duration::from_millis(20),
+            || {
+                let (list, _) = asks_from(&l, Some(&reviewer));
+                if list.iter().any(|a| {
+                    field(a, "host").as_str() == Some("host-c")
+                        && field(a, "pane").as_i64().map(|x| x.to_string()).as_deref() == Some(n)
+                }) {
+                    Ok(())
+                } else {
+                    Err(format!("{list:?}"))
+                }
+            },
+        );
+    };
+    let (_, first) = new_ask();
+    shown(&first);
+    // the second: marked the moment it is shown, while its answer would still be under the slowed call
+    let (w, n) = new_ask();
+    shown(&n);
+    let (rc, v) = from_pane(&l, Some(&shell), &["private", &w]);
+    assert_eq!(rc, Some(0), "{v}");
+    assert!(l.h.path("slowtmux").is_dir());
+}

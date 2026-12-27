@@ -2004,16 +2004,6 @@ fn watch(
                 backoff.good(now);
                 // before the state is locked, and so before ls can see the change: the line is in the log by then
                 crate::state_log::note(&mut seen, &host.name, &r, now, log);
-                keep_asks(toasting, log, &host.name, |i| {
-                    i.see_at(&host.name, &r, unix_now(), since_boot())
-                });
-                // this machine's asks that no longer draw are doubted (asks.rs DOUBT_AFTER): one tmux call a poll, only while one is open
-                if host.local
-                    && lock(&toasting.asks).asks_on(&host.name)
-                    && let Some(counts) = output_counts(config)
-                {
-                    lock(&toasting.asks).see_output(&host.name, &counts, since_boot());
-                }
                 if let Some((moved, cleared)) = follow.as_mut().and_then(|f| f.see(config, &r)) {
                     lock(log).event(
                         Level::Info,
@@ -2066,6 +2056,13 @@ fn watch(
                 } else {
                     Vec::new()
                 };
+                // the asks of this answer and the answer itself under the state's lock together (state, then the inbox, then the log: no lock
+                // is taken the other way): a `private` takes the state first, so it never sees an ask whose pane is not yet in `last`
+                // (before, the asks came first and this machine's output counts, a tmux call, ran between: pane_gone, tests/asks.rs
+                // a_mark_asked_as_its_ask_is_shown_finds_the_pane)
+                keep_asks(toasting, log, &host.name, |i| {
+                    i.see_at(&host.name, &r, unix_now(), since_boot())
+                });
                 keep_answer(&mut held, r, snoozed, came_back, resumed, back, unix_now());
                 held.heard = held.last.as_ref().map(|&(_, at)| Heard {
                     poll,
@@ -2075,6 +2072,14 @@ fn watch(
                 resumed = false;
                 person = None;
                 drop(held);
+                // this machine's asks that no longer draw are doubted (asks.rs DOUBT_AFTER): one tmux call a poll, only while one is open; after
+                // the state's lock, which no tmux call is made under
+                if host.local
+                    && lock(&toasting.asks).asks_on(&host.name)
+                    && let Some(counts) = output_counts(config)
+                {
+                    lock(&toasting.asks).see_output(&host.name, &counts, since_boot());
+                }
                 if answers_again {
                     crate::again::retry_views(config, &host.name, crate::again::Retry::One);
                 }
