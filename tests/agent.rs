@@ -3755,3 +3755,76 @@ fn an_asking_panes_question_comes_with_snapshot5() {
     s.ok(&["set-option", "-p", "-t", "lab:0", "@claude", "done"]);
     assert_eq!(ask("snapshot5"), [None, None]);
 }
+
+/// The verbs a person starts end on a frozen server too, within the agent's time limit and a little: a tmux whose server is stopped keeps a
+/// killed client's stdout open (tests/tmux_facts.rs), so a `$(tmux …)` read of it never ended, and the person's action hung for good.
+#[test]
+fn a_frozen_server_holds_up_no_verb_a_person_starts() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("frozen2");
+    s.ok(&["set-option", "-p", "-t", "lab:0", "@claude", "done"]);
+    let server = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let pane = s.ok(&["display-message", "-p", "-t", "lab:0", "#{pane_id}"]);
+    let pane = pane.trim_start_matches('%');
+    let pid = s.ok(&["display-message", "-p", "#{pid}"]);
+    let kill = |sig: &str| {
+        let st = Command::new("kill").args([sig, &pid]).status();
+        assert!(st.expect("spawn kill").success());
+    };
+    let home = home_of(s.sock());
+    let verbs: Vec<Vec<String>> = [
+        vec!["seen", &server, pane],
+        vec!["unseen", &server, pane, "sleep"],
+        vec!["rename", &server, pane, "a-name"],
+        vec!["retitle", &server, pane, "a-title"],
+        vec!["unrename", &server, pane, "@0", "left", "old", "1"],
+        vec!["close", &server, "_dnl_1"],
+        // history is left out: its limit is 50 s on purpose (a whole history over a slow link), so it ends, only later than this bound
+        vec![
+            "new-check",
+            &server,
+            home.to_str().expect("utf-8"),
+            "sh",
+            "n",
+            NONCE,
+        ],
+        vec!["paste", &server, pane],
+    ]
+    .into_iter()
+    .map(|v| v.into_iter().map(str::to_owned).collect())
+    .collect();
+    let out = s.root().join("out2");
+    let mut slow = Vec::new();
+    for v in &verbs {
+        kill("-STOP");
+        let t = std::time::Instant::now();
+        // To a file and with a bound of its own: a hung verb must fail this test, not hang it.
+        let st = Command::new("timeout")
+            .args(["-s", "KILL", "10", "sh", AGENT])
+            .args(v)
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .env("DANEEL_TMUX_TIMEOUT", "0.3")
+            .env("HOME", &home)
+            .env_remove("TMUX")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::fs::File::create(&out).expect("create"))
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .and_then(|mut c| {
+                if let Some(mut i) = c.stdin.take() {
+                    use std::io::Write;
+                    let _ = i.write_all(b"hello\n");
+                }
+                c.wait()
+            });
+        let took = t.elapsed();
+        kill("-CONT");
+        let st = st.expect("spawn agent");
+        if took >= std::time::Duration::from_secs(5) || st.code() == Some(137) {
+            slow.push(format!("{} {took:?} {st:?}", v[0]));
+        }
+    }
+    assert!(slow.is_empty(), "held up by a frozen server: {slow:#?}");
+}
