@@ -389,6 +389,286 @@ fn a_pane_in_doubt_has_its_mark_dim() {
     shows("echo's back", (error, error));
 }
 
+/// The state mark drawn after a tab's name on the bar (the last line that has the name), or ' ' for none.
+fn mark_of(seen: &str, name: &str) -> char {
+    let line = seen.lines().rev().find(|l| l.contains(name));
+    let rest = line.and_then(|l| l.split_once(name)).map_or("", |(_, r)| r);
+    rest.chars()
+        .take_while(|c| !c.is_ascii_alphabetic() && !matches!(c, '\u{e0b6}' | '│'))
+        .find(|c| matches!(c, '!' | '✗' | '✓' | '⧗' | '▸' | '◐'))
+        .unwrap_or(' ')
+}
+
+/// A tab of several panes says the state that needs the person most (ask > error > done > busy), not only its active pane's: side by side,
+/// an ask in a pane that is not the active one is seen on the bar. The window's word is written by tmux hooks before the command that set
+/// the pane's state returns, so the frame that set-option asks for already has it, as a tab of one pane does. A tab of one pane never has the
+/// word and draws as before.
+#[test]
+fn a_tab_of_several_panes_says_its_most_urgent_state() {
+    let Some(d) = grid("gridurgent", &TABS) else {
+        return;
+    };
+    let (alpha, bravo) = (id(&d, "alpha"), id(&d, "bravo"));
+    let active = d
+        .here
+        .ok(&["display-message", "-p", "-t", &alpha, "#{pane_id}"]);
+    let active = active.trim().to_owned();
+    let other = d.here.ok(&[
+        "split-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &alpha,
+        "exec sleep 1000",
+    ]);
+    let other = other.trim().to_owned();
+    let set = |pane: &str, state: &str| {
+        if state.is_empty() {
+            d.here.ok(&["set-option", "-pu", "-t", pane, "@claude"]);
+        } else {
+            d.here
+                .ok(&["set-option", "-p", "-t", pane, "@claude", state]);
+        }
+    };
+    // what the tab says at once, with no wait: the word is there before the frame the set asked for
+    let now = |tab: &str| {
+        d.here
+            .ok(&["display-message", "-p", "-t", tab, "#{E:@daneel_tab_state}"])
+            .trim()
+            .to_owned()
+    };
+    let drawn = |what: &str, tab: &str, want: char| {
+        daneel_lab::until(
+            what,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(5),
+            || {
+                let seen = d.out.ok(&SEE);
+                let got = mark_of(&seen, tab);
+                if got == want {
+                    Ok(())
+                } else {
+                    Err(format!("{tab}'s mark {got:?}, want {want:?}\n{seen}"))
+                }
+            },
+        );
+    };
+    d.out
+        .wait(&SEE, |t| t.contains("alpha") && t.contains("bravo"));
+    // the usual time: an ask on a tab of one pane, from the set to the mark drawn
+    let start = std::time::Instant::now();
+    set(&bravo, "blocked:permission");
+    assert_eq!(now(&bravo), "ask");
+    drawn("bravo's ask", "bravo", '!');
+    let single = start.elapsed();
+    set(&bravo, "");
+    // its program, sleep, runs
+    drawn("bravo without a state", "bravo", '▸');
+    // the inactive pane asks: the tab says ask in the same command, and draws it
+    let start = std::time::Instant::now();
+    set(&other, "blocked:question");
+    assert_eq!(now(&alpha), "ask", "an ask in the inactive pane");
+    drawn("alpha's ask from its inactive pane", "alpha", '!');
+    let several = start.elapsed();
+    eprintln!("ask drawn: one pane {single:?}, the inactive one of two {several:?}");
+    // ask > error > done > busy, whichever pane says which
+    set(&active, "done");
+    assert_eq!(now(&alpha), "ask", "ask over done");
+    set(&other, "working");
+    assert_eq!(now(&alpha), "done", "the ask ended: done over busy");
+    drawn("alpha done", "alpha", '✓');
+    set(&other, "error");
+    assert_eq!(now(&alpha), "error", "error over done");
+    drawn("alpha in error", "alpha", '✗');
+    set(&active, "ask");
+    assert_eq!(now(&alpha), "ask", "the active pane's ask over error");
+    set(&active, "busy");
+    assert_eq!(now(&alpha), "error", "error over busy");
+    set(&other, "idle");
+    assert_eq!(now(&alpha), "busy", "busy alone");
+    drawn("alpha busy", "alpha", '⧗');
+    set(&other, "ask");
+    assert_eq!(now(&alpha), "ask", "ask over busy");
+    set(&other, "idle");
+    assert_eq!(now(&alpha), "busy");
+    // no word of the four: the active pane's, as before (idle draws nothing)
+    set(&active, "idle");
+    set(&other, "wait");
+    assert_eq!(now(&alpha), "idle");
+    let word = |tab: &str| {
+        d.here
+            .ok(&["show-options", "-wqv", "-t", tab, "@daneel_wclaude"])
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(word(&alpha), "");
+    // no word is the option unset, never empty
+    let unset = |tab: &str| {
+        !d.here
+            .ok(&["show-options", "-w", "-t", tab])
+            .contains("@daneel_wclaude")
+    };
+    assert!(unset(&alpha), "no word: the option is unset");
+    // shown is seen: the seen hook's own set fires no hook, so it writes the word itself
+    set(&active, "done");
+    set(&other, "working");
+    assert_eq!(now(&alpha), "done");
+    d.here.ok(&["select-window", "-t", &alpha]);
+    d.here
+        .wait(&["show-options", "-pqv", "-t", &active, "@claude"], |t| {
+            t.trim() == "idle"
+        });
+    assert_eq!(now(&alpha), "busy", "seen: the active pane's done is idle");
+    d.here.ok(&["select-window", "-t", ":0"]);
+    // every pane on screen is seen: the inactive pane's done too, tiled beside the active one
+    set(&other, "done");
+    set(&active, "idle");
+    assert_eq!(now(&alpha), "done");
+    d.here.ok(&["select-window", "-t", &alpha]);
+    d.here
+        .wait(&["show-options", "-pqv", "-t", &other, "@claude"], |t| {
+            t.trim() == "idle"
+        });
+    assert_eq!(
+        now(&alpha),
+        "idle",
+        "seen: the inactive pane's done is idle"
+    );
+    assert!(unset(&alpha));
+    d.here.ok(&["select-window", "-t", ":0"]);
+    // zoomed, only the active pane is on screen: its done is seen, the other's stays (each the other's negative)
+    d.here.ok(&["resize-pane", "-Z", "-t", &active]);
+    set(&other, "done");
+    set(&active, "done");
+    d.here.ok(&["select-window", "-t", &alpha]);
+    d.here
+        .wait(&["show-options", "-pqv", "-t", &active, "@claude"], |t| {
+            t.trim() == "idle"
+        });
+    let still = d
+        .here
+        .ok(&["show-options", "-pqv", "-t", &other, "@claude"]);
+    assert_eq!(
+        still.trim(),
+        "done",
+        "zoomed: the pane not on screen keeps its done"
+    );
+    assert_eq!(now(&alpha), "done");
+    d.here.ok(&["select-window", "-t", ":0"]);
+    d.here.ok(&["resize-pane", "-Z", "-t", &active]);
+    // negative: without the seen hooks nothing is seen, so the steps above see them (a hook runs before the command that fired it returns)
+    let seen_hooks = [
+        "session-window-changed[13]",
+        "client-session-changed[13]",
+        "client-focus-in[13]",
+    ];
+    let kept: Vec<String> = seen_hooks
+        .iter()
+        .map(|h| d.here.ok(&["show-hooks", "-g", h]))
+        .collect();
+    for h in seen_hooks {
+        d.here.ok(&["set-hook", "-gu", h]);
+    }
+    d.here.ok(&["select-window", "-t", &alpha]);
+    d.here.ok(&["select-window", "-t", ":0"]);
+    let still = d
+        .here
+        .ok(&["show-options", "-pqv", "-t", &other, "@claude"]);
+    assert_eq!(
+        still.trim(),
+        "done",
+        "without the seen hooks: the check above sees nothing"
+    );
+    for line in &kept {
+        let (name, command) = line.trim().split_once(' ').expect("a hook and its command");
+        d.here.ok(&["set-hook", "-g", name, command]);
+    }
+    set(&other, "idle");
+    set(&active, "idle");
+    // the asking pane's program ends while nobody looks at its tab: one pane is left, which says its own state
+    set(&other, "blocked");
+    set(&active, "done");
+    assert_eq!(now(&alpha), "ask");
+    let pid = d
+        .here
+        .ok(&["display-message", "-p", "-t", &other, "#{pane_pid}"]);
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "kill returns at once: the signal is sent, nothing waited for"
+    )]
+    let killed = std::process::Command::new("kill")
+        .arg(pid.trim())
+        .status()
+        .expect("kill");
+    assert!(killed.success());
+    d.here.wait(
+        &["display-message", "-p", "-t", &alpha, "#{window_panes}"],
+        |t| t.trim() == "1",
+    );
+    d.here.wait(
+        &["show-options", "-wqv", "-t", &alpha, "@daneel_wclaude"],
+        |t| t.trim().is_empty(),
+    );
+    assert_eq!(now(&alpha), "done", "one pane again: its own state");
+    drawn("alpha done, alone", "alpha", '✓');
+    // a pane joined from another tab brings its ask with it
+    let joined = d
+        .here
+        .ok(&["display-message", "-p", "-t", &bravo, "#{pane_id}"]);
+    set(joined.trim(), "ask");
+    d.here
+        .ok(&["join-pane", "-d", "-s", joined.trim(), "-t", &alpha]);
+    d.here.wait(
+        &["show-options", "-wqv", "-t", &alpha, "@daneel_wclaude"],
+        |t| t.trim() == "ask",
+    );
+    drawn("alpha with bravo's ask joined", "alpha", '!');
+    // a tab of one pane never gets the word: charlie asks as before
+    let charlie = id(&d, "charlie");
+    set(&charlie, "error");
+    assert_eq!(word(&charlie), "");
+    drawn("charlie in error", "charlie", '✗');
+    // a stale word on a tab of one pane (respawn-window -k fires no hook) gives way to the pane's own state
+    d.here
+        .ok(&["set-option", "-w", "-t", &charlie, "@daneel_wclaude", "ask"]);
+    assert_eq!(
+        now(&charlie),
+        "error",
+        "one pane: its own state over a stale word"
+    );
+    // negative: without the guard the stale word would show, so the check above sees the guard
+    let other_text = d.here.ok(&["show-options", "-gv", "@daneel_tab_other"]);
+    d.here.ok(&[
+        "set-option",
+        "-g",
+        "@daneel_tab_other",
+        "#{@daneel_wclaude}",
+    ]);
+    assert_eq!(
+        now(&charlie),
+        "ask",
+        "without the guard: the check above sees nothing"
+    );
+    d.here.ok(&[
+        "set-option",
+        "-g",
+        "@daneel_tab_other",
+        other_text.trim_end_matches('\n'),
+    ]);
+    d.here
+        .ok(&["set-option", "-wu", "-t", &charlie, "@daneel_wclaude"]);
+    // negative: without the hook the inactive pane's change is not seen, so this test sees the writer
+    d.here.ok(&["set-hook", "-gu", "after-set-option[18]"]);
+    set(joined.trim(), "idle");
+    assert_eq!(
+        now(&alpha),
+        "ask",
+        "without the hook the word stays as it was: the check above sees nothing"
+    );
+}
+
 /// A message of tmux's clears its whole line: the pills of that line did not go on beside it.
 #[test]
 fn a_message_covers_its_whole_line() {

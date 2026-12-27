@@ -547,7 +547,10 @@ mod tests {
                 r#"Some(false) => ("set-environment -gh DANEEL_ESC 0", ""),"#,
                 r#""set-environment -gu DANEEL_ESC","#,
                 r#""set-hook -g '","#,
-                r###"r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"###,
+                // bar.rs, SEEN_HOOKS and wclaude_sync: the most urgent pane state, written from constants and pane ids only
+                r####"r##"if -F "#{!=:#{E:@daneel_tab_urgent},#{@daneel_wclaude}}" { if -F "#{E:@daneel_tab_urgent}" { set -wF @daneel_wclaude "#{E:@daneel_tab_urgent}" } { set -wu @daneel_wclaude } }"##"####,
+                r####"r##"[13]' 'if -F "#{?#{==:#{window_panes},1},#{==:#{@claude},done},#{m:*done*,#{P:#{@claude} }}}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"####,
+                r####"r##"#{L:#{?#{&&:#{==:#{client_session},#{session_name}},#{&&:#{!:#{client_control_mode}},#{m:*focused*,#{client_flags}}}},1,}}}}" { run-shell -C "#{P:#{?#{&&:#{==:#{@claude},done},#{&&:#{||:#{pane_active},#{!:#{window_zoomed_flag}}},#{!:#{m:*daneel* view *,#{pane_start_command}}}}},set -p -t #{pane_id} @claude idle ; ,}}" ; "##,"####,
                 r#"let idle = format!("set-option -p -t {id} @claude idle");"#,
                 r#"let set = format!("set-option -p -t {id} @claude done");"#,
                 // the paste (own.rs): a buffer's name, a pane id and this call's nonce, never the text, which goes on stdin

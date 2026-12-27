@@ -150,7 +150,7 @@ for t in $TMUXES; do
   tm set -g @daneel_dpaper "$kept"
   tm show-hooks -g | grep -q 'client-detached\[12\]' || { echo "$t: no pane drag detach hook" >&2; exit 1; }
   # shown is seen (SEEN_HOOKS, tests/bar.rs drives them with clients): its three hooks, and a window that no client looks at keeps its done
-  seenHooks() { tm show-hooks -g | grep -c '\[13\] if-shell -F "#{==:#{@claude},done}"'; }
+  seenHooks() { tm show-hooks -g | grep -cF '[13] if-shell -F "#{?#{==:#{window_panes},1},#{==:#{@claude},done},#{m:*done*,#{P:#{@claude} }}}"'; }
   [ "$(seenHooks)" = 3 ] || { echo "$t: not the three hooks of shown is seen: $(tm show-hooks -g | grep -F '[13]')" >&2; exit 1; }
   tm new-window -d -t main:9 /bin/sh; tm set -p -t main:9 @claude 'done'; tm select-window -t main:9
   [ "$(tm show -pqv -t main:9 @claude)" = 'done' ] || { echo "$t: a window that no client looks at was marked seen" >&2; exit 1; }
@@ -866,6 +866,8 @@ for t in $TMUXES; do
   meant='^window [0-9]: @daneel_group '
   differs() { diff <(stateOf wb) <(stateOf wa | grep -vE "$meant"); }
   upServer wb; safeMenus wb
+  # an agent's state in the second pane of the tab of two: an agent's own, which the off leaves, on both
+  ws wb set -p -t main:1.1 @claude blocked:x
   # the control is tmux's own but for those six keys, whose holes it has not
   [ "$(ws wb list-keys -T root | grep -cE "$holes")" = 0 ] || { echo "$t: the safe menus have a hole: $(ws wb list-keys -T root | grep -E "$holes")" >&2; exit 1; }
   # used CONF: Daneel on by it, with a group, a tab chosen, a layout, a title row, a pane that takes no clicks, what the service pushes
@@ -875,6 +877,9 @@ for t in $TMUXES; do
     ws wa set-environment -gh DANEEL_CELL_MIN 40; ws wa set-environment -gh DANEEL_UNTIL 9999999999; ws wa set-environment -gh DANEEL_COUNTS C
     ws wa set-environment -gh DANEEL_HIDDEN '␞1.1 host-a␞'; ws wa set -t main @away 'since 10:00'; ws wa set -p -t main:1.1 @daneel_noclicks 1
     ws wa set-environment -gh DANEEL_SEL ' c@1 '; ws wa run-shell -C '#{@daneel_esc_on}'
+    # the tab of two panes asks from its inactive one: its window's word (bar.nix wclaudeLines), which the off takes out
+    ws wa set -p -t main:1.1 @claude blocked:x
+    [ "$(ws wa show -wqv -t main:1 @daneel_wclaude)" = ask ] || { echo "$t: the tab of two panes has no word to take back: $(ws wa show -w -t main:1)" >&2; exit 1; }
     ws wa run-shell "#{@daneel_rows}"
     [ -n "$(ws wa show -qv -t main status)" ] && [ "$(ws wa show -wqv -t main:1 pane-border-status)" = top ] || { echo "$t: no layout or no title row to take back" >&2; exit 1; }
     [ "$(differs | grep -c '^>')" -ge 200 ] || { echo "$t: with Daneel on only $(differs | grep -c '^>') things differ: the comparison sees nothing" >&2; exit 1; }
@@ -892,8 +897,14 @@ for t in $TMUXES; do
     printf '%s\n' "$line" >"$TMPDIR/forgotten.conf"; cat "$LIVE_OFF" "$TMPDIR/forgotten.conf" >"$TMPDIR/off-forgets.conf"
     ws wa source-file "$TMPDIR/off-forgets.conf"
     [ "$(differs | grep -c '^[0-9]')" = 1 ] || { echo "$t: '$line', which no undo takes back, gave $(differs | grep -c '^[0-9]') differences, not one: $(differs | cut -c1-300)" >&2; exit 1; }
-    ws wa kill-server; rm -f "$wa"; upServer wa; ws wa source-file "$LIVE_ON"
+    ws wa kill-server; rm -f "$wa"; upServer wa; ws wa source-file "$LIVE_ON"; ws wa set -p -t main:1.1 @claude blocked:x
   done
+  # and an off that does not take the windows' words out is told: the comparison sees the word
+  ws wa kill-server; rm -f "$wa"; upServer wa; used "$LIVE_ON"
+  grep -vF "@daneel_wclaude ; }}" "$LIVE_OFF" >"$TMPDIR/off-keeps-word.conf"
+  [ "$(($(wc -l <"$LIVE_OFF") - $(wc -l <"$TMPDIR/off-keeps-word.conf")))" = 1 ] || { echo "$t: the off has not one line that takes the windows' words out" >&2; exit 1; }
+  ws wa source-file "$TMPDIR/off-keeps-word.conf"
+  [ "$(differs | grep -c '^> window 1: @daneel_wclaude ask$')" = 1 ] && [ "$(differs | grep -c '^[<>]')" = 1 ] || { echo "$t: an off that leaves the windows' words was not told: $(differs | cut -c1-300)" >&2; exit 1; }
   # What a person set over Daneel's since is theirs: an off leaves it, whichever undo runs (the recorded one, the own one, both).
   theirKeys='root:MouseDown1Status root:DoubleClick1Status root:C-MouseDown1Status root:WheelUpStatus root:MouseDown3Status root:MouseUp3Status root:MouseDown1Pane root:M-MouseDown3Pane root:MouseDown1Control3 root:Escape prefix:a prefix:g prefix:u'
   theirs_() {
@@ -2929,7 +2940,7 @@ EOF
   declare -A perfPid perfClient perfBest
   # perfStart NAME MODE TABS [tall]: a server with the bar (MODE stock: tmux's own) and a client attached through a server of its own
   perfStart() {
-    local name=$1 mode=$2 tabs=$3 tall=${4:-} height=14 c k w
+    local name=$1 mode=$2 tabs=$3 tall=${4:-} height=14 c k w sp
     i=$TMPDIR/pi-$name o=$TMPDIR/po-$name; tp() { "$t" -S "$i" "$@"; }
     tp -f /dev/null new-session -d -s main -x 160 -y 12 /bin/sh
     tp set -g default-shell /bin/sh; [ "$mode" = stock ] || tp source-file "$BAR_ON"; tp set -g status-interval 0
@@ -2955,17 +2966,26 @@ EOF
     await "a client" 5 not eq "" tp list-clients -F x
     c=$(tp list-clients -F '#{client_name}'); [ -n "$c" ] || { echo "$t: no client attached for the frame cost" >&2; exit 1; }
     for _ in $(seq $((tabs - 30))); do tp new-window -d -t main /bin/sh; done
-    if [[ $mode == worst* ]]; then
+    if [[ $mode == worst* || $mode == split* ]]; then
       # what costs most: the side form, eight groups, none folded, filled pills, a state on three tabs in four, lines hidden at both ends
+      # split: and the fourth tab of every four (no state of its active pane) in three panes, an inactive one asking and the other busy: the
+      # tab says ask by its window's word (bar.nix wclaudeLines)
       k=0; for w in $(tp list-windows -t main -F '#{window_id}'); do
         k=$((k + 1)); [ $k -le 2 ] || tp set -w -t "$w" @daneel_group "group$((k % 8))"
         case $((k % 4)) in 0) tp set -p -t "$w" @claude ask ;; 1) tp set -p -t "$w" @claude 'done' ;; 2) tp set -p -t "$w" @claude busy ;; esac
+        if [[ $mode == split* ]] && [ $((k % 4)) = 3 ]; then
+          sp=$(tp split-window -d -P -F '#{pane_id}' -t "$w" /bin/sh); tp set -p -t "$sp" @claude blocked:permission
+          sp=$(tp split-window -d -P -F '#{pane_id}' -t "$w" /bin/sh); tp set -p -t "$sp" @claude busy
+        fi
       done
+      if [[ $mode == split* ]]; then
+        [ "$(tp list-windows -t main -F '#{window_panes}#{@daneel_wclaude}' | grep -c '^3ask$')" = 15 ] || { echo "$t: the split form has not 15 tabs of three panes that say ask: $(tp list-windows -t main -F '#{window_panes}#{@daneel_wclaude}' | sort | uniq -c | tr '\n' ' ')" >&2; exit 1; }
+      fi
       tp set-environment -gh DANEEL_PILL_STYLE fill
     fi
     # worstheavy: one more walk of the windows with the test a mark makes of each tab's line, drawing nothing: what only a form with hidden
     # lines does. (Both marks once more were 20 % more work, 7.599 times tmux's own: too much to show what the bound sees.)
-    [ "$mode" != worstheavy ] || tp set -ga @daneel_gmarks '#{?#{W:#{?#{e|<|:#{@daneel_gline},#{@daneel_bar_top}},_,}},,}'
+    [ "$mode" != worstheavy ] && [ "$mode" != splitheavy ] || tp set -ga @daneel_gmarks '#{?#{W:#{?#{e|<|:#{@daneel_gline},#{@daneel_bar_top}},_,}},,}'
     [ "$mode" = stock ] || { tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1; }
     if [ "$mode" = selected ]; then
       # every other tab chosen by this client: each pill is matched against the records, and the count walks the windows once more
@@ -2979,7 +2999,7 @@ EOF
       tallNow() { echo "$(tp show -v -t main @daneel_gshown) $(tp display -p -t main '#{status}')"; }
       await "twelve lines of tabs in a status of 13" 10 eq "12 13" tallNow
     fi
-    if [[ $mode == worst* ]]; then
+    if [[ $mode == worst* || $mode == split* ]]; then
       # the wheel's place in the middle, so that both marks are worked out (the side form has no header: no line has a head)
       tp set -t main @daneel_bar_top 1; for k in $(seq 0 11); do tp set -t main @daneel_l"$k" $((1 + k)); done
       { [ "$(tp show -v -t main @daneel_ghidden_any)" = 1 ] && tp list-windows -t main -F '#{@daneel_gslot}' | grep -q .; } || { echo "$t: the worst case has no group or nothing hidden" >&2; exit 1; }
@@ -3121,7 +3141,22 @@ EOF
   heavy=$(ratio "${perfBest[worstheavy.worstheavy]}" "${perfBest[worstheavy.own60]}")
   if within worstheavy worstheavy own60 6265; then echo "$t: the bound at 60 tabs does not see a heavier format: $heavy times tmux's own, within 6.265" >&2; exit 1; fi
   echo "$t: the grid's worst at 60 tabs: a redraw $worst instructions, tmux's own $own60: $(ratio "$worst" "$own60") (bound 6.265; the heavier one $heavy, red against it); with twelve lines of tabs $tall (no bound)"
-  perfStop own60 worst worstheavy
+  perfStop worst worstheavy
+  # The same with 15 of the 60 tabs in three panes, each asking from an inactive pane (bar.nix stateText, the window's word): a case of its own,
+  # with its bound (the coordinator's decision, 2026-12-27: the worst form without split tabs keeps its 6.265; this one, if 6.450 or under,
+  # its measure + 1.5 %). Measured by this check, 3.8a, 2026-12-27, a laptop: 6.351 (the worst form beside it 6.187, its heavier one 6.513;
+  # splitheavy 6.683), so 6.446, splitheavy some 3.7 % over it. What it costs over the worst form: the 15 asks drawn (main's bar draws none
+  # there: an inactive pane's state was not read) and their path, the window's word read through @daneel_tab_other.
+  perfStart split split 60; perfStart splitheavy splitheavy 60
+  pairs "split split own60" "splitheavy splitheavy own60"
+  split=${perfBest[split.split]} own60=${perfBest[split.own60]}
+  # The coordinator's cap of 6.450 sets this bound, not the usual highest + 1.5 % (6.478 by three samples, 6.326 to 6.382): a red run here
+  # means the decision is to be revisited with the numbers, not retried.
+  within split split own60 6446 || { echo "$t: the worst form with split tabs takes $split instructions, $(ratio "$split" "$own60") times tmux's own ($own60), over 6.446" >&2; exit 1; }
+  heavy=$(ratio "${perfBest[splitheavy.splitheavy]}" "${perfBest[splitheavy.own60]}")
+  if within splitheavy splitheavy own60 6446; then echo "$t: the split bound does not see a heavier format: $heavy times tmux's own, within 6.446" >&2; exit 1; fi
+  echo "$t: the worst form with split tabs at 60 tabs: a redraw $split instructions, tmux's own $own60: $(ratio "$split" "$own60") (bound 6.446; the heavier one $heavy, red against it)"
+  perfStop own60 split splitheavy
   # Other machines' sessions (crates/daneel-client/src/remote.rs), on the tmux that draws twelve lines of tabs (patch 0001).
   if [ "$t" = "$SUPPORTED_TMUX" ]; then
     perfStart rown stock 30; perfStart rtall bar 30 rtall; perfStart rem remote 30 rtall; perfStart remheavy remoteheavy 30 rtall

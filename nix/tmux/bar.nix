@@ -61,7 +61,38 @@ let
   # left for the words that pass as they are (audit of R1b: blocked:permission and working there drew no mark).
   claudeState = "#{?#{m:blocked*,#{@claude}},ask,#{?#{==:#{@claude},working},busy,#{@claude}}}";
   viewState = "#{?#{m:blocked*,#{pane_title}},ask,#{?#{m:working[|]*,#{pane_title}},busy,#{s/[|].*//:pane_title}}}";
-  stateText = "#{?#{@daneel_host},#{?${shows},${viewState},#{?#{@claude},${claudeState},}},#{?#{@claude},${claudeState},#{?${quiet},,runs}}}";
+  localState = "#{?#{@claude},${claudeState},#{?${quiet},,runs}}";
+  # A tab of several panes says the state that needs the person most, ask > error > done > busy, not only its active pane's: in a window's
+  # context #{@claude} is the active pane's option alone (measured on 3.8a: an inactive pane's blocked read empty there). The per-window
+  # @daneel_wclaude holds that word, written by tmux hooks where a pane's state or the window's panes change (wclaudeLines), and only when it
+  # changes; a tab of one pane never has it (and reads its own state where the window has a stale one: multiState), so it draws as before.
+  # Without a word of those four the tab says its active pane's, as before.
+  # A tab of this machine with one pane asks one || and reads its own branch; a view's and a tab of several panes are read from an option
+  # (@daneel_tab_other), so that no tab scans the other branches' bytes. Measured on 3.8a, 2026-12-27 (instructions a frame, best of 3, the
+  # worst form at 60 tabs, over tmux's own): checks.tmux-bar 6.187 and 6.194 (main's bar 6.165 to 6.172 in its runs); in a lab copy of its
+  # count (main 6.159 to 6.166) the test of the window's word nested in the tab's own branch 6.337 to 6.358 (over the bound 6.265), the panes
+  # looped over at each frame (#{P:} in the format of a tab of several panes, no writer) 6.367. With 15 of the 60 tabs of three panes
+  # (checks.tmux-bar's split form, its own bound): 6.351 with the word read first in @daneel_tab_other and the one-pane guard's state in
+  # @daneel_tab_one; 6.377 with the view's branch first (lab); the loop 7.894 (lab, ≈ 1.6 million instructions a tab of three panes a frame);
+  # main 6.156 to 6.184 (lab), which draws no mark for them.
+  stateText = "#{?#{||:#{@daneel_host},#{@daneel_wclaude}},#{E:@daneel_tab_other},${localState}}";
+  # The word first: a tab of several panes skips none of the view's bytes, and a view never has a word (urgentText). A stale word on a window
+  # of one pane (respawn-window -k fires no hook, pane.nix) gives way to the pane's own state, read from an option so that its bytes are
+  # skipped by nobody.
+  otherText = "#{?#{@daneel_wclaude},#{?#{==:#{window_panes},1},#{E:@daneel_tab_one},#{@daneel_wclaude}},#{?${shows},${viewState},#{?#{@claude},${claudeState},}}}";
+  # the word the done and off of a tab's name are read from (prefixChain, @daneel_tab_word): the tab's state where its window has one, else
+  # its pane's @claude (the same for those two words: claudeState passes both as they are)
+  wordText = "#{?#{@daneel_wclaude},#{?#{==:#{window_panes},1},#{@claude},#{@daneel_wclaude}},#{@claude}}";
+  # The writer's format: in a window of more than one pane, the most urgent of its panes' states in the core's words (claudeState: blocked*
+  # and ask are ask, working and busy are busy), else empty; never on a view's tab, whose state is its title's. Only these four words come out,
+  # whatever a pane's @claude holds.
+  paneLetter = "#{?#{||:#{m:blocked*,#{@claude}},#{==:#{@claude},ask}},a,#{?#{==:#{@claude},error},e,#{?#{==:#{@claude},done},d,#{?#{||:#{==:#{@claude},working},#{==:#{@claude},busy}},w,}}}}";
+  letters = "#{P:${paneLetter}}";
+  urgentText = "#{?#{&&:#{e|>|:#{window_panes},1},#{!:#{@daneel_host}}},#{?#{m:*a*,${letters}},ask,#{?#{m:*e*,${letters}},error,#{?#{m:*d*,${letters}},done,#{?#{m:*w*,${letters}},busy,}}}},}";
+  # The window's word written again where it changed, in the hook's own window; no word is the option unset, never empty. Unloaded
+  # (@daneel_tab_urgent unset) it reads empty and writes nothing, or unsets a word a rollback kept, so a hook queued before the undo leaves no
+  # option behind it.
+  wclaudeSync = ''if -F "#{!=:#{E:@daneel_tab_urgent},#{@daneel_wclaude}}" { if -F "#{E:@daneel_tab_urgent}" { set -wF @daneel_wclaude "#{E:@daneel_tab_urgent}" } { set -wu @daneel_wclaude } }'';
   # In an option, read with #{E:}: a format pays ≈ 50 ns a byte to skip an unchosen branch, again at every level around it, and the state was
   # written out a dozen times in each tab line (measured, D3 frame cost); #{E:} costs nothing and is read from depth 0.
   # @daneel_tab_state, not @daneel_state: that name was planned for an option of a mirror's window, which tmux would find first
@@ -96,9 +127,10 @@ let
   marked = dm: assert lib.assertMsg (dm != null) "a tab with marks names its look's (dm)"; "#{?#{DANEEL_DOUBT},#{E:@daneel_dm_${dm}},#{E:@daneel_m_${dm}}}";
   markChain = k: mark: plate: "#{s/^[ #].*z$/x/;s/^askz$/ ${askMark k plate}/;s/^errorz$/ #[fg=${mark error}]✗/;s/^donez$/ #[fg=${mark done}]✓/;s/^busyz$/ #[fg=${mark working}]⧗/;s/^runsz$/ #[fg=${mark dim}]▸/;s/^offz$/ ◐/;s/^[^ ].*$/  /:${state}z}";
   # off: the name dim; done: bold where asked (a resting tab); the rest keep the ink set before it. Only @claude says either of a tab of
-  # this machine, so it is read alone there: the whole state once more was ≈ 90 µs a tab (measured at 30 tabs, 3.8a).
+  # this machine (or its window's word, @daneel_tab_word), so that is read there: the whole state once more was ≈ 90 µs a tab (measured at 30
+  # tabs, 3.8a).
   prefixChain = mark: doneBold: let chain = of: "#{s/^#.*$/x/;s/^off$/#[fg=${mark dim}]/;${lib.optionalString doneBold "s/^done$/#[bold]/;"}s/^[^#].*$//:${of}}"; in
-    "#{?#{@daneel_host},${chain state},${chain "@claude"}}";
+    "#{?#{@daneel_host},${chain state},${chain "#{E:@daneel_tab_word}"}}";
   # A snoozed ask (board Legend "◷ 15 m snoozed"): Daneel's service names it in DANEEL_SNOOZED, this machine's by pane id, another
   # machine's as its tab's @daneel_target (measured on 3.7b and 3.8a: formats in m:'s pattern and in an s/// replacement are expanded).
   # `snz` for menus; on the bar only while Daneel's line is in date, as the counts are.
@@ -792,10 +824,37 @@ let
       (lib.concatMapStringsSep " ; " (v: "set-environment -gu ${v}") ([ "DANEEL_RMT" ] ++ lib.concatMap (i: [ "DANEEL_RMT_N${toString i}" "DANEEL_RMT_M${toString i}" ]) (lib.range 0 127)))
       ''run-shell -C "#{S:${lib.concatMapStrings (v: "set-environment -u -t '#{session_id}' ${v} ; ") ([ "DANEEL_RMT_H" ] ++ map (l: "DANEEL_RMT_X${toString l}") (lib.range 0 63) ++ map (k: "DANEEL_RMT_S${toString k}") (lib.range 0 (tabLines - 1)))}}"''
     ];
-  # Shown is seen: what a client is shown of here, its active pane's done is unset. crates/daneel-client's SEEN_HOOKS (bar.rs says what each
+  # Shown is seen: what a client is shown of here, the done of each pane on screen is idle (the active one alone in a zoomed window). crates/daneel-client's SEEN_HOOKS (bar.rs says what each
   # hook catches and what it costs; a Rust test holds the file equal to it, tests/bar.rs drives it), one set-hook a line.
-  seen = lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ../seen-hooks.conf));
+  # Each writes the window's word again after its own set (wclaudeLines), in this text; a hook without it is told.
+  syncsWord = lib.all (lib.hasInfix "set -p -t #{pane_id} @claude idle ; ,}}\" ; ${wclaudeSync} }");
+  seen = let hooks = lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ../seen-hooks.conf)); in
+    assert lib.assertMsg (hooks != [ ] && syncsWord hooks) "nix/seen-hooks.conf: a seen hook does not write @daneel_wclaude again as bar.nix wclaudeSync";
+    assert !(syncsWord (hooks ++ [ "set-hook -g 'client-focus-in[13]' 'if -F 1 { set -p @claude idle }'" ]));
+    hooks;
   unseen = map (l: "set-hook -gu ${builtins.head (builtins.match "set-hook -g ('[^']+') .*" l)}") seen;
+  # The writers of @daneel_wclaude (stateText), in tmux itself, so that an ask shows in the frame it shows in today: set-option redraws every
+  # client (options_push_changes), and a hook's commands run right after their command, before that redraw (an ask written to an inactive
+  # pane read ask on the bar at once, driven: tests/bar_grid.rs a_tab_of_several_panes_says_its_most_urgent_state). Measured on 3.8a, a lab server, 2026-12-27:
+  # - after-set-option fires for `set -p @claude …` from a client, inside if-shell from one, run-shell and source-file, with the target pane as
+  #   the current one and #{hook_argument_0} the option's name; not for a set-option that a hook runs (hooks run with CMDQ_STATE_NOHOOKS):
+  #   the seen hooks' `set -p … @claude idle` writes the word itself (crates/daneel-client/src/bar.rs SEEN_HOOKS; `seen` above holds them to it).
+  # - window-layout-changed fires for every change of a window's panes: split, kill-pane, a program's end, join-pane (in both windows),
+  #   break-pane, swap-pane and move-pane across windows, and a resize. A program's end in a tab nobody looks at gives the hook the active
+  #   window as its current one (pane.nix ofHook), and a window emptied by a join is gone: hence -t #{hook_window} by run-shell -C; `if -F -t`
+  #   of a gone window reads the current one and `set -wq -t` of it sets nothing and says nothing.
+  # Every set-option of a client pays the hook: 74 thousand instructions more each (1000 `set -g @x N` in one source-file, the server's count:
+  # 404 million against 330 without it, best of 5; a lab server, 3.8a, 2026-12-27), most of it tmux's own for any hook. A layout at 60 tabs
+  # ran one set-option (75 million instructions with the hook and without); one that changes the room or the lines runs up to six a session
+  # (bar_layout.rs), under 1 % of a layout.
+  wclaudeLines = [
+    ''set -g @daneel_tab_urgent "${urgentText}"''
+    ''set-hook -g 'after-set-option[18]' 'if -F "#{==:#{hook_argument_0},@claude}" { ${wclaudeSync} }' ''
+    ''set-hook -g 'window-layout-changed[18]' 'run-shell -C "if -F -t #{hook_window} \"##{!=:##{E:@daneel_tab_urgent},##{@daneel_wclaude}}\" { if -F -t #{hook_window} \"##{E:@daneel_tab_urgent}\" { set -wqF -t #{hook_window} @daneel_wclaude \"##{E:@daneel_tab_urgent}\" } { set -wqu -t #{hook_window} @daneel_wclaude } }"' ''
+    # what the windows say at a load, which no hook saw
+    ''run-shell -C "#{S:#{W:#{?#{E:@daneel_tab_urgent},set -wq -t #{window_id} @daneel_wclaude #{E:@daneel_tab_urgent} ; ,set -wqu -t #{window_id} @daneel_wclaude ; }}}"''
+  ];
+  unwclaude = [ "set-hook -gu 'after-set-option[18]'" "set-hook -gu 'window-layout-changed[18]'" "set -gu @daneel_tab_urgent" "set -gu @daneel_tab_other" "set -gu @daneel_tab_one" "set -gu @daneel_tab_word" ''run-shell -C "#{S:#{W:set -wqu -t '#{window_id}' @daneel_wclaude ; }}"'' ];
   # The layout again where the grid changes: a tab opened or gone (a view's too, with its @daneel_host set in the same list), or the client:
   # attached, resized, on another session (the layout is the last used client's, for its width and its session). A rename and a view's title
   # change nothing: every cell is as wide as the next, the name cut or padded to it by the format. The module owns every layout hook, as a
@@ -873,6 +932,10 @@ let
     (if save != null then "set -g @daneel_save ${quoted saveRun}" else "set -gu @daneel_save")
     # read with #{E:} by the tabs and the arrows (D3 frame cost)
     ''set -g @daneel_tab_state "${stateText}"''
+    ''set -g @daneel_tab_other "${otherText}"''
+    ''set -g @daneel_tab_one "${localState}"''
+    ''set -g @daneel_tab_word "${wordText}"''
+  ] ++ wclaudeLines ++ [
     ''set -g @daneel_tab_hidden "${hiddenTab}"''
     ''set -g @daneel_paper "${paperText}"''
     ''set -g @daneel_lcap "${capOf left}"''
@@ -973,7 +1036,7 @@ let
     ++ map (k: undoKeys.back { } "root:${k}") hover.moveKeys ++ hover.undo
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
-    ++ traces ++ unseen ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "gpill_r" "gpill_c" "gpill_dr" "gpill_dc" "tab_rest" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+    ++ traces ++ unseen ++ unwclaude ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "gpill_r" "gpill_c" "gpill_dr" "gpill_dc" "tab_rest" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of

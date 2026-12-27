@@ -232,7 +232,22 @@ pub const VIEW_HEADER: &str = concat!(
     "connecting\u{2026}}}#{R: ,#{pane_width}}#[default]"
 );
 
+/// A set-option that a hook runs fires no after-set-option (hooks run with CMDQ_STATE_NOHOOKS, measured on 3.8a), so the seen hook writes the
+/// window's most urgent state again itself (bar.nix wclaudeSync, the same text: bar.nix `seen` holds them together). No word is the option
+/// unset, never empty. Unloaded, the format it reads is unset: it writes nothing, or unsets a word a rollback kept.
+macro_rules! wclaude_sync {
+    () => {
+        r##"if -F "#{!=:#{E:@daneel_tab_urgent},#{@daneel_wclaude}}" { if -F "#{E:@daneel_tab_urgent}" { set -wF @daneel_wclaude "#{E:@daneel_tab_urgent}" } { set -wu @daneel_wclaude } }"##
+    };
+}
 /// Shown is seen (the owner's decision, 2026-12-22): a client shown a window of here sets the done of its active pane to idle (its agent's still: Panel release check F2), and nothing else.
+/// Every pane on screen is shown (the owner's decision, 2026-12-27): in a window of several panes the done of each of them, tiled side by side;
+/// in a zoomed one only the active pane's, the one on screen. A one-pane window is asked about its pane alone; a window of several loops over
+/// its panes (`#{P:}` in the test, and run-shell -C sets each done pane by its id). Measured on 3.8a, a lab server with a client, 4000
+/// switches between two one-pane windows in one source-file, best of 5, the server's instructions a switch: 292 thousand with the hook of
+/// before, 326 thousand with this test (168 thousand without any); it grows with the panes, as the #{P:} test walks them on every switch
+/// (wall time at load 10, the audit: 58 µs a switch between one-pane windows against 47 before, 99 µs between eight-pane ones against 35); the test that also asked whether the window is zoomed before the loop,
+/// 343 to 376 thousand. run-shell -C's commands run before the sync that follows it in the hook (measured: the word is the next state at once).
 /// nix/seen-hooks.conf is this, for bar.nix to load (a test holds the file equal to it). What fires when a client is shown a window, measured on
 /// 3.8a: session-window-changed (select-window, a key or a click, switch-client within the session, the current window killed),
 /// client-session-changed (attach, switch-client to another session; attach fires client-attached too, which adds nothing) and client-focus-in.
@@ -253,8 +268,10 @@ macro_rules! seen_hook {
         concat!(
             "set-hook -g '",
             $hook,
-            r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,
-            r##"#{L:#{?#{&&:#{==:#{client_session},#{session_name}},#{&&:#{!:#{client_control_mode}},#{m:*focused*,#{client_flags}}}},1,}}}}" { set -p @claude idle } }'"##,
+            r##"[13]' 'if -F "#{?#{==:#{window_panes},1},#{==:#{@claude},done},#{m:*done*,#{P:#{@claude} }}}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,
+            r##"#{L:#{?#{&&:#{==:#{client_session},#{session_name}},#{&&:#{!:#{client_control_mode}},#{m:*focused*,#{client_flags}}}},1,}}}}" { run-shell -C "#{P:#{?#{&&:#{==:#{@claude},done},#{&&:#{||:#{pane_active},#{!:#{window_zoomed_flag}}},#{!:#{m:*daneel* view *,#{pane_start_command}}}}},set -p -t #{pane_id} @claude idle ; ,}}" ; "##,
+            wclaude_sync!(),
+            r##" } }'"##,
             "\n"
         )
     };

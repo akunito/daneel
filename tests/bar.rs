@@ -1963,10 +1963,10 @@ fn seen_on_one_client_is_seen_on_all() {
     assert!(opt.trim() == "idle", "the pane says {opt:?}");
 }
 
-/// Shown is seen (the owner's decision, 2026-12-22): the bar's hooks (SEEN_HOOKS, as nix/tmux/bar.nix loads them) unset the done of the active
-/// pane of a window of here that a client is shown: by a window switch, by a switch to its session, and when a client gains focus; on both
-/// clients' bars and in a panel. An ask, a pane that is not the active one, a view's tab (@daneel_host, or a pane running the view command) and
-/// a window that only a control-mode client or clients without focus look at keep theirs.
+/// Shown is seen (the owner's decision, 2026-12-22): the bar's hooks (SEEN_HOOKS, as nix/tmux/bar.nix loads them) unset the done of the panes
+/// on screen of a window of here that a client is shown (every pane side by side, the owner's decision of 2026-12-27; zoomed: tests/bar_grid.rs):
+/// by a window switch, by a switch to its session, and when a client gains focus; on both clients' bars and in a panel. An ask, a view's tab
+/// (@daneel_host, or a pane running the view command) and a window that only a control-mode client or clients without focus look at keep theirs.
 #[test]
 fn a_done_window_shown_is_seen() {
     let Some(l) = Lab::bar("shownseen", POLL, true) else {
@@ -2030,6 +2030,8 @@ fn a_done_window_shown_is_seen() {
     for w in ["main:2", "main:3", "main:4"] {
         t(&["select-window", "-t", w]);
     }
+    // main:2's inactive pane is on screen beside its asking one: seen
+    l.both_show("!1 ✓2");
     // a control-mode client in the other session: a window switch there is seen by nobody
     let control = format!(
         "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 tmux -u -S {} -C attach -t side",
@@ -2062,18 +2064,18 @@ fn a_done_window_shown_is_seen() {
         &["display-message", "-p", "-t", "main:0", "#{pane_tty}"],
     );
     t(&["switch-client", "-c", &a, "-t", "side"]);
-    l.both_show("!1 ✓2");
+    l.both_show("!1 ✓1");
     panel_wait(&l, "the row of the session's window gone", &|p| {
         !p.contains("✓ host-c side:7 claude")
     });
     let kept = ["main:2.0", "main:2.1", "main:3", "main:4", "side:7"].map(state);
-    assert_eq!(kept, ["ask", "done", "done", "done", "idle"]);
+    assert_eq!(kept, ["ask", "idle", "done", "done", "idle"]);
 
     // neither client has focus: a done window shown is not seen until one gains it
     set("main:1", "done");
-    l.both_show("!1 ✓3");
+    l.both_show("!1 ✓2");
     for w in ["main:0", "main:1"] {
-        l.h.press_when("outer", w, "!1 ✓3", &["-H", "1b", "5b", "4f"]);
+        l.h.press_when("outer", w, "!1 ✓2", &["-H", "1b", "5b", "4f"]);
     }
     until(
         "no client with focus",
@@ -2092,13 +2094,13 @@ fn a_done_window_shown_is_seen() {
     );
     t(&["select-window", "-t", "main:1"]);
     assert_eq!(state("main:1"), "done", "shown to a client without focus");
-    l.h.press_when("outer", "main:1", "!1 ✓3", &["-H", "1b", "5b", "49"]);
-    l.both_show("!1 ✓2");
+    l.h.press_when("outer", "main:1", "!1 ✓2", &["-H", "1b", "5b", "49"]);
+    l.both_show("!1 ✓1");
     assert_eq!(state("main:1"), "idle");
 }
 
-/// prefix b to a place whose pane is not its window's active one (audit of shown-seen, L1): the pane it lands on is seen, the one that was
-/// active keeps its done. As `switch-client ; select-pane` the hook saw the window with its old active pane, and unset that one.
+/// prefix b to a place whose pane is not its window's active one (audit of shown-seen, L1): the pane it lands on is seen. As `switch-client ;
+/// select-pane` the hook saw the window with its old active pane. Since every pane on screen is seen (2026-12-27), the one beside it too.
 #[test]
 fn prefix_b_sees_the_pane_it_lands_on() {
     let Some(l) = Lab::bar("backseen", POLL, true) else {
@@ -2166,7 +2168,7 @@ fn prefix_b_sees_the_pane_it_lands_on() {
         &a,
         "#{window_index}.#{pane_index}",
     ]);
-    assert_eq!((at.as_str(), state("main:2.0").as_str()), ("2.1", "done"));
+    assert_eq!((at.as_str(), state("main:2.0").as_str()), ("2.1", "idle"));
 }
 
 /// Waits until the panel's screen satisfies `pred`.
