@@ -12,7 +12,7 @@ cat >"$t/bin/nix" <<'FAKE'
 #!/bin/sh
 if [ "$1" = log ]; then
 	# `nix log` of the red tmux-bar: what its last run said, the screen after the line that says what failed (as an await prints it)
-	printf '%s\n' "fake RAW line" "fake: the red check: it never came" "screen 1" "screen 2" "screen 3" "screen 4" "fake: last line of the red run"
+	printf '%s\n' "fake RAW line" "timed: RED fake one (3 s)" "fake: the red check: it never came" "screen 1" "screen 2" "screen 3" "screen 4" "fake: last line of the red run"
 	exit 0
 fi
 if [ "$1" = config ]; then
@@ -33,7 +33,9 @@ if [ -n "${FAKE_TIMES:-}" ]; then
 	sleep 1 # sleep: holds the check long enough for a second land to start and have to wait on the lock
 	echo end >>"$FAKE_TIMES"
 fi
-case $1 in build) what=${2##*.} ;; *) what=$1 ;; esac
+# the check's name and what of it: checks.<system>.tmux-bar.inputDerivation is tmux-bar.inputDerivation
+case $1 in build) what=${2#*#checks.} what=${what#*.} ;; *) what=$1 ;; esac
+[ "$what" != timed ] || printf '%s\n' "$*" >"$FAKE_ENV.timed"
 if [ -n "${FAKE_HELD:-}" ]; then
 	# how the machine's lock and its turn are held at this call
 	if flock -n "$FAKE_LOCK" true; then h=free; elif flock -n -s "$FAKE_LOCK" true; then h=shared; else h=alone; fi
@@ -44,6 +46,15 @@ fi
 if [ -n "${FAKE_FAST:-}" ] && [ "$what" = fast ]; then
 	echo "error: fake checks.fast red"
 	exit 1
+fi
+if [ -n "${FAKE_TIMED:-}" ] && [ "$what" = timed ]; then
+	# the outcomes of the checks.timed builds, one a line, in order: 0, busy or red; its runner's lines as nix shows them (-L)
+	r=$(head -n 1 "$FAKE_TIMED")
+	tail -n +2 "$FAKE_TIMED" >"$FAKE_TIMED.n" && mv "$FAKE_TIMED.n" "$FAKE_TIMED"
+	case ${r:-0} in
+	busy) echo "daneel-check-timed> timed: too busy: load 50.00 on 16 CPUs over bound 11.2"; echo "error: builder for daneel-check-timed failed with exit code 75"; exit 1 ;;
+	red) echo "daneel-check-timed> timed: RED service x (3 s, cargo exit code 101, load 1.00 after)"; echo "error: builder for daneel-check-timed failed with exit code 1"; exit 1 ;;
+	esac
 fi
 if [ -n "${FAKE_BAR:-}" ] && [ "$what" = tmux-bar ]; then
 	# the exit codes of the tmux-bar builds, one a line, in order
@@ -83,7 +94,7 @@ cd "$t/w"
 git config core.hooksPath /dev/null
 git checkout -q -b main
 mkdir scripts
-cp "$src/land" "$src/flake-check" scripts/
+cp "$src/land" "$src/flake-check" "$src/timed-inside" scripts/
 echo base >f
 git add -A
 git commit -qm base
@@ -285,8 +296,8 @@ p2=$!
 p3=$!
 wait "$p2" || { cat "$t/l2.out"; fail "first locked land"; }
 wait "$p3" || { cat "$t/l3.out"; fail "second locked land"; }
-# four nix calls a land: checks.fast, tmux-bar's inputs, tmux-bar, then the flake check
-[ "$(tr '\n' ' ' <"$t/times")" = "start end start end start end start end start end start end start end start end " ] || fail "the checks overlapped: $(tr '\n' ' ' <"$t/times")"
+# six nix calls a land: checks.fast, tmux-bar's and checks.timed's inputs, checks.timed, tmux-bar, then the flake check
+[ "$(tr '\n' ' ' <"$t/times")" = "$(printf 'start end %.0s' 1 2 3 4 5 6 7 8 9 10 11 12)" ] || fail "the checks overlapped: $(tr '\n' ' ' <"$t/times")"
 [ -e "$t/lock.land" ] || fail "no land lock beside the machine's"
 og="git --git-dir=$t/origin.git"
 top=$($og log -n 1 --format=%s main)
@@ -310,23 +321,27 @@ for s in land flake-check; do
 done
 echo "check-land: a relative machine lock is refused ok"
 
-# the machine's lock round the timed build only, and shared: checks.fast and tmux-bar's inputs built with no lock (on the builders), tmux-bar
-# as a shared holder that passed the turn (it waits behind a timed run, never keeps one out), the flake check after it with no lock
+# the machine's lock round the timed builds only: checks.fast and the inputs built with no lock (on the builders), checks.timed alone (the
+# lock exclusive, its turn held while it waits), tmux-bar as a shared holder that passed the turn (it waits behind a timed run, never keeps one
+# out), the flake check after it with no lock
 : >"$t/held"
 (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_LOCK="$t/heavy" FAKE_HELD="$t/held" scripts/land --dry-run >"$t/h.out" 2>&1) || { cat "$t/h.out"; fail "land with the heavy lock"; }
-[ "$(tr '\n' ' ' <"$t/held")" = "free turn-free fast free turn-free inputDerivation shared turn-free tmux-bar free turn-free flake " ] || fail "the heavy lock is not shared round the timed build alone: $(tr '\n' ' ' <"$t/held")"
+[ "$(tr '\n' ' ' <"$t/held")" = "free turn-free fast free turn-free tmux-bar.inputDerivation free turn-free timed.inputDerivation alone turn-held timed shared turn-free tmux-bar free turn-free flake " ] || fail "the heavy lock is not round the timed builds alone, exclusive for checks.timed and shared for tmux-bar: $(tr '\n' ' ' <"$t/held")"
 grep -q "fake nix: build git+file://.*#checks\.$(uname -m)-linux\.tmux-bar " "$t/h.out" "$(sed -n 's/^flake-check: log //p' "$t/h.out" | head -n 1)" || fail "the timed build is not of the commit's tmux-bar"
 grep -q "flake-check: tmux-bar beside other work (the lock shared): green" "$t/h.out" || fail "a green shared tmux-bar is not said"
-echo "check-land: the heavy lock is shared round the timed build alone ok"
+grep -q "fake nix: build git+file://.*#checks\.$(uname -m)-linux\.timed --no-link --no-update-lock-file --option builders  -L" "$t/h.out" "$(sed -n 's/^flake-check: log //p' "$t/h.out" | head -n 1)" || fail "checks.timed is not built here (no builders), from the commit"
+grep -q "^build git+file://.*#checks\.$(uname -m)-linux\.timed --no-link --no-update-lock-file --option builders  -L\$" "$t/env.timed" || fail "checks.timed is not built with builders given as empty: $(cat "$t/env.timed")"
+grep -q "flake-check: timed alone: green" "$t/h.out" || fail "a green checks.timed is not said"
+echo "check-land: the heavy lock is exclusive round checks.timed (built here) and shared round tmux-bar ok"
 
 # with no builders checks.fast and the inputs build here: as shared holders too
 : >"$t/held"
 (cd "$t/w2" && FAKE_BUILDERS='' DANEEL_HEAVY_LOCK="$t/heavy" FAKE_LOCK="$t/heavy" FAKE_HELD="$t/held" scripts/land --dry-run >"$t/nb.out" 2>&1) || { cat "$t/nb.out"; fail "land with the heavy lock and no builders"; }
-[ "$(tr '\n' ' ' <"$t/held")" = "shared turn-free fast shared turn-free inputDerivation shared turn-free tmux-bar free turn-free flake " ] || fail "with no builders fast and the inputs are not built as shared holders: $(tr '\n' ' ' <"$t/held")"
+[ "$(tr '\n' ' ' <"$t/held")" = "shared turn-free fast shared turn-free tmux-bar.inputDerivation shared turn-free timed.inputDerivation alone turn-held timed shared turn-free tmux-bar free turn-free flake " ] || fail "with no builders fast and the inputs are not built as shared holders: $(tr '\n' ' ' <"$t/held")"
 # nor when nix does not say which builders there are: the same, not a gate that ends without a word
 : >"$t/held"
 (cd "$t/w2" && FAKE_BUILDERS='' FAKE_CONFIG_RC=1 DANEEL_HEAVY_LOCK="$t/heavy" FAKE_LOCK="$t/heavy" FAKE_HELD="$t/held" scripts/land --dry-run >"$t/nc.out" 2>&1) || { cat "$t/nc.out"; fail "land when nix config fails"; }
-[ "$(tr '\n' ' ' <"$t/held")" = "shared turn-free fast shared turn-free inputDerivation shared turn-free tmux-bar free turn-free flake " ] || fail "when nix config fails the steps are not those of no builders: $(tr '\n' ' ' <"$t/held")"
+[ "$(tr '\n' ' ' <"$t/held")" = "shared turn-free fast shared turn-free tmux-bar.inputDerivation shared turn-free timed.inputDerivation alone turn-held timed shared turn-free tmux-bar free turn-free flake " ] || fail "when nix config fails the steps are not those of no builders: $(tr '\n' ' ' <"$t/held")"
 echo "check-land: with no builders the inputs build as a shared holder ok"
 
 # through the turn first: a timed run that waits behind a shared holder goes before the gate's locked step, never after it for good. The holder
@@ -338,7 +353,7 @@ turn_case() { # $1: the builders ('' for none), $2: the first step that must wai
 	flock -s -o "$t/heavy" sh -c "n=0; until [ -e '$t/go' ]; do sleep 0.1; n=\$((n + 1)); [ \$n -lt 300 ] || exit 1; done" & # sleep: a shared holder that is there first, until the land waits
 	s1=$!
 	n=0; while flock -n "$t/heavy" true; do sleep 0.1; n=$((n + 1)); [ $n -lt 100 ] || fail "the shared holder never held the lock"; done # sleep: until it holds
-	flock -o "$t/heavy.turn" flock -o "$t/heavy" sh -c "echo timed >>'$t/order'" &
+	flock -o "$t/heavy.turn" flock -o "$t/heavy" sh -c "echo other-timed >>'$t/order'" &
 	tm=$!
 	n=0; while flock -n "$t/heavy.turn" true; do sleep 0.1; n=$((n + 1)); [ $n -lt 100 ] || fail "the timed run never took the turn"; done # sleep: until it waits at the turn
 	(cd "$t/w2" && FAKE_BUILDERS=$1 DANEEL_HEAVY_LOCK="$t/heavy" FAKE_ORDER="$t/order" scripts/land --dry-run >"$t/o.out" 2>&1) &
@@ -348,10 +363,10 @@ turn_case() { # $1: the builders ('' for none), $2: the first step that must wai
 	wait "$ld" || { cat "$t/o.out"; fail "land behind a timed run (builders: '$1')"; }
 	wait "$s1" "$tm" || fail "the shared holder or the timed run failed (builders: '$1')"
 	order=$(tr '\n' ' ' <"$t/order")
-	case " $order" in *" timed "*"$2 "*) ;; *) fail "the gate's $2 went before a timed run that was waiting (builders: '$1'): $order" ;; esac
+	case " $order" in *" other-timed "*"$2 "*) ;; *) fail "the gate's $2 went before a timed run that was waiting (builders: '$1'): $order" ;; esac
 	case " $order" in *" tmux-bar flake ") ;; *) fail "the gate's steps are not all there (builders: '$1'): $order" ;; esac
 }
-turn_case host-a tmux-bar
+turn_case host-a timed
 turn_case '' fast
 echo "check-land: a timed run waiting at the turn goes before the gate's locked steps, with builders and without ok"
 
@@ -378,7 +393,7 @@ red=${log%.log}-tmux-bar.red
 has "fake: last line of the red run" "$red"
 has "flake-check: the red run's log: $red" "$t/r.out"
 held=$(tr '\n' ' ' <"$t/held")
-[ "$held" = "free turn-free fast free turn-free inputDerivation shared turn-free tmux-bar " ] || fail "tmux-bar was run again, or the flake check ran after a red: $held"
+[ "$held" = "free turn-free fast free turn-free tmux-bar.inputDerivation free turn-free timed.inputDerivation alone turn-held timed shared turn-free tmux-bar " ] || fail "tmux-bar was run again, or the flake check ran after a red: $held"
 echo "check-land: a red tmux-bar counts, with its log kept ok"
 
 # a red checks.fast ends the gate before tmux-bar and the flake check
@@ -389,11 +404,67 @@ has "flake-check: checks.fast red (nix exit code 1)" "$t/f.out"
 [ "$(tr '\n' ' ' <"$t/held")" = "free turn-free fast " ] || fail "after a red checks.fast something more was built: $(tr '\n' ' ' <"$t/held")"
 echo "check-land: a red checks.fast ends the gate first ok"
 
+# checks.timed too busy: 75, said, nothing written down and nothing built after it
+green2="$(git -C "$t/w2" rev-parse --path-format=absolute --git-common-dir)/daneel-flake-green-2"
+n=$(cat "$green2" 2>/dev/null | wc -l)
+echo busy >"$t/timedrc"
+: >"$t/held"
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_LOCK="$t/heavy" FAKE_HELD="$t/held" FAKE_TIMED="$t/timedrc" scripts/flake-check -L >"$t/b.out" 2>&1) || rc=$?
+[ "$rc" = 75 ] || { cat "$t/b.out"; fail "a too-busy checks.timed is not 75 ($rc)"; }
+has "^flake-check: timed: too busy: load 50.00 on 16 CPUs over bound 11.2: no verdict (exit 75), nothing written down" "$t/b.out"
+has "^flake-check: too busy for checks.timed (exit 75): no verdict" "$t/b.out"
+[ "$(tr '\n' ' ' <"$t/held")" = "free turn-free fast free turn-free tmux-bar.inputDerivation free turn-free timed.inputDerivation alone turn-held timed " ] || fail "something was built after a too-busy checks.timed: $(tr '\n' ' ' <"$t/held")"
+[ "$(cat "$green2" 2>/dev/null | wc -l)" = "$n" ] || fail "a too-busy gate wrote a tree down"
+echo "check-land: a too-busy checks.timed is 75, with nothing written down ok"
+# a red checks.timed is red, not too busy, its log kept
+echo red >"$t/timedrc"
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" scripts/flake-check -L >"$t/tr.out" 2>&1) || rc=$?
+{ [ "$rc" -ne 0 ] && [ "$rc" -ne 75 ]; } || { cat "$t/tr.out"; fail "a red checks.timed is not red ($rc)"; }
+has "^flake-check: timed red alone (nix exit code 1)" "$t/tr.out"
+has "^flake-check: red: timed: RED fake one (3 s)" "$t/tr.out"
+log=$(sed -n 's/^flake-check: log //p' "$t/tr.out" | head -n 1)
+[ -s "${log%.log}-timed.red" ] || fail "the red checks.timed run's log was not kept"
+[ "$(cat "$green2" 2>/dev/null | wc -l)" = "$n" ] || fail "a red gate wrote a tree down"
+echo "check-land: a red checks.timed is red, its log kept ok"
+
+# land on a 75: waits for a quiet machine and checks again, three checks at most, then 75 and no push
+echo "a b" >"$t/tlist"
+echo "0.00 1 1 1/1 1" >"$t/tload"
+(cd "$t/w2" && echo more >>w2.txt && git commit -qam "more of w2")
+main=$(git --git-dir="$t/origin.git" rev-parse main)
+printf 'busy\nbusy\nbusy\n0\n' >"$t/timedrc"
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" DANEEL_TIMED_LIST="$t/tlist" DANEEL_TIMED_LOADAVG="$t/tload" scripts/land >"$t/lb.out" 2>&1) || rc=$?
+[ "$rc" = 75 ] || { cat "$t/lb.out"; fail "a land too busy three times is not 75 ($rc)"; }
+has "^land: too busy, nothing pushed (3 checks" "$t/lb.out"
+[ "$(grep -c '^land: too busy for checks.timed: waiting' "$t/lb.out")" = 2 ] || fail "not two waits between three checks"
+[ "$(grep -c '^timed: quiet: ' "$t/lb.out")" = 2 ] || fail "the waits did not read the load"
+[ "$(cat "$t/timedrc")" = 0 ] || fail "not three checks: $(cat "$t/timedrc")"
+[ "$(git --git-dir="$t/origin.git" rev-parse main)" = "$main" ] || fail "a too-busy land pushed"
+printf 'busy\n0\n' >"$t/timedrc"
+(cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" DANEEL_TIMED_LIST="$t/tlist" DANEEL_TIMED_LOADAVG="$t/tload" scripts/land --dry-run >"$t/lg.out" 2>&1) || { cat "$t/lg.out"; fail "a land green on its second check"; }
+has "dry run, would push" "$t/lg.out"
+# no quiet machine in the wait: 75 at once, no second check
+echo "99999.00 1 1 1/1 1" >"$t/tload"
+printf 'busy\n0\n' >"$t/timedrc"
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" DANEEL_TIMED_LIST="$t/tlist" DANEEL_TIMED_LOADAVG="$t/tload" scripts/land >"$t/lw.out" 2>&1) || rc=$?
+[ "$rc" = 75 ] || { cat "$t/lw.out"; fail "a land with no quiet machine is not 75 ($rc)"; }
+has "^land: too busy, nothing pushed (no quiet machine in 10 minutes)" "$t/lw.out"
+[ "$(cat "$t/timedrc")" = 0 ] || fail "a second check ran on a busy machine"
+[ "$(git --git-dir="$t/origin.git" rev-parse main)" = "$main" ] || fail "a too-busy land pushed"
+# a red after a too busy is red
+printf 'busy\nred\n' >"$t/timedrc"
+echo "0.00 1 1 1/1 1" >"$t/tload"
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" DANEEL_TIMED_LIST="$t/tlist" DANEEL_TIMED_LOADAVG="$t/tload" scripts/land >"$t/lr.out" 2>&1) || rc=$?
+[ "$rc" = 1 ] || { cat "$t/lr.out"; fail "a red after a too busy is not red ($rc)"; }
+has "land: the check is red: nothing pushed" "$t/lr.out"
+[ "$(git --git-dir="$t/origin.git" rev-parse main)" = "$main" ] || fail "a red land pushed"
+echo "check-land: a too-busy land waits and checks again, three times at most, and never pushes without a green check ok"
+
 # a daemon started inside the land does not hold the lock after it: flock passes its fd to the command and to everything that starts
 # (measured 2026-12-15: a test's leaked tmux server held the heavy lock and every worker's queued job waited on it); flock -o keeps it
 : >"$t/daemon"
 (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/lock" FAKE_DAEMON="$t/daemon" scripts/land --dry-run >"$t/d.out" 2>&1) || { cat "$t/d.out"; fail "land with a daemon"; }
-# one a nix call: the timed build's under the machine's lock, the flake check's under the land's
+# one a nix call: the timed builds' under the machine's lock, the flake check's under the land's
 daemons=$(tr '\n' ' ' <"$t/daemon")
 # shellcheck disable=SC2086 # a list of pids
 kill -0 $daemons || fail "the daemons are not running"

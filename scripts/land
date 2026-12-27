@@ -1,6 +1,7 @@
 #!/bin/sh
 # The one way a worker lands a branch on main: clean tree, rebase on origin/main, scripts/flake-check -L (log path in its output), push, confirm.
 #   land [--dry-run]    --dry-run stops after the check and prints what it would push
+# Exit 75: the machine stayed too busy for checks.timed through three checks (scripts/flake-check's 75), nothing pushed: no verdict, land later.
 # DANEEL_HEAVY_LOCK   path of the machine's lock for timed and heavy work: the land orders itself on <that path>.land round the whole land (fetch,
 #                     rebase, check, push), by re-executing this script once, so two lands keep their order and never push over each other; and
 #                     scripts/flake-check takes the machine's lock itself round the one timed check only, shared, and refuses to run inside a
@@ -61,7 +62,29 @@ else
 	echo "land: no user systemd scope here: the check runs without a memory limit" >&2
 	set -- scripts/flake-check --commit "$sha" -L
 fi
-if ! "$@"; then
+# 75: checks.timed found the machine too busy, no verdict. Then wait for a quiet machine (scripts/timed-inside --wait, 10 minutes at most:
+# the load average falls by e a minute, so what is left after 10 is somebody's long work) and check again: three checks in all, about an hour
+# at the worst, then give up. Never a push without a green check.
+runs=1
+while :; do
+	rc=0
+	"$@" || rc=$?
+	[ "$rc" -eq 75 ] || break
+	if [ "$runs" -ge 3 ]; then
+		echo "land: too busy, nothing pushed ($runs checks, each too busy for checks.timed)" >&2
+		exit 75
+	fi
+	echo "land: too busy for checks.timed: waiting for a quiet machine, then check $((runs + 1)) of 3" >&2
+	wrc=0
+	scripts/timed-inside --wait 600 >&2 || wrc=$?
+	case $wrc in
+	0) ;;
+	75) echo "land: too busy, nothing pushed (no quiet machine in 10 minutes)" >&2; exit 75 ;;
+	*) echo "land: the wait for a quiet machine failed (exit $wrc): nothing pushed" >&2; exit 1 ;;
+	esac
+	runs=$((runs + 1))
+done
+if [ "$rc" -ne 0 ]; then
 	echo "land: the check is red: nothing pushed (summary and log path above)" >&2
 	exit 1
 fi
