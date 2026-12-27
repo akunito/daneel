@@ -3,7 +3,9 @@
 # set-up of checks.test. Beside other work they went red with no fault (2026-12-26: about 80 minutes of lands lost to such reds).
 #   timed-inside            builds their test binaries, waits for a quiet machine, runs each test alone (--exact, --test-threads 1), the load
 #                           read again before each file: exit 0 green, 1 red, 75 too busy (no verdict: `timed: too busy: load L on N CPUs over
-#                           bound B`), 2 a list or a setting it refuses
+#                           bound B`), 2 a list or a setting it refuses. The load is read between files only: a red under a load that came
+#                           within a file is a red; and once a test was red the answer is 1, whatever the load does after (the files left are
+#                           then not run on a busy machine)
 #   timed-inside --skips    what leaves them out of another cargo test run (checks.test, checks.test-service): --exact --skip NAME…; --exact,
 #                           or a name that begins another's would skip that one too (and nothing would run it)
 #   timed-inside --wait S   waits up to S seconds for a quiet machine: 0 once it is, 75 if not (scripts/land, before it runs the gate again)
@@ -33,12 +35,18 @@ if [ -n "${DANEEL_TIMED_LOADAVG:-}" ]; then
 	every=1
 fi
 [ -f "$list" ] || { echo "timed: no list $list" >&2; exit 2; }
-# FILE TEST, both [a-z0-9_]: a name with anything else in it is no test name, and would be split or globbed below
+# FILE TEST, both [a-z0-9_], or `unit` and module::tests::name: a name with anything else in it is no test name, and would be split or globbed
+# below. `unit x` (no module) and `x a::b` are refused by the two halves of the pattern
 pairs=$(grep -v -e '^#' -e '^$' "$list") || pairs=
-if [ -n "$pairs" ] && printf '%s\n' "$pairs" | grep -qvx '[a-z0-9_][a-z0-9_]* [a-z0-9_][a-z0-9_]*'; then
-	echo "timed: $list: a line that is not \`FILE TEST\`: $(printf '%s\n' "$pairs" | grep -vx '[a-z0-9_][a-z0-9_]* [a-z0-9_][a-z0-9_]*' | head -n 1)" >&2
+w='[a-z0-9_][a-z0-9_]*'
+not_pairs() { printf '%s\n' "$pairs" | grep -v -e "^unit $w\(::$w\)\(::$w\)*\$" -e "^$w $w\$"; printf '%s\n' "$pairs" | grep "^unit $w\$"; }
+if [ -n "$pairs" ] && [ -n "$(not_pairs)" ]; then
+	echo "timed: $list: a line that is not \`FILE TEST\`: $(not_pairs | head -n 1)" >&2
 	exit 2
 fi
+# cargo's words for one FILE. `unit` asks every unit-test binary for the one name (its whole path): no -p, whose other choice of features
+# would compile the crates again
+target() { case $1 in unit) printf -- '--lib --bins ' ;; *) printf -- '--test %s ' "$1" ;; esac; }
 [ -n "$pairs" ] || { echo "timed: $list names no test" >&2; exit 2; }
 
 cpus=$(grep -c '^cpu[0-9]' /proc/stat)
@@ -55,6 +63,7 @@ quiet() {
 }
 busy() {
 	echo "timed: too busy: load $l on $cpus CPUs over bound $bound"
+	[ "${1:-}" != run ] || echo "timed: that is no verdict, not a red test. Once the machine is quieter run: nix build .#checks.$(uname -m)-linux.timed (and then nix flake check again)"
 	exit 75
 }
 
@@ -80,8 +89,8 @@ esac
 
 files=$(printf '%s\n' "$pairs" | awk '!seen[$1]++ { print $1 }')
 built=$(date +%s)
-# shellcheck disable=SC2046,SC2086 # one --test FILE a file; the names are [a-z0-9_]
-cargo test --offline --locked --workspace --all-features --no-run $(printf -- '--test %s ' $files)
+# shellcheck disable=SC2046 # words: one target a file; the names are [a-z0-9_]
+cargo test --offline --locked --workspace --all-features --no-run $(for f in $files; do target "$f"; done)
 echo "timed: built in $(($(date +%s) - built)) s"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -92,16 +101,21 @@ began=$(date +%s)
 waited=0
 for f in $files; do
 	w=$(date +%s)
-	quiet || busy
+	if ! quiet; then
+		[ "$bad" -eq 1 ] || busy run
+		echo "timed: load $l on $cpus CPUs over bound $bound: $f and the files after it are not run; red as it is"
+		break
+	fi
 	waited=$((waited + $(date +%s) - w))
 	echo "timed: $f: load $l"
 	for t in $(printf '%s\n' "$pairs" | awk -v f="$f" '$1 == f { print $2 }'); do
 		s=$(date +%s)
 		rc=0
-		cargo test --offline --locked --workspace --all-features --test "$f" -- --exact --test-threads 1 "$t" >"$log" 2>&1 || rc=$?
+		# shellcheck disable=SC2046 # words, as above
+		cargo test --offline --locked --workspace --all-features $(target "$f") -- --exact --test-threads 1 "$t" >"$log" 2>&1 || rc=$?
 		took=$(($(date +%s) - s))
-		# one test ran and passed: a name that matches none is "0 passed", which is red
-		if [ "$rc" -eq 0 ] && grep -q '^test result: ok. 1 passed' "$log"; then
+		# one test ran and passed: a name that matches none is "0 passed" (of `unit` each binary but one says so), which is red
+		if [ "$rc" -eq 0 ] && [ "$(grep -c '^test result: ok. 1 passed' "$log")" -eq 1 ]; then
 			echo "timed: ok $f $t (${took} s)"
 		else
 			echo "timed: RED $f $t (${took} s, cargo exit code $rc, load $(load) after)"

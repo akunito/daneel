@@ -689,7 +689,15 @@ fn the_status_line_says_what_waits() {
     let Some(l) = Lab::new("status", r#"{"interval_ms":500,"timeout_ms":600}"#) else {
         return;
     };
-    assert_eq!(l.status(), ("daneel ?\n".into(), Some(1)), "no service");
+    // at once, with a service or without: tmux waits for it at each redraw
+    let status = || {
+        let t = Instant::now();
+        let s = l.status();
+        let took = t.elapsed();
+        assert!(took < Duration::from_millis(700), "{took:?}");
+        s
+    };
+    assert_eq!(status(), ("daneel ?\n".into(), Some(1)), "no service");
     assert_eq!(l.calls("host-a"), 0);
     l.set_state("host-a", "ask");
     l.set_state("host-b", "done");
@@ -702,7 +710,7 @@ fn the_status_line_says_what_waits() {
         "#!/bin/sh\necho '#[fg=red]#(id)%H' >&2\necho '#{pid}#(id)'\nexit 255\n",
     );
     l.wait_status("the failure", |s| s.starts_with("!1 host-b ◐"));
-    let (s, _) = l.status();
+    let (s, _) = status();
     assert!(!s.contains(['#', '%', '(']), "{s:?}");
 
     let file = l.h.path("c/daneel/config.json");
@@ -710,18 +718,14 @@ fn the_status_line_says_what_waits() {
     for bad in [good.replace("600", "700"), "{".to_owned()] {
         std::fs::write(&file, bad).expect("write");
         assert_eq!(
-            l.status(),
+            status(),
             ("daneel ?\n".into(), Some(1)),
             "another configuration"
         );
     }
     std::fs::write(&file, &good).expect("write");
     drop(service);
-    assert_eq!(
-        l.status(),
-        ("daneel ?\n".into(), Some(1)),
-        "the service died"
-    );
+    assert_eq!(status(), ("daneel ?\n".into(), Some(1)), "the service died");
 }
 
 /// What tmux draws is the line as it is.

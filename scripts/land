@@ -4,8 +4,9 @@
 # Exit 75: the machine stayed too busy for checks.timed through three checks (scripts/flake-check's 75), nothing pushed: no verdict, land later.
 # DANEEL_HEAVY_LOCK   path of the machine's lock for timed and heavy work: the land orders itself on <that path>.land round the whole land (fetch,
 #                     rebase, check, push), by re-executing this script once, so two lands keep their order and never push over each other; and
-#                     scripts/flake-check takes the machine's lock itself round the one timed check only, shared, and refuses to run inside a
-#                     holder of it (DANEEL_HEAVY_HELD set): it would wait on itself. The land lock has no setting of its own
+#                     scripts/flake-check takes the machine's lock itself, exclusive round checks.timed, shared round tmux-bar (and round what
+#                     it builds here before them when there are no builders), and refuses to run inside a holder of it (DANEEL_HEAVY_HELD
+#                     set): it would wait on itself. The land lock has no setting of its own
 #                     (DANEEL_LAND_LOCK is refused): two lands on two different land locks would not exclude each other (2026-12-23 review).
 # DANEEL_BUILDERS     a Nix remote-builder spec line, several builders separated by ` ; ` as nix.conf has them: the check runs with NIX_CONFIG `builders = ...`, builders-use-substitutes and max-jobs
 # DANEEL_MAX_JOBS     max-jobs with DANEEL_BUILDERS (default 1); 2 when two builders take the checks. Host names stay in these variables, never in this public script
@@ -63,8 +64,9 @@ else
 	set -- scripts/flake-check --commit "$sha" -L
 fi
 # 75: checks.timed found the machine too busy, no verdict. Then wait for a quiet machine (scripts/timed-inside --wait, 10 minutes at most:
-# the load average falls by e a minute, so what is left after 10 is somebody's long work) and check again: three checks in all, about an hour
-# at the worst, then give up. Never a push without a green check.
+# the load average falls by e a minute, so what is left after 10 is somebody's long work) and check again: three checks in all, then give
+# up. How long that takes has no bound here: each check may wait for the machine's lock (half an hour before it takes the turn, then as long as
+# whoever holds it), and then 3 minutes for a quiet machine. A red ends it at once, and there is never a push without a green check.
 runs=1
 while :; do
 	rc=0

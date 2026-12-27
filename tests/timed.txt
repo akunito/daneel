@@ -1,7 +1,9 @@
 # Tests whose verdict rests on wall time: a bound in ms, "within one poll", calls counted over seconds, a host timeout. checks.test and
 # checks.test-service skip them (--skip NAME --exact); checks.timed (scripts/timed-inside) runs them one at a time on a quiet machine, and says
-# "too busy" (exit 75) rather than red under load. One `FILE TEST` a line: FILE a test target of tests/ (tests/FILE.rs), TEST one of its tests.
-# tests/guards.rs refuses a name that is no test there, or that another source has too; and counts the wall-time assertions outside this list.
+# "too busy" (exit 75) rather than start one under load. One `FILE TEST` a line: FILE a test target (FILE.rs of tests/ or of a crate's tests/),
+# TEST one of its tests; or `unit` and a unit test's whole path (`module::tests::name`, as cargo test prints it).
+# tests/guards.rs refuses a name that is no test there, or that another source has too; and a wall-time assertion in tests/ or crates/ that is
+# neither here nor, with its reason, in its UNTIMED_BOUNDS.
 # Outside it on purpose: a bound that only grows under load (`took >= …`: a load cannot make it fail), and #[ignore] measurements (tests/runners.txt).
 agent frozen_server_is_given_up_on
 asks a_quiet_pane_is_never_done
@@ -31,4 +33,19 @@ service a_frozen_host_affects_only_itself
 service a_shared_connection_whose_agent_is_gone_is_renewed_at_once
 service ls_comes_from_the_service_while_it_runs
 service the_service_outlives_bad_peers
+service the_status_line_says_what_waits
 terminal keys_arrive
+run a_background_process_holding_the_pipes_does_not_delay
+run deadline_kills
+run too_much_output_is_refused_at_once
+values the_clock_since_boot_runs
+unit asks::tests::wait_returns_an_ask_new_or_not_and_times_out
+unit detect::tests::a_pattern_matches_as_ssh_matches_and_in_linear_time
+unit ended::tests::a_large_answer_keeps_the_newest_max_once_each
+unit grid::tests::timing_60_tabs_8_groups
+unit here::tests::a_lookup_that_hangs_is_given_up_on
+unit pane_wait::tests::already_there_returns_at_the_next_poll_and_another_state_waits
+unit pane_wait::tests::the_wait_ends_at_the_change_or_not_known
+unit rowmenu::tests::the_keys_work_on_the_list
+unit send::tests::stop_ends_it_at_once
+unit service::tests::a_suspend_is_told_from_a_long_sleep

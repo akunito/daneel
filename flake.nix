@@ -682,7 +682,7 @@
             assert of "a" != of "b" && of "a" == of "a";
             mkCheck "slow-rounds-negative" [ tools.gitMinimal tools.util-linux ] "scripts/check-slow-rounds";
 
-          # scripts/timed-inside against a fake cargo and a fake load: too busy is 75, a red under a low load is red; and cargo's --skip --exact
+          # scripts/timed-inside against a fake cargo and a fake load: too busy is 75, a red is red, also when the load rises after it; and cargo's --skip --exact
           # skips only the name it is given, not one that it begins (a real test binary from rustc).
           timed-negative = mkCheck "timed-negative" (rust ++ [ tools.gitMinimal ]) "scripts/check-timed";
 

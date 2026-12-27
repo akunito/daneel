@@ -46,6 +46,8 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ] && [ -n "${DANEEL_HEAVY_HELD:-}" ]; then
 	echo "flake-check: DANEEL_HEAVY_LOCK inside a holder of that lock (DANEEL_HEAVY_HELD is set): it would wait on itself; run it outside the holder, or under a kind that holds no lock" >&2
 	exit 2
 fi
+turn_after=${DANEEL_HEAVY_TURN_AFTER:-1800}
+case $turn_after in *[!0-9]*) echo "flake-check: DANEEL_HEAVY_TURN_AFTER is a number of seconds, not $turn_after" >&2; exit 2 ;; esac
 logdir="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs"
 mkdir -p "$logdir"
 log="$logdir/$(printf %.12s "$tree")-$(date +%s).log"
@@ -77,17 +79,25 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 	done
 	# checks.timed, the tests whose verdict rests on wall time (tests/timed.txt), here and with nothing of ours beside it: no builders (a
 	# builder is shared with other work whose load is not ours to see; `builders` given as empty takes them all away, the user being trusted),
-	# the machine's lock exclusive, its turn held while it waits for the lock, as a timed run holds it (shared holders that come later wait
-	# behind it, so it is not starved). Its runner waits for a quiet machine; when none comes it says `timed: too busy` and exits 75, and so
-	# does this script: no verdict, nothing written down (scripts/land waits and runs the gate again). A red counts, its log kept as tmux-bar's.
+	# the machine's lock exclusive. First it waits outside both locks until they are free, $DANEEL_HEAVY_TURN_AFTER (1800) seconds at most, so
+	# that shared holders still pass meanwhile (2026-12-25: a timed run that held the turn while it waited behind one long shared run kept every
+	# later shared job out); then it holds the turn while it waits for the lock: later ones wait behind it, so it is not starved.
+	# Its runner waits for a quiet machine; when none comes it says `timed: too busy` and exits 75, and so does this script: no verdict, nothing
+	# written down (scripts/land waits and runs the gate again). A red counts, its log kept as tmux-bar's, and wins over a `too busy` beside it.
+	# Its test binaries compile under the lock too: they are made in the same derivation that runs them.
 	# Without DANEEL_HEAVY_LOCK this step is not run: the flake check below builds checks.timed like any other check, on a builder too, and a
 	# "too busy" there is a red, with that line in its log.
 	if [ "$rc" -eq 0 ]; then
 		from=$(($(wc -l <"$log") + 1))
+		left=$turn_after
+		while [ "$left" -gt 0 ] && ! flock -n "$DANEEL_HEAVY_LOCK.turn" flock -n "$DANEEL_HEAVY_LOCK" true; do
+			sleep 2 # sleep: a lock that is free cannot be waited for without queueing for it
+			left=$((left - 2))
+		done
 		flock -o "$DANEEL_HEAVY_LOCK.turn" flock -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.timed" --no-link --no-update-lock-file --option builders '' "$@" >>"$log" 2>&1 || rc=$?
 		if [ "$rc" -eq 0 ]; then
 			echo "flake-check: timed alone: green" | tee -a "$log"
-		elif busy=$(tail -n "+$from" "$log" | grep -o 'timed: too busy: .*' | head -n 1) && [ -n "$busy" ]; then
+		elif ! tail -n "+$from" "$log" | grep -qE '(^|> )timed: RED ' && busy=$(tail -n "+$from" "$log" | grep -o 'timed: too busy: .*' | head -n 1) && [ -n "$busy" ]; then
 			rc=75
 			echo "flake-check: $busy: no verdict (exit 75), nothing written down" | tee -a "$log"
 		else

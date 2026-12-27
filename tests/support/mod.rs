@@ -206,13 +206,7 @@ pub fn served(v: &Value) -> bool {
 impl Lab {
     #[track_caller]
     pub fn status(&self) -> (String, Option<i32>) {
-        let t = Instant::now();
         let o = self.daneel(&["status"]).output().expect("spawn");
-        assert!(
-            t.elapsed() < Duration::from_millis(700),
-            "{:?}",
-            t.elapsed()
-        );
         (String::from_utf8(o.stdout).expect("utf-8"), o.status.code())
     }
 

@@ -1767,8 +1767,8 @@ fn the_ask_inbox_only_watches() {
     }
 }
 
-/// tests/timed.txt: one `FILE TEST` a line (a test target of tests/ and a test function of it, both `[a-z0-9_]`), `#` comments. A line of any
-/// other shape is the error.
+/// tests/timed.txt: one `FILE TEST` a line (a test target and a test function of it, both `[a-z0-9_]`; or `unit` and a unit test by its whole
+/// path, `module::tests::name`), `#` comments. A line of any other shape is the error.
 fn timed_list(text: &str) -> Result<Vec<(&str, &str)>, String> {
     let word = |w: &str| {
         !w.is_empty()
@@ -1781,7 +1781,10 @@ fn timed_list(text: &str) -> Result<Vec<(&str, &str)>, String> {
             continue;
         }
         match l.split(' ').collect::<Vec<_>>()[..] {
-            [file, test] if word(file) && word(test) => out.push((file, test)),
+            ["unit", test] if test.contains("::") && test.split("::").all(word) => {
+                out.push(("unit", test));
+            }
+            [file, test] if file != "unit" && word(file) && word(test) => out.push((file, test)),
             _ => return Err(format!("tests/timed.txt: not `FILE TEST`: {l:?}")),
         }
     }
@@ -1810,9 +1813,34 @@ fn tests_in(src: &str) -> Vec<String> {
     out
 }
 
-/// What is wrong with tests/timed.txt against the sources (path from the repository's root, text): each name is a test of its own file that
-/// the gate runs, listed once, and no other source defines a `fn` of that name (checks.test and checks.test-service skip it by name in every
-/// test binary, `--exact`: one of another file would be skipped too and run nowhere).
+/// The function that the list's line `file test` names, if `path` (from the repository's root) is a file it can be in: FILE.rs of tests/ or of a
+/// crate's tests/; for `unit` the module's file in a crate's src/ (its tests stand in `mod tests`).
+fn timed_fn<'a>(file: &str, test: &'a str, path: &str) -> Option<&'a str> {
+    let in_crate = path
+        .strip_prefix("crates/")
+        .and_then(|p| Some(p.split_once('/')?.1));
+    if file != "unit" {
+        let own = format!("tests/{file}.rs");
+        return (path == own || in_crate == Some(own.as_str())).then_some(test);
+    }
+    let (module, name) = test.rsplit_once("::")?;
+    let mut parts: Vec<&str> = module.split("::").collect();
+    if parts.pop() != Some("tests") {
+        return None;
+    }
+    let of = in_crate?.strip_prefix("src/")?;
+    let hit = if parts.is_empty() {
+        of == "lib.rs" || of == "main.rs"
+    } else {
+        let at = parts.join("/");
+        of == format!("{at}.rs") || of == format!("{at}/mod.rs")
+    };
+    hit.then_some(name)
+}
+
+/// What is wrong with tests/timed.txt against the sources (path from the repository's root, text): each name is a test of one file that
+/// the gate runs, listed once; and for a test target no other source defines a `fn` of that name (checks.test and checks.test-service skip it by
+/// name in every test binary, `--exact`: one of another file would be skipped too and run nowhere; a unit test's name is its whole path).
 fn timed_wrong(list: &str, sources: &[(String, String)]) -> Vec<String> {
     let pairs = match timed_list(list) {
         Ok(p) => p,
@@ -1820,19 +1848,27 @@ fn timed_wrong(list: &str, sources: &[(String, String)]) -> Vec<String> {
     };
     let mut wrong = Vec::new();
     for (i, (file, test)) in pairs.iter().enumerate() {
-        let path = format!("tests/{file}.rs");
-        let Some((_, text)) = sources.iter().find(|(p, _)| *p == path) else {
-            wrong.push(format!("{file} {test}: no {path}"));
+        let files: Vec<_> = sources
+            .iter()
+            .filter(|(p, _)| timed_fn(file, test, p).is_some())
+            .collect();
+        if files.is_empty() {
+            wrong.push(format!("{file} {test}: no file of that name"));
             continue;
-        };
-        if !tests_in(text).iter().any(|t| t == test) {
+        }
+        let name = test.rsplit("::").next().unwrap_or(test);
+        let of = files
+            .iter()
+            .filter(|(_, t)| tests_in(t).iter().any(|n| n == name))
+            .count();
+        if of != 1 {
             wrong.push(format!(
-                "{file} {test}: no test of that name that the gate runs in {path}"
+                "{file} {test}: {of} tests of that name that the gate runs, not one"
             ));
         }
         let head = format!("fn {test}(");
         for (p, t) in sources {
-            if *p != path && t.contains(&head) {
+            if timed_fn(file, test, p).is_none() && t.contains(&head) {
                 wrong.push(format!(
                     "{file} {test}: {p} has a fn of that name too: the skip would skip it"
                 ));
@@ -1886,16 +1922,37 @@ fn the_timed_list_refuses_what_runs_nowhere() {
             "tests/b.rs",
             "#[test]\nfn other() {}\nfn quick_longer() {}\n",
         ),
+        src("crates/one/tests/c.rs", "#[test]\nfn far() {}\n"),
+        src("crates/one/tests/d.rs", "#[test]\nfn twin() {}\n"),
+        src("crates/two/tests/d.rs", "#[test]\nfn twin() {}\n"),
+        src("crates/one/src/m.rs", "#[test]\nfn inner() {}\n"),
+        src(
+            "crates/one/src/m/n.rs",
+            "#[test]\nfn inner() {}\n#[test]\nfn same() {}\n",
+        ),
+        src("crates/two/src/m/n.rs", "#[test]\nfn same() {}\n"),
+        src("crates/two/src/main.rs", "#[test]\nfn top() {}\n"),
     ];
     assert_eq!(
-        timed_wrong("# comment\n\na quick\n", &sources),
+        timed_wrong(
+            "# comment\n\na quick\nc far\nunit m::tests::inner\nunit m::n::tests::inner\nunit tests::top\n",
+            &sources
+        ),
         Vec::<String>::new()
     );
     for (list, says) in [
-        ("a gone\n", "no test of that name"),
-        ("a helper\n", "no test of that name"),
-        ("a measured\n", "no test of that name"),
-        ("c quick\n", "no tests/c.rs"),
+        ("a gone\n", "0 tests of that name"),
+        ("a helper\n", "0 tests of that name"),
+        ("a measured\n", "0 tests of that name"),
+        ("e quick\n", "no file of that name"),
+        ("d twin\n", "2 tests of that name"),
+        ("unit m::n::tests::same\n", "2 tests of that name"),
+        ("unit m::tests::gone\n", "0 tests of that name"),
+        ("unit o::tests::inner\n", "no file of that name"),
+        ("unit m::inner\n", "no file of that name"),
+        ("unit inner\n", "not `FILE TEST`"),
+        ("unit m::::inner\n", "not `FILE TEST`"),
+        ("a tests::quick\n", "not `FILE TEST`"),
         ("a quick\na quick\n", "listed twice"),
         ("a quick_longer\n", "tests/b.rs has a fn of that name too"),
         ("a  quick\n", "not `FILE TEST`"),
@@ -1912,9 +1969,68 @@ fn the_timed_list_refuses_what_runs_nowhere() {
     }
 }
 
-/// Wall-time assertions outside tests/timed.txt, which the gate runs beside other work: counted, and the count only goes down. A new bound in
-/// wall time goes into the list (checks.timed runs it alone on a quiet machine), or waits for what it waits for instead of timing it.
-const WALL_TIME_ASSERTS: usize = 4;
+/// The wall-time assertions the gate runs beside other work, outside tests/timed.txt: path, function, how many it holds, and why a load does
+/// not turn them red. Everything else goes into the list (checks.timed runs it alone on a quiet machine), or waits for what it waits for
+/// instead of timing it. A pure lower bound needs no entry (only_a_lower_bound).
+const UNTIMED_BOUNDS: [(&str, &str, usize, &str); 4] = [
+    (
+        "tests/support/desk.rs",
+        "at_settled",
+        1,
+        "the limit of a wait for a screen that stays, 10 s where 150 ms do; the lab's other waits have 5 s",
+    ),
+    (
+        "tests/bar_grid.rs",
+        "settled_bytes",
+        1,
+        "the limit of a wait for output that ends, 10 s where 200 ms do",
+    ),
+    (
+        "crates/daneel-client/src/line.rs",
+        "given",
+        1,
+        "the limit of a wait for a program's file, 5 s, as the lab's other waits have",
+    ),
+    (
+        "crates/daneel-core/src/redact.rs",
+        "a_long_line_is_linear",
+        1,
+        "against plain text of the same size in the same run: a load slows both, and the bound is 20 times what was measured",
+    ),
+];
+
+/// What differs between the assertions found (`path:line fn`) and the allowed ones: a new one, one too many, an entry whose bound is gone, an
+/// entry without a reason.
+fn untimed_wrong(found: &[String], allowed: &[(&str, &str, usize, &str)]) -> Vec<String> {
+    let key = |f: &str| {
+        let (at, name) = f.split_once(' ').unwrap_or((f, ""));
+        let path = at.rsplit_once(':').map_or(at, |(p, _)| p);
+        (path.to_owned(), name.to_owned())
+    };
+    let mut wrong: Vec<String> = found
+        .iter()
+        .filter(|f| {
+            let (path, name) = key(f);
+            !allowed.iter().any(|a| a.0 == path && a.1 == name)
+        })
+        .map(|f| format!("{f}: a wall-time bound outside tests/timed.txt: list its test there"))
+        .collect();
+    for (path, name, n, why) in allowed {
+        let has = found
+            .iter()
+            .filter(|f| key(f) == ((*path).to_owned(), (*name).to_owned()))
+            .count();
+        if has != *n {
+            wrong.push(format!(
+                "{path} {name}: {has} wall-time bounds, UNTIMED_BOUNDS says {n}"
+            ));
+        }
+        if why.is_empty() {
+            wrong.push(format!("{path} {name}: no reason in UNTIMED_BOUNDS"));
+        }
+    }
+    wrong
+}
 
 /// What names a clock in an assertion's condition.
 const CLOCK_WORDS: [&str; 7] = [
@@ -2035,6 +2151,40 @@ fn names_a_clock(cond: &str) -> bool {
     })
 }
 
+/// Whether every clock in `cond` is only bounded from below (`took >= X`, `t.elapsed() > X`): a load makes it larger, so it cannot make the
+/// assertion fail. Narrow on purpose: joined by `&&` alone, the clock by itself on the left (a path or a call without arguments), none on the
+/// right; whatever is written otherwise counts as a bound.
+fn only_a_lower_bound(cond: &str) -> bool {
+    !cond.contains("||")
+        && cond.split("&&").filter(|c| names_a_clock(c)).all(|c| {
+            c.split_once('>').is_some_and(|(l, r)| {
+                let l = l.trim();
+                let clock = l.ends_with("took")
+                    || [".elapsed()", ".as_millis()", ".as_secs()"]
+                        .iter()
+                        .any(|e| l.ends_with(e));
+                clock
+                    && l.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_.()".contains(c))
+                    && !r.contains(['<', '>'])
+                    && ["elapsed()", "Instant", "took", "as_millis()", "as_secs"]
+                        .iter()
+                        .all(|w| !r.contains(w))
+            })
+        })
+}
+
+/// The words that are a clock's reading by themselves. The others (a `Duration`, a `deadline`) are values too: a crate's logic is tested with
+/// times that are handed to it, and no load changes those.
+const READING_WORDS: [&str; 3] = ["elapsed()", "Instant::now()", "took"];
+
+/// Whether the function that holds the byte offset `at` of `code` reads the clock between its start and there.
+fn reads_the_clock(code: &str, at: usize) -> bool {
+    let name = enclosing_fn(code, at);
+    let from = code[..at].rfind(&format!("fn {name}")).unwrap_or(0);
+    code[from..at].contains(".elapsed()")
+}
+
 /// The function a byte offset of `text` is in: the last line above it that starts (after its indent) with `fn`, `pub fn` or `pub(crate) fn`.
 fn enclosing_fn(text: &str, at: usize) -> &str {
     for l in text[..at].lines().rev() {
@@ -2055,7 +2205,8 @@ fn enclosing_fn(text: &str, at: usize) -> &str {
 
 /// The wall-time assertions of a test file (`file:line fn`), but in the functions `timed` names and in #[ignore] ones (measurements, which
 /// the gate does not run: tests/runners.txt): an `assert!`, `assert_eq!` or `assert_ne!` (debug_ ones too) whose condition (not its message)
-/// names a clock (CLOCK_WORDS). A heuristic: a bound held by a helper's timeout
+/// names a clock (CLOCK_WORDS) and bounds it from above (only_a_lower_bound). In
+/// crates/ a condition on times counts where the clock is read (READING_WORDS there, or `.elapsed()` above it in the function). A heuristic: a bound held by a helper's timeout
 /// (`l.wait`, `until`) or a count of calls over a sleep is not seen; a test whose verdict rests on one goes into the list all the same.
 fn wall_time_asserts(file: &str, text: &str, timed: &[&str]) -> Vec<String> {
     let code = code_only(text);
@@ -2067,7 +2218,15 @@ fn wall_time_asserts(file: &str, text: &str, timed: &[&str]) -> Vec<String> {
                 .chars()
                 .next_back()
                 .is_some_and(char::is_alphanumeric);
-            if ident_before || !names_a_clock(condition_at(&code, at + mac.len(), args)) {
+            let cond = condition_at(&code, at + mac.len(), args);
+            let given = file.starts_with("crates/")
+                && !READING_WORDS.iter().any(|w| cond.contains(w))
+                && !reads_the_clock(&code, at);
+            if ident_before
+                || given
+                || !names_a_clock(cond)
+                || (args == 1 && only_a_lower_bound(cond))
+            {
                 continue;
             }
             let f = enclosing_fn(&code, at);
@@ -2081,43 +2240,25 @@ fn wall_time_asserts(file: &str, text: &str, timed: &[&str]) -> Vec<String> {
     found
 }
 
+/// In tests/ and in every crate: checks.test runs the crates' unit and integration tests beside other work too.
 #[test]
 fn a_wall_time_assertion_is_timed() {
     let root = PathBuf::from(REPO);
     let list = std::fs::read_to_string(root.join("tests/timed.txt")).expect("tests/timed.txt");
     let list = timed_list(&list).expect("parsed");
+    let mut sources = sources_with_paths(&root, "tests");
+    sources.extend(sources_with_paths(&root, "crates"));
+    assert!(sources.iter().any(|(p, _)| p.starts_with("crates/")));
     let mut found = Vec::new();
-    for e in std::fs::read_dir(root.join("tests")).expect("tests") {
-        let p = e.expect("entry").path();
-        if p.extension().is_none_or(|x| x != "rs") {
-            continue;
-        }
-        let stem = p.file_stem().and_then(|s| s.to_str()).expect("a name");
+    for (path, text) in &sources {
         let timed: Vec<&str> = list
             .iter()
-            .filter(|(f, _)| *f == stem)
-            .map(|(_, t)| *t)
+            .filter_map(|(f, t)| timed_fn(f, t, path))
             .collect();
-        let text = std::fs::read_to_string(&p).expect("read");
-        found.extend(wall_time_asserts(
-            &format!("tests/{stem}.rs"),
-            &text,
-            &timed,
-        ));
+        found.extend(wall_time_asserts(path, text, &timed));
     }
-    found.sort();
-    assert!(
-        found.len() <= WALL_TIME_ASSERTS,
-        "{} wall-time assertions outside tests/timed.txt, {WALL_TIME_ASSERTS} allowed: list the new one's test there:\n{}",
-        found.len(),
-        found.join("\n")
-    );
-    assert!(
-        found.len() == WALL_TIME_ASSERTS,
-        "only {} wall-time assertions left outside tests/timed.txt: write that into WALL_TIME_ASSERTS:\n{}",
-        found.len(),
-        found.join("\n")
-    );
+    let wrong = untimed_wrong(&found, &UNTIMED_BOUNDS);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// It can fail: a planted bound in each spelling counts, in a listed test it does not, and a clock in a message, a string or a comment is none.
@@ -2132,6 +2273,14 @@ fn the_wall_time_count_sees_a_new_bound() {
         "assert_eq!(took.as_secs(), 0, \"x\");",
         "assert!(p95 <= Duration::from_millis(2500) && rate <= 35.0);",
         "assert!(matches!(x, Some(y) if y.took < z));",
+        "assert!(took >= Duration::from_millis(200) && took < Duration::from_secs(3));",
+        "assert!(!(took >= Duration::from_secs(1)));",
+        "assert!(limit > took);",
+        "assert!(limit - took > Duration::ZERO && x);",
+        "assert!(limit.saturating_sub(took) > Duration::ZERO);",
+        "assert!(ok || took > Duration::from_secs(1) && took < z);",
+        "assert!(deadline > Instant::now());",
+        "assert!(matches!(x, Some(y) if y.took >= z));",
     ] {
         let planted = format!("#[test]\nfn new_one() {{\n    {bad}\n}}\n");
         assert_eq!(n(&planted), 1, "{bad}");
@@ -2144,6 +2293,9 @@ fn the_wall_time_count_sees_a_new_bound() {
         "assert!(t.contains(\"elapsed() < Duration::\"), \"{took:?}\");",
         "assert!(s == r#\"took \"x\" deadline\"#, \"{took:?}\");",
         "// assert!(took < Duration::from_secs(1));",
+        "assert!(took >= Duration::from_millis(200), \"{took:?}\");",
+        "assert!(n == 2 && t.elapsed() > Duration::from_secs(1));",
+        "assert!(t.elapsed().as_millis() >= 200 && r.took > d);",
         "assert!(c == '(' && mistook && took_over, \"{took:?}\");",
         "assert_eq!(a, b, \"{:?}\", t.elapsed());",
         "let s = \"assert!(took < d)\"; let c = '\"'; // assert!(took < d)",
@@ -2167,10 +2319,45 @@ fn the_wall_time_count_sees_a_new_bound() {
         0
     );
     assert_eq!(n(&format!("fn helper() {{\n    {bound}\n}}\n")), 1);
-    // the guard's own count fails one way and the other
+    // in a crate a time that was given is no clock, a time that was read is one
+    for (body, n) in [
+        ("assert_eq!(wait_of(3), Duration::from_secs(8));", 0),
+        (
+            "assert!(left(now, now + Duration::from_secs(2)) < Duration::from_secs(3));",
+            0,
+        ),
+        (
+            "let d = t.elapsed();\n    assert!(d < Duration::from_secs(1));",
+            1,
+        ),
+        ("assert!(took < limit);", 1),
+        ("assert!(Instant::now() < end);", 1),
+    ] {
+        let text = format!("#[test]\nfn x() {{\n    {body}\n}}\n");
+        assert_eq!(
+            wall_time_asserts("crates/x/src/y.rs", &text, &[]).len(),
+            n,
+            "{body}"
+        );
+    }
+    // the allow-list: a new bound, one more in an allowed function, an entry whose bound is gone, one without a reason
     let planted = "#[test]\nfn new_one() {\n    assert!(took < Duration::from_secs(1));\n}\n";
-    assert_eq!(
-        wall_time_asserts("tests/x.rs", planted, &[]),
-        ["tests/x.rs:3 new_one"]
-    );
+    let found = wall_time_asserts("crates/x/src/y.rs", planted, &[]);
+    assert_eq!(found, ["crates/x/src/y.rs:3 new_one"]);
+    let own = ("crates/x/src/y.rs", "new_one", 1, "why");
+    assert!(untimed_wrong(&found, &[own]).is_empty());
+    let twice = [found.clone(), found.clone()].concat();
+    for (found, allowed) in [
+        (&found[..], &[][..]),
+        (&found, &[("crates/x/src/z.rs", "new_one", 1, "why"), own]),
+        (&found, &[("crates/x/src/y.rs", "new_one", 1, "")]),
+        (&twice, &[own]),
+        (&[], &[own]),
+    ] {
+        assert_eq!(
+            untimed_wrong(found, allowed).len(),
+            1,
+            "{found:?} {allowed:?}"
+        );
+    }
 }

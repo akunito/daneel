@@ -1,7 +1,7 @@
 #!/bin/sh
 # scripts/land and scripts/flake-check against a local bare origin, a fake nix and a fake systemd-run: no network, no nix, no hooks.
 set -eu
-unset NIX_CONFIG DANEEL_BUILDERS DANEEL_MAX_JOBS DANEEL_HEAVY_LOCK DANEEL_HEAVY_HELD DANEEL_LAND_LOCK DANEEL_LAND_LOCKED
+unset NIX_CONFIG DANEEL_BUILDERS DANEEL_MAX_JOBS DANEEL_HEAVY_TURN_AFTER DANEEL_HEAVY_LOCK DANEEL_HEAVY_HELD DANEEL_LAND_LOCK DANEEL_LAND_LOCKED
 src=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
@@ -53,6 +53,8 @@ if [ -n "${FAKE_TIMED:-}" ] && [ "$what" = timed ]; then
 	tail -n +2 "$FAKE_TIMED" >"$FAKE_TIMED.n" && mv "$FAKE_TIMED.n" "$FAKE_TIMED"
 	case ${r:-0} in
 	busy) echo "daneel-check-timed> timed: too busy: load 50.00 on 16 CPUs over bound 11.2"; echo "error: builder for daneel-check-timed failed with exit code 75"; exit 1 ;;
+	# a red and a too-busy line in one log, whichever comes first
+	redbusy) echo "daneel-check-timed> timed: too busy: load 50.00 on 16 CPUs over bound 16.0"; echo "daneel-check-timed> timed: RED service x (3 s, cargo exit code 101, load 1.00 after)"; echo "daneel-check-timed> timed: too busy: load 50.00 on 16 CPUs over bound 16.0"; echo "error: builder for daneel-check-timed failed with exit code 75"; exit 1 ;;
 	red) echo "daneel-check-timed> timed: RED service x (3 s, cargo exit code 101, load 1.00 after)"; echo "error: builder for daneel-check-timed failed with exit code 1"; exit 1 ;;
 	esac
 fi
@@ -370,6 +372,33 @@ turn_case host-a timed
 turn_case '' fast
 echo "check-land: a timed run waiting at the turn goes before the gate's locked steps, with builders and without ok"
 
+# behind a shared holder checks.timed first waits outside both locks: a shared job that comes later passes; after DANEEL_HEAVY_TURN_AFTER
+# seconds it takes the turn, and later ones wait behind it (`flock -w 1 turn` fails only when the turn is held for a second: a probe is over at once)
+wait_case() { # $1: DANEEL_HEAVY_TURN_AFTER, $2: passes or waits, what a later shared job does
+	: >"$t/order"
+	rm -f "$t/go"
+	flock -s -o "$t/heavy" sh -c "n=0; until [ -e '$t/go' ]; do sleep 0.1; n=\$((n + 1)); [ \$n -lt 600 ] || exit 1; done" & # sleep: a long shared run
+	s1=$!
+	n=0; while flock -n "$t/heavy" true; do sleep 0.1; n=$((n + 1)); [ $n -lt 100 ] || fail "the shared holder never held the lock"; done # sleep: until it holds
+	(cd "$t/w2" && DANEEL_HEAVY_TURN_AFTER=$1 DANEEL_HEAVY_LOCK="$t/heavy" FAKE_ORDER="$t/order" scripts/flake-check >"$t/wt.out" 2>&1) &
+	ld=$!
+	n=0; until grep -qx timed.inputDerivation "$t/order"; do sleep 0.1; n=$((n + 1)); [ $n -lt 300 ] || { cat "$t/wt.out"; fail "the gate never reached checks.timed"; }; done # sleep: until its last step before the lock
+	sleep 4 # sleep: it waits now; past the 1 s of the second case
+	got=passes
+	flock -w 1 "$t/heavy.turn" flock -s -w 1 "$t/heavy" true || got=waits
+	grep -qx timed "$t/order" && fail "checks.timed ran beside a shared holder"
+	touch "$t/go"
+	wait "$ld" || { cat "$t/wt.out"; fail "the gate behind a shared holder (turn after $1 s)"; }
+	wait "$s1" || fail "the shared holder failed"
+	[ "$got" = "$2" ] || fail "a shared job behind a gate that waits (turn after $1 s) $got, not $2"
+	grep -qx timed "$t/order" || fail "checks.timed did not run once the holder was gone"
+}
+wait_case 600 passes
+wait_case 1 waits
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_TURN_AFTER=1h DANEEL_HEAVY_LOCK="$t/heavy" scripts/flake-check >"$t/wt.out" 2>&1) || rc=$?
+[ "$rc" = 2 ] || fail "a DANEEL_HEAVY_TURN_AFTER that is no number was taken ($rc)"
+echo "check-land: checks.timed lets shared jobs pass while it waits, for a bounded time, ok"
+
 # inside a holder of the machine's lock the gate would wait on itself: refused before any build
 : >"$t/held"
 rc=0; (cd "$t/w2" && DANEEL_HEAVY_HELD=1 DANEEL_HEAVY_LOCK="$t/heavy" FAKE_LOCK="$t/heavy" FAKE_HELD="$t/held" scripts/land --dry-run >"$t/in.out" 2>&1) || rc=$?
@@ -427,6 +456,13 @@ log=$(sed -n 's/^flake-check: log //p' "$t/tr.out" | head -n 1)
 [ "$(cat "$green2" 2>/dev/null | wc -l)" = "$n" ] || fail "a red gate wrote a tree down"
 echo "check-land: a red checks.timed is red, its log kept ok"
 
+# a red wins over a too-busy line of the same run: not 75
+echo redbusy >"$t/timedrc"
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" scripts/flake-check -L >"$t/rb.out" 2>&1) || rc=$?
+[ "$rc" = 1 ] || { cat "$t/rb.out"; fail "a red beside a too-busy line is not red ($rc)"; }
+has "^flake-check: timed red alone (nix exit code 1)" "$t/rb.out"
+echo "check-land: a red checks.timed that also says too busy is red ok"
+
 # land on a 75: waits for a quiet machine and checks again, three checks at most, then 75 and no push
 echo "a b" >"$t/tlist"
 echo "0.00 1 1 1/1 1" >"$t/tload"
@@ -443,6 +479,12 @@ has "^land: too busy, nothing pushed (3 checks" "$t/lb.out"
 printf 'busy\n0\n' >"$t/timedrc"
 (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" DANEEL_TIMED_LIST="$t/tlist" DANEEL_TIMED_LOADAVG="$t/tload" scripts/land --dry-run >"$t/lg.out" 2>&1) || { cat "$t/lg.out"; fail "a land green on its second check"; }
 has "dry run, would push" "$t/lg.out"
+# a red that also says too busy is never checked again, and never pushed (the 0 after it would be)
+printf 'redbusy\n0\n' >"$t/timedrc"
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" DANEEL_TIMED_LIST="$t/tlist" DANEEL_TIMED_LOADAVG="$t/tload" scripts/land >"$t/lrb.out" 2>&1) || rc=$?
+[ "$rc" = 1 ] || { cat "$t/lrb.out"; fail "a land red and too busy is not red ($rc)"; }
+[ "$(cat "$t/timedrc")" = 0 ] || fail "a red land was checked again"
+[ "$(git --git-dir="$t/origin.git" rev-parse main)" = "$main" ] || fail "a red land pushed"
 # no quiet machine in the wait: 75 at once, no second check
 echo "99999.00 1 1 1/1 1" >"$t/tload"
 printf 'busy\n0\n' >"$t/timedrc"

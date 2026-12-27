@@ -30,7 +30,16 @@ echo "$*" >>"$FAKE_RUNS"
 case "$*" in *--no-run*) exit 0 ;; esac
 for a; do last=$a; done
 case $last in
-green) echo "test result: ok. 1 passed; 0 failed; 0 ignored" ;;
+green | m::tests::green)
+	# a unit test is asked for in every unit-test binary: one has it
+	case "$*" in *--lib*) echo "test result: ok. 0 passed; 0 failed; 0 ignored" ;; esac
+	echo "test result: ok. 1 passed; 0 failed; 0 ignored" ;;
+m::tests::twice) echo "test result: ok. 1 passed; 0 failed"; echo "test result: ok. 1 passed; 0 failed" ;;
+red_then_busy | green_then_busy)
+	# the load rises while it runs
+	printf '100000.00 1 1 1/1 1\n' >"$DANEEL_TIMED_LOADAVG"
+	[ "$last" != green_then_busy ] || { echo "test result: ok. 1 passed; 0 failed"; exit 0; }
+	echo "test $last ... FAILED"; exit 101 ;;
 red) echo "test red ... FAILED"; echo "test result: FAILED. 0 passed; 1 failed"; exit 101 ;;
 *) echo "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out" ;;
 esac
@@ -49,6 +58,7 @@ cpus=$(grep -c '^cpu[0-9]' /proc/stat)
 run 100000.00 'a green\na red\n'
 [ "$rc" = 75 ] || fail "too busy is not 75 ($rc)"
 grep -qx "timed: too busy: load 100000.00 on $cpus CPUs over bound [0-9.]*" "$t/out" || fail "the too-busy line"
+grep -q "nix build .#checks.$(uname -m)-linux.timed" "$t/out" || fail "too busy does not say what to do"
 grep -q -- '--exact' "$t/runs" && fail "a test ran on a busy machine"
 grep -q -- '--no-run' "$t/runs" || fail "the build did not come first"
 echo "check-timed: a high load is too busy (75), no test run ok"
@@ -64,6 +74,26 @@ run 0.00 'a green\n'
 run 0.00 'a green\na gone\n'
 { [ "$rc" = 1 ] && grep -q '^timed: RED a gone ' "$t/out"; } || fail "a name that runs no test is not red ($rc)"
 echo "check-timed: green is 0, a name that runs nothing is red ok"
+
+run 0.00 'a green\nunit m::tests::green\n'
+[ "$rc" = 0 ] || fail "a unit test is not green ($rc)"
+grep -q -- '--no-run --test a --lib --bins$' "$t/runs" || fail "the unit-test binaries are not built with the others"
+grep -q -- '--lib --bins -- --exact --test-threads 1 m::tests::green$' "$t/runs" || fail "a unit test not run by its whole path"
+run 0.00 'unit m::tests::twice\n'
+[ "$rc" = 1 ] || fail "a name that two binaries have is not red ($rc)"
+echo "check-timed: a unit test by its whole path, in one binary, ok"
+
+# a red stays a red when the load rises after it, and the files left are not run on that load (2026-12-27: it was 75, and a land checked again)
+run 0.00 'a red_then_busy\nb green\n'
+[ "$rc" = 1 ] || fail "a red, then a load that rises: not red ($rc)"
+grep -q '^timed: RED a red_then_busy ' "$t/out" || fail "the red's line"
+grep -q 'too busy' "$t/out" && fail "a red run says too busy"
+grep -q -- '--test b -- ' "$t/runs" && fail "a file ran on a busy machine after a red"
+# with no red before it the same load is too busy
+run 0.00 'a green_then_busy\nb green\n'
+[ "$rc" = 75 ] || fail "a load that rises between files is not 75 ($rc)"
+grep -q -- '--test b -- ' "$t/runs" && fail "a file ran on a busy machine"
+echo "check-timed: a red, then a load that rises, is red (1); with no red it is too busy (75) ok"
 
 # the load falls during the wait: the run goes on
 printf '100000.00 1 1 1/1 1\n' >"$t/loadavg"
@@ -90,7 +120,7 @@ grep -q 'never for tests/timed.txt' "$t/out" || fail "the refusal does not say w
 rc=0; (cd "$t/r" && DANEEL_TIMED_LIST=./tests/../tests/timed.txt DANEEL_TIMED_LOADAVG="$t/loadavg" sh "$src/timed-inside" --wait 1) >"$t/out" 2>&1 || rc=$?
 refused "the fake load with another path to tests/timed.txt"
 # shellcheck disable=SC2016 # a command substitution in a test name, as it is written
-for bad in 'a green x\n' 'a  green\n' 'a Green\n' 'a $(x)\n' ' a green\n' '# only a comment\n'; do
+for bad in 'a green x\n' 'a  green\n' 'a Green\n' 'a $(x)\n' ' a green\n' 'unit green\n' 'unit m::\n' 'a m::tests::green\n' '# only a comment\n'; do
 	run 0.00 "$bad"
 	refused "$bad"
 done
