@@ -950,8 +950,8 @@ const WAIT_GAP: Duration = Duration::from_secs(10);
 /// process used under one tick in 20 s; a whole `daneel asks` process, start to end, 8 ms. `--timeout 1`, `3`, `5` ended after 1.008 s,
 /// 3.007 s, 5.010 s. `asks_now` is the service's answer.
 /// `asks_now` also says whether the answer is a withheld caller's view (its own ids, `Inbox::wire`): when that changes during a wait (the
-/// caller's pane got placed, or the service restarted with another setting), `--new` takes that answer's next as its start and returns
-/// nothing of it, since ids of the two spaces cannot be compared.
+/// caller's pane got placed, or the service restarted with another setting), `--new` takes that answer's next as its start, since ids of the
+/// two spaces cannot be compared, and of that answer returns only an ask that opened since the wait began (by `since`, unix seconds).
 pub fn wait(
     asks_now: impl Fn() -> Result<(Vec<Listed>, u64, bool), daneel_core::Error>,
     new: bool,
@@ -959,6 +959,10 @@ pub fn wait(
 ) -> Result<Listed, daneel_core::Error> {
     use daneel_core::{Code, Error};
     let start = Instant::now();
+    // unix seconds, as an ask's `since`: what opened since the wait began is new in either space
+    let began = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
     let (first, next, mut space) = asks_now()?;
     let mut from = if new { next } else { 0 };
     let mut list = first;
@@ -985,6 +989,13 @@ pub fn wait(
                 if new && now_space != space {
                     space = now_space;
                     from = next;
+                    // its ids say nothing against the old space's: only an ask that opened since the wait began is new
+                    if let Some(a) = l
+                        .iter()
+                        .find(|a| a.since >= began && !a.stale && !a.doubted)
+                    {
+                        return Ok(a.clone());
+                    }
                     list.clear();
                     continue;
                 }
@@ -2216,6 +2227,84 @@ mod tests {
         .expect("an ask");
         assert_eq!((got.id, got.pane), (6, 8));
         assert!(calls.get() >= 4);
+    }
+
+    /// At the switch of id space, an ask of the switching answer that opened at or after the wait began is returned; one older is not.
+    #[test]
+    fn wait_new_takes_an_ask_that_opened_in_the_switching_answer() {
+        use std::cell::Cell;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let ask = |id: u64, pane: u32, since: i64| Listed {
+            id,
+            host: "host-a".into(),
+            server: "1-2".into(),
+            pane,
+            agent: None,
+            conversation: None,
+            kind: "other".into(),
+            since,
+            seen: false,
+            answered_s: Some(0),
+            stale: false,
+            doubted: false,
+            review: None,
+        };
+        let calls = Cell::new(0);
+        let got = wait(
+            || {
+                calls.set(calls.get() + 1);
+                Ok(match calls.get() {
+                    1 => (vec![ask(1, 7, now - 100)], 2, true),
+                    // placed: the old ask (5) and one that opened since the wait began (6)
+                    _ => (vec![ask(5, 7, now - 100), ask(6, 8, now + 5)], 7, false),
+                })
+            },
+            true,
+            Some(Duration::from_secs(10)),
+        )
+        .expect("an ask");
+        assert_eq!((got.id, got.pane, calls.get()), (6, 8, 2));
+        // nothing new in the switching answer: it waits on
+        calls.set(0);
+        let e = wait(
+            || {
+                calls.set(calls.get() + 1);
+                Ok(match calls.get() {
+                    1 => (vec![ask(1, 7, now - 100)], 2, true),
+                    _ => (vec![ask(5, 7, now - 100)], 6, false),
+                })
+            },
+            true,
+            Some(Duration::from_secs(1)),
+        )
+        .expect_err("the old ask is not new");
+        assert_eq!(e.code, daneel_core::Code::Timeout);
+    }
+
+    /// A partial answer (lines left out) proves nothing of the windows it lacks: their marks stay; a whole one of the same server ends them.
+    #[test]
+    fn a_partial_answer_leaves_window_marks_alone() {
+        use crate::private::{How, Now};
+        let mut i = Inbox::load(None, &[]);
+        let mut bare = grouped(4, "");
+        bare.claude_session.clear();
+        i.see("host-a", &reply(7, vec![bare.clone(), grouped(2, "")]), 1);
+        assert_eq!(
+            i.marks.set("host-a", (7, 9), &bare, false, How::On, 0),
+            Ok(Now::On)
+        );
+        let mut partial = reply(7, vec![grouped(2, "")]);
+        partial.rejected = 1;
+        i.see("host-a", &partial, 2);
+        assert!(
+            i.marks.has_window("host-a", (7, 9), Some(4)),
+            "kept through a partial answer"
+        );
+        assert!(i.private_on("host-a", 4), "its ask too stays, and private");
+        i.see("host-a", &reply(7, vec![grouped(2, "")]), 3);
+        assert!(!i.marks.has_window("host-a", (7, 9), Some(4)));
     }
 
     /// An ask that closes with its window or its server, whose window mark ends with them, is still closed as private: the log never names it.
