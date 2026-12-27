@@ -1899,6 +1899,17 @@ fn local_windows(
     out
 }
 
+/// Runs a poll numbered in `State::polls` as it starts: the count is taken before the snapshot, so a wait that begins while it runs has its
+/// number already and never takes its answer, which may have been read before the wait began (`pane_wait::step`).
+fn numbered<T>(state: &Mutex<State>, poll: impl FnOnce() -> T) -> (u64, T) {
+    let n = {
+        let mut held = lock(state);
+        held.polls += 1;
+        held.polls
+    };
+    (n, poll())
+}
+
 /// Wakes `keep_bar` when a host has been asked.
 #[derive(Default)]
 struct Changed(Mutex<bool>, Condvar);
@@ -1940,12 +1951,7 @@ fn watch(
     loop {
         let (start, boot) = (Instant::now(), since_boot());
         // numbered as it starts: `daneel wait state` takes a state only from a poll that started after the wait began
-        let poll = {
-            let mut held = lock(state);
-            held.polls += 1;
-            held.polls
-        };
-        let answer = agents.snapshot(host);
+        let (poll, answer) = numbered(state, || agents.snapshot(host));
         let now = Instant::now();
         // Only changes are logged: at one line a poll a host would fill 20 MB a day.
         let code = answer.as_ref().err().map(|e| e.code);
@@ -6496,6 +6502,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let e = e.expect_err("refused");
         assert!(e.message.starts_with("restart the service"), "{e:?}");
+    }
+
+    /// A poll is numbered as it starts: while its snapshot runs, the count already holds it, so a wait that begins during the poll records
+    /// its number and never takes its answer (the answer may have been read before the wait began).
+    #[test]
+    fn a_poll_is_numbered_before_its_snapshot() {
+        let state = Mutex::new(State::default());
+        assert_eq!(numbered(&state, || lock(&state).polls), (1, 1));
+        assert_eq!(numbered(&state, || lock(&state).polls), (2, 2));
     }
 
     /// `daneel wait state` against what a service says: `ERR usage` and `ERR no_host` are usage (exit 2) with what was asked; nothing (a

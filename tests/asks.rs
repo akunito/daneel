@@ -1937,10 +1937,11 @@ fn wait_done_ends_within_a_poll_of_the_agents_done() {
 }
 
 /// The negative: a pane whose agent prints, then goes quiet with its hook saying busy, is never done (nor idle): only the agent's own state
-/// counts, never quiet output.
+/// counts, never quiet output. Polls every 4 s, so the stale rule is 12 s: at 500 ms (5 s) one round of 20 under load got exit 8 at the last
+/// wait, its host unanswered for 5 s (slow rounds of 2026-12-27), and that is the product right, not what this test is about.
 #[test]
 fn a_quiet_pane_is_never_done() {
-    let Some(l) = Lab::new("waitquiet", r#"{"interval_ms":500}"#) else {
+    let Some(l) = Lab::new("waitquiet", r#"{"interval_ms":4000}"#) else {
         return;
     };
     let agent =
@@ -1963,27 +1964,22 @@ fn a_quiet_pane_is_never_done() {
     let _service = l.service();
     let pane: i64 = p.trim_start_matches('%').parse().expect("pane");
     seen_as(&l, "host-a", pane, "working");
-    for until in ["done", "idle,done"] {
-        let (rc, v) = run(
-            &l,
-            &[
-                "wait",
-                "state",
-                "host-a",
-                &s,
-                &p,
-                "--until",
-                until,
-                "--timeout",
-                "4",
-            ],
-        );
-        assert_eq!(
-            (rc, error_code(&v)),
-            (Some(124), Some("timeout")),
-            "{until}: {v}"
-        );
-    }
+    // two polls of 4 s that started after the wait began; idle,done holds wherever done alone would
+    let (rc, v) = run(
+        &l,
+        &[
+            "wait",
+            "state",
+            "host-a",
+            &s,
+            &p,
+            "--until",
+            "idle,done",
+            "--timeout",
+            "9",
+        ],
+    );
+    assert_eq!((rc, error_code(&v)), (Some(124), Some("timeout")), "{v}");
     assert!(
         l.h.tmux("host-a", &["capture-pane", "-p", "-t", &p])
             .contains("QUIET-4e")
@@ -2066,10 +2062,12 @@ fn wait_state_is_not_known_when_its_pane_cannot_be() {
 
 /// The audit's false done: right after a prompt the service still holds last turn's answer, `done`, fresh by the stale rule until its next
 /// poll (3 s here). A `wait done` begun then, the pane busy again, takes no state from that answer: only from a poll that started after the
-/// wait began. It ends when done is set again.
+/// wait began. It ends when done is set again, by the first poll that starts after that, counted in the call log, not by the clock: under
+/// load one round of 20 took 7.55 s from the set to the end (slow rounds of 2026-12-27), and a poll's ssh then runs to its timeout (the
+/// default 5 s here, so that a slow one is not a failure either).
 #[test]
 fn a_wait_right_after_a_prompt_never_takes_last_turns_done() {
-    let Some(l) = Lab::new("waitprompt", r#"{"interval_ms":3000,"timeout_ms":1000}"#) else {
+    let Some(l) = Lab::new("waitprompt", r#"{"interval_ms":3000}"#) else {
         return;
     };
     let p = pane_id(&l, "host-a", "main:0").to_string();
@@ -2087,12 +2085,12 @@ fn a_wait_right_after_a_prompt_never_takes_last_turns_done() {
         let o = waiting.wait_with_output().expect("output");
         panic!("the wait took last turn's done: {:?}", envelope(&o));
     }
-    let set = Instant::now();
+    let polls = l.calls("host-a");
     l.set_state("host-a", "done");
-    let o = ended(waiting, Duration::from_secs(15));
-    let took = set.elapsed();
+    let o = ended(waiting, Duration::from_secs(25));
     let (rc, v) = envelope(&o);
     assert_eq!((rc, reached(&v)), (Some(0), Some("done")), "{v}");
-    // the next poll (3 s, its ssh at most 1 s) and one step of the wait
-    assert!(took < Duration::from_millis(5500), "{took:?}");
+    // the poll that starts after the set (one under way at the set may read it too), and one more for the one under way that did not
+    let after = l.calls("host-a") - polls;
+    assert!((1..=2).contains(&after), "{after} polls after the set");
 }

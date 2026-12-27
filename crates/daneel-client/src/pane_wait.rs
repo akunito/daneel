@@ -129,12 +129,20 @@ pub enum Gone {
     Closed,
     /// Its host's terminal server is another one, or none runs.
     Server,
+    /// It was in none of PARTIAL_MOST answers in a row, each with lines left out.
+    Unseen,
 }
+
+/// How many partial answers in a row may lack the pane before it is not known: one may leave out a line of a pane that is there, but not
+/// for long (a bad line is the pane's own text, or more than MAX_PANES panes).
+const PARTIAL_MOST: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Reached(AgentState),
     Wait,
+    /// A partial answer without the pane: it may be there still (counted in `wait`, at most PARTIAL_MOST in a row).
+    Partial,
     /// Its host has not answered since the service started (a restart): waited through for WAIT_GAP.
     NotYet,
     Gone(Gone),
@@ -167,7 +175,8 @@ pub fn step(seen: &Seen, began: Began, server: (u32, u64), until: Until) -> Step
     if seen.stale {
         return Step::Gone(Gone::Silent);
     }
-    if seen.run == began.run && seen.poll <= began.polls {
+    // the same run's count gone below where the wait began is another run (started again within the same second, the same pid)
+    if seen.run == began.run && seen.polls >= began.polls && seen.poll <= began.polls {
         return Step::Wait;
     }
     if seen.server != Some(server) {
@@ -175,7 +184,7 @@ pub fn step(seen: &Seen, began: Began, server: (u32, u64), until: Until) -> Step
     }
     if !seen.found {
         return if seen.partial {
-            Step::Wait
+            Step::Partial
         } else {
             Step::Gone(Gone::Closed)
         };
@@ -202,6 +211,9 @@ fn not_known(why: Gone, seen: Option<&Seen>) -> Error {
             "its host's terminal server is another one now, or none runs: the pane is not known"
                 .to_owned()
         }
+        Gone::Unseen => format!(
+            "the pane was in none of {PARTIAL_MOST} answers in a row, each with lines left out: closed or not seen"
+        ),
     };
     Error::new(Code::NotKnown, text)
 }
@@ -224,17 +236,34 @@ pub fn wait(
     let mut seen = Some(first);
     let mut failing: Option<Instant> = None;
     let mut unanswered: Option<Instant> = None;
+    // the last partial poll counted, by run and number (it is asked more than once), and how many in a row
+    let mut counted: Option<((u32, i64), u64)> = None;
+    let mut partial = 0;
     loop {
         if let Some(s) = &seen {
             match step(s, began, server, until) {
                 Step::Reached(state) => return Ok(state),
                 Step::Gone(why) => return Err(not_known(why, Some(s))),
                 Step::NotYet => {
+                    partial = 0;
                     if unanswered.get_or_insert_with(Instant::now).elapsed() >= WAIT_GAP {
                         return Err(not_known(Gone::Silent, Some(s)));
                     }
                 }
-                Step::Wait => unanswered = None,
+                Step::Partial => {
+                    unanswered = None;
+                    if counted != Some((s.run, s.poll)) {
+                        counted = Some((s.run, s.poll));
+                        partial += 1;
+                    }
+                    if partial >= PARTIAL_MOST {
+                        return Err(not_known(Gone::Unseen, Some(s)));
+                    }
+                }
+                Step::Wait => {
+                    unanswered = None;
+                    partial = 0;
+                }
             }
         }
         let left = timeout.map(|t| t.saturating_sub(start.elapsed()));
@@ -402,7 +431,7 @@ mod tests {
             f(&mut s);
             step(&s, began, S, done)
         };
-        assert_eq!(at(4, &|_| {}), Step::Wait);
+        assert_eq!(at(4, &|s| s.polls = 5), Step::Wait);
         assert_eq!(at(5, &|_| {}), Step::Wait);
         assert_eq!(at(6, &|_| {}), Step::Reached(AgentState::Done));
         assert_eq!(at(5, &|s| s.found = false), Step::Wait);
@@ -445,6 +474,65 @@ mod tests {
         assert_eq!(asked.get(), 5);
     }
 
+    /// The same run's count gone below where the wait began is another run (a service started again within the same second, in a pid
+    /// namespace that gave it the same pid): every poll of it counts.
+    #[test]
+    fn a_count_that_went_back_is_another_run() {
+        let began = Began { run: RUN, polls: 5 };
+        let mut s = seen(Some(AgentState::Done));
+        s.poll = 2;
+        s.polls = 2;
+        assert_eq!(
+            step(&s, began, S, Until::DONE),
+            Step::Reached(AgentState::Done)
+        );
+        // a poll under way: polls 6, its answer of poll 5 is still the old one
+        s.poll = 5;
+        s.polls = 6;
+        assert_eq!(step(&s, began, S, Until::DONE), Step::Wait);
+    }
+
+    /// A pane missing from partial answers keeps the wait going for at most three such polls in a row (each counted once, however often it
+    /// is asked); then it is not known. A whole answer, or one that has the pane, starts the count again.
+    #[test]
+    fn three_partial_answers_without_the_pane_are_not_known() {
+        let missing = |n: u64| Seen {
+            found: false,
+            partial: true,
+            state: None,
+            poll: n,
+            polls: n,
+            ..seen(None)
+        };
+        let asked = Cell::new(0);
+        let e = wait(
+            || {
+                asked.set(asked.get() + 1);
+                // each poll asked twice: poll 1 (the wait's start), then 2, 2, 3, 3, 4
+                Ok(missing(1 + asked.get() / 2))
+            },
+            S,
+            Until::DONE,
+            Some(Duration::from_secs(10)),
+        )
+        .expect_err("not known");
+        assert_eq!(e.code, Code::NotKnown, "{e}");
+        assert!(e.message.contains("lines left out"), "{e}");
+        assert_eq!(asked.get(), 6);
+        // two partial polls, then one with the pane, then two more partial, then done: never not known
+        let got = wait(
+            polled(|n| match n {
+                2 | 3 | 5 | 6 => missing(n),
+                7 => seen(Some(AgentState::Done)),
+                _ => seen(Some(AgentState::Working)),
+            }),
+            S,
+            Until::DONE,
+            Some(Duration::from_secs(10)),
+        );
+        assert_eq!(got, Ok(AgentState::Done));
+    }
+
     /// Stale (its host has not answered within the rule), closed (not in the answer), another server or none: not known, never reached, even
     /// when the stale answer shows the state waited for. Not answered since the service started: not yet. A partial answer that lacks the
     /// pane says nothing of it: the wait goes on.
@@ -460,7 +548,7 @@ mod tests {
         s.state = None;
         assert_eq!(step(&s, B0, S, done), Step::Gone(Gone::Closed));
         s.partial = true;
-        assert_eq!(step(&s, B0, S, done), Step::Wait);
+        assert_eq!(step(&s, B0, S, done), Step::Partial);
         let mut s = seen(Some(AgentState::Done));
         s.server = Some((43, 99));
         assert_eq!(step(&s, B0, S, done), Step::Gone(Gone::Server));
