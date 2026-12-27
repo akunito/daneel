@@ -2549,7 +2549,8 @@ fn a_mark_asked_as_its_ask_is_shown_finds_the_pane() {
     daneel_lab::write_program(
         &bin.join("tmux"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in *pane_output_generation*) sleep 0.8 ;; esac\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\ncase \"$*\" in *pane_output_generation*) : >'{}'; sleep 0.8 ;; esac\nexec '{}' \"$@\"\n",
+            bin.join("slowed").display(),
             real.display()
         ),
     );
@@ -2623,5 +2624,9 @@ fn a_mark_asked_as_its_ask_is_shown_finds_the_pane() {
     shown(&n);
     let (rc, v) = from_pane(&l, Some(&shell), &["private", &w]);
     assert_eq!(rc, Some(0), "{v}");
-    assert!(l.h.path("slowtmux").is_dir());
+    // the slowed call was made: otherwise this tested nothing (audit)
+    assert!(
+        bin.join("slowed").exists(),
+        "the output counts' call was not slowed"
+    );
 }

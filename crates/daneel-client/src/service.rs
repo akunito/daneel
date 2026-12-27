@@ -2060,7 +2060,7 @@ fn watch(
                 // is taken the other way): a `private` takes the state first, so it never sees an ask whose pane is not yet in `last`
                 // (before, the asks came first and this machine's output counts, a tmux call, ran between: pane_gone, tests/asks.rs
                 // a_mark_asked_as_its_ask_is_shown_finds_the_pane)
-                keep_asks(toasting, log, &host.name, |i| {
+                let saves = see_asks(toasting, log, &host.name, |i| {
                     i.see_at(&host.name, &r, unix_now(), since_boot())
                 });
                 keep_answer(&mut held, r, snoozed, came_back, resumed, back, unix_now());
@@ -2072,6 +2072,7 @@ fn watch(
                 resumed = false;
                 person = None;
                 drop(held);
+                saves.save(toasting, log);
                 // this machine's asks that no longer draw are doubted (asks.rs DOUBT_AFTER): one tmux call a poll, only while one is open; after
                 // the state's lock, which no tmux call is made under
                 if host.local
@@ -2303,12 +2304,12 @@ fn output_counts(config: &Config) -> Option<Vec<(u32, u64)>> {
 
 /// A poll's news for the ask inbox: what opened or closed logged, by host and pane number only, and the file written again when the set
 /// changed (by generation, so two hosts' writes keep their order).
-fn keep_asks(
+fn see_asks(
     toasting: &Toasting,
     log: &Log,
     host: &str,
     f: impl FnOnce(&mut crate::asks::Inbox) -> (Vec<crate::asks::Event>, bool),
-) {
+) -> Saves {
     let (write, marks) = {
         let mut inbox = lock(&toasting.asks);
         let (events, changed) = f(&mut inbox);
@@ -2387,15 +2388,40 @@ fn keep_asks(
         // a window mark of a server that has ended (private.rs `server_seen`)
         (write, inbox.marks.take_write())
     };
-    // outside the inbox's lock: the fsync would hold up the socket's `asks`
-    if let Some(Err(e)) = write.map(|w| lock(&toasting.asks_written).write(w)) {
-        lock(log).event(
-            Level::Warn,
-            "ask.save_failed",
-            &[("error", Value::Str(format!("{:?}", e.kind())))],
-        );
+    Saves { write, marks }
+}
+
+/// The inbox's and the marks' files that a change of the inbox left to write: written by `save`, outside every lock but their own (each is
+/// a temporary file, an fsync and a rename: under a host's state they held up `ls`, `status` and `daneel asks`, the audit of the asks under the
+/// state's lock).
+struct Saves {
+    write: Option<(u64, String, PathBuf)>,
+    marks: Option<(u64, String, PathBuf)>,
+}
+
+/// `see_asks`, then its files written: where no state is held.
+fn keep_asks(
+    toasting: &Toasting,
+    log: &Log,
+    host: &str,
+    f: impl FnOnce(&mut crate::asks::Inbox) -> (Vec<crate::asks::Event>, bool),
+) {
+    see_asks(toasting, log, host, f).save(toasting, log);
+}
+
+impl Saves {
+    fn save(self, toasting: &Toasting, log: &Log) {
+        let Saves { write, marks } = self;
+        // outside the inbox's lock: the fsync would hold up the socket's `asks`
+        if let Some(Err(e)) = write.map(|w| lock(&toasting.asks_written).write(w)) {
+            lock(log).event(
+                Level::Warn,
+                "ask.save_failed",
+                &[("error", Value::Str(format!("{:?}", e.kind())))],
+            );
+        }
+        save_marks(toasting, log, marks);
     }
-    save_marks(toasting, log, marks);
 }
 
 /// The private marks' file written again (outside the inbox's lock), when they changed. A failed write leaves them to be written at the next
@@ -2496,7 +2522,7 @@ fn asks_in(
         _ => (None, false),
     };
     let withhold = withheld(config, place(hosts, states, caller));
-    // the inbox's lock apart from the hosts': it is never taken under one
+    // the inbox's lock apart from the hosts': the order is a state, then the inbox (the poll loop's see_asks), never the other way
     let questions = if ask_text {
         let privacy = lock(&toasting.asks).privacy();
         questions(hosts, states, &privacy)
@@ -3387,7 +3413,7 @@ fn answer(
         _ => return Ok(()),
     }
     let (now, limit) = (since_boot(), age_limit(config));
-    // before the hosts' states: the inbox's lock is never taken under one
+    // before the hosts' states, let go first: the order is a state, then the inbox (the poll loop's see_asks), never the other way
     let privacy = ask_text.then(|| lock(&toasting.asks).privacy());
     let report = {
         let held: Vec<_> = states.iter().map(lock).collect();
@@ -3948,7 +3974,7 @@ fn panel_text(
     ask_text: bool,
 ) -> String {
     let (now, limit) = (since_boot(), age_limit(config));
-    // before the hosts' states: the inbox's lock is never taken under one
+    // before the hosts' states, let go first: the order is a state, then the inbox (the poll loop's see_asks), never the other way
     let (reviews, privacy) = {
         let inbox = lock(&toasting.asks);
         (inbox.reviews(), ask_text.then(|| inbox.privacy()))
