@@ -9,7 +9,7 @@
   │ spc Peek                                                │ow |
   │ S   Send a file…                                        │ow |
   │ m   Move to ▸       not built yet                       │   |
- h│ f   Fork here…      not built yet                       │⧗1 |
+ h│ f   Fork here       forking is off: set sync.command    │⧗1 |
   │ c   Continue here   continuing is off: set sync.command │ow |
   │ r   Rename…                                             │   |
  h│ x   Mark seen       it is not done                      │ 5…|
@@ -34,7 +34,7 @@ eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrppppppmeee|
 eempnnnpppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
 eempnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
 eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrpppppppppppppppppppppppmeee|
-esmpqpppqqqqqqqqqqpppppprrrrrrrrrrrrrpppppppppppppppppppppppmtte|
+esmpqpppqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrppppmtte|
 eempqpppqqqqqqqqqqqqqppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmgge|
 eempnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmeee|
 esmpqpppqqqqqqqqqppppppprrrrrrrrrrrrrrppppppppppppppppppppppmggg|

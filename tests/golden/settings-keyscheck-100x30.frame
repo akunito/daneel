@@ -14,8 +14,8 @@
  layers, last wins      panel.keys.down ["t"]    local.toml  local    TOML, to a file you name      |
  default                panel.keys.up   Up k     default     machine  import: a file's keys become  |
  config.toml            panel.keys.move m                             pending changes, as a diff;   |
- config.d/*             panel.keys.fork f                             checked like keys you press   |
- machine.host-a         panel.keys.wake w                                                           |
+ config.d/*             panel.keys.wake w                             checked like keys you press   |
+ machine.host-a                                                                                     |
  local.toml                                                                                         |
                                                                                                     |
                                                                                                     |
@@ -46,7 +46,7 @@ acccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaacccccaaaacccccccccc
 acccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccaaaaacccccccaaaaacccccccaaccccccccccccccccccccccccccccaa|
 acccccccccccaaaaaaaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
 accccccccccaaaaaaaaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
-accccccccccccccaaaaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|

@@ -11,8 +11,8 @@
  Plugins          0     panel.keys.down ["t"]    local.toml  local    files                         |
  Advanced         0     panel.keys.up   Up k     default     machine  e export… P import…           |
                         panel.keys.move m                             export: the keys section, as  |
- layers, last wins      panel.keys.fork f                             TOML, to a file you name      |
- default                panel.keys.wake w                             import: a file's keys become  |
+ layers, last wins      panel.keys.wake w                             TOML, to a file you name      |
+ default                                                              import: a file's keys become  |
  config.toml                                                          pending changes, as a diff;   |
  config.d/*                                                           checked like keys you press   |
  machine.host-a                                                                                     |
@@ -43,7 +43,7 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaacccccaaaabbbbbaaaaa
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccaaaaacccccccaaaaacccccccaacccccccccccccccccccaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|
 acccccccccccccccccaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccaaaaaa|
-acccccccaaaaaaaaaaaaaaaacccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|
+acccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|
 acccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
 accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
 accccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
