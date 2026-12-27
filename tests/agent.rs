@@ -5136,3 +5136,35 @@ while :; do sleep 0.1; done
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// close-moved where the moved tab is the server's last window: the kill ends that session (measured on 3.8a: the read after it says `no
+/// current target`, exit 1), and a closed tab is said closed, not an error.
+#[test]
+fn close_moved_says_closed_of_the_servers_last_window() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-cmlast");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    s.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    s.ok(&["respawn-pane", "-k", "-t", "lab:0", "true"]);
+    s.wait(
+        &["display-message", "-p", "-t", "lab:0", "#{pane_dead}"],
+        |o| o.trim() == "1",
+    );
+    let p = s.ok(&["display-message", "-p", "-t", "lab:0", "#{pane_id}"]);
+    let p = p.trim().trim_start_matches('%');
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p}"),
+        "@daneel_moving",
+        "nonce0021:1:-",
+    ]);
+    assert_eq!(
+        mark(s.sock(), &["close-moved", id, p, SID, "nonce0021"]),
+        (Some(0), "OK closed\n".into())
+    );
+}

@@ -1829,6 +1829,12 @@ close_moved_on() {
 		"kill-window -t %$4" \; \
 		list-panes -a -f "#{==:#{pane_id},%$4}" -F 'still')
 	rc=$?
+	# the server's last window: the kill ended its last session, and the read after it says so (measured on 3.8a: the id and `no current
+	# target`, exit 1; stderr's line came first in 18 of 60 under load, so either order): that tab is closed
+	if [ "$rc" -eq 1 ] && { [ "$found" = "$server${NL}no current target" ] || [ "$found" = "no current target${NL}$server" ]; }; then
+		printf 'OK closed\n'
+		exit 0
+	fi
 	mark_found || return 1
 	case $found_rest in still*)
 		end_restore "$1" "$2" "$4" "$own"
