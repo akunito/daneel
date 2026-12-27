@@ -1761,11 +1761,14 @@ save_filter_verb() {
 	file=$1
 	[ -f "$file" ] || fail no_file 2
 	tab=$(printf '\t')
-	save_filter_views
-	# a tab's group is the bar's, not the session's: written first, so that no failure below leaves an older save's groups; when it cannot be
-	# written, the save stands and the record goes (none comes back)
-	save_filter_groups || :
-	tmp=$(mktemp "$file.XXXXXX") || fail filter_failed
+	# the server and the file before and after: a server gone or changed, or a file another save rewrote meanwhile, and this save is not
+	# checked (save_filter_unchecked)
+	if ! server=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) || ! save_filter_views || ! sum=$(cksum <"$file"); then
+		views=
+		own=
+		save_filter_unchecked "$file"
+	fi
+	filtered=$(mktemp "$file.XXXXXX") || fail filter_failed
 	# shellcheck disable=SC2016 # awk's own fields
 	if ! VIEWS=$views OWN=$own awk -F "$tab" -v OFS="$tab" '
 		BEGIN {
@@ -1785,13 +1788,37 @@ save_filter_verb() {
 		$1 == "grouped_session" && (viewed($2) || viewed($3)) { next }
 		$1 == "state" { if (viewed($2)) $2 = ""; if (viewed($3)) $3 = "" }
 		{ print }
-	' "$file" >"$tmp"; then
-		rm -f "$tmp"
+	' "$file" >"$filtered"; then
+		rm -f "$filtered"
 		fail filter_failed
 	fi
-	mv "$tmp" "$file" || fail filter_failed
+	if ! again=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) || [ "$again" != "${server-}" ] ||
+		[ "$(cksum <"$file")" != "${sum-}" ]; then
+		save_filter_unchecked "$file" "$filtered"
+	fi
+	# (`filtered`, not `tmp`: save_filter_groups has a tmp of its own)
+	# a tab's group is the bar's, not the session's: written before the layout, so that no failure below leaves an older save's groups; when it
+	# cannot be written, the save stands and the record goes (none comes back)
+	save_filter_groups || :
+	mv "$filtered" "$file" || fail filter_failed
 	save_filter_record || fail record_failed
 	exit 0
+}
+
+# A save that cannot be checked (tmux killed during it: a `run-shell -b` job outlives the server and its tmux calls fail, measured on 3.8a;
+# or the server or the file changed meanwhile) is made the same as the last one: resurrect drops a new save that is the same as `last`
+# (save.sh, checked), so its views do not come back as plain shells named after their host, and the records stay matched with last
+# (plans' recovery F1, S1). It ends the filter. With no last, it returns: the save is filtered as well as it can be, by the views'
+# session names alone (as before), as it does when last cannot be copied. A second argument: the filter's own temporary file, removed.
+save_filter_unchecked() {
+	last=${1%/*}/last
+	[ -f "$last" ] || return 0
+	u=$(mktemp "$1.XXXXXX") || return 0
+	if cp "$last" "$u" && mv "$u" "$1"; then
+		[ -z "${2-}" ] || rm -f "$2"
+		fail save_unchecked
+	fi
+	rm -f "$u"
 }
 
 # R1b restore (r1b-2a): the view tabs this save leaves out, for `restored` to bring back after resurrect's restore. A first line `#`, TAB and
@@ -2133,8 +2160,8 @@ view_session() {
 
 # this server's view panes (session, window, pane) and the windows with a pane of their own
 save_filter_views() {
-	views=$(tmux list-panes -a -f "#{m/r:$VIEW_COMMAND,#{pane_start_command}}" -F "#{session_name}$tab#{window_index}$tab#{pane_index}" 2>/dev/null)
-	own=$(tmux list-panes -a -f "#{!:#{m/r:$VIEW_COMMAND,#{pane_start_command}}}" -F "#{session_name}$tab#{window_index}" 2>/dev/null)
+	views=$(tmux list-panes -a -f "#{m/r:$VIEW_COMMAND,#{pane_start_command}}" -F "#{session_name}$tab#{window_index}$tab#{pane_index}" 2>/dev/null) &&
+		own=$(tmux list-panes -a -f "#{!:#{m/r:$VIEW_COMMAND,#{pane_start_command}}}" -F "#{session_name}$tab#{window_index}" 2>/dev/null)
 }
 
 # resurrect's pane contents archive (post-save-all): the members of views go, `./pane_contents/pane-SESSION:WINDOW.PANE`
@@ -2145,7 +2172,8 @@ save_filter_contents() {
 
 	[ -f "$archive" ] || exit 0
 	tab=$(printf '\t')
-	save_filter_views
+	# a server gone: only the views' own sessions go, by name (no last to fall back on for an archive)
+	save_filter_views || views=
 	dir=$(mktemp -d "$archive.XXXXXX") || fail filter_failed
 	# each side of a pipe checked: a corrupt archive is left as it is
 	if ! gzip -d <"$archive" >"$dir.tar" || ! tar xf "$dir.tar" -C "$dir"; then

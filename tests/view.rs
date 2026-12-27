@@ -2677,3 +2677,58 @@ fn a_hand_written_groups_record_is_taken_only_whole() {
     assert_eq!(group("lab:3"), "ours");
     assert_eq!(group("lab:7"), "0");
 }
+
+/// A save the filter cannot check (tmux killed during it: its tmux calls fail) is made the same as resurrect's `last`, which resurrect then
+/// drops, so its views do not come back as plain shells and the records stay matched with last. Before, the views' rows stayed in the save
+/// as plain ones (recovery F1). With no last, the save is filtered by the views' session names alone, as before.
+#[test]
+fn a_save_that_cannot_be_checked_is_the_last_one_again() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vsavegone", AGENT);
+    let dir = t.there.root().join("resurrect");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let before = "pane\twork\t0\t1\t:*\t0\tt\t:/\t1\tvim\t:vim x\nwindow\twork\t0\t:w\t1\t:*\tlayout\t:\nstate\twork\t\n";
+    std::fs::write(dir.join("tmux_resurrect_1.txt"), before).expect("write");
+    // a view pane in a session of its own, beside a pane of here: the rows that come back as shells when they stay
+    let now = "pane\twork\t0\t1\t:*\t0\tt\t:/\t1\tvim\t:vim x\npane\twork\t1\t1\t:*\t0\tt\t:/\t1\tssh\t:daneel view host-b 1-2 3\n\
+               pane\t_dnl_7\t0\t1\t:*\t0\tt\t:/\t1\tcat\t:cat\nwindow\twork\t0\t:w\t1\t:*\tlayout\t:\nstate\twork\t\n";
+    let file = dir.join("tmux_resurrect_2.txt");
+    let gone = t.there.root().join("gone");
+    let run = |file: &std::path::Path| {
+        // a socket that is no server's: the lab's own path, never the default one
+        let line = format!(
+            "TMUX='{},1,0' sh {} save-filter '{}'; echo rc $?",
+            gone.display(),
+            t.agent.display(),
+            file.display()
+        );
+        let o = t.there.sh(&line);
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    // no last: filtered by the names alone, as before
+    std::fs::write(&file, now).expect("write");
+    let said = run(&file);
+    let kept = std::fs::read_to_string(&file).expect("read");
+    assert!(!kept.contains("_dnl_7"), "{kept}");
+    assert!(kept.contains("vim x"), "{kept}");
+    assert!(!said.contains("save_unchecked"), "{said}");
+    // with last: the save is last's again, and the filter says so
+    std::os::unix::fs::symlink("tmux_resurrect_1.txt", dir.join("last")).expect("symlink");
+    std::fs::write(&file, now).expect("write");
+    let said = run(&file);
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("read"),
+        before,
+        "{said}"
+    );
+    assert!(said.contains("ERR save_unchecked"), "{said}");
+    // nothing of the filter's is left beside it
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .expect("dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("tmux_resurrect_2.txt."))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
