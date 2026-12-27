@@ -27,6 +27,9 @@ const HELP: &str = "\
 usage: daneel [--json] [--config FILE] COMMAND
 
   ls [--format fzf]       list the tmux panes of every host
+  find [WORDS…]           the conversations of every host that hold every word (case ignored), newest first: host, time, folder and a
+                          line of its text, secrets taken out; one open in a pane says where (live: HOST SERVER PANE, as open takes
+                          them); no WORDS: every conversation; a host that was not read, or not all of it, is said (--json too)
   group set NAME [WINDOW…] tabs of this tmux in a group, moved after the group's last tab; WINDOW: @ and its number (default: the current one);
                           NAME: 1 to 24 characters, no blank at an end, no control or invisible character, # or %
   group clear [WINDOW…]   take the tabs out of their groups
@@ -701,6 +704,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["theme", "check"] => Ok(daneel_client::theme_check(&load(a)?).into()),
         #[cfg(feature = "client")]
         ["ls"] => list(a),
+        #[cfg(feature = "client")]
+        ["find", words @ ..] => find(a, words),
         #[cfg(feature = "client")]
         ["status"] => status(a),
         #[cfg(feature = "client")]
@@ -3646,6 +3651,40 @@ fn list(a: &Args) -> Result<Output, Error> {
         out.text = p;
     }
     Ok(out)
+}
+
+/// `daneel find [WORDS…]`: every enabled host at once (daneel_client::find), and beside it where each found one is live: from the running
+/// service's list, else one `ls` of the hosts; that list failing leaves every one not live, and the finds are said all the same.
+#[cfg(feature = "client")]
+fn find(a: &Args, words: &[&str]) -> Result<Output, Error> {
+    let config = load(a)?;
+    let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+    if !daneel_client::find::words_ok(&words) {
+        return Err(usage(daneel_client::find::WORDS_RULE));
+    }
+    let runtime = runtime();
+    let live = || {
+        runtime
+            .as_deref()
+            .and_then(|r| daneel_client::cached(&config, r))
+            .or_else(|| daneel_client::list(&config, runtime.as_deref()).ok())
+    };
+    let (found, list) = std::thread::scope(|s| {
+        let list = std::thread::Builder::new().spawn_scoped(s, live);
+        let found = daneel_client::find::search(&config, &words);
+        // no thread for it: after the search, on this one
+        let list = match list {
+            Ok(t) => t.join().ok().flatten(),
+            Err(_) => live(),
+        };
+        (found, list)
+    });
+    let mut found = found?;
+    if let Some(l) = list {
+        found.live_in_list(&l.json);
+    }
+    let offset = daneel_client::utc_offset();
+    Ok(found.report(unix_now(), offset).into())
 }
 
 #[cfg(feature = "client")]

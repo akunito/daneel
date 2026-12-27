@@ -152,27 +152,16 @@ fn keep(last: &Last) -> Result<(), Error> {
     write_whole(&file, &last.text()).map_err(at)
 }
 
-/// `24 Dec`, of seconds since 1970 east of UTC by `offset` (days to a civil date: days_from_civil).
-fn day(at: u64, offset: i64) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let z = (at as i64).saturating_add(offset).div_euclid(86_400) + 719_468;
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    format!("{d} {}", MONTHS[(m - 1).clamp(0, 11) as usize])
-}
-
 /// The line of doctor and of the settings popup.
 pub fn line(last: Option<&Last>, offset: i64) -> String {
     let Some(l) = last else {
         return "Shift+click: not checked: run daneel terminal check".to_owned();
     };
-    let (what, on, run) = (l.terminal(), day(l.at, offset), "daneel terminal check");
+    let (what, on, run) = (
+        l.terminal(),
+        crate::clock::day(l.at as i64, offset),
+        "daneel terminal check",
+    );
     match l.answer {
         Answer::Reached => format!("Shift+click: reached in {what}, {on}"),
         Answer::NotReached => format!("Shift+click: not reached in {what}, {on}: run {run}"),
