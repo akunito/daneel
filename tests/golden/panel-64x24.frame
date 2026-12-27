@@ -13,7 +13,7 @@
   ⧗ main:1 editor        vim · an editor                    now |
     a session with qui…  agent                                  |
  host-b ◐ stale, seen 5m ago · the host did not answer within 5…|
-  ⧗ 1 vim                vim  ⑂ same folder as agent        now |
+  ⧗ 1 vim                vim  ⑂ same folder as 0 agent      now |
  host-c … not known yet                                         |
  host-d ● no tmux server                                        |
  host-e ● ?3                                              ✗1 ✓1 |
@@ -38,7 +38,7 @@ ennnnnneoeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeejeemmeooeppe|
 eepeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 ennnnnnepeppppppppppppppppppgggggggggggggggggggggggggggggggggggg|
-eepegggggeeeeeeeeeeeeeeeegggeeggggggggggggggggggggggeeeeeeeeggge|
+eepegggggeeeeeeeeeeeeeeeegggeeggggggggggggggggggggggggeeeeeeggge|
 ennnnnnegggggggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 ennnnnneoeggggggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 ennnnnneoeggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeemmeooe|

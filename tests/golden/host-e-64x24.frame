@@ -2,9 +2,9 @@
  /  @host-e                               2 of 9   all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
  NEED YOU · asks, errors, done · oldest first                   |
-◆ ✗ host-e 0 agent   error  ⑂ same folder as agent              |
+◆ ✗ host-e 0 agent   error                                      |
        host-e · /srv/example · agent                            |
-  ✓ host-e 0 agent   done  ⑂ same folder as agent           now |
+  ✓ host-e 0 agent   done                                   now |
                                                                 |
  host-e ● ?3                                              ✗1 ✓1 |
                                                                 |
@@ -27,13 +27,11 @@ abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfghhhhhhfffffffffffffffffffffffffffffffiiiiiifdjjjjjdkdldmdnd|
 oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
 dppppppppqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqddddddddddddddddddd|
-rstsuuuuuusuuuuuuussssssssssvvvvvvvvvvvvvvvvvvvvvvssssssssssssss|
+rstsuuuuuusuuuuuuussssssssssssssssssssssssssssssssssssssssssssss|
 dddddddqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdddddddddddddddddddddddddddd|
-ddmdwwwwwwdwwwwwwwdddddddddqqqqqqqqqqqqqqqqqqqqqqdddddddddddqqqd|
+ddmdvvvvvvdvvvvvvvddddddddddddddddddddddddddddddddddddddddddqqqd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dwwwwwwdmdqqddddddddddddddddddddddddddddddddddddddddddddddlldmmd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dvvvvvvdmdqqddddddddddddddddddddddddddddddddddddddddddddddlldmmd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
@@ -46,7 +44,9 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-fxfiiiiiiixfiiiiiiixfiiiiiiiiixfiiiiiiiiiiiiiiiiiiiiifffffffffff|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+fwfiiiiiiiwfiiiiiiiwfiiiiiiiiiwfiiiiiiiiiiiiiiiiiiiiifffffffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -69,6 +69,5 @@ r: fg=#c49bff bg=#2a3242
 s: fg=#c9d1dc bg=#2a3242
 t: fg=#f27a80 bg=#2a3242
 u: fg=#c9d1dc bg=#2a3242 bold
-v: fg=#949dad bg=#2a3242
-w: fg=#c9d1dc bg=#171b23 bold
-x: fg=#c9d1dc bg=#1b2029 bold
+v: fg=#c9d1dc bg=#171b23 bold
+w: fg=#c9d1dc bg=#1b2029 bold
