@@ -51,7 +51,7 @@ mod tests {
 
     /// No field pops by itself: a new one would know Backspace alone again. The ones that are left are no text: the wizard's step back, a key
     /// that is captured (a panel key, and a prefix key), and the name of Backspace. rename.rs has a cursor inside the text, and tests of its own;
-    /// props.rs is tests.
+    /// props.rs and the *_tests.rs files are tests.
     #[test]
     fn every_field_erases_by_it() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -59,7 +59,9 @@ mod tests {
         for f in std::fs::read_dir(dir).expect("src") {
             let f = f.expect("file").path();
             let name = f.file_name().expect("name").to_string_lossy().into_owned();
-            if ["erase.rs", "rename.rs", "props.rs"].contains(&&*name) {
+            if ["erase.rs", "rename.rs", "props.rs"].contains(&&*name)
+                || name.ends_with("_tests.rs")
+            {
                 continue;
             }
             let text = std::fs::read_to_string(&f).expect("text");
