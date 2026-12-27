@@ -1782,6 +1782,13 @@ fn a_host_whose_agent_stays_gone_is_renewed_once() {
     std::fs::remove_file(l.h.path("host-a/bin/daneel-agent"))
         .expect("take the agent away for good");
     l.wait("host-a down", |v| !ok(v, "host-a"));
+    // Renewed on the way down: once, or twice when the usage thread's ask found the agent gone at the same moment as a poll. Once down, a
+    // renewal needs a connection whose agent answered, and none has: no stop over the later failing polls (one each before the repair).
+    assert!(
+        stops() > before,
+        "the connection whose agent answered was not renewed"
+    );
+    let before = stops();
     // the polls of a host that is down, with the backoff's tries (reconnect.max_s defaults above this): some more failing polls
     let n = l.calls("host-a");
     let t = Instant::now();
@@ -1794,8 +1801,82 @@ fn a_host_whose_agent_stays_gone_is_renewed_once() {
         l.calls("host-a") - n
     );
     assert_eq!(
-        stops() - before,
+        stops(),
+        before,
+        "renewed again for an agent that stays gone"
+    );
+}
+
+/// An agent that answers with an ERR line (here: its tmux frozen) is an agent that answered: a deploy that takes it away under that
+/// connection still gets its renewal (the audit of the repair above: recording only good answers lost it).
+#[test]
+fn an_agent_that_answered_an_error_is_renewed_at_its_deploy() {
+    // a host whose agent keeps failing is tried on the reconnect backoff: kept at its shortest (10 s), so that polls go on through the test
+    let Some(l) = Lab::with("rn-e", r#"{"interval_ms":500}"#, &[], |_| {
+        r#","reconnect":{"max_s":10}"#.to_owned()
+    }) else {
+        return;
+    };
+    let log = l.h.path("calls");
+    let script = format!(
+        "#!/bin/sh\n{USAGE_MARK}o=; for a; do [ \"$a\" = -O ] && o=' O'; done\nfor a; do case $a in host-?) echo \"$a$u$o\" >>'{}' ;; esac; done\nexec ssh \"$@\"\n",
+        log.display()
+    );
+    daneel_lab::write_program(&l.h.path("ssh"), &script);
+    // the agent's own wait for tmux (default 4 s) under the poll's: a frozen tmux is then the agent's ERR tmux_timeout, not a poll that ends
+    force_command(
+        &l,
+        "host-a",
+        "DANEEL_TMUX_SOCKET=",
+        "DANEEL_TMUX_TIMEOUT=1 DANEEL_TMUX_SOCKET=",
+    );
+    let _s = l.service();
+    l.wait("both hosts", served);
+    assert_eq!(
+        control_sockets(&l, "host-a").len(),
         1,
-        "renewed more than once for an agent that stays gone"
+        "no shared connection: this tests nothing"
+    );
+    let stops = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| *l == "host-a O")
+            .count()
+    };
+    let _frozen = l.h.freeze_tmux("host-a");
+    l.wait("host-a's agent answering ERR", |v| {
+        host(v, "host-a")
+            .and_then(|h| h.get("error"))
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.contains("tmux_timeout"))
+    });
+    let quiet = stops();
+    let n = l.calls("host-a");
+    l.wait("two polls answered by the agent", |_| {
+        l.calls("host-a") >= n + 2
+    });
+    // an agent that answers ERR is there: its connection is not renewed at every poll (each ERR was taken for a missing agent, 2026-12-27)
+    assert_eq!(stops(), quiet, "renewed while its agent answered ERR");
+    let before = stops();
+    let d = l.h.path("host-a");
+    std::fs::create_dir(d.join("bin2")).expect("mkdir bin2");
+    std::fs::copy(d.join("bin/daneel-agent"), d.join("bin2/daneel-agent")).expect("copy the agent");
+    force_command(
+        &l,
+        "host-a",
+        &format!("PATH={}/bin:", d.display()),
+        &format!("PATH={}/bin2:", d.display()),
+    );
+    std::fs::remove_file(d.join("bin/daneel-agent")).expect("take the old agent away");
+    let t = Instant::now();
+    // the next try comes within the backoff's 10 s at most
+    while stops() == before && t.elapsed() < Duration::from_secs(25) {
+        std::thread::sleep(Duration::from_millis(100)); // sleep: between two looks at the call log
+    }
+    assert!(
+        stops() > before,
+        "the connection whose agent answered an error was not renewed at its deploy"
     );
 }

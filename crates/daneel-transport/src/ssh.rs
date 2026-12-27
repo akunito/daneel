@@ -187,16 +187,14 @@ impl<'a> Ssh<'a> {
                 known = made.is_some() && self.answered_at(s) == made;
             }
         }
-        let (answer, gone) = self.call_once(host, verb);
-        let answer = if known && gone && reads {
+        let (mut answer, mut heard) = self.call_once(host, verb);
+        if known && answer.is_err() && heard == Some(false) && reads {
             // the program that connection runs is gone (a deploy collected it): the next call makes a new connection, and the host is not called down for it
             self.retire(host);
-            self.call_once(host, verb).0
-        } else {
-            answer
-        };
+            (answer, heard) = self.call_once(host, verb);
+        }
         if let Some(s) = &socket {
-            self.note_answer(s, answer.is_ok());
+            self.note_answer(s, heard == Some(true));
         }
         answer
     }
@@ -209,7 +207,7 @@ impl<'a> Ssh<'a> {
             .copied()
     }
 
-    /// After a call: the connection at `socket` now (maybe made by that call) answered with an agent, or did not.
+    /// After a call: the connection at `socket` now (maybe made by that call) answered with an agent (an ERR line too), or did not.
     fn note_answer(&self, socket: &Path, agent: bool) {
         let made = agent
             .then(|| std::fs::symlink_metadata(socket).ok()?.modified().ok())
@@ -230,8 +228,9 @@ impl<'a> Ssh<'a> {
         }
     }
 
-    /// One call; and whether what answered was no agent at all (a shell's 126/127, or no DANEEL line): the program the connection runs is gone.
-    fn call_once(&self, host: &Host, verb: &str) -> (Result<Reply, Error>, bool) {
+    /// One call; and, when the call ran to its end, whether an agent answered (`Some(false)`: a shell's 126/127, or no DANEEL line: the program
+    /// the connection runs is gone). An agent's ERR line is an agent that answered.
+    fn call_once(&self, host: &Host, verb: &str) -> (Result<Reply, Error>, Option<bool>) {
         let nonce = nonce();
         let mut c = self.command(host);
         let (call, input) = if host.streamed {
@@ -242,7 +241,7 @@ impl<'a> Ssh<'a> {
                 .map_err(|e| Error::new(Code::Spawn, format!("cannot prepare the agent: {e}")));
             let script = match script {
                 Ok(s) => s,
-                Err(e) => return (Err(e), false),
+                Err(e) => return (Err(e), None),
             };
             (quote::join(["sh", "-s", "--", verb, &nonce]), script.into())
         } else {
@@ -254,11 +253,10 @@ impl<'a> Ssh<'a> {
             Ok(f) => {
                 // 255 is ssh's own failure, unless the remote command chose it: with a working connection, ssh has nothing to fail at.
                 if f.status.code() == Some(255) && !self.connected(host) {
-                    return (Err(failure(&String::from_utf8_lossy(&f.stderr))), false);
+                    return (Err(failure(&String::from_utf8_lossy(&f.stderr))), None);
                 }
                 let a = answer(&f, &nonce, &host.name).map_err(|e| placed(e, &host.name));
-                let gone = a.is_err() && no_agent(&f);
-                return (a, gone);
+                return (a, Some(!no_agent(&f)));
             }
             Err(RunError::Spawn(e)) => Err(Error::new(
                 Code::Spawn,
@@ -281,7 +279,7 @@ impl<'a> Ssh<'a> {
                 format!("cannot read ssh's output: {e}"),
             )),
         };
-        (result, false)
+        (result, None)
     }
 
     /// Whether there is a shared connection and it works.
@@ -1103,7 +1101,15 @@ pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Err
 
 /// What answered was no agent: a shell that found no such program (126, 127), or no DANEEL line in what came back.
 fn no_agent(f: &Finished) -> bool {
-    matches!(f.status.code(), Some(126 | 127)) || !f.stdout.windows(7).any(|w| w == b"DANEEL ")
+    if matches!(f.status.code(), Some(126 | 127)) {
+        return true;
+    }
+    // An agent that fails says `ERR <code>` as its first line and nothing more (agent `fail`; daneel-proto `parse` reads it the same way)
+    let first = f.stdout.split(|b| *b == b'\n').next().unwrap_or_default();
+    if let Some(code) = first.strip_prefix(b"ERR ") {
+        return !std::str::from_utf8(code).is_ok_and(|c| daneel_proto::is_token(c, 64));
+    }
+    !f.stdout.windows(7).any(|w| w == b"DANEEL ")
 }
 
 /// Whether a connection made at `t` is past `age` at `now`; one whose time cannot be read is not, one made after now (the clock was set back) is:
@@ -1809,6 +1815,10 @@ mod tests {
         assert!(no_agent(&f(127, b"")));
         assert!(no_agent(&f(126, b"DANEEL 1 x y UP\n")));
         assert!(no_agent(&f(1, b"sh: line 1: something\n")));
+        // an agent's own failure is its first line ERR and a code (agent `fail`): it answered
+        assert!(!no_agent(&f(1, b"ERR tmux_timeout\n")));
+        assert!(no_agent(&f(1, b"ERR not one code\n")));
+        assert!(no_agent(&f(127, b"ERR tmux_timeout\n")));
         assert!(!no_agent(&f(2, b"DANEEL 1 0.0.0 hello ERR bad_nonce\n")));
         assert!(!no_agent(&f(0, b"DANEEL 1 0.0.0 hello UP\nEND n\n")));
     }
