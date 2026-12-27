@@ -14,19 +14,19 @@
  host-a ● here · in no group                                                                     ⧗1 |
   ⧗ 6 notes   /srv/example/notes  claude                                                        now |
  host-b ● · in no group                                                                             |
-  ╭─ 3 selected ────────────────────────────────────────────────────────╮                           |
-  │     1 of another machine left out: these act on this machine's tabs │                           |
-  ├─────────────────────────────────────────────────────────────────────┤                           |
-  │ x   Mark seen                                                       │                           |
-  │ z   Snooze 15 m                                                     │                           |
-──│ e   Export as ▸                                                     │───────────────────────────|
- p├─────────────────────────────────────────────────────────────────────┤                           |
- l│ X   Close…                                                          │                           |
-  │ R   Restart…                                                        │                           |
-  ├─────────────────────────────────────────────────────────────────────┤                           |
-  │ g   Put in group…                                                   │                           |
-  │ esc End the selection                                               │                           |
-  ╰─────────────────────────────────────────────────────────────────────╯                           |
+  ╭─ 3 selected ─────────────────────────────────────────────────────────╮                          |
+  │     1 of another machine left out but for Put in group… and Take out │                          |
+  ├──────────────────────────────────────────────────────────────────────┤                          |
+  │ x   Mark seen                                                        │                          |
+  │ z   Snooze 15 m                                                      │                          |
+──│ e   Export as ▸                                                      │──────────────────────────|
+ p├──────────────────────────────────────────────────────────────────────┤                          |
+ l│ X   Close…                                                           │                          |
+  │ R   Restart…                                                         │                          |
+  │ g   Put in group…                                                    │                          |
+  │ o   Take out of the group                                            │                          |
+  │ esc End the selection                                                │                          |
+  ╰──────────────────────────────────────────────────────────────────────╯                          |
  ⏎ do it   ↑↓ choose   esc back to the list                                                         |
 
 abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccddddddeeaaaaaa|
@@ -45,19 +45,19 @@ fsfzzzqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffff
 frrrrrrfmfqqqqfqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffnnf|
 ffnfffffffffffqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
 frrrrrrfmfqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
-ffAABBBBBBBBBBBBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfffffffffffffffffffffffffff|
-ffAhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihAfffffffffffffffffffffffffff|
-ffAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfffffffffffffffffffffffffff|
-ffAjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjAfffffffffffffffffffffffffff|
-ffAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhAfffffffffffffffffffffffffff|
-ooAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhAooooooooooooooooooooooooooo|
-CDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACCCCCCCCCCCCCCCCCCCCCCCCCCC|
-CDAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACCCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAhBBBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACCCCCCCCCCCCCCCCCCCCCCCCCCC|
+ffAABBBBBBBBBBBBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAffffffffffffffffffffffffff|
+ffAhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihAffffffffffffffffffffffffff|
+ffAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAffffffffffffffffffffffffff|
+ffAjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjAffffffffffffffffffffffffff|
+ffAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhAffffffffffffffffffffffffff|
+ooAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhAoooooooooooooooooooooooooo|
+CDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACCCCCCCCCCCCCCCCCCCCCCCCCC|
+CDAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAhBBBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACCCCCCCCCCCCCCCCCCCCCCCCCC|
 hEhiiiiihhhEEhiiiiiihhhEEEhiiiiiiiiiiiiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
 
 a: fg=#c9d1dc bg=#211b30
