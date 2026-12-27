@@ -1748,3 +1748,54 @@ fn a_shared_connection_whose_agent_is_gone_is_renewed_at_once() {
         std::thread::sleep(Duration::from_millis(50)); // sleep: between two looks at the service's answer
     }
 }
+
+/// The renewal at a missing agent is for a connection whose agent answered before and then went (a deploy): one renewal, then the host is down
+/// as before. A host whose agent stays gone is not renewed at every poll: each renewal is two more ssh runs (`-O stop` and a new master), and
+/// a host parked for a person was tried more than its rule allows (2026-12-27, the parked test red at 31 calls against 29).
+#[test]
+fn a_host_whose_agent_stays_gone_is_renewed_once() {
+    let Some(l) = Lab::new("rn-o", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    // every ssh with -O writes "<host> O" in the call log, which `calls` does not count
+    let log = l.h.path("calls");
+    let script = format!(
+        "#!/bin/sh\n{USAGE_MARK}o=; for a; do [ \"$a\" = -O ] && o=' O'; done\nfor a; do case $a in host-?) echo \"$a$u$o\" >>'{}' ;; esac; done\nexec ssh \"$@\"\n",
+        log.display()
+    );
+    daneel_lab::write_program(&l.h.path("ssh"), &script);
+    let _s = l.service();
+    l.wait("both hosts", served);
+    assert_eq!(
+        control_sockets(&l, "host-a").len(),
+        1,
+        "no shared connection: this tests nothing"
+    );
+    let stops = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| *l == "host-a O")
+            .count()
+    };
+    let before = stops();
+    std::fs::remove_file(l.h.path("host-a/bin/daneel-agent"))
+        .expect("take the agent away for good");
+    l.wait("host-a down", |v| !ok(v, "host-a"));
+    // the polls of a host that is down, with the backoff's tries (reconnect.max_s defaults above this): some more failing polls
+    let n = l.calls("host-a");
+    let t = Instant::now();
+    while l.calls("host-a") < n + 4 && t.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(100)); // sleep: between two looks at the call log
+    }
+    assert!(
+        l.calls("host-a") >= n + 2,
+        "too few polls to tell: {}",
+        l.calls("host-a") - n
+    );
+    assert_eq!(
+        stops() - before,
+        1,
+        "renewed more than once for an agent that stays gone"
+    );
+}

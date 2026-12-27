@@ -4,9 +4,11 @@ use daneel_core::config::{Config, Host};
 use daneel_core::{Code, Error, quote};
 use daneel_proto::{Reply, WireError, clean, nonce, parse};
 use daneel_sys::memory_file;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 /// Who uses a connection. Each role has its own. What the user looks at (`view`) is a connection of its own, with the user's own keys: it must not end up
@@ -34,6 +36,8 @@ pub(crate) struct Ssh<'a> {
     role: Role,
     /// Where the control sockets are; `None`: no shared connections.
     control_dir: Option<PathBuf>,
+    /// Each control socket's time when the connection there last answered with an agent: only that connection is renewed at a missing agent.
+    answered: Mutex<HashMap<PathBuf, SystemTime>>,
 }
 
 impl<'a> Ssh<'a> {
@@ -43,6 +47,7 @@ impl<'a> Ssh<'a> {
             role,
             // One that cannot be used safely is the same as none.
             control_dir: runtime.and_then(|r| control_dir(r, role).ok()),
+            answered: Mutex::new(HashMap::new()),
         }
     }
 
@@ -165,30 +170,64 @@ impl<'a> Ssh<'a> {
         }
         // A shared connection that was there before this call: its forced command is the one of when it was made (RENEW_AFTER). A streamed host's
         // agent comes with every call. Only a verb that reads is made again: one that acts must never run twice (none of them comes here today).
+        // Renewed at a missing agent only when the connection there is the one whose agent answered last: a host whose agent stays gone is not
+        // renewed at every poll (two more ssh runs each, and a host parked for a person was tried past its rule: 31 calls against 29, 2026-12-27).
         let reads = matches!(verb, "hello" | "usage") || verb.starts_with("snapshot");
-        let shared = match self.socket(host) {
-            Some(s) if self.role == Role::Ctl && !host.streamed => {
-                match std::fs::symlink_metadata(&s) {
-                    Ok(m) => {
-                        if older_than(m.modified().ok(), SystemTime::now(), RENEW_AFTER) {
-                            self.retire(host);
-                            false
-                        } else {
-                            true
-                        }
-                    }
-                    Err(_) => false,
-                }
+        let socket = self
+            .socket(host)
+            .filter(|_| self.role == Role::Ctl && !host.streamed);
+        let mut known = false;
+        if let Some(s) = &socket
+            && let Ok(m) = std::fs::symlink_metadata(s)
+        {
+            let made = m.modified().ok();
+            if older_than(made, SystemTime::now(), RENEW_AFTER) {
+                self.retire(host);
+            } else {
+                known = made.is_some() && self.answered_at(s) == made;
             }
-            _ => false,
-        };
+        }
         let (answer, gone) = self.call_once(host, verb);
-        if shared && gone && reads {
+        let answer = if known && gone && reads {
             // the program that connection runs is gone (a deploy collected it): the next call makes a new connection, and the host is not called down for it
             self.retire(host);
-            return self.call_once(host, verb).0;
+            self.call_once(host, verb).0
+        } else {
+            answer
+        };
+        if let Some(s) = &socket {
+            self.note_answer(s, answer.is_ok());
         }
         answer
+    }
+
+    fn answered_at(&self, socket: &Path) -> Option<SystemTime> {
+        self.answered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(socket)
+            .copied()
+    }
+
+    /// After a call: the connection at `socket` now (maybe made by that call) answered with an agent, or did not.
+    fn note_answer(&self, socket: &Path, agent: bool) {
+        let made = agent
+            .then(|| std::fs::symlink_metadata(socket).ok()?.modified().ok())
+            .flatten();
+        let mut a = self
+            .answered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match made {
+            Some(t) => {
+                if a.get(socket) != Some(&t) {
+                    a.insert(socket.to_path_buf(), t);
+                }
+            }
+            None => {
+                a.remove(socket);
+            }
+        }
     }
 
     /// One call; and whether what answered was no agent at all (a shell's 126/127, or no DANEEL line): the program the connection runs is gone.
