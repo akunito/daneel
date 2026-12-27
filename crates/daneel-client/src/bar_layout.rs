@@ -2410,10 +2410,20 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, [lock_name(socket), wait_name(socket)]);
-        // a notch that finds the slot taken leaves its line to that one
-        let slot = crate::group::try_lock_in(&run.join("daneel/s"), &wait_name(socket))
-            .expect("open")
-            .expect("free once the first has the lock");
+        // a notch that finds the slot taken leaves its line to that one. Free once the first has the lock, but a child that another test of this
+        // process is starting holds every open file until its exec, the slot's lock too: measured 2026-12-27, a lock dropped and taken again at once
+        // found taken 675 times in 20000 beside a thread starting /bin/true (0 without it). So a bounded wait; a slot never given up still fails.
+        let dir = run.join("daneel/s");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let slot = loop {
+            match crate::group::try_lock_in(&dir, &wait_name(socket)).expect("open") {
+                Some(s) => break s,
+                None if std::time::Instant::now() < end => {
+                    std::thread::sleep(std::time::Duration::from_millis(2)); // sleep: a child of another test reaching its exec
+                }
+                None => panic!("the wait slot is still taken 2 s after the first has the lock"),
+            }
+        };
         assert!(hold(lock_dir(Some(&run), get).as_deref(), socket, true).is_none());
         drop((slot, held));
         assert_eq!(lock_dir(None, get), Some(state.join("daneel")));
