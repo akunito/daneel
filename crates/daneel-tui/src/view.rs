@@ -1635,7 +1635,7 @@ impl Panel {
             if narrow && !fresh && !stale_said {
                 what.push_str(pv::STALE_APPEND.get());
             }
-            let after = f.put(x, y, &what, faint(style), end.saturating_sub(x));
+            let mut after = f.put(x, y, &what, faint(style), end.saturating_sub(x));
             // the reviewer's note (`daneel review`) after the words, labelled and in its own colour: never read as the agent's own. Whole or
             // not at all: a cut can turn its meaning round ("fine to allow, unless…"), so where it does not fit a pointer to daneel asks
             if let Some(r) = &p.review {
@@ -1647,7 +1647,14 @@ impl Panel {
                     Cow::Borrowed(pv::REVIEW_SEE_ASKS.get())
                 };
                 if columns(&said) <= room {
-                    f.put(after + 2, y, &said, faint(own_style()), room);
+                    after = f.put(after + 2, y, &said, faint(own_style()), room);
+                }
+            }
+            // two agents in one folder (same.rs): whole or not at all, as the review
+            if let Some(n) = self.same_note(at) {
+                let room = end.saturating_sub(after + 2);
+                if columns(n) <= room {
+                    f.put(after + 2, y, n, faint_style(), room);
                 }
             }
         }
@@ -1711,7 +1718,19 @@ impl Panel {
         if h.health != Health::Ok {
             what.push_str(pv::STALE_APPEND.get());
         }
-        f.put(4, y, &what, faint_style(), f.width().saturating_sub(4));
+        let w = f.width();
+        let after = f.put(4, y, &what, faint_style(), w.saturating_sub(4));
+        if let Some(n) = self.same_note(at) {
+            let room = w.saturating_sub(after + 2);
+            if columns(n) <= room {
+                f.put(after + 2, y, n, faint_style(), room);
+            }
+        }
+    }
+
+    /// The row's `⑂` note, as the last answer made it.
+    fn same_note(&self, at: (usize, usize)) -> Option<&str> {
+        self.same.get(at.0)?.get(at.1)?.as_deref()
     }
 
     /// Since the last output.
@@ -3806,7 +3825,11 @@ mod tests {
             host(
                 "host-a",
                 true,
-                &[pane(1, 1, r#""blocked""#), pane(2, 2, r#""done""#)]
+                &[
+                    pane(1, 1, r#""blocked""#),
+                    // a folder of its own: two agents in one would add a note to the words (same.rs)
+                    pane(2, 2, r#""done""#).replace(r#""path":"/""#, r#""path":"/srv/b""#)
+                ]
             ),
             host("host-b", true, &[pane(3, 1, r#""working""#)]),
         );
@@ -4912,7 +4935,8 @@ mod tests {
                     review(
                         "REVIEWED only reads the log, fine to allow: it changes nothing anywhere"
                     ),
-                    titled(2, "s", r#""blocked""#, "t2")
+                    // a folder of its own: two agents in one would name each other (same.rs)
+                    titled(2, "s", r#""blocked""#, "t2").replace("/srv/x", "/srv/y")
                 ]
             )
         );
@@ -5529,5 +5553,186 @@ pub(crate) mod inbox_tests {
         assert!(!text(&mut p, 100, 30).contains("INBOX"));
         p.only_host("host-a");
         assert!(text(&mut p, 100, 30).contains("INBOX"));
+    }
+}
+
+/// Two agents in one folder: the rows' dim `⑂` note.
+#[cfg(test)]
+mod same_folder_tests {
+    use crate::model::{Own, Panel};
+    use daneel_client::panel::from_wire;
+    use daneel_core::keymap::Keymap;
+
+    fn agent(id: u32, name: &str, state: &str, path: &str) -> String {
+        format!(
+            r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"{name}","command":"claude","state":{state},"path":"{path}","title":"t{id}","activity":5}}"#
+        )
+    }
+
+    fn host(name: &str, panes: &[String]) -> String {
+        format!(
+            r#"{{"host":"{name}","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{}]}}"#,
+            panes.join(",")
+        )
+    }
+
+    fn panel(hosts: &[String]) -> Panel {
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: Some("host-a".to_owned()),
+                home: None,
+            },
+        );
+        let answer = format!(r#"{{"hosts":[{}]}}"#, hosts.join(","));
+        p.news(
+            from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+            0,
+        );
+        p
+    }
+
+    fn text(p: &mut Panel, w: usize, h: usize) -> String {
+        let f = p.render(w, h);
+        (0..f.height())
+            .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>() + "\n")
+            .collect()
+    }
+
+    /// The list's row of that window: its name before any note, and its title (the preview's lines have no title).
+    fn row<'a>(t: &'a str, name: &str, title: &str) -> &'a str {
+        t.lines()
+            .find(|l| {
+                let before = l.split('⑂').next().unwrap_or("");
+                before.contains(&format!(" {name} ")) && before.contains(title)
+            })
+            .unwrap_or_else(|| panic!("no row of {name}:\n{t}"))
+    }
+
+    /// Two agents not idle in one folder (a trailing / is the same folder) each name the other; a third elsewhere says nothing; an
+    /// asking one in NEED YOU is marked there.
+    #[test]
+    fn two_working_in_one_folder_are_both_marked() {
+        let mut p = panel(&[host(
+            "host-a",
+            &[
+                agent(1, "alpha", r#""working""#, "/srv/x"),
+                agent(2, "beta", r#""blocked""#, "/srv/x/"),
+                agent(3, "gamma", r#""working""#, "/srv/y"),
+            ],
+        )]);
+        let t = text(&mut p, 160, 24);
+        assert!(
+            row(&t, "alpha", "t1").contains("⑂ same folder as beta"),
+            "{t}"
+        );
+        assert!(
+            row(&t, "beta", "t2").contains("⑂ same folder as alpha"),
+            "{t}"
+        );
+        assert!(!row(&t, "gamma", "t3").contains('⑂'), "{t}");
+        // dim, as the row's other notes: not the words' style
+        let f = p.render(160, 24);
+        let y = (0..f.height())
+            .find(|&y| {
+                let l: String = f.row(y).iter().map(|c| c.ch).collect();
+                l.contains("same folder as beta")
+            })
+            .expect("the row");
+        let l: Vec<char> = f.row(y).iter().map(|c| c.ch).collect();
+        let at = l.iter().position(|c| *c == '⑂').expect("the mark");
+        // the panel's ground stays under it: the ink is what tells
+        assert_eq!(f.row(y)[at].style.fg, super::faint_style().fg, "{t}");
+    }
+
+    /// Three or more: each says how many, not one name.
+    #[test]
+    fn three_in_one_folder_say_how_many() {
+        let mut p = panel(&[host(
+            "host-a",
+            &[
+                agent(1, "alpha", r#""working""#, "/srv/x"),
+                agent(2, "beta", r#""working""#, "/srv/x"),
+                agent(3, "gamma", r#""done""#, "/srv/x"),
+            ],
+        )]);
+        let t = text(&mut p, 160, 24);
+        for (n, title) in [("alpha", "t1"), ("beta", "t2"), ("gamma", "t3")] {
+            let r = row(&t, n, title);
+            assert!(
+                r.contains("⑂ same folder ×3") && !r.contains("same folder as"),
+                "{t}"
+            );
+        }
+    }
+
+    /// No mark: one of the two idle; folders that only share a prefix; the same folder on two machines; an agent that ended (no state).
+    #[test]
+    fn no_mark_for_idle_prefix_or_another_machine() {
+        for hosts in [
+            vec![host(
+                "host-a",
+                &[
+                    agent(1, "alpha", r#""working""#, "/srv/x"),
+                    agent(2, "beta", r#""idle""#, "/srv/x"),
+                ],
+            )],
+            vec![host(
+                "host-a",
+                &[
+                    agent(1, "alpha", r#""working""#, "/a/b"),
+                    agent(2, "beta", r#""working""#, "/a/bc"),
+                ],
+            )],
+            vec![
+                host("host-a", &[agent(1, "alpha", r#""working""#, "/srv/x")]),
+                host("host-b", &[agent(2, "beta", r#""working""#, "/srv/x")]),
+            ],
+            vec![host(
+                "host-a",
+                &[
+                    agent(1, "alpha", r#""working""#, "/srv/x"),
+                    agent(2, "beta", "null", "/srv/x"),
+                ],
+            )],
+        ] {
+            let mut p = panel(&hosts);
+            let t = text(&mut p, 160, 24);
+            assert!(t.contains("alpha"), "{t}");
+            assert!(!t.contains('⑂') && !t.contains("same folder"), "{t}");
+        }
+    }
+
+    /// Whole or not at all: at every width the note is whole or absent, never cut, and there is a width it just fits at.
+    #[test]
+    fn a_note_that_does_not_fit_is_not_drawn_cut() {
+        let mut p = panel(&[host(
+            "host-a",
+            &[
+                agent(1, "alpha", r#""working""#, "/srv/x"),
+                agent(2, "a-window-with-a-long-name", r#""working""#, "/srv/x"),
+            ],
+        )]);
+        const WHOLE: &str = "⑂ same folder as a-window-with-a-long-name";
+        let mut fitted = None;
+        for w in 30..=200 {
+            let t = text(&mut p, w, 24);
+            let r = t
+                .lines()
+                .find(|l| l.split('⑂').next().unwrap_or("").contains(" alpha"))
+                .unwrap_or_else(|| panic!("no row at {w}:\n{t}"));
+            let whole = r.contains(WHOLE);
+            assert!(whole || !r.contains('⑂'), "cut at {w}:\n{t}");
+            if whole {
+                fitted.get_or_insert(w);
+            } else {
+                assert!(
+                    fitted.is_none(),
+                    "whole at a narrower width only, not at {w}:\n{t}"
+                );
+            }
+        }
+        let w = fitted.expect("whole at some width");
+        assert!(w > 56, "{w}");
     }
 }

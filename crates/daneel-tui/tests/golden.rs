@@ -446,9 +446,15 @@ fn every_scene_is_drawn_as_it_should() {
 /// What a golden file cannot say, as it depends on when it is.
 #[test]
 fn ages_and_the_oldest_first() {
+    // w3, w5 and w7 in ~/src, the others each in a folder of its own: two agents in one would add a note to the words (same.rs)
     let pane = |id: u32, state: &str, activity: i64| {
+        let sub = if matches!(id, 3 | 5 | 7) {
+            String::new()
+        } else {
+            format!("/{id}")
+        };
         format!(
-            r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"w{id}","command":"claude","state":{state},"path":"/h/alice/src","title":"t{id}","activity":{activity}}}"#
+            r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"w{id}","command":"claude","state":{state},"path":"/h/alice/src{sub}","title":"t{id}","activity":{activity}}}"#
         )
     };
     let now = 1_000_000;

@@ -146,6 +146,10 @@ crate::texts! {
     REVIEW_SAYS = "review: {0}";
     /// an asking row whose review does not fit whole: never cut, the review is read in daneel asks
     REVIEW_SEE_ASKS = "review: (see daneel asks)";
+    /// a row of an agent not idle whose folder another one of that host works in too, after the ⑂ mark; {0}: the other's window name
+    SAME_FOLDER_AS = "same folder as {0}";
+    /// as SAME_FOLDER_AS, three or more in that folder; {0}: how many
+    SAME_FOLDER_COUNT = "same folder ×{0}";
     /// a row's age when its last output is under a minute
     AGE_NOW = "now", "ahora", "teraz";
     /// the detail line, when the last output is under a minute

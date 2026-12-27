@@ -26,6 +26,9 @@ crate::texts! {
     THEN_DIR = ", then {0}'s {1}", ", luego {1} de {0}", ", potem {1} na {0}";
     /// after RECENT_FIRST, for another host
     OVER_SSH = "; read over your ssh", "; se lee por tu ssh", "; przez twoje ssh";
+    /// under the folder, when an agent of that host that is not idle stands in it (a note: the start goes on); {0}: its window name, or
+    /// several, by commas
+    WORKS_HERE = "an agent already works here: {0}";
     /// {0}: the host
     NOT_ON_PATH = "not on {0}'s PATH", "no en el PATH de {0}", "brak w PATH na {0}";
     /// before NAME_TAKEN when no name is typed

@@ -464,6 +464,8 @@ pub fn glyph(g: &'static str) -> &'static str {
         // one cell, as a row's age has four
         "≥" => ">",
         "✉" => "@",
+        // two agents in one folder (a fork)
+        "⑂" => "Y",
         // keys as the footers and the help write them: names, as wide as the key's own
         "⏎" => "Enter",
         "↑↓" => "Up/Dn",

@@ -340,6 +340,8 @@ pub struct Panel {
     /// Only that machine's panes (`daneel panel --host`, the palette's `@`).
     pub(crate) only_host: Option<String>,
     pub(crate) hosts: Vec<HostPanes>,
+    /// Each row's `⑂` note (same.rs), by host and pane as `hosts` has them: made with each answer, never at a redraw.
+    pub(crate) same: Vec<Vec<Option<String>>>,
     /// For each pane, all that a filter looks at, in lower case.
     hay: Vec<Vec<String>>,
     /// Why what is shown may not be so, or there is nothing to show.
@@ -469,6 +471,7 @@ impl Panel {
             only: None,
             only_host: None,
             hosts: Vec::new(),
+            same: Vec::new(),
             hay: Vec::new(),
             trouble: Some(ASKING),
             filter: String::new(),
@@ -572,6 +575,7 @@ impl Panel {
                 };
                 let hay = |h: &HostPanes| h.panes.iter().map(|p| text(h, p)).collect();
                 self.hay = hosts.iter().map(hay).collect();
+                self.same = crate::same::notes(&hosts);
                 self.hosts = hosts;
                 self.missed_arrange();
                 self.ended_arrange();

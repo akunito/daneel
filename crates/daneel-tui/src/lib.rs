@@ -31,6 +31,7 @@ mod recent;
 mod rename;
 mod rowmenu;
 mod run;
+mod same;
 mod sendfile;
 pub mod settings;
 mod settings_draw;
