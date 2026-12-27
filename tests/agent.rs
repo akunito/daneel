@@ -4049,6 +4049,58 @@ fn a_frozen_server_holds_up_no_verb_a_person_starts() {
     assert!(slow.is_empty(), "held up by a frozen server: {slow:#?}");
 }
 
+/// A server that stops after `group` listed its windows may take the set once it runs again: said as a timeout, never `GONE` or `OK`.
+#[test]
+fn a_server_frozen_between_groups_calls_is_a_timeout() {
+    use std::os::unix::fs::PermissionsExt;
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("frozen3");
+    let server = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let pane = s.ok(&["display-message", "-p", "-t", "lab:0", "#{pane_id}"]);
+    let pid = s.ok(&["display-message", "-p", "#{pid}"]);
+    let bin = s.root().join("bin3");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let real = which("tmux").expect("tmux");
+    let stub = bin.join("tmux");
+    std::fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *set-option*) kill -STOP {pid} ;; esac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    )
+    .expect("write");
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
+    for op in ["set", "clear"] {
+        let out = s.root().join("out3");
+        let st = Command::new("timeout")
+            .args(["-s", "KILL", "20", "sh", AGENT, "group", &server, op])
+            .arg(pane.trim_start_matches('%'))
+            .env("PATH", &path)
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .env("DANEEL_TMUX_TIMEOUT", "0.3")
+            .env_remove("TMUX")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::fs::File::create(&out).expect("create"))
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .and_then(|mut c| {
+                if let Some(mut i) = c.stdin.take() {
+                    use std::io::Write;
+                    let _ = i.write_all(b"ops\n");
+                }
+                c.wait()
+            });
+        let cont = Command::new("kill").args(["-CONT", &pid]).status();
+        assert!(cont.expect("spawn kill").success());
+        let said = std::fs::read_to_string(&out).unwrap_or_default();
+        assert_eq!(said.trim(), "ERR tmux_timeout", "{op}: {st:?}");
+    }
+}
+
 /// A Claude folder in a home of its own; conversations are written into it, a higher number the newer file.
 struct Transcripts(std::path::PathBuf);
 

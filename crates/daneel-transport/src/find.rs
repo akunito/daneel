@@ -286,6 +286,31 @@ mod tests {
         }
     }
 
+    /// The agent without its comment lines (crate::agent) finds what the file finds, byte for byte.
+    #[test]
+    fn without_its_comments_the_agent_finds_the_same() {
+        let texts = [
+            "the zebra file".to_owned(),
+            "say \"Zebra\"\n# zebra is no comment here\n".to_owned(),
+            "nothing of it".to_owned(),
+        ];
+        let dir = claude("whole", &texts);
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../agent/daneel-agent");
+        let mut whole = Command::new("/bin/sh");
+        whole.args([file, "find", "abc", "1"]).env_remove("TMUX");
+        let mut said = Vec::new();
+        for mut c in [here("abc", "1"), whole] {
+            c.env("CLAUDE_CONFIG_DIR", &dir);
+            let input = on_stdin(&words(&["zebra"])).expect("pipe");
+            let o = run_with(&mut c, input, DEADLINE, MAX).expect("sh");
+            assert!(o.status.success() && o.stderr.is_empty());
+            said.push(String::from_utf8(o.stdout).expect("utf-8"));
+        }
+        assert_eq!(said[0], said[1]);
+        assert_eq!(said[0].matches("9b3d-4e5f-a6b7").count(), 2, "{}", said[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Words go as they are: quotes, backslashes, what a shell or awk would take for its own; a line that is not taken counts as not read.
     #[test]
     fn odd_words_are_found_as_they_are() {

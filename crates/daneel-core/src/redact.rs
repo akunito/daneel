@@ -672,8 +672,21 @@ const TRIGGER: [bool; 256] = {
 enum Next {
     /// The next line, after a shell's `\\`.
     Line,
-    /// Every line indented deeper than this: a YAML block (`|`, `>-`).
-    Deeper(usize),
+    /// Every line that stands deeper than this column, the name's own, and at most so many: a YAML block (`|`, `>-`).
+    Deeper(usize, usize),
+}
+
+/// A block's lines at most: in an export of prose the end of one is a guess.
+const BLOCK_LINES: usize = 40;
+
+impl Next {
+    /// What follows after one line of it.
+    fn after(self) -> Option<Next> {
+        match self {
+            Next::Deeper(column, left @ 2..) => Some(Next::Deeper(column, left - 1)),
+            _ => None,
+        }
+    }
 }
 
 /// The length of a line number with its frame, as editors and grep show lines (`  12 │`, `12→`, `12:`, `12<tab>`), 0 for none.
@@ -731,7 +744,17 @@ fn follows(p: &[u8], s: usize, yaml: Option<usize>) -> Option<Next> {
                 .iter()
                 .rposition(|c| *c == b'\n')
                 .map_or(0, |i| i + 1);
-            Some(Next::Deeper(indent(&p[start..])))
+            let start = start + line_number(&p[start..]);
+            // in characters: a mark before the name (`⏺ password: |`) is one, whatever its bytes; a quote before it is the name's
+            let column = p[start.min(name)..name]
+                .iter()
+                .filter(|c| !(0x80..0xc0).contains(*c))
+                .count();
+            let quote = name > 0 && matches!(p[name - 1], b'"' | b'\'');
+            Some(Next::Deeper(
+                column - usize::from(quote && column > 0),
+                BLOCK_LINES,
+            ))
         }
         _ => None,
     }
@@ -743,8 +766,8 @@ fn continued(l: &[u8], next: Next) -> Option<(usize, usize)> {
     let start = line_number(l) + indent(l);
     match next {
         // a frame with nothing after it is a blank line
-        Next::Deeper(depth) if start < end && indent(l) <= depth => None,
-        Next::Deeper(_) => Some((start.min(end), end)),
+        Next::Deeper(depth, _) if start < end && indent(l) <= depth => None,
+        Next::Deeper(..) => Some((start.min(end), end)),
         Next::Line => {
             let start = l.len() - l.trim_ascii_start().len();
             Some((start.min(end), end))
@@ -801,7 +824,7 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) -> Option<(Next, &'s
     let mut line: Option<(usize, usize)> = None;
     // up to here all is taken
     let mut taken = 0;
-    // the first `,` or `}` after the value last looked at that had a quoted name
+    // where JSON goes on after the value last looked at that had a quoted name
     let mut stop: Option<usize> = None;
     // the value at $s only says that it follows: its lines are taken
     macro_rules! followed {
@@ -809,9 +832,9 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) -> Option<(Next, &'s
             if let Some(next) = follows(p, $s, $yaml) {
                 match take_next(p, $s, next, |a, b| push(a, b, $kind)) {
                     Ok(end) => taken = end,
-                    Err(()) => {
+                    Err(left) => {
                         taken = n;
-                        pending = Some((next, $kind));
+                        pending = Some((left, $kind));
                     }
                 }
                 continue;
@@ -1046,24 +1069,24 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) -> Option<(Next, &'s
                     last
                 }
             };
-            // In JSON (a quoted name) such a value, a number or `null`, ends at `,` or `}`.
-            let last = if quoted_name {
-                let at = match stop {
-                    Some(at) if s <= at => at,
-                    _ => p[s..]
-                        .iter()
-                        .position(|c| matches!(c, b',' | b'}'))
-                        .map_or(n, |k| s + k),
-                };
-                stop = Some(at);
-                last.min(at)
+            // In JSON (a quoted name) such a value ends where JSON goes on; anything else is a passphrase with a `,` in it: the line.
+            let json = if quoted_name {
+                literal(p, s).or_else(|| {
+                    let at = match stop {
+                        Some(at) if s <= at => at,
+                        _ => json_goes_on(p, s),
+                    };
+                    stop = Some(at);
+                    Some(at)
+                })
             } else {
-                last
+                None
             };
-            let more = if quoted_name {
-                last > run.end && !p[run.end..last].trim_ascii().is_empty()
-            } else {
-                ends.goes_on(p, run, last)
+            let (last, more) = match json {
+                Some(at) if at < last => {
+                    (at, at > run.end && !p[run.end..at].trim_ascii().is_empty())
+                }
+                _ => (last, ends.goes_on(p, run, last)),
             };
             // `password = a b`, blanks round `=`: the same, unless it is code
             let plain = |rest: &[u8]| {
@@ -1103,6 +1126,52 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) -> Option<(Next, &'s
         }
     }
     pending
+}
+
+/// The end of a JSON word at `s` (`null`, `true`, `false`), with a `,` or `}` after it.
+fn literal(p: &[u8], s: usize) -> Option<usize> {
+    let word = [&b"null"[..], b"true", b"false"]
+        .into_iter()
+        .find(|w| p[s..].starts_with(w))?;
+    let at = skip_blanks(p, s + word.len());
+    matches!(p.get(at), Some(b',' | b'}')).then_some(at)
+}
+
+/// The first `,` or `}` from `s` on after which JSON goes on, else the text's end: a `,` before a `"`; a `}`, with other closers, before the
+/// line's end or a `,` and a `"`, `{`, `[` or the line's end. Linear: what was looked at behind one is not looked at for the next.
+fn json_goes_on(p: &[u8], s: usize) -> usize {
+    let mut k = s;
+    while k < p.len() {
+        let close = p[k] == b'}';
+        if !close && p[k] != b',' {
+            k += 1;
+            continue;
+        }
+        let mut q = k;
+        while close && matches!(p.get(q), Some(b'}' | b']' | b' ' | b'\t' | b'\r' | b';')) {
+            q += 1;
+        }
+        let goes_on = match p.get(q) {
+            None | Some(b'\n') => true,
+            Some(b',') => {
+                let mut t = skip_blanks(p, q + 1);
+                while p.get(t) == Some(&b'\\') {
+                    t += 1;
+                }
+                match p.get(t) {
+                    Some(b'"') => true,
+                    None | Some(b'{' | b'[' | b'\n') => close,
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        if goes_on {
+            return k;
+        }
+        k = q.max(k + 1);
+    }
+    p.len()
 }
 
 /// What stands beside a reference in a value, which itself is none: its default, and in a shell's word what follows it or its quotes
@@ -1162,15 +1231,15 @@ fn beside(
     }
 }
 
-/// Takes the lines after the one of `s` that `next` says are the value; `Err`: the text ends before them.
+/// Takes the lines after the one of `s` that `next` says are the value; `Err`: the text ends before them, and what is left.
 fn take_next(
     p: &[u8],
     s: usize,
-    next: Next,
+    mut next: Next,
     mut push: impl FnMut(usize, usize),
-) -> Result<usize, ()> {
+) -> Result<usize, Next> {
     let eol = |at: usize| p[at..].iter().position(|c| *c == b'\n').map(|i| at + i);
-    let mut end = eol(s).ok_or(())?;
+    let mut end = eol(s).ok_or(next)?;
     loop {
         let line = end + 1;
         let stop = eol(line).unwrap_or(p.len());
@@ -1179,11 +1248,12 @@ fn take_next(
         };
         push(line + a, line + b);
         end = stop;
-        if matches!(next, Next::Line) {
+        let Some(left) = next.after() else {
             return Ok(end);
-        }
+        };
+        next = left;
         if end == p.len() {
-            return Err(());
+            return Err(next);
         }
     }
 }
@@ -1815,9 +1885,7 @@ impl Redactor {
                 if e > s {
                     self.spans.push((s as u32, e as u32, kind));
                 }
-                if matches!(next, Next::Deeper(_)) {
-                    self.next = Some((next, kind));
-                }
+                self.next = next.after().map(|left| (left, kind));
             }
             let pending = spans(p, &mut self.spans);
             self.next = self.next.or(pending);
@@ -2403,6 +2471,71 @@ mod tests {
         );
     }
 
+    /// A block in prose, line by line: it ends at the first line that is not deeper than the name itself, and after 40 lines.
+    #[test]
+    fn a_block_in_an_export_ends() {
+        assert_eq!(
+            text("⏺ password: |\n    hunter2\n  Then more prose\n    and deeper\n"),
+            "⏺ password: |\n    «redacted:password»\n  Then more prose\n    and deeper\n"
+        );
+        let t = format!("password: |\n{}", "  a line\n".repeat(45));
+        assert_eq!(text(&t).matches("«redacted:password»").count(), 40);
+        let mut out = Vec::new();
+        spans(t.as_bytes(), &mut out);
+        assert_eq!(out.len(), 40);
+    }
+
+    /// A quoted name's value without quotes ends only where JSON goes on: every piece of a passphrase with `,` and `}` in it is hidden (as
+    /// before the stop at them; fourth audit).
+    #[test]
+    fn a_passphrase_after_a_quoted_name_goes_whole() {
+        let pieces = ["my", "Hunter2!x", "Yz9", "horse", "a}b", "1234", "it's"];
+        let between = [", ", ",", " ", "} ", "}, ", " , ", "},"];
+        let mut wrong = Vec::new();
+        for name in [
+            "\"password\"",
+            "'password'",
+            "\"db_password\"",
+            "\"token\"",
+            "\\\"secret\\\"",
+        ] {
+            for (i, a) in pieces.iter().enumerate() {
+                for x in between {
+                    for y in between {
+                        let (b, c) = (pieces[(i + 1) % 7], pieces[(i + 3) % 7]);
+                        let shown = text(&format!("{{{name}: {a}{x}{b}{y}{c} zebra"));
+                        let rest = shown.replace(name, "").replace("«redacted:", "");
+                        if [a, b, c, "zebra"].iter().any(|w| rest.contains(w)) {
+                            wrong.push(shown);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} {:#?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(8)]
+        );
+        for (line, want) in [
+            (
+                r#"[{"token": abc def}, {"name": "bob"}]"#,
+                r#"[{"token": «redacted:token»}, {"name": "bob"}]"#,
+            ),
+            (
+                r#"{"password": 123456, "name": "bob"}"#,
+                r#"{"password": «redacted:password», "name": "bob"}"#,
+            ),
+            (
+                r#"{\"token\": null, \"name\": \"bob\"}"#,
+                r#"{\"token\": null, \"name\": \"bob\"}"#,
+            ),
+        ] {
+            assert_eq!(text(line), want);
+        }
+    }
+
     /// The third audit's others: a value's line that ends in a key's header, blanks round `=`, a string that goes on behind a reference, a
     /// reference's default; and what follows an unquoted value in one line of JSON stays.
     #[test]
@@ -2771,6 +2904,11 @@ mod tests {
             "\"token\":a ",
             "\"token\":str ",
             "\"token\":str, ",
+            "\"token\":a}",
+            "\"token\":a, \"",
+            "\"token\": a}  ,",
+            "\"token\": }",
+            "}",
             "password: | ",
             "password: |",
             "--password \\ ",

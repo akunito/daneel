@@ -1672,11 +1672,13 @@ group_on() {
 	for w in $wins; do
 		if [ "$4" = set ]; then
 			# shellcheck disable=SC2086
-			$limit tmux -N -u "$1" "$2" set-option -w -t "$w" @daneel_group "$r" >/dev/null 2>&1 && ok="$ok$w "
+			$limit tmux -N -u "$1" "$2" set-option -w -t "$w" @daneel_group "$r" >/dev/null 2>&1
 		else
 			# shellcheck disable=SC2086
-			$limit tmux -N -u "$1" "$2" set-option -wu -t "$w" @daneel_group >/dev/null 2>&1 && ok="$ok$w "
+			$limit tmux -N -u "$1" "$2" set-option -wu -t "$w" @daneel_group >/dev/null 2>&1
 		fi
+		# killed at the limit: the server may take the call later, so neither GONE nor OK is true
+		case $? in 0) ok="$ok$w " ;; 137) fail tmux_timeout ;; esac
 	done
 	old_ifs=$IFS
 	IFS='|'
