@@ -18,11 +18,13 @@
 //! By keyboard, `prefix u` on a chosen current tab opens the selection's menu (bar.nix, `x` = `K`: at that tab). A drop of a chosen tab moves the
 //! whole selection: group.rs `drop_chosen`.
 //!
-//! Still to come, of what the owner asked for: Send a message…, Show side by side in one tab, a group's menu by keyboard, and the menus in the
-//! panel.
+//! Show side by side in one tab joins two to four of this machine's tabs into the first (side.rs): never a view's or another machine's.
+//!
+//! Still to come, of what the owner asked for: Send a message…, a group's menu by keyboard, and the menus in the panel.
 
 pub mod close;
 pub mod door;
+pub mod side;
 
 use crate::group::Looks;
 use crate::line::{ShellLine, TmuxLine, Value};
@@ -57,6 +59,11 @@ pub struct Tab {
     pub machine: String,
     /// As its pill says it (`@daneel_tab_state`): `ask`, `busy`, `done`, …
     pub state: String,
+    /// `#{window_panes}`: what Show side by side counts against its four.
+    pub panes: u32,
+    /// Another session holds it too (`#{window_linked_sessions}` over 1: a session group counts once, measured on 3.8a, side.rs): Show side
+    /// by side leaves it out, as its window would close there too.
+    pub linked: bool,
 }
 
 /// What was right-clicked.
@@ -470,6 +477,24 @@ pub fn menu_with(
             unbuilt: false,
         });
     }
+    match side::rule(targets, far.len()) {
+        side::Rule::Absent => {}
+        side::Rule::Joins(own) => {
+            let own: Vec<u32> = own.iter().map(|t| t.id).collect();
+            entries.push(item(
+                counted(text::SIDE_BY_SIDE.get(), own.len(), all),
+                SIDE_KEY,
+                r.run(&["side"], &own),
+            ));
+        }
+        side::Rule::Dim(why) => entries.push(Entry::Item {
+            label: format!("{} · {why}", text::SIDE_BY_SIDE.get()),
+            key: SIDE_KEY,
+            run: TmuxLine::default(),
+            grey: true,
+            unbuilt: false,
+        }),
+    }
     let groups = whole(tabs, targets);
     if groups.len() > 1 {
         let of_them: Vec<u32> = targets
@@ -783,7 +808,7 @@ fn tmux(config: &Config, args: &[&str]) -> Result<String, Error> {
 fn read(config: &Config, session: &str) -> Result<Vec<Tab>, Error> {
     // the name last: it is the only field that may hold the `|`
     let format = concat!(
-        "#{window_id}|#{window_index}|#{@daneel_gi}|#{?#{@daneel_host},#{@daneel_gline},1}|#{@daneel_host}|#{E:@daneel_tab_state}|",
+        "#{window_id}|#{window_index}|#{@daneel_gi}|#{?#{@daneel_host},#{@daneel_gline},1}|#{@daneel_host}|#{E:@daneel_tab_state}|#{window_panes}|#{window_linked_sessions}|",
         "#{?#{&&:#{@daneel_host},#{&&:#{m:* view #{@daneel_host} *,#{pane_start_command}},#{m:*|*,#{pane_title}}}},",
         "#{s/^[^|]*[|]//;s/[|][0-9]* [^|]*$//:pane_title},#{window_name}}"
     );
@@ -795,13 +820,23 @@ fn read(config: &Config, session: &str) -> Result<Vec<Tab>, Error> {
     for (tab, id) in tabs.iter_mut().zip(&ids) {
         tab.group = groups.remove(*id);
     }
+    // a view's own session (another machine viewing a tab, agent/daneel-agent) counts in window_linked_sessions too: read again, where any
+    // says more than one, which sessions those are
+    // a failed read keeps the first reading (linked, the safe side): the menu still opens (audit N6)
+    if tabs.iter().any(|t| t.linked)
+        && let Ok(held) = side::linked(config, session)
+    {
+        for t in &mut tabs {
+            t.linked = t.linked && held.contains(&t.id);
+        }
+    }
     tabs.sort_by_key(|t| (t.gi.map_or(0, |g| g.saturating_add(1)), t.index));
     Ok(tabs)
 }
 
 /// One line of `read`'s list; none where the bar leaves the tab out.
 fn row(line: &str) -> Option<Tab> {
-    let mut f = line.splitn(7, '|');
+    let mut f = line.splitn(9, '|');
     let id = f.next()?.strip_prefix('@')?.parse().ok()?;
     let index = f.next()?.parse().ok()?;
     let gi = f.next()?.parse().ok();
@@ -815,6 +850,8 @@ fn row(line: &str) -> Option<Tab> {
         group: None,
         machine: f.next()?.to_owned(),
         state: f.next()?.to_owned(),
+        panes: f.next()?.parse().ok()?,
+        linked: f.next()?.parse::<u32>().ok()? > 1,
         name: f.next()?.to_owned(),
     })
 }
@@ -862,9 +899,12 @@ fn client<'a>(config: &Config, name: &'a str) -> Result<Client<'a>, Error> {
 const ELSEWHERE: [&str; 3] = ["f", "s", "c"];
 /// Close…'s key: the one item that a short room never takes.
 const CLOSE_KEY: &str = "X";
-/// Export as ▸ and Snooze, which a short room takes after `elsewhere` and before the bottom: they stand above Restart… and End the selection,
-/// which keep their places in a short room as they did before these two came.
-const SHORT_FIRST: [&str; 2] = ["e", "z"];
+/// Show side by side in one tab's key.
+const SIDE_KEY: &str = "v";
+/// Show side by side, Export as ▸ and Snooze, which a short room takes after `elsewhere` and before the bottom: they stand above Restart… and
+/// End the selection, which keep their places in a short room as they did before these came. Side by side first: the rest of a short room is
+/// then as it was before it came.
+const SHORT_FIRST: [&str; 3] = [SIDE_KEY, "e", "z"];
 
 /// The entries as `rows` rows of room hold them: the rules go first, then the `elsewhere` items one by one, then `SHORT_FIRST`'s, then what tmux's own cut would take,
 /// from the bottom up, Close… excepted. A menu taller than its room is drawn over the bar, cut and without its bottom border, and one taller than
@@ -1416,6 +1456,66 @@ pub fn snooze(
     Ok(text::SNOOZED_TABS
         .fill(&[&n, &config.snooze_minutes])
         .to_string())
+}
+
+/// The menus' Show side by side in one tab, over `$S:@N` of one session in the bar's order: what is said of it. The client's selection ends
+/// where it held one of them.
+pub fn side(config: &Config, client_name: &str, windows: &[&str]) -> Result<String, Error> {
+    let bad = || {
+        Error::new(
+            Code::Usage,
+            "bar-menu side $SESSION:@WINDOW…, of one session",
+        )
+    };
+    let mut session = None;
+    let mut ids = Vec::with_capacity(windows.len());
+    for w in windows {
+        let (s, _) = w.split_once(':').ok_or_else(bad)?;
+        if !s
+            .strip_prefix('$')
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+            || session.is_some_and(|o| o != s)
+        {
+            return Err(bad());
+        }
+        session = Some(s);
+        ids.push(number(w).ok_or_else(bad)?);
+    }
+    let session = session.ok_or_else(bad)?;
+    // read before their windows go: a closed one is in no selection. Ended where it held one of them, after a join that was partly done too
+    let chosen = select::chosen(client_name, session).unwrap_or_default();
+    let joined = side::join(config, session, &ids, true);
+    end_selection(client_name, session, &ids, &chosen, joined.is_ok())?;
+    joined.map(|j| j.said())
+}
+
+/// After a join: the client's selection ends where it held one of those tabs (`chosen`, read before); after a refusal only where one of those
+/// is gone since (a pane that ended, a list that stopped on its way), as nothing else moved then.
+pub fn end_selection(
+    client_name: &str,
+    session: &str,
+    ids: &[u32],
+    chosen: &[String],
+    joined: bool,
+) -> Result<(), Error> {
+    let held: Vec<u32> = ids
+        .iter()
+        .copied()
+        .filter(|id| chosen.iter().any(|c| number(c) == Some(*id)))
+        .collect();
+    if held.is_empty() {
+        return Ok(());
+    }
+    if !joined {
+        let now = select::chosen(client_name, session).unwrap_or_default();
+        if held
+            .iter()
+            .all(|id| now.iter().any(|c| number(c) == Some(*id)))
+        {
+            return Ok(());
+        }
+    }
+    select::clear(client_name)
 }
 
 /// The menus' Export as ▸: what is said of it.

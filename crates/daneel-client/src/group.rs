@@ -368,7 +368,7 @@ fn checked(name: &str) -> Result<(), Error> {
 
 /// A command list that tmux must do: TmuxDown only when no server answers; otherwise it refused (a window that went while it ran), and what came
 /// before the refused command is done.
-fn tmux(config: &Config, args: &[&str]) -> Result<String, Error> {
+pub(crate) fn tmux(config: &Config, args: &[&str]) -> Result<String, Error> {
     match local_tmux_bytes(config, args, DEADLINE, 4 << 20) {
         Ok(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
         Err(e) if e.code == Code::PaneGone => {
@@ -739,7 +739,7 @@ fn regroup(
 }
 
 /// The end of a command list that changed what stands where: the bar laid out again, and the saver.
-const AFTER: [&str; 10] = [
+pub(crate) const AFTER: [&str; 10] = [
     ";",
     "if-shell",
     "-F",

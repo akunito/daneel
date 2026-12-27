@@ -1,6 +1,11 @@
-//! `daneel group close|restart|seen|snooze|export NAME`, and the same with `--select` over the caller's client's selection: the door of people
-//! and assistants to what the bar's menus over a group or a selection do, by the same code (the menus' `snooze_each`, `export_each`,
-//! `seen_each`, `holds`, and Close… and Restart…'s question).
+//! `daneel group close|restart|seen|snooze|export|side NAME`, and the same with `--select` over the caller's client's selection: the door of
+//! people and assistants to what the bar's menus over a group or a selection do, by the same code (the menus' `snooze_each`, `export_each`,
+//! `seen_each`, `holds`, Close… and Restart…'s question, and side.rs's `join`).
+//!
+//! Side joins the tabs of one session that are this machine's own and no other session holds, two to four, four panes at most, into the
+//! first (side.rs); views and tabs another session holds are left and said. It asks nothing: nothing closes but the emptied windows, and every
+//! process keeps running. With `--select` the joined tab is shown on that client's session and the selection ends; by a group's name it is
+//! shown only where the session's current tab was one that closes, and the caller's selection ends where it held one of them.
 //!
 //! Close and restart do nothing by themselves: they open the question, always as the popup in its command's form (close.rs `open_door`,
 //! daneel-tui's question.rs `Mode::Door`: it says a command asked, takes no key for a second, and its yes is the word `yes` and Enter), on the
@@ -25,6 +30,7 @@ pub enum Act {
     Seen,
     Snooze,
     Export(crate::export::Format),
+    Side,
 }
 
 impl Act {
@@ -35,6 +41,7 @@ impl Act {
             "seen" => Act::Seen,
             "snooze" => Act::Snooze,
             "export" => Act::Export(format),
+            "side" => Act::Side,
             _ => return None,
         })
     }
@@ -46,6 +53,7 @@ impl Act {
             Act::Seen => "seen",
             Act::Snooze => "snooze",
             Act::Export(_) => "export",
+            Act::Side => "side",
         }
     }
 }
@@ -296,7 +304,129 @@ pub fn run(
         Act::Seen | Act::Snooze | Act::Export(_) => {
             each(config, runtime, act, &sessions, &here, head)
         }
+        Act::Side => side(config, over, &sessions, caller.as_deref(), &here, head),
     }
+}
+
+/// Side: this machine's own tabs of one session that no other session holds, joined into the first; the others said as left, and the tabs
+/// that a list stopped on its way did not join as missed.
+fn side(
+    config: &Config,
+    over: Over<'_>,
+    sessions: &[(String, Vec<Tab>)],
+    caller: Option<&str>,
+    here: &str,
+    mut head: Vec<(String, Value)>,
+) -> Result<Done, Error> {
+    use super::side::MOST;
+    let [(session, tabs)] = sessions else {
+        return Err(Error::new(
+            Code::PaneGone,
+            format!(
+                "side by side joins one session's tabs: these are in {} sessions, and nothing was joined",
+                sessions.len()
+            ),
+        ));
+    };
+    let linked: Vec<u32> = tabs
+        .iter()
+        .filter(|t| t.machine.is_empty() && t.linked)
+        .map(|t| t.id)
+        .collect();
+    let held = if linked.is_empty() {
+        Vec::new()
+    } else {
+        super::side::held_elsewhere(config, session, &linked)?
+    };
+    let mut own: Vec<&Tab> = Vec::with_capacity(tabs.len());
+    let mut left: Vec<(&Tab, String)> = Vec::new();
+    for t in tabs {
+        if !t.machine.is_empty() {
+            left.push((t, "a view of another machine is not joined".to_owned()));
+        } else if t.linked {
+            let why = match held.iter().find(|h| h.0 == t.id) {
+                Some((_, other)) => format!("in session {other} too: it would close there"),
+                None => "in another session too: it would close there".to_owned(),
+            };
+            left.push((t, why));
+        } else {
+            own.push(t);
+        }
+    }
+    if own.len() < 2 {
+        return Err(Error::new(
+            Code::PaneGone,
+            format!(
+                "side by side takes 2 to {MOST} tabs of this machine that no other session holds, and {} of these are (a view of another machine, or a tab another session holds, is not joined): nothing was joined",
+                own.len()
+            ),
+        ));
+    }
+    let ids: Vec<u32> = own.iter().map(|t| t.id).collect();
+    let show = matches!(over, Over::Chosen);
+    // the caller's selection, read before the windows go: it ends where it held one of them, as the menu's does (with --select it holds them
+    // all); after a refusal only where one of them is gone since
+    let chosen = match (over, caller) {
+        (Over::Group(_) | Over::Chosen, Some(client)) => {
+            crate::select::chosen(client, session).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    let joined = super::side::join(config, session, &ids, show);
+    if let Some(client) = caller {
+        super::end_selection(client, session, &ids, &chosen, joined.is_ok())?;
+    }
+    let joined = joined?;
+    let mut text = String::new();
+    let mut done = Vec::with_capacity(own.len());
+    let mut into = Value::Null;
+    let mut missed = Vec::with_capacity(joined.missed.len());
+    for t in &own {
+        let (shown, mut o) = tab_json(t, session, here);
+        if t.id == joined.window {
+            let _ = writeln!(
+                text,
+                "{shown}  holds {} tabs side by side, {} panes, tiled",
+                joined.tabs, joined.panes
+            );
+            into = Value::Object(o.clone());
+        } else if let Some((_, _, why)) = joined.missed.iter().find(|m| m.0 == t.id) {
+            let _ = writeln!(text, "{shown}  not joined: {}", why.said());
+            o.push(("why".to_owned(), Value::from(why.said())));
+            missed.push(Value::Object(o));
+            continue;
+        } else {
+            let _ = writeln!(text, "{shown}  joined");
+        }
+        done.push(Value::Object(o));
+    }
+    if let Some(views) = joined.views_said() {
+        let _ = writeln!(text, "{views}");
+    }
+    let views_end: Vec<Value> = joined
+        .views_end
+        .iter()
+        .map(|(_, name)| Value::from(name.as_str()))
+        .collect();
+    let mut out = Vec::with_capacity(left.len());
+    for (t, why) in &left {
+        let (shown, mut o) = tab_json(t, session, here);
+        let _ = writeln!(text, "{shown}  left: {why}");
+        o.push(("why".to_owned(), Value::from(why.as_str())));
+        out.push(Value::Object(o));
+    }
+    head.extend([
+        ("into".to_owned(), into),
+        ("panes".to_owned(), Value::Int(joined.panes as i64)),
+        ("joined".to_owned(), Value::Array(done)),
+        ("missed".to_owned(), Value::Array(missed)),
+        ("views_end".to_owned(), Value::Array(views_end)),
+        ("left".to_owned(), Value::Array(out)),
+    ]);
+    Ok(Done {
+        text,
+        data: Value::Object(head),
+    })
 }
 
 /// Close and restart: the question on a client of each session, which a person answers there.
@@ -424,7 +554,7 @@ fn each(
             super::snooze_each(config, runtime, &windows)
         }
         Act::Export(format) => super::export_each(config, &windows, format),
-        Act::Close | Act::Restart => unreachable!("asked"),
+        Act::Close | Act::Restart | Act::Side => unreachable!("not each"),
     };
     let why_left = match (verb, known) {
         (_, false) => "its state is not known: Daneel's tmux bar is not loaded",

@@ -115,6 +115,26 @@ crate::texts! {
     JOIN_PROMPT = "join {0} groups into ›";
     /// two whole groups or more
     FOLD_GROUPS = "Fold the groups";
+    /// two to four tabs of this machine: their panes joined into the first one's tab, tiled
+    SIDE_BY_SIDE = "Show side by side in one tab";
+    /// why it is greyed, after it and " · ": fewer than two of the tabs are this machine's own (views and other machines' sessions are not joined)
+    SIDE_HERE_ONLY = "this machine's tabs only";
+    /// why it is greyed: more than four tabs; {0}: how many
+    SIDE_TOO_MANY_TABS = "{0} tabs, at most 4";
+    /// why it is greyed: their panes together are more than four; {0}: how many
+    SIDE_TOO_MANY_PANES = "{0} panes, at most 4";
+    /// what is said when they are joined; {0}: how many tabs, as a menu's title counts them, {1}: the tab that holds them now
+    SIDE_DONE = "{0} side by side in {1}";
+    /// why it is greyed: of this machine's tabs, fewer than two are not held by another session too (their window would close there)
+    SIDE_LINKED = "in another session too";
+    /// what is said when the join stopped on its way; {0}: how many tabs are in the tab now, {1}: how many were to be, {2}: that tab, {3}: each other one and why, `bravo: it ended meanwhile`
+    SIDE_PARTLY = "{0} of {1} side by side in {2}; {3}";
+    /// why a tab was not joined after all: its pane went between the menu and the act
+    SIDE_ENDED = "it ended meanwhile";
+    /// why a tab was not joined after all: tmux had no room for its pane in the tab
+    SIDE_NO_ROOM = "no room for it";
+    /// why a tab was not wholly joined: some of its panes are in the tab, the others still in its own; {0}: how many in, {1}: how many it had
+    SIDE_PART = "{0} of {1} panes";
     /// Mark seen over several, some of which failed; {0}: how many were marked, {1}: how many not, {2}: why the first of those
     SEEN_SOME = "Marked seen {0} · {1} not: {2}";
     /// the same for Fold the groups
@@ -231,6 +251,7 @@ crate::texts! {
     /// why an item over another machine's session is dim: it would run a command on that machine, which comes later
     ON_THAT_MACHINE_NOT_YET = "on that machine: not yet";
 
+    @plural SIDE_VIEWS_END "after side by side: joined tabs that another machine was viewing, whose view ended with their window; {0}: their names" = ["the view of {0} from another machine ends", "the views of {0} from other machines end"];
     @plural VIEWS_STAY "the Restart question's line for tabs that show another machine; {0}: how many" = ["{0} view of another machine is not restarted", "{0} views of other machines are not restarted"];
     @plural PANES_BESIDE "the Restart question's line: panes that go with a restart, beside each tab's first; {0}: how many" = ["{0} pane beside them closes: {1}", "{0} panes beside them close: {1}"];
     @plural AGENT_NOT_FIRST "the Restart question's line: tabs whose agent is in a pane that a restart does not keep; {0}: how many" = ["{1}: {0} agent is not in its first pane, it ends", "{1}: {0} agents are not in their first panes, they end"];

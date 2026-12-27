@@ -808,7 +808,11 @@ fn select_its_tabs_redraws_the_picture() {
 
 /// The names of the session's windows, in the tabs' order.
 fn names(d: &Desk) -> String {
-    let all = d.here.ok(&["list-windows", "-F", "#{window_name}"]);
+    // the client's session: with another one made later, list-windows alone lists that one
+    let session = client_session(d);
+    let all = d
+        .here
+        .ok(&["list-windows", "-t", &session, "-F", "#{window_name}"]);
     all.lines().collect::<Vec<_>>().join(" ")
 }
 
@@ -2802,4 +2806,538 @@ fn the_panels_selection_acts_through_the_door() {
     d.out.press_when("lab:0", "esc: Keep them", &["Escape"]);
     d.out.wait(&SEE, |t| !t.contains("esc: Keep them"));
     assert_eq!(names(&d), NAMES);
+}
+
+/// A door's refusal: its exit code, and the JSON's code and message.
+fn refused(d: &Desk, args: &[&str]) -> (Option<i32>, String, String) {
+    let o = daneel_in(d, &["--json"])
+        .args(args)
+        .output()
+        .expect("spawn");
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    let v = daneel_json::parse(text.trim_end()).expect("JSON");
+    let err = v.get("error").unwrap_or_else(|| panic!("no error: {text}"));
+    (
+        o.status.code(),
+        text_of(err, "code").to_owned(),
+        text_of(err, "message").to_owned(),
+    )
+}
+
+/// The session the client looks at, `$N`.
+fn client_session(d: &Desk) -> String {
+    d.here.ok(&["list-clients", "-F", "#{session_id}"])
+}
+
+/// `@N` of the window of that name, in the client's session.
+fn window_named(d: &Desk, name: &str) -> String {
+    let session = client_session(d);
+    let all = d.here.ok(&[
+        "list-windows",
+        "-t",
+        &session,
+        "-F",
+        "#{window_name} #{window_id}",
+    ]);
+    all.lines()
+        .find_map(|l| l.strip_prefix(name)?.strip_prefix(' ').map(str::to_owned))
+        .unwrap_or_else(|| panic!("no window {name}: {all}"))
+}
+
+/// Whether that process is there: `kill -0`, which signals nothing.
+fn alive(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A view's tab of host-b, as `join` leaves one: its pane's command says so, and the window has its host and target.
+fn view_tab(d: &Desk, name: &str) -> String {
+    let w = d.here.ok(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{window_id}",
+        "-n",
+        name,
+        "exec sleep 1000 # view host-b x",
+    ]);
+    d.here
+        .ok(&["set-option", "-w", "-t", &w, "@daneel_host", "host-b"]);
+    d.here
+        .ok(&["set-option", "-w", "-t", &w, "@daneel_target", "host-b/1/2"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.out.wait(&SEE, |t| t.contains(name));
+    w
+}
+
+/// Show side by side in one tab over three chosen tabs: the first in the bar's order (alpha) holds their panes, tiled, each with its id and
+/// its process; it keeps its name and group and is shown; the others' windows are gone; a toast says it; the selection ends.
+#[test]
+fn side_by_side_joins_the_chosen_tabs_into_the_first_and_keeps_their_processes() {
+    let Some(d) = tabs("menuside") else {
+        return;
+    };
+    let pane_of = |name: &str| {
+        let w = window_named(&d, name);
+        d.here
+            .ok(&["display-message", "-p", "-t", &w, "#{pane_id} #{pane_pid}"])
+    };
+    let before: Vec<String> = ["alpha", "bravo", "charlie"].map(pane_of).into();
+    let alpha = window_named(&d, "alpha");
+    choose(&d, &["alpha", "bravo", "charlie"]);
+    right_click(&d, "bravo");
+    let seen = opened(&d, "3 tabs");
+    assert!(seen.contains("Show side by side in one tab"), "{seen}");
+    key(&d, "Show side by side in one tab", "v");
+    // the toast first: it stands for a moment only
+    d.out
+        .wait(&SEE, |t| t.contains("3 tabs side by side in alpha"));
+    wait_names(&d, "zulu alpha delta echo foxtrot");
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+    let panes = d
+        .here
+        .ok(&["list-panes", "-t", &alpha, "-F", "#{pane_id} #{pane_pid}"]);
+    assert_eq!(panes.lines().collect::<Vec<_>>(), before, "{panes}");
+    for p in &before {
+        let pid = p.split(' ').nth(1).expect("a pid");
+        assert!(alive(pid), "{pid} is gone");
+    }
+    // tiled: two side by side, one under them the whole width (below the bar's lines where they are on top)
+    let places = d.here.ok(&[
+        "list-panes",
+        "-t",
+        &alpha,
+        "-F",
+        "#{pane_left},#{pane_top},#{pane_width} #{window_width}",
+    ]);
+    let rows: Vec<Vec<usize>> = places
+        .lines()
+        .map(|l| {
+            l.split([',', ' '])
+                .map(|n| n.parse().expect("a number"))
+                .collect()
+        })
+        .collect();
+    assert!(
+        rows.len() == 3
+            && rows[0][0] == 0
+            && rows[1][0] > 0
+            && rows[1][1] == rows[0][1]
+            && rows[2][0] == 0
+            && rows[2][1] > rows[0][1]
+            && rows[2][2] == rows[2][3],
+        "{places}"
+    );
+    assert_eq!(
+        d.here
+            .ok(&["show-options", "-wqv", "-t", &alpha, "@daneel_group"]),
+        "api"
+    );
+    assert_eq!(d.here.ok(&["display-message", "-p", "#{window_id}"]), alpha);
+}
+
+/// Where fewer than two of the chosen are this machine's own (a view's tab), and over five tabs, the item is dim and says why; the verb, given
+/// a view all the same (a menu that is old by then), refuses it and changes nothing.
+#[test]
+fn side_by_side_refuses_a_view_and_more_than_four_tabs() {
+    let Some(d) = tabs("menusideno") else {
+        return;
+    };
+    let golf = view_tab(&d, "golf");
+    choose(&d, &["echo", "golf"]);
+    right_click(&d, "echo");
+    let seen = opened(&d, "2 tabs");
+    assert!(
+        seen.contains("Show side by side in one tab · this machine's tabs only"),
+        "{seen}"
+    );
+    key(&d, "this machine's tabs only", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("Show side by side"));
+    key(&d, "2 selected · esc", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+
+    choose(&d, &["echo", "foxtrot", "alpha", "bravo", "charlie"]);
+    right_click(&d, "echo");
+    let seen = opened(&d, "5 tabs");
+    assert!(
+        seen.contains("Show side by side in one tab · 5 tabs, at most 4"),
+        "{seen}"
+    );
+    key(&d, "5 tabs, at most 4", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("Show side by side"));
+
+    let session = client_session(&d);
+    let echo = window_named(&d, "echo");
+    let words = [
+        "bar-menu".to_owned(),
+        "side".to_owned(),
+        format!("{session}:{echo}"),
+        format!("{session}:{golf}"),
+    ];
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let o = daneel_in(&d, &words)
+        .env("DANEEL_CLIENT", client(&d))
+        .output()
+        .expect("spawn");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("a view is not joined"), "{err}");
+    d.out.wait(&SEE, |t| t.contains("a view is not joined"));
+    assert_eq!(names(&d), format!("{NAMES} golf"));
+    // one window: the act's own refusal, pane_gone
+    let one = format!("{session}:{echo}");
+    let o = daneel_in(&d, &["--json", "bar-menu", "side", &one])
+        .env("DANEEL_CLIENT", client(&d))
+        .output()
+        .expect("spawn");
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains(r#""code":"pane_gone""#) && text.contains("side by side takes 2 to 4"),
+        "{text}"
+    );
+    assert_eq!(names(&d), format!("{NAMES} golf"));
+}
+
+/// `daneel group side NAME` and `--select`: the group's tabs of this machine joined, a view of the group left and said; by its name the
+/// current tab stays; more than four panes refused with the count, nothing joined.
+#[test]
+fn the_door_shows_a_groups_tabs_side_by_side() {
+    let Some(d) = tabs("doorside") else {
+        return;
+    };
+    let golf = view_tab(&d, "golf");
+    d.here
+        .ok(&["set-option", "-w", "-t", &golf, "@daneel_group", "web"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    let charlie = window_named(&d, "charlie");
+    let current = d.here.ok(&["display-message", "-p", "#{window_id}"]);
+    // by a group's name from a client whose selection holds one of its tabs: that selection ends, as the menu's does
+    choose(&d, &["charlie"]);
+    let client = client(&d);
+    let v = door_from(&d, &["group", "side", "web"], Some(&client)).expect("side");
+    assert_eq!(
+        (
+            text_of(&v, "verb"),
+            text_of(&v, "group"),
+            int_of(&v, "panes")
+        ),
+        ("side", "web", 2),
+        "{v}"
+    );
+    let into = v.get("into").expect("into");
+    assert_eq!(text_of(into, "name"), "charlie", "{v}");
+    let left = v
+        .get("left")
+        .and_then(daneel_json::Value::as_array)
+        .expect("left");
+    assert!(
+        left.len() == 1 && text_of(&left[0], "name") == "golf",
+        "{v}"
+    );
+    wait_names(&d, "zulu alpha bravo charlie echo foxtrot golf");
+    let panes = d
+        .here
+        .ok(&["list-panes", "-t", &charlie, "-F", "#{pane_id}"]);
+    assert_eq!(panes.lines().count(), 2, "{panes}");
+    assert_eq!(
+        d.here.ok(&["display-message", "-p", "#{window_id}"]),
+        current
+    );
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+
+    // over four panes: refused with the count, nothing joined
+    let bravo = window_named(&d, "bravo");
+    d.here
+        .ok(&["split-window", "-d", "-t", &bravo, "exec sleep 999"]);
+    d.here
+        .ok(&["split-window", "-d", "-t", &bravo, "exec sleep 998"]);
+    d.here
+        .ok(&["split-window", "-d", "-t", &bravo, "exec sleep 997"]);
+    let (exit, code, message) = refused(&d, &["group", "side", "api"]);
+    assert_eq!((exit, code.as_str()), (Some(1), "too_large"), "{message}");
+    assert!(message.contains("hold 5 panes"), "{message}");
+    assert_eq!(names(&d), "zulu alpha bravo charlie echo foxtrot golf");
+
+    // one tab of this machine and a view: fewer than two, refused by the door itself, nothing joined
+    d.here
+        .ok(&["set-option", "-w", "-t", &golf, "@daneel_group", "solo"]);
+    let echo = window_named(&d, "echo");
+    d.here
+        .ok(&["set-option", "-w", "-t", &echo, "@daneel_group", "solo"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    let (exit, code, message) = refused(&d, &["group", "side", "solo"]);
+    assert_eq!((exit, code.as_str()), (Some(1), "pane_gone"), "{message}");
+    assert!(
+        message.contains("that no other session holds, and 1 of these are"),
+        "{message}"
+    );
+    d.here
+        .ok(&["set-option", "-wu", "-t", &golf, "@daneel_group"]);
+    d.here
+        .ok(&["set-option", "-wu", "-t", &echo, "@daneel_group"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+
+    // five tabs: the act's own count, ahead of the panes'
+    let mut five = Vec::new();
+    for n in 1..=5 {
+        let w = d.here.ok(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-n",
+            &format!("h{n}"),
+            "exec sleep 1000",
+        ]);
+        d.here
+            .ok(&["set-option", "-w", "-t", &w, "@daneel_group", "five"]);
+        five.push(w);
+    }
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    let (exit, code, message) = refused(&d, &["group", "side", "five"]);
+    assert_eq!((exit, code.as_str()), (Some(1), "too_large"), "{message}");
+    assert!(
+        message.starts_with("5 tabs, and side by side takes at most 4"),
+        "{message}"
+    );
+    for w in &five {
+        d.here.ok(&["kill-window", "-t", w]);
+    }
+    assert_eq!(names(&d), "zulu alpha bravo charlie echo foxtrot golf");
+
+    // a group over two sessions: one session's tabs only
+    let there = d.here.ok(&[
+        "new-session",
+        "-d",
+        "-P",
+        "-F",
+        "#{window_id}",
+        "-s",
+        "other",
+        "exec sleep 1000",
+    ]);
+    d.here
+        .ok(&["set-option", "-w", "-t", &there, "@daneel_group", "split"]);
+    d.here
+        .ok(&["set-option", "-w", "-t", &echo, "@daneel_group", "split"]);
+    let (exit, code, message) = refused(&d, &["group", "side", "split"]);
+    assert_eq!((exit, code.as_str()), (Some(1), "pane_gone"), "{message}");
+    assert!(message.contains("these are in 2 sessions"), "{message}");
+    d.here.ok(&["kill-session", "-t", "other"]);
+    d.here
+        .ok(&["set-option", "-wu", "-t", &echo, "@daneel_group"]);
+    // the bar laid out again, without the groups made for these: a click goes by where the pills stand
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.out
+        .wait(&SEE, |t| !t.contains("split") && !t.contains("solo"));
+
+    // --select: the client's chosen tabs, shown there, the selection ended
+    choose(&d, &["echo", "foxtrot"]);
+    let v = door_from(&d, &["group", "side", "--select"], Some(&client)).expect("side");
+    assert!(
+        v.get("group")
+            .is_some_and(|g| *g == daneel_json::Value::Null),
+        "{v}"
+    );
+    assert_eq!(text_of(v.get("into").expect("into"), "name"), "echo", "{v}");
+    wait_names(&d, "zulu alpha bravo charlie echo golf");
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+    assert_eq!(
+        d.here.ok(&["display-message", "-p", "#{window_name}"]),
+        "echo"
+    );
+}
+
+/// A tab that another session holds too (linked there) is left out: its window would close in that session as well, and end it where it is
+/// its only window. The menu counts it out (2 of 3) and joins the others; the act refuses it when given it anyway; the door leaves it, named.
+#[test]
+fn side_by_side_leaves_out_a_tab_another_session_holds() {
+    let Some(d) = tabs("menusidelink") else {
+        return;
+    };
+    let bravo = window_named(&d, "bravo");
+    // bravo is the other session's only window: joined, it would end that session
+    d.here.ok(&["new-session", "-d", "-s", "other"]);
+    let first = d
+        .here
+        .ok(&["list-windows", "-t", "other", "-F", "#{window_id}"]);
+    d.here.ok(&["link-window", "-s", &bravo, "-t", "other:"]);
+    d.here.ok(&["kill-window", "-t", &first]);
+    let alpha = window_named(&d, "alpha");
+    choose(&d, &["alpha", "bravo", "charlie"]);
+    right_click(&d, "alpha");
+    let seen = opened(&d, "3 tabs");
+    assert!(
+        seen.contains("Show side by side in one tab  2 of 3"),
+        "{seen}"
+    );
+    key(&d, "Show side by side in one tab  2 of 3", "v");
+    d.out
+        .wait(&SEE, |t| t.contains("2 tabs side by side in alpha"));
+    wait_names(&d, "zulu alpha bravo delta echo foxtrot");
+    let panes = d.here.ok(&["list-panes", "-t", &alpha, "-F", "#{pane_id}"]);
+    assert_eq!(panes.lines().count(), 2, "{panes}");
+    assert_eq!(
+        d.here
+            .ok(&["list-windows", "-t", "other", "-F", "#{window_id}"]),
+        bravo
+    );
+
+    // the act, given it anyway
+    let session = client_session(&d);
+    let words = [format!("{session}:{alpha}"), format!("{session}:{bravo}")];
+    let o = daneel_in(&d, &["bar-menu", "side", &words[0], &words[1]])
+        .env("DANEEL_CLIENT", client(&d))
+        .output()
+        .expect("spawn");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("bravo is in session other too: it would close there"),
+        "{err}"
+    );
+    assert_eq!(
+        d.here
+            .ok(&["list-sessions", "-F", "#{session_name}"])
+            .lines()
+            .filter(|l| *l == "other")
+            .count(),
+        1
+    );
+
+    // the door: api is alpha (2 panes now) and bravo, which it leaves, so fewer than two
+    let (exit, code, message) = refused(&d, &["group", "side", "api"]);
+    assert_eq!((exit, code.as_str()), (Some(1), "pane_gone"), "{message}");
+    assert!(message.contains("and 1 of these are"), "{message}");
+    // with delta in api too: alpha and delta joined, bravo left and named
+    let delta = window_named(&d, "delta");
+    d.here
+        .ok(&["set-option", "-w", "-t", &delta, "@daneel_group", "api"]);
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    let v = door(&d, &["group", "side", "api"]).expect("side");
+    let left = v
+        .get("left")
+        .and_then(daneel_json::Value::as_array)
+        .expect("left");
+    assert!(
+        left.len() == 1
+            && text_of(&left[0], "name") == "bravo"
+            && text_of(&left[0], "why") == "in session other too: it would close there",
+        "{v}"
+    );
+    wait_names(&d, "zulu alpha bravo echo foxtrot");
+    assert_eq!(
+        d.here
+            .ok(&["list-windows", "-t", "other", "-F", "#{window_id}"]),
+        bravo
+    );
+}
+
+/// A first tab with a floating pane (the pane menu's Float, `break-pane -W`): the others go after its tiled pane, and the floating one stays
+/// floating; tmux's "can't split a floating pane" is never what a person reads.
+#[test]
+fn side_by_side_begins_after_a_floating_pane() {
+    let Some(d) = tabs("menusidefloat") else {
+        return;
+    };
+    let alpha = window_named(&d, "alpha");
+    let echo = window_named(&d, "echo");
+    d.here
+        .ok(&["split-window", "-d", "-t", &alpha, "exec sleep 999"]);
+    let split = d.here.ok(&["list-panes", "-t", &alpha, "-F", "#{pane_id}"]);
+    let floated = split.lines().last().expect("a pane").to_owned();
+    d.here.ok(&["break-pane", "-W", "-d", "-s", &floated]);
+    let echo_pane = d
+        .here
+        .ok(&["display-message", "-p", "-t", &echo, "#{pane_id}"]);
+    let session = client_session(&d);
+    let words = [format!("{session}:{alpha}"), format!("{session}:{echo}")];
+    let o = daneel_in(&d, &["bar-menu", "side", &words[0], &words[1]])
+        .env("DANEEL_CLIENT", client(&d))
+        .output()
+        .expect("spawn");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    wait_names(&d, "zulu alpha bravo charlie delta foxtrot");
+    let panes = d.here.ok(&[
+        "list-panes",
+        "-t",
+        &alpha,
+        "-F",
+        "#{pane_id} #{pane_floating_flag}",
+    ]);
+    assert!(
+        panes.lines().count() == 3
+            && panes.contains(&format!("{echo_pane} 0"))
+            && panes.contains(&format!("{floated} 1")),
+        "{panes}"
+    );
+}
+
+/// A tab viewed from another machine: the agent links its window into a view's own session (`_dnl_N`, marked `@dnl_agent`), which is no
+/// other session of the person's (as Close… has it). It is offered and joined like any; the view ends with its window, and the toast says
+/// so without the session's name.
+#[test]
+fn side_by_side_joins_a_tab_viewed_from_another_machine() {
+    let Some(d) = tabs("menusideview") else {
+        return;
+    };
+    let bravo = window_named(&d, "bravo");
+    // as agent/daneel-agent view_on makes it
+    d.here.ok(&[
+        "new-session",
+        "-d",
+        "-s",
+        "_dnl_7",
+        "sleep 1000",
+        ";",
+        "link-window",
+        "-k",
+        "-s",
+        &bravo,
+        "-t",
+        "=_dnl_7:^",
+        ";",
+        "set-option",
+        "-t",
+        "=_dnl_7:",
+        "@dnl_agent",
+        "4242",
+    ]);
+    assert_eq!(
+        d.here.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            &bravo,
+            "#{window_linked_sessions}"
+        ]),
+        "2"
+    );
+    let alpha = window_named(&d, "alpha");
+    choose(&d, &["alpha", "bravo"]);
+    right_click(&d, "alpha");
+    let seen = opened(&d, "2 tabs");
+    assert!(
+        seen.lines()
+            .any(|l| l.contains("Show side by side in one tab")
+                && !l.contains("·")
+                && !l.contains(" of ")),
+        "{seen}"
+    );
+    key(&d, "Show side by side in one tab", "v");
+    d.out.wait(&SEE, |t| {
+        t.contains("2 tabs side by side in alpha; the view of bravo from another machine ends")
+    });
+    wait_names(&d, "zulu alpha charlie delta echo foxtrot");
+    let panes = d.here.ok(&["list-panes", "-t", &alpha, "-F", "#{pane_id}"]);
+    assert_eq!(panes.lines().count(), 2, "{panes}");
+    let sessions = d.here.ok(&["list-sessions", "-F", "#{session_name}"]);
+    assert!(!sessions.lines().any(|l| l == "_dnl_7"), "{sessions}");
 }

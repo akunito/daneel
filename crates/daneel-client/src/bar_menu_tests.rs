@@ -18,6 +18,8 @@ fn tabs() -> Vec<Tab> {
         group: (!group.is_empty()).then(|| group.to_owned()),
         name: name.to_owned(),
         machine: machine.to_owned(),
+        panes: 1,
+        linked: false,
         // bravo and docs-site; charlie asks
         state: match id {
             2 | 5 => "done",
@@ -117,6 +119,7 @@ fn an_item_shows_where_it_holds_and_says_for_how_many() {
     assert_eq!(
         shown(&[5, 1, 3], Clicked::Tab(5)),
         [
+            "Show side by side in one tab",
             "Put in group ▸",
             "Take out of the group  2 of 3",
             "Mark seen  1 of 3",
@@ -148,6 +151,7 @@ fn a_groups_menu_has_its_own_items() {
             "Rename…",
             "Colour ▸",
             "Swap the two",
+            "Show side by side in one tab",
             "Put in group ▸",
             "Take out of the group",
             "Mark seen  1 of 2",
@@ -200,9 +204,14 @@ fn two_tabs_swap_in_one_group_and_two_groups_join_and_fold() {
     };
     assert!(greyed(&[1, 3]) && !greyed(&[1, 2]));
     let both = shown(&[5, 1, 2, 3, 4], Clicked::Tab(5));
+    // the four of this machine side by side first, the view counted out
     assert_eq!(
-        both[..2],
-        ["Join the groups into one…  4 of 5", "Fold the groups"]
+        both[..3],
+        [
+            "Show side by side in one tab  4 of 5",
+            "Join the groups into one…  4 of 5",
+            "Fold the groups"
+        ]
     );
     let mut looks = Looks::default();
     let folded = crate::group::Look {
@@ -211,10 +220,10 @@ fn two_tabs_swap_in_one_group_and_two_groups_join_and_fold() {
     };
     looks.put("api", folded);
     let one = shown_with(&[1, 2, 3, 4], Clicked::Tab(1), &looks);
-    assert_eq!(one[1], "Fold the groups  1 of 2");
+    assert_eq!(one[2], "Fold the groups  1 of 2");
     looks.put("web", folded);
     let none = shown_with(&[1, 2, 3, 4], Clicked::Tab(1), &looks);
-    assert_eq!(none[1], "Put in group ▸");
+    assert_eq!(none[2], "Put in group ▸");
 }
 
 #[test]
@@ -324,12 +333,20 @@ fn items_carry_ids_and_no_name() {
 
 #[test]
 fn a_line_of_the_list_is_read_name_last() {
-    let tab = row("@3|2|1|1|host-b|done|a|b").expect("a tab");
-    assert_eq!(tab.state, "done");
+    let tab = row("@3|2|1|1|host-b|done|2|1|a|b").expect("a tab");
+    assert_eq!(
+        (tab.state.as_str(), tab.panes, tab.linked),
+        ("done", 2, false)
+    );
+    // a session group counts once: 2 is another session
+    assert!(row("@3|2|1|1|||1|2|a").expect("a tab").linked);
     assert_eq!((tab.id, tab.index, tab.gi), (3, 2, Some(1)));
     assert_eq!((tab.machine.as_str(), tab.name.as_str()), ("host-b", "a|b"));
     // a view that the bar leaves out
-    assert_eq!(row("@3|2|||host-b||x"), None);
+    assert_eq!(row("@3|2|||host-b||1|1|x"), None);
+    // no pane count, no sessions' count: no tab, rather than one counted wrong
+    assert_eq!(row("@3|2|1|1|||x|1|a"), None);
+    assert_eq!(row("@3|2|1|1|||1|x|a"), None);
     assert_eq!(number("$0:@7"), Some(7));
 }
 
@@ -445,35 +462,69 @@ fn fitted(chosen: &[u32], clicked: Clicked, rows: usize, elsewhere: &[&str]) -> 
     labels(&m).into_iter().map(str::to_owned).collect()
 }
 
-/// A short room takes the rules first, then a group's items that are elsewhere too (Fold, Select its tabs, Colour ▸, one by one), then the
-/// bottom, never Close….
+/// A short room takes the rules first, then a group's items that are elsewhere too (Fold, Select its tabs, Colour ▸, one by one), then Show
+/// side by side, Export as ▸ and Snooze, then the bottom, never Close….
 #[test]
 fn a_short_room_takes_the_rules_then_what_is_elsewhere_then_the_bottom_never_close() {
     let whole = fitted(&[5], Clicked::Group(0), 99, &ELSEWHERE);
-    assert_eq!(whole.len(), 14, "{whole:?}");
-    assert_eq!(fitted(&[5], Clicked::Group(0), 14, &ELSEWHERE), whole);
-    assert_eq!(
-        fitted(&[5], Clicked::Group(0), 13, &ELSEWHERE),
-        [
-            "Select its tabs",
-            "Fold",
-            "Rename…",
-            "Colour ▸",
-            "Swap the two",
-            "Put in group ▸",
-            "Take out of the group",
-            "Mark seen  1 of 2",
-            "Export as ▸",
-            "Restart…",
-            "Close…",
-            "End the selection"
-        ]
-    );
+    assert_eq!(whole.len(), 15, "{whole:?}");
+    assert_eq!(fitted(&[5], Clicked::Group(0), 15, &ELSEWHERE), whole);
+    let ruled = [
+        "Select its tabs",
+        "Fold",
+        "Rename…",
+        "Colour ▸",
+        "Swap the two",
+        "Show side by side in one tab",
+        "Put in group ▸",
+        "Take out of the group",
+        "Mark seen  1 of 2",
+        "Export as ▸",
+        "Restart…",
+        "Close…",
+        "End the selection",
+    ];
+    assert_eq!(fitted(&[5], Clicked::Group(0), 14, &ELSEWHERE), ruled);
+    assert_eq!(fitted(&[5], Clicked::Group(0), 13, &ELSEWHERE), ruled);
     // Fold goes first, then Select its tabs, then Colour ▸
-    let one = fitted(&[5], Clicked::Group(0), 11, &ELSEWHERE);
+    let one = fitted(&[5], Clicked::Group(0), 12, &ELSEWHERE);
     assert_eq!(one[..2], ["Select its tabs", "Rename…"], "{one:?}");
-    let two = fitted(&[5], Clicked::Group(0), 10, &ELSEWHERE);
+    let two = fitted(&[5], Clicked::Group(0), 11, &ELSEWHERE);
     assert_eq!(two[..2], ["Rename…", "Colour ▸"], "{two:?}");
+    let side = fitted(&[5], Clicked::Group(0), 10, &ELSEWHERE);
+    assert_eq!(
+        side[..3],
+        ["Rename…", "Swap the two", "Show side by side in one tab"],
+        "{side:?}"
+    );
+    // then Show side by side, after which the room is as it was before it came
+    assert_eq!(
+        fitted(&[5], Clicked::Group(0), 9, &ELSEWHERE)[..3],
+        ["Rename…", "Swap the two", "Put in group ▸"]
+    );
+    let old = [
+        "Select its tabs",
+        "Fold",
+        "Rename…",
+        "Colour ▸",
+        "Swap the two",
+        "Put in group ▸",
+        "Take out of the group",
+        "Mark seen  1 of 2",
+        "Export as ▸",
+        "Restart…",
+        "Close…",
+        "End the selection",
+    ];
+    // without it the list of before, with the rules gone
+    assert_eq!(
+        ruled
+            .iter()
+            .filter(|l| !l.starts_with("Show side"))
+            .copied()
+            .collect::<Vec<_>>(),
+        old
+    );
     let three = fitted(&[5], Clicked::Group(0), 9, &ELSEWHERE);
     assert_eq!(
         three,
@@ -581,6 +632,8 @@ fn too_many_chosen_tabs_are_said_as_tabs() {
                 name: format!("tab-{id}"),
                 machine: String::new(),
                 state: String::new(),
+                panes: 1,
+                linked: false,
             })
             .collect()
     };
@@ -729,6 +782,7 @@ fn a_selection_lists_other_machines_sessions_machine_first() {
             "hc · main:3 db",
             "hc · main:4 web",
             "-",
+            "Show side by side in one tab · this machine's tabs only",
             "Put in group ▸  1 of 3",
             "Mark seen  1 of 3",
             "Snooze 15 m  1 of 3",
@@ -919,4 +973,100 @@ fn a_far_key_of_a_machine_gone_from_the_configuration_is_gone() {
     std::fs::remove_dir_all(&dir).expect("rm");
     let e = got[0].as_ref().expect_err("gone");
     assert_eq!(e.code, Code::PaneGone, "{e:?}");
+}
+
+/// Show side by side in one tab: offered over two to four of this machine's tabs, with "n of m" where views or other machines' sessions are
+/// among them and carrying this machine's alone; dim with why over more, over more than four panes, or with fewer than two of this machine.
+#[test]
+fn side_by_side_holds_for_two_to_four_of_this_machine() {
+    let side = |m: &Menu| {
+        m.entries.iter().find_map(|e| match e {
+            Entry::Item {
+                label, run, grey, ..
+            } if label.starts_with("Show side by side") => {
+                Some((label.clone(), *grey, run.as_str().to_owned()))
+            }
+            _ => None,
+        })
+    };
+    let over = |tabs: &[Tab], chosen: &[u32], clicked: Clicked, far: &[Far]| {
+        let targets = acts_on_with(tabs, chosen, far.len(), clicked);
+        let m = menu_with(
+            tabs,
+            &targets,
+            far,
+            clicked,
+            chosen,
+            &Looks::default(),
+            &REACH,
+            80,
+        );
+        (side(&m), m)
+    };
+    let tabs = tabs();
+    // two of a group, by its name or chosen
+    let (two, m) = over(&tabs, &[], Clicked::Group(0), &[]);
+    let (label, grey, _) = two.expect("offered");
+    assert_eq!(
+        (label.as_str(), grey),
+        ("Show side by side in one tab", false)
+    );
+    assert_eq!(carried(&m, "Show side by side"), [1, 2]);
+    assert!(
+        m.entries.iter().any(
+            |e| matches!(e, Entry::Item { label, key: "v", .. } if label.starts_with("Show side"))
+        ),
+        "its key"
+    );
+    // four of this machine and a view: the four, said as 4 of 5
+    let (four, m) = over(&tabs, &[5, 1, 2, 3, 4], Clicked::Tab(5), &[]);
+    assert_eq!(
+        four.expect("offered").0,
+        "Show side by side in one tab  4 of 5"
+    );
+    assert_eq!(carried(&m, "Show side by side"), [5, 1, 2, 3]);
+    // one of this machine and a view (web's group): dim, why, nothing run
+    let (web, _) = over(&tabs, &[], Clicked::Group(1), &[]);
+    let (label, grey, run) = web.expect("dim");
+    assert_eq!(
+        (label.as_str(), grey, run.as_str()),
+        (
+            "Show side by side in one tab · this machine's tabs only",
+            true,
+            ""
+        )
+    );
+    // one tab alone: not offered
+    assert_eq!(over(&tabs, &[], Clicked::Tab(5), &[]).0, None);
+    // one of this machine and another machine's session
+    let f = [far("host-b", 7, "main:1 db", "ask")];
+    let (with_far, _) = over(&tabs, &[5], Clicked::Tab(5), &f);
+    assert_eq!(
+        with_far.expect("dim").0,
+        "Show side by side in one tab · this machine's tabs only"
+    );
+    let (two_far, m) = over(&tabs, &[5, 1], Clicked::Tab(5), &f);
+    assert_eq!(
+        two_far.expect("offered").0,
+        "Show side by side in one tab  2 of 3"
+    );
+    assert_eq!(carried(&m, "Show side by side"), [5, 1]);
+    // five of this machine
+    let mut five = tabs.clone();
+    five[4].machine = String::new();
+    let (many, _) = over(&five, &[5, 1, 2, 3, 4], Clicked::Tab(5), &[]);
+    let (label, grey, _) = many.expect("dim");
+    assert_eq!(
+        (label.as_str(), grey),
+        ("Show side by side in one tab · 5 tabs, at most 4", true)
+    );
+    // the tabs' own splits count: 3 + 2 panes
+    let mut split = tabs.clone();
+    split[1].panes = 3;
+    split[2].panes = 2;
+    let (panes, _) = over(&split, &[], Clicked::Group(0), &[]);
+    assert_eq!(
+        panes.expect("dim").0,
+        "Show side by side in one tab · 5 panes, at most 4"
+    );
 }
