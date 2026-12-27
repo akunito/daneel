@@ -3302,8 +3302,29 @@ fn prefix_a_passes_no_ask_that_still_waits() {
     });
     let redraw = |id: &str| {
         std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a later second than the last one's
+        let before = activity(id);
+        // window_activity moves at send-keys itself (measured on 3.8a: already later at the first read after it, 6 of 6), in whole seconds:
+        // keys sent in the second of the pane's last activity leave it where it was, and the service's order with it. So the keys go in a
+        // later second than that one, by the clock tmux reads too (the lab's server is on this machine).
+        daneel_lab::until(
+            "a second past the pane's last activity",
+            std::time::Duration::from_secs(3),
+            std::time::Duration::from_millis(20),
+            || match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                Ok(t) if t.as_secs() as i64 > before => Ok(()),
+                t => Err(format!("{t:?}, last activity {before}")),
+            },
+        );
         on(&["send-keys", "-t", id, "again", "Enter"]);
-        let now = activity(id);
+        let now = daneel_lab::until(
+            "the pane drew again",
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(30),
+            || match activity(id) {
+                a if a > before => Ok(a),
+                a => Err(format!("activity {a}, before {before}")),
+            },
+        );
         d.lab.wait("the service knows it drew again", |v| {
             v.to_string().contains(&format!("\"activity\":{now}"))
         });
