@@ -72,8 +72,8 @@ usage: daneel [--json] [--config FILE] COMMAND
                           after the wait began; --timeout SECONDS (1 to 86400; none: no end), then exit 124. It only watches:
                           nothing is ever answered, typed or pasted into a pane
   private HOST SERVER PANE on|off  that pane's asks private, or not: with asks.reviewer set, every caller but a shell's pane of this
-                          machine (not panes whose poll shows an agent by id, command or state, nor outside tmux) gets only how
-                          many there are, in asks and never in wait; by its
+                          machine (not panes whose poll shows an agent by id, command, start command or state, nor
+                          outside tmux) gets only how many there are, in asks and never in wait; by its
                           conversation, else by its window until that tmux server ends. private @WINDOW [on|off]: that tab's active pane
                           (none: toggle). on from anyone; off and toggle only from a shell's pane of this machine, else exit 7.
                           private list: every mark, as private off MARK takes it (a shell's pane only; a conversation's mark ends

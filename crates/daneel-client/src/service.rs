@@ -2357,14 +2357,16 @@ enum Place {
     Unplaced,
 }
 
-/// Whether a pane counts as an agent's for `place`: it carries a Claude Code or OpenCode conversation, or its command is one by the rule of
-/// the agent's paste check (agent/daneel-agent `paste_on`: `^(claude|opencode)$`; `bwrap` only with a conversation, which the first test
-/// covers), or its agent state (`@claude`) is set at all. So an agent whose hook has not set its conversation yet, or that a poll caught
-/// before it did, is no shell.
+/// Whether a pane counts as an agent's for `place`, failing closed: it carries a Claude Code or OpenCode conversation, or its command is
+/// `claude`, `opencode` or `bwrap` (any bwrap: the paste check's rule takes bwrap only with a conversation, the safe direction there; here
+/// it is the other), or its start command named one of them (the poll's `agent_start`), or its agent state (`@claude`) is set at all. So an
+/// agent whose hook has not set its conversation yet, or one in front of a shell it was started from, is no shell. Other agent programs are
+/// not known.
 fn runs_agent(p: &daneel_proto::Pane) -> bool {
     !p.claude_session.is_empty()
         || !p.opencode_session.is_empty()
-        || matches!(p.command.as_str(), "claude" | "opencode")
+        || matches!(p.command.as_str(), "claude" | "opencode" | "bwrap")
+        || p.agent_start == Some(true)
         || !p.state.is_empty()
 }
 
@@ -5587,7 +5589,27 @@ mod tests {
             line("@11", "%11", "opencode", "", ""),
             line("@12", "%12", "sh", "idle", "")
         );
-        let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let mut r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        // 13: bwrap with no conversation (it may run an agent); 14: a shell in front whose start command named an agent (the poll's flag)
+        let shell = r
+            .panes
+            .iter()
+            .find(|p| p.pane_id == 10)
+            .cloned()
+            .expect("pane 10");
+        r.panes.push(daneel_proto::Pane {
+            pane_id: 13,
+            window_id: 13,
+            command: "bwrap".into(),
+            ..shell.clone()
+        });
+        r.panes.push(daneel_proto::Pane {
+            pane_id: 14,
+            window_id: 14,
+            command: "zsh".into(),
+            agent_start: Some(true),
+            ..shell
+        });
         let toasting = Toasting {
             start: Instant::now(),
             queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
@@ -5668,6 +5690,8 @@ mod tests {
             ("42 11 off host-a 42-99 6", "ERR refused\n"),
             ("42 12 off host-a 42-99 6", "ERR refused\n"),
             ("42 6 off host-a 42-99 6", "ERR refused\n"),
+            ("42 13 off host-a 42-99 6", "ERR refused\n"),
+            ("42 14 toggle host-a 42-99 6", "ERR refused\n"),
             ("42 5 off host-a 42-99 77", "ERR refused\n"),
             // and so are what shows or takes off a mark by its line
             ("42 5 list", "ERR refused\n"),
@@ -5681,7 +5705,8 @@ mod tests {
         }
         // withheld from all of those, and from another agent's pane; the shell's pane gets all
         for rest in [
-            "42 5", "42 6", "42 8", "42 9", "42 11", "42 12", "- -", "", "43 10", "42 77",
+            "42 5", "42 6", "42 8", "42 9", "42 11", "42 12", "42 13", "42 14", "- -", "", "43 10",
+            "42 77",
         ] {
             let out = said(&config, "asks", rest);
             assert!(!out.contains("\"pane\":6"), "{rest:?}: {out}");
