@@ -1606,7 +1606,7 @@ unrename_verb() {
 # end-agent SERVER PANE SESSION NONCE DEADLINE: refused (one line `NO <id>`, exit 0) where the pane is not that session's Claude any more
 # (not_that_session, no_agent, two_agents), where it works or asks (working, asking), where a client that is not read-only has that window
 # current and typed in the last 60 s, views included (at_it: DECISION, W2 2026-12-27, stricter than move.md: the agent cannot tell which view
-# is the asking machine's), or where another move holds it (moving). Else one tmux call checks the pane, the server, the session, the state and
+# is the asking machine's), where it has said no state (no_state), or where another move holds it (moving). Else one tmux call checks the pane, the server, the session, the state and
 # the old mark again and only then marks it (`@daneel_moving` NONCE:EPOCH:OLD, OLD the pane's own remain-on-exit) and sets remain-on-exit on;
 # only where that call's mark is this NONCE does the agent send the one TERM, to the pid whose start time it read (never a pid used again).
 # Between that call and the TERM are milliseconds: a turn the person began there in that instant would end (said in the question). It waits
@@ -1698,7 +1698,7 @@ end_on() {
 	moving=${line%%|*}
 	win=${line#*|}
 	[ "$session_" = "$sid" ] || { printf 'NO not_that_session\n'; exit 0; }
-	case $state in idle | done) ;; blocked*) printf 'NO asking\n'; exit 0 ;; *) printf 'NO working\n'; exit 0 ;; esac
+	case $state in idle | done) ;; '') printf 'NO no_state\n'; exit 0 ;; blocked*) printf 'NO asking\n'; exit 0 ;; *) printf 'NO working\n'; exit 0 ;; esac
 	# another move's mark, unless older than a move's longest path (5 min)
 	if [ -n "$moving" ]; then
 		t=${moving#*:}

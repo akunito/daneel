@@ -361,6 +361,9 @@ fn refused(id: &str, host: &str) -> String {
         "working" => format!("it is working on {host}: wait until it is done"),
         "asking" => format!("it asks on {host}: answer it first"),
         "moving" => "another move of it is under way".to_owned(),
+        "no_state" => format!(
+            "Claude on {host} has said no state yet: wait a moment, or look at its hooks there"
+        ),
         "at_it" => format!("someone is at it on {host} (typed in the last minute)"),
         "no_agent" => format!("no claude runs in that pane on {host}"),
         "two_agents" => format!("two claude processes run in that pane on {host}"),

@@ -4632,6 +4632,17 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
         "@claude",
         "idle",
     ]);
+    // no state said yet: its own refusal, never the working words (audit of Move's build, NIT)
+    s.ok(&["set-option", "-pu", "-t", &format!("%{p1}"), "@claude"]);
+    assert_eq!(end(&p1, SID), (Some(0), "NO no_state\n".into()));
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@claude",
+        "idle",
+    ]);
     assert_eq!(end(&p0, SID), (Some(0), "NO no_agent\n".into()));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
