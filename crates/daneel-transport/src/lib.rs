@@ -1,6 +1,7 @@
 //! Asks agents: over `ssh`, with one shared connection (ControlMaster) per host and role, or directly on this machine. A hard deadline on every call,
 //! failures mapped to error codes.
 
+pub mod find;
 mod local;
 pub mod new;
 pub mod osc;
