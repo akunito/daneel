@@ -4541,3 +4541,78 @@ fn an_older_real_agent_is_counted_out_and_nothing_changes_there() {
     assert_eq!(far_group_there(&d), "");
     assert!(!rows.exists(), "host-b's layout ran");
 }
+
+/// Whether a renaming of `tab` began (the bar's DANEEL_RENAMING, or the stub's "rename" line).
+fn renaming(d: &Desk, log: &std::path::Path, tab: &str) -> bool {
+    let echo = id(d, tab);
+    let env = d.here.ok(&["show-environment", "-gh"]);
+    env.lines().any(|l| l == format!("DANEEL_RENAMING={echo}"))
+        || std::fs::read_to_string(log)
+            .is_ok_and(|l| l.lines().any(|l| l == format!("rename {echo}")))
+}
+
+/// Which is it, when a double click on a chosen tab renames nothing at a load of 25 to 30 (the coordinator's question, 27 Dec): the
+/// product (its first press or release holding the second back past tmux's 300 ms) or the test (two writes, the second late). Measured
+/// here: the two presses in one write, the server stopped from before that write to 600 ms after it, rename all the same: tmux takes the
+/// time of a double click when it handles the presses, and presses that come together are handled together, however slow the server; and
+/// two writes 400 ms apart rename nothing. So the test's two writes: under load the second came late (`Desk::double_click` now writes
+/// once). The bindings hold no queue either: every run-shell of MouseDown1Status, of @daneel_drag_finish and of DoubleClick1Status is
+/// -b or -C (measured on the built configuration).
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "kill -STOP and -CONT of the lab's own server return at once"
+)]
+fn a_double_click_is_one_however_slow_the_server_and_two_late_writes_are_none() {
+    let Some(d) = grid("dropslow", &TABS) else {
+        return;
+    };
+    let log = d.here.root().join("stub.log");
+    d.here.ok(&[
+        "set-environment",
+        "-g",
+        "DANEEL_STUB_LOG",
+        log.to_str().expect("UTF-8"),
+    ]);
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let pid = d.here.ok(&["display-message", "-p", "#{pid}"]);
+    let signal = |sig: &str| {
+        let st = std::process::Command::new("kill")
+            .args([sig, pid.trim()])
+            .status();
+        assert!(st.expect("spawn kill").success());
+    };
+    // two writes 400 ms apart on echo: no rename
+    let (x, y) = d.at_settled("echo");
+    let (x, y) = (x + 1, y);
+    let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m");
+    std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: what came before is no first click of this one
+    d.out.press_when(
+        "lab:0",
+        READY,
+        &["-l", &format!("\x1b[<35;{x};{y}M{click}")],
+    );
+    std::thread::sleep(std::time::Duration::from_millis(400)); // sleep: past tmux's 300 ms, the time being measured
+    d.out.press_when("lab:0", READY, &["-l", &click]);
+    std::thread::sleep(std::time::Duration::from_millis(1500)); // sleep: a rename would have begun by now
+    assert!(
+        !renaming(&d, &log, "echo"),
+        "two writes 400 ms apart renamed: the measurement is wrong"
+    );
+    // one write on foxtrot, a chosen tab as in the red run, while the server is stopped: renamed, and the selection ended
+    choose(&d, &["delta", "foxtrot"]);
+    let (x, y) = d.at_settled("foxtrot");
+    let (x, y) = (x + 1, y);
+    let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m");
+    std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: what came before is no first click of this one
+    let both = format!("\x1b[<35;{x};{y}M{click}{click}");
+    signal("-STOP");
+    // the outer server is not stopped, and its pane still shows the inner client's last frame
+    d.out.press_when("lab:0", READY, &["-l", &both]);
+    std::thread::sleep(std::time::Duration::from_millis(600)); // sleep: the server stopped, as a busy machine holds it
+    signal("-CONT");
+    d.here.wait(&["show-environment", "-gh"], |_| {
+        renaming(&d, &log, "foxtrot")
+    });
+    assert_eq!(chosen(&d), "");
+}

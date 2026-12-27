@@ -235,10 +235,10 @@ impl Desk {
     pub fn double_click_in(&self, pane: &str, x: usize, y: usize) {
         std::thread::sleep(Duration::from_millis(350)); // sleep: what came before is no first click of this one
         let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m");
-        let first = format!("\x1b[<35;{x};{y}M{click}");
-        self.out.press_when(pane, READY, &["-l", &first]);
-        std::thread::sleep(Duration::from_millis(60)); // sleep: a hand's second click comes this long after the first
-        self.out.press_when(pane, READY, &["-l", &click]);
+        // One write: tmux counts a double click when it handles the presses, and two writes let the second come past its 300 ms on a busy
+        // machine (red at a load of 25 to 30; measured in bar_grid.rs a_double_click_is_one_however_slow_the_server_and_two_late_writes_are_none).
+        let both = format!("\x1b[<35;{x};{y}M{click}{click}");
+        self.out.press_when(pane, READY, &["-l", &both]);
     }
 
     /// The command that attaches a client of `here`, as the desk's own.
