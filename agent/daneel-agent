@@ -1648,9 +1648,8 @@ group_ok() {
 group_on() {
 	server=$3
 	# the given panes that the snapshot shows (PANE_FILTER: never a view's, never the bootstrap session), with their windows, at one moment
-	# shellcheck disable=SC2086 # $limit is a command and its arguments
-	found=$($limit tmux -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; \
-		list-panes -a -f "#{&&:$PANE_FILTER,#{m/r:^%($5)\$,#{pane_id}}}" -F 'p #{pane_id} #{window_id}' 2>&1)
+	found=$(tq_both -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; \
+		list-panes -a -f "#{&&:$PANE_FILTER,#{m/r:^%($5)\$,#{pane_id}}}" -F 'p #{pane_id} #{window_id}')
 	rc=$?
 	mark_found || return 1
 	wins=" "

@@ -3998,6 +3998,8 @@ fn a_frozen_server_holds_up_no_verb_a_person_starts() {
             NONCE,
         ],
         vec!["paste", &server, pane],
+        vec!["group", &server, "set", pane],
+        vec!["group", &server, "clear", pane],
     ]
     .into_iter()
     .map(|v| v.into_iter().map(str::to_owned).collect())
