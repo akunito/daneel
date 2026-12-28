@@ -2924,7 +2924,9 @@ main() {
 	if [ "$verb" = forced ]; then
 		# The key's own line names the server (its second word), never the client's environment; the time limit is the default.
 		DANEEL_TMUX_SOCKET=${2-}
-		unset DANEEL_TMUX_TIMEOUT
+		# and where the default server is looked for: this user's own places, not a folder the client names (audit: TMUX_TMPDIR, if an
+		# sshd lets it through, chose another server of this user)
+		unset DANEEL_TMUX_TIMEOUT TMUX_TMPDIR
 		case $DANEEL_TMUX_SOCKET in '' | /*) ;; *) fail bad_socket 2 ;; esac
 		# The client sends `<program> <verb> <nonce>`; which program is not its choice here. Splitting on blanks with globbing off runs nothing.
 		set -f

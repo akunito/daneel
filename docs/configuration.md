@@ -325,7 +325,7 @@ A key that can do nothing but read the list of panes and the machine's use per C
 restrict,command="daneel-agent forced",from="ADDRESS" ssh-ed25519 AAAA… daneel
 ```
 
-Under that key the agent takes nothing from the environment that the client could set (sshd's `AcceptEnv` may pass it): `DANEEL_TMUX_SOCKET` and `DANEEL_TMUX_TIMEOUT` are not read there, and the server is the account's `default` one, or the socket the line itself names, as an absolute path after `forced` (`command="daneel-agent forced /run/…/tmux-1000/work"`).
+Under that key the agent does not let the client choose its server or its time limit (sshd's `AcceptEnv` may pass the client's variables): `DANEEL_TMUX_SOCKET`, `DANEEL_TMUX_TIMEOUT` and `TMUX_TMPDIR` are not read there, and the server is the account's `default` one in its own places (`/run/user/UID` or `/tmp`), or the socket the line itself names, as an absolute path after `forced` (`command="daneel-agent forced /run/…/tmux-1000/work"`; a path with a blank needs quotes inside the line). `usage` still reads `XDG_STATE_HOME` and `HOME`; sshd sets `HOME` itself.
 
 If you put the agent behind a wrapper of your own that clears the environment (`env -i …`), pass it the account's `HOME` (or `XDG_STATE_HOME`), from the account rather than from a start file: `usage` reads `$XDG_STATE_HOME/daneel/usage` or `$HOME/.local/state/daneel/usage`, and without either it answers with no session at all.
 
