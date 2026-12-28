@@ -558,6 +558,35 @@ struct Seen {
     session: u32,
 }
 
+/// Where a file was left: bytes read (to the end of the last whole line), a hash of its first bytes (`HEAD`, at most that many, 0: not
+/// known, as in a state of before) and its change time as last seen (not saved: after a start each file is looked at once).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Mark {
+    at: u64,
+    head: u64,
+    when: (i64, i64),
+}
+
+/// The first bytes a file is known by: a file rewritten in place (cut and written again longer, or to the same size, or a number reused
+/// within a minute) is another file, read from its start (audit of usage-local, LOW 7).
+const HEAD: usize = 4096;
+
+/// FNV-1a 64 of the first min(`at`, HEAD) bytes of `f`, their count mixed in; never 0. 0 for an empty prefix.
+fn head_of(f: &mut std::fs::File, at: u64) -> std::io::Result<u64> {
+    let n = (at as usize).min(HEAD);
+    if n == 0 {
+        return Ok(0);
+    }
+    let mut b = [0u8; HEAD];
+    f.seek(SeekFrom::Start(0))?;
+    f.read_exact(&mut b[..n])?;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ n as u64;
+    for &c in &b[..n] {
+        h = (h ^ u64::from(c)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Ok(h | 1)
+}
+
 /// What has been read: per session and minute one weighted sum, the ids counted (hashed, with their minute), and where each file was left.
 #[derive(Debug)]
 pub(crate) struct Tally {
@@ -566,8 +595,8 @@ pub(crate) struct Tally {
     /// By session (as `ids`): (minute, sum), minutes ascending.
     buckets: Vec<Vec<(u32, u64)>>,
     seen: HashMap<u64, Seen>,
-    /// (dev, inode) → bytes read (to the end of the last whole line).
-    files: HashMap<(u64, u64), u64>,
+    /// (dev, inode) → where the file was left and what it began with.
+    files: HashMap<(u64, u64), Mark>,
     /// Answers of a model not in the table (weighted as the most expensive one).
     pub unknown: u64,
     /// Since the last save.
@@ -724,8 +753,9 @@ impl Tally {
         if !meta.is_file() {
             return Ok(0);
         }
+        let when = (meta.mtime(), meta.mtime_nsec());
         let known = self.files.get(&(meta.dev(), meta.ino())).copied();
-        if known == Some(meta.len()) {
+        if known.is_some_and(|m| m.at == meta.len() && m.when == when) {
             return Ok(0);
         }
         let Some(mut f) = open_plain(path)? else {
@@ -735,12 +765,15 @@ impl Tally {
         let meta = f.metadata()?;
         let key = (meta.dev(), meta.ino());
         let size = meta.len();
-        let mut at = self.files.get(&key).copied().unwrap_or(0);
-        if size < at {
+        let when = (meta.mtime(), meta.mtime_nsec());
+        let mark = self.files.get(&key).copied().unwrap_or_default();
+        let mut at = mark.at;
+        if size < at || (at > 0 && mark.head != 0 && head_of(&mut f, at)? != mark.head) {
             at = 0;
         }
         if size == at {
-            self.files.insert(key, at);
+            let head = head_of(&mut f, at)?;
+            self.files.insert(key, Mark { at, head, when });
             return Ok(0);
         }
         f.seek(SeekFrom::Start(at))?;
@@ -802,9 +835,10 @@ impl Tally {
             buf.shrink_to(CHUNK);
         }
         self.buf = buf;
-        self.files.insert(key, at);
+        let head = head_of(&mut f, at)?;
+        self.files.insert(key, Mark { at, head, when });
         self.changed = true;
-        Ok(at - start)
+        Ok(at.saturating_sub(start))
     }
 
     /// Forgets what is older than the longer window and its margin: buckets, ids, sessions with nothing left; and the files not in `live`
@@ -875,13 +909,13 @@ impl Tally {
         rows
     }
 
-    /// The state file's text: `daneel-usage 1 SAVED`, then `f DEV INODE OFFSET`, `s SESSION MINUTE:SUM,…` (its place in the order is its
+    /// The state file's text: `daneel-usage 1 SAVED`, then `f DEV INODE OFFSET HEAD` (HEAD may be missing: a state of before), `s SESSION MINUTE:SUM,…` (its place in the order is its
     /// number) and `i HASH SESSION MINUTE SUM` (the hash in hex).
     pub(crate) fn text(&self, saved: i64) -> String {
         let mut t = String::with_capacity(64 + self.files.len() * 40 + self.seen.len() * 44);
         let _ = writeln!(t, "daneel-usage 1 {saved}");
-        for ((dev, ino), at) in &self.files {
-            let _ = writeln!(t, "f {dev} {ino} {at}");
+        for ((dev, ino), m) in &self.files {
+            let _ = writeln!(t, "f {dev} {ino} {} {}", m.at, m.head);
         }
         for (id, b) in self.ids.iter().zip(&self.buckets) {
             t.push_str("s ");
@@ -913,7 +947,22 @@ impl Tally {
                 "f" => {
                     let mut n = || w.next()?.parse::<u64>().ok();
                     let (dev, ino, at) = (n()?, n()?, n()?);
-                    t.files.insert((dev, ino), at);
+                    // a state of before has no HEAD: not known, the file is not checked by it once
+                    let head = match w.clone().next() {
+                        Some(h) => {
+                            w.next();
+                            h.parse().ok()?
+                        }
+                        None => 0,
+                    };
+                    t.files.insert(
+                        (dev, ino),
+                        Mark {
+                            at,
+                            head,
+                            when: (0, 0),
+                        },
+                    );
                 }
                 "s" => {
                     let id = SessionId::parse(w.next()?)?;
@@ -1785,6 +1834,76 @@ mod tests {
         );
     }
 
+    /// A file rewritten in place (the same inode) is read again from its start: cut and written longer, then written again to the same
+    /// size; the ids keep a line read before from counting twice. A state of before (no HEAD) loads, the file unchecked by it once.
+    #[test]
+    fn a_file_rewritten_in_place_is_read_from_its_start() {
+        let root = lab("usage-inode");
+        let f = root.path().join("t.jsonl");
+        let one = answer(A, NOW, "m1", "claude-opus-5-5", &usage(1, 10, 0, 0, 0));
+        std::fs::write(&f, format!("{one}\n")).unwrap();
+        let ino = std::fs::metadata(&f).unwrap().ino();
+        let mut t = Tally::default();
+        t.read_file(&f, NOW).unwrap();
+        assert_eq!(sum(&t, A), opus55(1, 10, 0, 0, 0));
+        // the same inode, other lines, longer than where it was left
+        let two = answer(A, NOW, "m2", "claude-opus-5-5", &usage(2, 20, 0, 0, 0));
+        let three = answer(A, NOW, "m3", "claude-opus-5-5", &usage(4, 40, 0, 0, 0));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&f)
+            .unwrap();
+        std::io::Write::write_all(
+            &mut std::fs::OpenOptions::new().write(true).open(&f).unwrap(),
+            format!("{two}\n{three}\n").as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().ino(),
+            ino,
+            "not the same inode"
+        );
+        t.read_file(&f, NOW).unwrap();
+        assert_eq!(
+            sum(&t, A),
+            opus55(7, 70, 0, 0, 0),
+            "the rewritten lines were not all counted"
+        );
+        // the same size again, other lines (m5 and m6 as long as m2 and m3)
+        let five = answer(A, NOW, "m5", "claude-opus-5-5", &usage(8, 80, 0, 0, 0));
+        let six = answer(A, NOW, "m6", "claude-opus-5-5", &usage(1, 10, 0, 0, 0));
+        let before = std::fs::metadata(&f).unwrap().len();
+        let text = format!("{five}\n{six}\n");
+        assert_eq!(
+            text.len() as u64,
+            before,
+            "the test's lines are not of the same size"
+        );
+        std::thread::sleep(Duration::from_millis(20)); // sleep: a change time other than the last write's
+        std::io::Write::write_all(
+            &mut std::fs::OpenOptions::new().write(true).open(&f).unwrap(),
+            text.as_bytes(),
+        )
+        .unwrap();
+        t.read_file(&f, NOW).unwrap();
+        assert_eq!(
+            sum(&t, A),
+            opus55(16, 160, 0, 0, 0),
+            "a same-size rewrite was missed"
+        );
+        // a state of before: `f DEV INODE OFFSET` without HEAD
+        let back = Tally::from_text("daneel-usage 1 0\nf 1 2 3\n").unwrap();
+        assert_eq!(
+            back.files.get(&(1, 2)),
+            Some(&Mark {
+                at: 3,
+                head: 0,
+                when: (0, 0)
+            })
+        );
+    }
+
     /// A line of 12 MB under the limit is read and counted, and the buffer it grew is not kept at that size; a line not yet whole stays to be
     /// read again whole.
     #[test]
@@ -1824,7 +1943,7 @@ mod tests {
         t.read_file(&f, NOW).unwrap();
         assert_eq!(sum(&t, A), opus55(1, 10, 0, 0, 0));
         assert_eq!(
-            t.files.values().copied().collect::<Vec<_>>(),
+            t.files.values().map(|m| m.at).collect::<Vec<_>>(),
             vec![std::fs::metadata(&f).unwrap().len()]
         );
     }
@@ -1850,7 +1969,14 @@ mod tests {
         ]
         .join("\n");
         t.feed(format!("{lines}\n").as_bytes(), NOW);
-        t.files.insert((7, 9), 1234);
+        t.files.insert(
+            (7, 9),
+            Mark {
+                at: 1234,
+                head: 0x5eed,
+                when: (0, 0),
+            },
+        );
         let text = t.text(NOW);
         assert!(
             !text.contains(MARK) && !text.contains("msg") && !text.contains("claude"),
@@ -1890,8 +2016,20 @@ mod tests {
         ]
         .join("\n");
         t.feed(format!("{lines}\n").as_bytes(), NOW);
-        t.files.insert((1, 1), 5);
-        t.files.insert((1, 2), 5);
+        t.files.insert(
+            (1, 1),
+            Mark {
+                at: 5,
+                ..Mark::default()
+            },
+        );
+        t.files.insert(
+            (1, 2),
+            Mark {
+                at: 5,
+                ..Mark::default()
+            },
+        );
         let later = NOW + 2 * 3600;
         t.compact(later, Some(&[(1, 2)]));
         assert_eq!(t.ids, vec![SessionId::parse(B).unwrap()]);
