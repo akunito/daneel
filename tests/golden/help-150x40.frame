@@ -19,12 +19,12 @@
                                                   < >       swap left · right (tab menu)           b         back                                     |
  find                                             t         new tab (tab menu)                     u         menu of this tab                         |
  !         asks → errors → done → working → all   | -       split beside · below                   v         command palette                          |
- a         next that needs you (prefix a)         M         clicks go to the app                   g?        this screen                              |
- b         back where it began (prefix b)         R         respawn (tab menu)                                                                        |
- N         missed notifications                   X         close view · kill · close pane                                                            |
- E         ended sessions                                                                                                                             |
- u         undo the last snooze, seen, rename     a host · daneel                                                                                     |
-                                                  @         host ▸                                                                                    |
+ p         rows by project (the folder's name, …  M         clicks go to the app                   g?        this screen                              |
+ a         next that needs you (prefix a)         R         respawn (tab menu)                                                                        |
+ b         back where it began (prefix b)         X         close view · kill · close pane                                                            |
+ N         missed notifications                                                                                                                       |
+ E         ended sessions                         a host · daneel                                                                                     |
+ u         undo the last snooze, seen, rename     @         host ▸                                                                                    |
                                                   n         new session on…                                                                           |
                                                   w         wake: not planned                                                                         |
                                                   C         Retry now                                                                                 |
@@ -60,12 +60,12 @@ deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjdddddddddd
 ddddddddddddddddddddddddddddddddddddddddddddddddddeeeddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 diiiidddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddjjjdddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
-djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddjdddddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddeeddddddddddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddeeddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
