@@ -40,13 +40,30 @@ fn of<'a, 'k>(config: &'a Config, key: &'k str) -> Option<(&'a Host, &'k str, u3
 /// Why a machine's sessions cannot be grouped from here at all, before any call: streamed (its agent comes with every call and keeps
 /// nothing), or an agent that the service saw without the verb. `hosts`: the service's answer, none where it gave none.
 pub fn counted_out(h: &Host, hosts: Option<&[HostPanes]>) -> Option<&'static str> {
+    counted_out_for(h, hosts, false)
+}
+
+/// `counted_out`, and with `checked` an agent without the check-and-set too (`group-if`): a rename or take-out on every machine goes by a
+/// listing that may be a poll old, so it never sends the unchecked verb, and an agent that does not say it has the check is counted out.
+pub fn counted_out_for(
+    h: &Host,
+    hosts: Option<&[HostPanes]>,
+    checked: bool,
+) -> Option<&'static str> {
     if h.streamed {
         return Some(far_group::STREAMED);
     }
-    let known = hosts
-        .and_then(|all| all.iter().find(|x| x.name == h.name))
-        .and_then(|x| x.can_group);
-    (far_group::capable(&h.name, known) == Some(false)).then_some(far_group::TOO_OLD)
+    let x = hosts.and_then(|all| all.iter().find(|x| x.name == h.name));
+    if checked {
+        // a service that does not say (one of before the check) is this machine's to start again, not that machine's agent to update
+        return match far_group::capable_if(&h.name, x.and_then(|x| x.can_group_if)) {
+            Some(true) => None,
+            Some(false) => Some(far_group::TOO_OLD),
+            None => Some(far_group::SERVICE_OLD),
+        };
+    }
+    (far_group::capable(&h.name, x.and_then(|x| x.can_group)) == Some(false))
+        .then_some(far_group::TOO_OLD)
 }
 
 /// Those sessions into the group `name` (Set) or out of theirs (Clear): what came of each, in their order.
@@ -56,6 +73,19 @@ pub fn group(
     op: Op,
     keys: &[&str],
     name: Option<&str>,
+) -> Vec<One> {
+    group_from(config, hosts, op, keys, name, None)
+}
+
+/// `group`, and with `only_from` only the sessions whose tab is still in that group there (the agent's `group-if`; a machine whose agent
+/// does not say it has it is counted out, never asked the unchecked verb).
+pub fn group_from(
+    config: &Config,
+    hosts: Option<&[HostPanes]>,
+    op: Op,
+    keys: &[&str],
+    name: Option<&str>,
+    only_from: Option<&str>,
 ) -> Vec<One> {
     struct Machine<'a> {
         host: &'a str,
@@ -75,7 +105,8 @@ pub fn group(
             });
             continue;
         };
-        let refused = counted_out(h, hosts).or((!name_ok).then_some(far_group::BAD_NAME));
+        let refused = counted_out_for(h, hosts, only_from.is_some())
+            .or((!name_ok).then_some(far_group::BAD_NAME));
         out.push(One {
             label: h.label().to_owned(),
             got: match refused {
@@ -109,7 +140,9 @@ pub fn group(
         panes.dedup();
         let mut got = Vec::with_capacity(panes.len());
         for chunk in panes.chunks(far_group::PANES_MAX) {
-            got.extend(far_group::call(config, m.host, m.server, op, chunk, name));
+            got.extend(far_group::call(
+                config, m.host, m.server, op, chunk, name, only_from,
+            ));
         }
         got
     };
@@ -241,6 +274,7 @@ pub fn why_text(label: &str, why: &Why) -> String {
             Outcome::Gone => t(&text::WHY_GONE),
             Outcome::Refused(id) => match *id {
                 far_group::TOO_OLD => t(&text::WHY_TOO_OLD),
+                far_group::SERVICE_OLD => t(&text::WHY_SERVICE_OLD),
                 far_group::STREAMED => t(&text::WHY_STREAMED),
                 far_group::NO_TMUX => t(&text::WHY_NO_TMUX),
                 far_group::AGENT => t(&text::WHY_AGENT),
@@ -252,6 +286,7 @@ pub fn why_text(label: &str, why: &Why) -> String {
             Outcome::NotReached => t(&text::WHY_NOT_REACHED),
             Outcome::Unknown => t(&text::WHY_UNKNOWN),
             Outcome::Unconfirmed => t(&text::WHY_UNCONFIRMED),
+            Outcome::Changed => t(&text::WHY_MOVED),
         },
     }
 }
@@ -270,6 +305,11 @@ const WHYS: usize = 3;
 /// The toast of an operation over `here` and other machines' `far`: whether all were done, and its text (`Into web: 3 tabs`, or `Into web:
 /// 2 of 3 · on host-b: that tab is gone`). Each reason once, with how many it is for where more than one.
 pub fn said(what: &str, here: &Here, far: &[One]) -> (bool, String) {
+    said_first(what, here, far, None)
+}
+
+/// `said` with `first` before the reasons where some were not done.
+fn said_first(what: &str, here: &Here, far: &[One], first: Option<&str>) -> (bool, String) {
     let all = here.all + far.len();
     let done = here.done + far.iter().filter(|o| o.got.is_ok()).count();
     if done == all {
@@ -282,6 +322,9 @@ pub fn said(what: &str, here: &Here, far: &[One]) -> (bool, String) {
         Some(x) => x.1 += 1,
         None => whys.push((w, 1)),
     };
+    if let Some(w) = first {
+        add(w.to_owned());
+    }
     if let Some(w) = &here.why {
         add(text::WHY_HERE.fill(&[w]).to_string());
     }
@@ -310,6 +353,177 @@ pub fn said(what: &str, here: &Here, far: &[One]) -> (bool, String) {
             .fill(&[&what, &done, &all, &listed])
             .to_string(),
     )
+}
+
+/// Another machine's tabs in a group, as the service lists them: its label and one key a tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct There {
+    pub label: String,
+    /// `HOST/SERVER/PANE`: the first of the tab's panes listed.
+    pub keys: Vec<String>,
+}
+
+/// The tabs in the group `name` on each enabled other machine of the configuration, as the service lists them (`hosts`), in its order: what a
+/// group's Rename… and Take out reach there. A tab is its window there (`PaneRow::tab`); a service that sends no tab makes each pane one.
+pub fn there(config: &Config, hosts: &[HostPanes], name: &str) -> Vec<There> {
+    let mut out = Vec::new();
+    for h in hosts {
+        let Some(conf) = config
+            .enabled_hosts()
+            .find(|c| c.name == h.name && !c.local)
+        else {
+            continue;
+        };
+        let Some(s) = h.server else { continue };
+        let mut tabs: Vec<(bool, i64)> = Vec::new();
+        let mut keys = Vec::new();
+        for p in &h.panes {
+            let tab = if p.tab >= 0 {
+                (true, p.tab)
+            } else {
+                (false, p.pane_id)
+            };
+            if p.group.as_deref() != Some(name) || tabs.contains(&tab) {
+                continue;
+            }
+            let Ok(pane) = u32::try_from(p.pane_id) else {
+                continue;
+            };
+            tabs.push(tab);
+            keys.push(format!("{}/{}-{}/{pane}", h.name, s.pid, s.start_time));
+        }
+        if !keys.is_empty() {
+            out.push(There {
+                label: conf.label().to_owned(),
+                keys,
+            });
+        }
+    }
+    out
+}
+
+/// What a group's Rename… or Take out did on every machine that has it (`everywhere`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Everywhere {
+    pub what: String,
+    pub here: Here,
+    pub far: Vec<One>,
+    /// How it is applied again where it was not reached (`AGAIN_*`), said first among the reasons.
+    pub again: Option<String>,
+}
+
+impl Everywhere {
+    /// Whether all were done, and the toast's text.
+    pub fn said(&self) -> (bool, String) {
+        said_first(&self.what, &self.here, &self.far, self.again.as_deref())
+    }
+
+    /// What was done and how many of how many, without why: `Renamed web to api: 1 of 2`.
+    pub fn short(&self) -> String {
+        let done = self.here.done + self.far.iter().filter(|o| o.got.is_ok()).count();
+        let all = self.here.all + self.far.len();
+        let some = text::SOME_OF.fill(&[&done, &all]).to_string();
+        text::FAR_ALL.fill(&[&self.what, &some]).to_string()
+    }
+}
+
+/// Where the same, asked again, may be done: `Some(false)` it was not done there (not reached, its server started again), `Some(true)` it may
+/// or may not be (no answer in time, not confirmed); `None` it was done, or an agent refused, which would refuse again.
+fn again_there(o: &Why) -> Option<bool> {
+    match o {
+        Why::Was(Outcome::NotReached | Outcome::ServerChanged) => Some(false),
+        Why::Was(Outcome::Unknown | Outcome::Unconfirmed) => Some(true),
+        _ => None,
+    }
+}
+
+/// A group's Rename… to `new` (Take out: none) on every machine that has it (groups.md §2: one name on two machines is one group): here by
+/// group.rs, on each other machine through far_group over its tabs in `there` (`there` above, from the same `hosts`), one call a machine,
+/// side by side. A machine where it was not done keeps the old name: the words name it and say how to apply it again (a Rename… of the old
+/// name, which reaches whatever still has it). Refused before anything where the new name breaks the rule, or where no machine has the group.
+pub fn everywhere(
+    config: &Config,
+    hosts: &[HostPanes],
+    there: &[There],
+    old: &str,
+    new: Option<&str>,
+) -> Result<Everywhere, Error> {
+    if let Some(n) = new {
+        crate::group::checked(n)?;
+    }
+    let mine = crate::group::named_here(config, old)?;
+    if mine.is_empty() && there.is_empty() {
+        return Err(Error::new(Code::PaneGone, "there is no such group"));
+    }
+    let done_here = match new {
+        _ if mine.is_empty() || new == Some(old) => Ok(()),
+        Some(n) => crate::group::rename_named(config, old, n),
+        None => {
+            let ids: Vec<&str> = mine.iter().map(String::as_str).collect();
+            crate::group::clear(config, &ids)
+        }
+    };
+    let here = Here {
+        done: if done_here.is_ok() { mine.len() } else { 0 },
+        all: mine.len(),
+        why: done_here.err().map(|e| e.message),
+    };
+    Ok(over_there(config, hosts, there, old, new, here))
+}
+
+/// `everywhere`'s part on other machines, after this machine's (`here`).
+fn over_there(
+    config: &Config,
+    hosts: &[HostPanes],
+    there: &[There],
+    old: &str,
+    new: Option<&str>,
+    here: Here,
+) -> Everywhere {
+    let (op, what) = match new {
+        Some(n) => (Op::Set, text::FAR_RENAMED.fill(&[&old, &n]).to_string()),
+        None => (Op::Clear, text::FAR_GROUP_OUT.fill(&[&old]).to_string()),
+    };
+    let keys: Vec<&str> = there
+        .iter()
+        .flat_map(|t| t.keys.iter().map(String::as_str))
+        .collect();
+    let far = if keys.is_empty() || new == Some(old) {
+        Vec::new()
+    } else {
+        group_from(config, Some(hosts), op, &keys, new, Some(old))
+    };
+    // machines where it was not done, then those where it may not be; one where both happened is said once, as not done
+    let (mut kept, mut maybe): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    for o in &far {
+        let label = o.label.as_str();
+        match o.got.as_ref().err().and_then(again_there) {
+            Some(false) if !kept.contains(&label) => {
+                maybe.retain(|m| *m != label);
+                kept.push(label);
+            }
+            Some(true) if !kept.contains(&label) && !maybe.contains(&label) => maybe.push(label),
+            _ => {}
+        }
+    }
+    let (sure, may) = match new {
+        Some(_) => (&text::AGAIN_RENAME, &text::MAYBE_RENAME),
+        None => (&text::AGAIN_OUT, &text::MAYBE_OUT),
+    };
+    let mut pieces: Vec<String> = Vec::with_capacity(2);
+    if !kept.is_empty() {
+        pieces.push(sure.fill(&[&kept.join(", "), &old]).to_string());
+    }
+    if !maybe.is_empty() {
+        pieces.push(may.fill(&[&maybe.join(", "), &old]).to_string());
+    }
+    let again = (!pieces.is_empty()).then(|| pieces.join(" · "));
+    Everywhere {
+        what,
+        here,
+        far,
+        again,
+    }
 }
 
 /// The panel's Put in group… (`name`) and Take out (none): this machine's tabs `windows` (`@N`) of the tmux server of pid `server`, and

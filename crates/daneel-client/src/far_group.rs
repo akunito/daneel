@@ -25,9 +25,14 @@ pub const DEADLINE: Duration = Duration::from_secs(5);
 pub const PANES_MAX: usize = 64;
 /// The capability word of an agent that has the verb (daneel-proto CAPABILITIES, once the agent has it).
 pub const CAPABILITY: &str = "group";
+/// Its check-and-set (`daneel-agent group-if`): only a window still in the old group changes. A rename or a take-out on every machine goes by
+/// the service's listing, which may be a poll old, so it asks only an agent that has this, never the unchecked `group`.
+pub const CAPABILITY_IF: &str = "group-if";
 
 /// Refusal ids (`Refused`) the client gives itself, before or instead of a call.
 pub const TOO_OLD: &str = "too_old";
+/// The service on this machine does not say whether the machine's agent has the check-and-set (a service of before it): counted out.
+pub const SERVICE_OLD: &str = "service_old";
 pub const STREAMED: &str = "streamed";
 /// The name fails daneel-core's `valid_group` (the client's rule), or the narrower one the agent and transport check.
 pub const BAD_NAME: &str = "name";
@@ -72,9 +77,12 @@ pub enum Outcome {
     Unknown,
     /// A window closed between the agent's sets and the rest could not be confirmed: maybe done, maybe not.
     Unconfirmed,
+    /// Asked only from a group (`only_from`): its tab is no longer in it there (it moved since the listing), so it was left as it is.
+    Changed,
 }
 
-/// The one call: `panes` of `host`'s tmux server `server` (`PID-START`) into the group `name` (Set) or out of theirs (Clear), each answered.
+/// The one call: `panes` of `host`'s tmux server `server` (`PID-START`) into the group `name` (Set) or out of theirs (Clear), each answered;
+/// with `only_from`, only those still in that group (the agent's `group-if`, whose capability is the caller's to check).
 pub fn far_group(
     config: &Config,
     host: &str,
@@ -82,6 +90,7 @@ pub fn far_group(
     op: Op,
     panes: &[u32],
     name: Option<&str>,
+    only_from: Option<&str>,
 ) -> Vec<(u32, Outcome)> {
     let all = |o: Outcome| panes.iter().map(|&p| (p, o)).collect();
     let Some(h) = config
@@ -103,7 +112,7 @@ pub fn far_group(
     };
     let mut out = Vec::with_capacity(panes.len());
     for chunk in panes.chunks(PANES_MAX) {
-        match daneel_transport::remote_group(config, h, server, name, chunk, DEADLINE) {
+        match daneel_transport::remote_group(config, h, server, name, chunk, DEADLINE, only_from) {
             Ok(said) => out.extend(said.into_iter().map(|(p, g)| (p, from(g)))),
             Err(e) => out.extend(chunk.iter().map(|&p| (p, failed(&e)))),
         }
@@ -117,6 +126,7 @@ fn from(g: daneel_transport::Grouped) -> Outcome {
         daneel_transport::Grouped::Gone => Outcome::Gone,
         daneel_transport::Grouped::Unconfirmed => Outcome::Unconfirmed,
         daneel_transport::Grouped::ServerChanged => Outcome::ServerChanged,
+        daneel_transport::Grouped::Changed => Outcome::Changed,
     }
 }
 
@@ -171,7 +181,8 @@ pub(crate) fn before_the_command(said: &str) -> bool {
 }
 
 /// `far_group`'s shape.
-pub type Call = fn(&Config, &str, &str, Op, &[u32], Option<&str>) -> Vec<(u32, Outcome)>;
+pub type Call =
+    fn(&Config, &str, &str, Op, &[u32], Option<&str>, Option<&str>) -> Vec<(u32, Outcome)>;
 
 /// What stands in for the call and for the capability, in a lab build.
 #[derive(Clone, Copy)]
@@ -179,6 +190,8 @@ pub struct StandIn {
     pub call: Call,
     /// A machine's agent has the verb (`Some(true)`), has not, or the stand-in does not say (`None`: as the service knows it).
     pub can: fn(&str) -> Option<bool>,
+    /// The same for the check-and-set (`CAPABILITY_IF`).
+    pub can_if: fn(&str) -> Option<bool>,
 }
 
 static STAND_IN: OnceLock<StandIn> = OnceLock::new();
@@ -196,14 +209,20 @@ pub fn call(
     op: Op,
     panes: &[u32],
     name: Option<&str>,
+    only_from: Option<&str>,
 ) -> Vec<(u32, Outcome)> {
     let f = STAND_IN.get().map_or(far_group as Call, |s| s.call);
-    f(config, host, server, op, panes, name)
+    f(config, host, server, op, panes, name, only_from)
 }
 
 /// Whether `host`'s agent has the verb: the stand-in's word, else `known` (what the service saw in its hello: `HostPanes::can_group`).
 pub fn capable(host: &str, known: Option<bool>) -> Option<bool> {
     STAND_IN.get().and_then(|s| (s.can)(host)).or(known)
+}
+
+/// The same for the check-and-set: `known` is `HostPanes::can_group_if`.
+pub fn capable_if(host: &str, known: Option<bool>) -> Option<bool> {
+    STAND_IN.get().and_then(|s| (s.can_if)(host)).or(known)
 }
 
 #[cfg(test)]

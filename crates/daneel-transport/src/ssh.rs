@@ -1079,6 +1079,8 @@ pub enum Grouped {
     Unconfirmed,
     /// Exit 20: that machine's tmux server is another one now; nothing was changed.
     ServerChanged,
+    /// `group-if` only: its window is no longer in the group the client named (it left it since the client looked), so it was left as it is.
+    Changed,
 }
 
 /// At most this many panes a call, as the agent takes (agent/daneel-agent group_verb).
@@ -1086,7 +1088,9 @@ pub const GROUP_MAX: usize = 64;
 
 /// B4 (plans/b4.md): `daneel-agent group SERVER set|clear PANE...` over the person's own login (never the poller's key: the agent's forced
 /// list has no `group`), the name on stdin, one line. The name is checked here as the agent checks it, so that a refusal comes before ssh;
-/// the full rule (daneel-core valid_group) is the caller's. Each asked pane gets one answer, in the order asked.
+/// the full rule (daneel-core valid_group) is the caller's. Each asked pane gets one answer, in the order asked. With `only_from`, the agent's
+/// `group-if` (its capability is the caller's to check): only a window still in that group is changed, the others are `Changed`; both names
+/// on stdin, the old one first.
 pub fn group(
     config: &Config,
     host: &Host,
@@ -1094,6 +1098,7 @@ pub fn group(
     name: Option<&str>,
     panes: &[u32],
     deadline: Duration,
+    only_from: Option<&str>,
 ) -> Result<Vec<(u32, Grouped)>, Error> {
     if panes.is_empty() || panes.len() > GROUP_MAX {
         return Err(Error::new(Code::Usage, "one to 64 panes a call"));
@@ -1101,21 +1106,26 @@ pub fn group(
     if !server.bytes().all(|b| b.is_ascii_digit() || b == b'-') || server.is_empty() {
         return Err(Error::new(Code::Usage, "not a server id"));
     }
-    let input = match name {
-        Some(n) => {
-            group_name_ok(n)?;
-            let mut line = String::with_capacity(n.len() + 1);
-            line.push_str(n);
-            line.push('\n');
-            memory_file(line.as_bytes())
-                .map_err(|e| Error::new(Code::Spawn, format!("cannot pass the name on: {e}")))?
-                .into()
-        }
-        None => Stdio::null(),
+    let mut lines = String::new();
+    for n in only_from.into_iter().chain(name) {
+        group_name_ok(n)?;
+        lines.push_str(n);
+        lines.push('\n');
+    }
+    let input = if lines.is_empty() {
+        Stdio::null()
+    } else {
+        memory_file(lines.as_bytes())
+            .map_err(|e| Error::new(Code::Spawn, format!("cannot pass the name on: {e}")))?
+            .into()
     };
     let numbers: Vec<String> = panes.iter().map(u32::to_string).collect();
     let mut args = Vec::with_capacity(3 + panes.len());
-    args.push("group");
+    args.push(if only_from.is_some() {
+        "group-if"
+    } else {
+        "group"
+    });
     args.push(server);
     args.push(if name.is_some() { "set" } else { "clear" });
     args.extend(numbers.iter().map(String::as_str));
@@ -1129,7 +1139,7 @@ pub fn group(
     if changed(&f)? != "OK grouped" {
         return Ok(unread());
     }
-    Ok(group_answers(&f.stdout, panes).unwrap_or_else(unread))
+    Ok(group_answers(&f.stdout, panes, only_from.is_some()).unwrap_or_else(unread))
 }
 
 /// What `daneel-agent end-agent` answered (Move, plans/move.md): Claude there ended by its one TERM, or not within the deadline (the agent
@@ -1314,9 +1324,10 @@ pub fn group_name_ok(n: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The agent's lines `OK %N @W` and `GONE %N`, then `OK grouped`, read strictly: a pane not asked, a line of another shape, or a pane twice
-/// is none (its whole answer is not taken); an asked pane without a line is Unconfirmed.
-fn group_answers(out: &[u8], panes: &[u32]) -> Option<Vec<(u32, Grouped)>> {
+/// The agent's lines `OK %N @W` and `GONE %N` (and `group-if`'s `CHANGED %N`, only where it was asked: `checked`), then `OK grouped`, read
+/// strictly: a pane not asked, a line of another shape, or a pane twice is none (its whole answer is not taken); an asked pane without a line
+/// is Unconfirmed.
+fn group_answers(out: &[u8], panes: &[u32], checked: bool) -> Option<Vec<(u32, Grouped)>> {
     let text = std::str::from_utf8(out).ok()?;
     let mut said: Vec<(u32, Grouped)> = Vec::with_capacity(panes.len());
     for line in text.lines() {
@@ -1326,6 +1337,8 @@ fn group_answers(out: &[u8], panes: &[u32]) -> Option<Vec<(u32, Grouped)>> {
         let (pane, g) = if let Some(r) = line.strip_prefix("OK %") {
             let (p, w) = r.split_once(" @")?;
             (number(p)?, Grouped::Window(number(w)?))
+        } else if let Some(r) = line.strip_prefix("CHANGED %").filter(|_| checked) {
+            (number(r)?, Grouped::Changed)
         } else {
             (number(line.strip_prefix("GONE %")?)?, Grouped::Gone)
         };
@@ -2173,7 +2186,7 @@ mod tests {
     /// takes nothing; a pane without a line is Unconfirmed.
     #[test]
     fn group_answers_are_read_strictly() {
-        let ok = group_answers(b"OK %3 @1\nGONE %9\nOK grouped\n", &[9, 3, 4]);
+        let ok = group_answers(b"OK %3 @1\nGONE %9\nOK grouped\n", &[9, 3, 4], false);
         assert_eq!(
             ok,
             Some(vec![
@@ -2192,8 +2205,29 @@ mod tests {
             b"\x1b]52;c;x\x07\nOK grouped\n",
             b"OK %3 @1\n\xff\nOK grouped\n",
         ] {
+            for checked in [false, true] {
+                assert_eq!(
+                    group_answers(bad, &[3], checked),
+                    None,
+                    "{:?}",
+                    String::from_utf8_lossy(bad)
+                );
+            }
+        }
+        // group-if's CHANGED, read only where group-if was asked; the negative: from group, the same answer is not taken
+        let both = b"CHANGED %3\nOK %4 @2\nOK grouped\n";
+        assert_eq!(
+            group_answers(both, &[3, 4], true),
+            Some(vec![(3, Grouped::Changed), (4, Grouped::Window(2))])
+        );
+        assert_eq!(group_answers(both, &[3, 4], false), None);
+        for bad in [
+            &b"CHANGED %03\nOK grouped\n"[..],
+            b"CHANGED %3 @1\nOK grouped\n",
+            b"CHANGED 3\nOK grouped\n",
+        ] {
             assert_eq!(
-                group_answers(bad, &[3]),
+                group_answers(bad, &[3], true),
                 None,
                 "{:?}",
                 String::from_utf8_lossy(bad)

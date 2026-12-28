@@ -5,6 +5,7 @@ use std::sync::Mutex;
 static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// host-b answers each pane `ok` (its window 100 more) but 9, gone; host-c's server started again; host-d answers nothing; host-e timed out.
+/// host-f, host-g and host-h answer as host-b, host-c and host-e, for the tests that read their calls while others run.
 fn scripted(
     _: &Config,
     host: &str,
@@ -12,18 +13,22 @@ fn scripted(
     op: Op,
     panes: &[u32],
     name: Option<&str>,
+    only_from: Option<&str>,
 ) -> Vec<(u32, Outcome)> {
     let listed: Vec<String> = panes.iter().map(u32::to_string).collect();
+    let from = only_from.map(|o| format!(" from {o}")).unwrap_or_default();
     CALLS.lock().expect("calls").push(format!(
-        "{host} {server} {} {} {}",
+        "{host} {server} {} {} {}{from}",
         op.word(),
         listed.join(","),
         name.unwrap_or("-")
     ));
     let one = |p: u32| match host {
-        "host-b" if p == 9 => Outcome::Gone,
-        "host-b" => Outcome::Ok { window: p + 100 },
-        "host-c" => Outcome::ServerChanged,
+        // a tab that left the group there since the listing: told only by the check-and-set
+        "host-e" if only_from.is_some() => Outcome::Changed,
+        "host-b" | "host-f" if p == 9 => Outcome::Gone,
+        "host-b" | "host-f" => Outcome::Ok { window: p + 100 },
+        "host-c" | "host-g" => Outcome::ServerChanged,
         _ => Outcome::Unknown,
     };
     if host == "host-d" {
@@ -36,13 +41,19 @@ fn installed() {
     far_group::stand_in(far_group::StandIn {
         call: scripted,
         can: |h| (h == "host-old").then_some(false),
+        // the check-and-set: the old ones have none, host-b's as the service says (counted out's test), the others have it
+        can_if: |h| match h {
+            "host-old" | "host-oldif" => Some(false),
+            "host-b" => None,
+            _ => Some(true),
+        },
     });
 }
 
 fn config() -> Config {
     daneel_core::config::from_value(
         daneel_json::parse(
-            r#"{"hosts":{"host-a":{},"host-b":{"alias":"bee"},"host-c":{},"host-d":{},"host-e":{},"host-old":{},"host-s":{"deliver":"streamed"}},"self":{"name":"host-a"}}"#,
+            r#"{"hosts":{"host-a":{},"host-b":{"alias":"bee"},"host-c":{},"host-d":{},"host-e":{},"host-f":{},"host-g":{},"host-h":{},"host-old":{},"host-oldif":{},"host-s":{"deliver":"streamed"}},"self":{"name":"host-a"}}"#,
         )
         .expect("JSON"),
     )
@@ -71,7 +82,7 @@ fn far_group_answers_what_it_cannot_ask_before_ssh() {
         ("host-s", Op::Set, Some("web"), far_group::STREAMED),
         ("host-b", Op::Set, None, far_group::BAD_NAME),
     ] {
-        let got = far_group::far_group(&c, host, "1-2", op, &[3, 4], name);
+        let got = far_group::far_group(&c, host, "1-2", op, &[3, 4], name, None);
         assert_eq!(
             got,
             [(3, Outcome::Refused(want)), (4, Outcome::Refused(want))],
@@ -160,6 +171,7 @@ fn an_agent_the_service_saw_without_the_verb_is_counted_out() {
         ended_since: 0,
         usage: false,
         can_group: Some(false),
+        can_group_if: None,
         can_move: None,
     };
     let host = c.enabled_hosts().find(|x| x.name == "host-b").expect("b");
@@ -170,6 +182,34 @@ fn an_agent_the_service_saw_without_the_verb_is_counted_out() {
     h.can_group = None;
     assert_eq!(counted_out(host, Some(std::slice::from_ref(&h))), None);
     assert_eq!(counted_out(host, None), None);
+    // a rename on every machine asks for the check-and-set: an agent with `group` but without `group-if`, or one the service does not say
+    // has it, is counted out there, never sent the unchecked verb; the negative: the same agent saying it has it is not
+    h.can_group = Some(true);
+    for (no, why) in [
+        (Some(false), far_group::TOO_OLD),
+        (None, far_group::SERVICE_OLD),
+    ] {
+        h.can_group_if = no;
+        assert_eq!(counted_out(host, Some(std::slice::from_ref(&h))), None);
+        assert_eq!(
+            counted_out_for(host, Some(std::slice::from_ref(&h)), true),
+            Some(why),
+            "{no:?}"
+        );
+    }
+    let said = why_text(
+        "host-b",
+        &Why::Was(Outcome::Refused(far_group::SERVICE_OLD)),
+    );
+    assert_eq!(
+        said,
+        "not on host-b: the service here is older, start it again"
+    );
+    h.can_group_if = Some(true);
+    assert_eq!(
+        counted_out_for(host, Some(std::slice::from_ref(&h)), true),
+        None
+    );
 }
 
 /// Every outcome is said in words of its own, the machine named in each. Negative: with Unconfirmed said as Unknown, the set had a
@@ -285,4 +325,200 @@ fn mark_seen_leaves_a_machine_at_its_first_failure() {
         got[5].got,
         Err(Why::Was(Outcome::Refused(far_group::STREAMED)))
     );
+}
+
+fn host(name: &str, server: Option<(i64, i64)>, panes: &[(i64, i64, Option<&str>)]) -> HostPanes {
+    let row = |&(pane_id, tab, group): &(i64, i64, Option<&str>)| crate::panel::PaneRow {
+        claude_session: None,
+        degree: daneel_core::state::Degree::None,
+        why: daneel_core::state::Why::NoAgent,
+        last: None,
+        group: group.map(str::to_owned),
+        group_said: true,
+        usage: crate::panel::Usage::None,
+        review: None,
+        question: None,
+        session: "main".into(),
+        window: tab,
+        pane_id,
+        window_name: "w".into(),
+        command: "sh".into(),
+        state: None,
+        path: "/".into(),
+        title: String::new(),
+        activity: 0,
+        since: 0,
+        since_least: false,
+        snoozed: 0,
+        active: true,
+        tab,
+    };
+    HostPanes {
+        name: name.into(),
+        health: crate::panel::Health::Ok,
+        age: None,
+        server: server.map(|(pid, start_time)| crate::panel::ServerId { pid, start_time }),
+        panes: panes.iter().map(row).collect(),
+        rejected: 0,
+        stale: crate::Stale::DEFAULT,
+        asleep_since: None,
+        unanswered_since: None,
+        down: None,
+        missed: Vec::new(),
+        ended: Vec::new(),
+        ended_since: 0,
+        usage: false,
+        can_group: None,
+        can_group_if: Some(true),
+        can_move: None,
+    }
+}
+
+/// A group's tabs on other machines, as the service lists them: one key a tab (its first pane listed), a pane of a service that sends no
+/// tab one of its own, only the group's, only enabled other machines of the configuration with a server. Negatives: with the tab check left
+/// out of the dedup, host-b had pane 2 too; with `!c.local` left out, this machine's (host-a) was listed; with the group check left out, pane
+/// 4 (api) was in.
+#[test]
+fn a_groups_tabs_there_are_one_key_a_tab_of_other_configured_machines() {
+    let c = config();
+    let hosts = [
+        host("host-a", Some((1, 2)), &[(1, 1, Some("web"))]),
+        host(
+            "host-b",
+            Some((100, 200)),
+            &[
+                (1, 5, Some("web")),
+                (2, 5, Some("web")),
+                (3, 6, Some("web")),
+                (4, 7, Some("api")),
+                (5, 8, None),
+                (8, -1, Some("web")),
+                (9, -1, Some("web")),
+            ],
+        ),
+        host("host-c", None, &[(1, 1, Some("web"))]),
+        host("host-z", Some((1, 2)), &[(1, 1, Some("web"))]),
+        host("host-e", Some((3, 4)), &[(6, 2, Some("web"))]),
+    ];
+    assert_eq!(
+        there(&c, &hosts, "web"),
+        [
+            There {
+                label: "bee".into(),
+                keys: vec![
+                    "host-b/100-200/1".into(),
+                    "host-b/100-200/3".into(),
+                    "host-b/100-200/8".into(),
+                    "host-b/100-200/9".into(),
+                ],
+            },
+            There {
+                label: "host-e".into(),
+                keys: vec!["host-e/3-4/6".into()],
+            },
+        ]
+    );
+    assert!(there(&c, &hosts, "docs").is_empty());
+}
+
+/// A rename on every machine is a check-and-set there: each call names the old group (`from web`), a tab that left it there since the listing
+/// is said as moved and left as it is (nothing to apply again), and a machine whose agent has no check is counted out, never called. Negatives:
+/// with over_there's group_from given None (the unchecked call), the calls had no `from` and host-oldif was called; with Changed said as
+/// Gone, the words were "that tab is gone".
+#[test]
+fn a_rename_everywhere_checks_the_old_group_there() {
+    installed();
+    let c = config();
+    let here = || Here {
+        done: 1,
+        all: 1,
+        why: None,
+    };
+    let of = |label: &str, keys: &[&str]| There {
+        label: label.into(),
+        keys: keys.iter().map(|k| (*k).to_owned()).collect(),
+    };
+    let there = [
+        of("host-e", &["host-e/1-2/6"]),
+        of("host-oldif", &["host-oldif/1-2/7"]),
+    ];
+    let before = calls_of("host-oldif").len();
+    let done = over_there(&c, &[], &there, "web", Some("api"), here());
+    assert_eq!(
+        done.said().1,
+        "Renamed web to api: 1 of 3 · on host-e: that tab is in another group now, left as it is · host-oldif's agent is older: update it there"
+    );
+    assert_eq!(done.again, None);
+    assert_eq!(
+        calls_of("host-e").last().map(String::as_str),
+        Some("host-e 1-2 set 6 api from web")
+    );
+    assert_eq!(
+        calls_of("host-oldif").len(),
+        before,
+        "an agent without the check was called"
+    );
+}
+
+/// A group's Rename… and Take out over other machines (everywhere's part there): each machine's outcome in the toast, and first the machines
+/// where it may be done when asked again, with how: not done (its server started again) apart from maybe done (no answer in time), a gone
+/// tab none of them; all done is one count. Negatives: with `again_there` None for all, the "still web on" piece was missing; with
+/// Some(false) for all, host-f (whose one miss is a gone tab) was in it and host-h was "still"; with Some(true) for all, host-g was "may".
+#[test]
+fn a_group_everywhere_says_each_machine_and_how_to_apply_it_again() {
+    installed();
+    let c = config();
+    let hosts = [];
+    let here = || Here {
+        done: 1,
+        all: 1,
+        why: None,
+    };
+    let of = |label: &str, keys: &[&str]| There {
+        label: label.into(),
+        keys: keys.iter().map(|k| (*k).to_owned()).collect(),
+    };
+    let there = [
+        of("host-f", &["host-f/1-2/3", "host-f/1-2/9"]),
+        of("host-h", &["host-h/1-2/4"]),
+        of("host-g", &["host-g/1-2/5"]),
+    ];
+    let done = over_there(&c, &hosts, &there, "web", Some("api"), here());
+    let (all, said) = done.said();
+    assert!(!all);
+    assert_eq!(done.short(), "Renamed web to api: 2 of 5");
+    assert_eq!(
+        said,
+        "Renamed web to api: 2 of 5 · still web on host-g: rename web again to apply it there · may still be web on host-h: rename web \
+         again to apply it there · on host-f: that tab is gone · on host-h: no answer in time, it may or may not be done: look at its pill · …"
+    );
+    assert_eq!(
+        calls_of("host-h").last().map(String::as_str),
+        Some("host-h 1-2 set 4 api from web")
+    );
+    let done = over_there(&c, &hosts, &there[2..], "web", None, here());
+    assert_eq!(
+        done.said().1,
+        "Out of web: 1 of 2 · still in web on host-g: take web out again to apply it there · on host-g: its tmux started again, nothing changed"
+    );
+    assert_eq!(
+        calls_of("host-g").last().map(String::as_str),
+        Some("host-g 1-2 clear 5 - from web")
+    );
+    // all done: one count, nothing to apply again
+    let done = over_there(
+        &c,
+        &hosts,
+        &[of("host-f", &["host-f/1-2/3"])],
+        "web",
+        Some("api"),
+        here(),
+    );
+    assert_eq!(done.said(), (true, "Renamed web to api: 2 tabs".to_owned()));
+    assert_eq!(done.again, None);
+    // the same name: nothing asked there
+    let before = calls_of("host-f").len();
+    let done = over_there(&c, &hosts, &there, "web", Some("web"), here());
+    assert!(done.far.is_empty());
+    assert_eq!(calls_of("host-f").len(), before);
 }

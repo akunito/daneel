@@ -151,6 +151,11 @@ pub(crate) fn host_json(
                 "group_verb".to_owned(),
                 Value::Bool(r.agent.can(crate::far_group::CAPABILITY)),
             ),
+            // what a group's rename or take-out on every machine asks first (far_group.rs CAPABILITY_IF)
+            (
+                "group_if_verb".to_owned(),
+                Value::Bool(r.agent.can(crate::far_group::CAPABILITY_IF)),
+            ),
             // what Move here… asks first (move_here.rs CAPABILITY): an older agent's sessions are dim, nothing is asked of it
             (
                 "move_verb".to_owned(),

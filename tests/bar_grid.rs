@@ -4458,10 +4458,18 @@ fn a_mixed_selection_dropped_on_a_groups_name_takes_both_parts() {
 fn older_agent() -> String {
     let agent = include_str!("../agent/daneel-agent");
     let older = agent.replacen(
-        ",paste,put,group,end-agent,close-moved,unmark-moved,move-works\n",
+        ",paste,put,group,group-if,end-agent,close-moved,unmark-moved,move-works\n",
         ",paste,put\n",
         1,
     );
+    assert_ne!(older, agent, "the agent's CAPABILITIES line moved");
+    older
+}
+
+/// The repository's agent as one with `group` but from before its check-and-set (`group-if`).
+fn agent_without_group_if() -> String {
+    let agent = include_str!("../agent/daneel-agent");
+    let older = agent.replacen(",group,group-if,", ",group,", 1);
     assert_ne!(older, agent, "the agent's CAPABILITIES line moved");
     older
 }
@@ -4706,6 +4714,354 @@ fn the_panels_mark_seen_over_this_machine_and_a_frozen_one() {
     d.shows("Marked seen: 1 of 2 · on host-b: no answer in time");
     assert_eq!(here(), "idle");
     frozen.resume();
+}
+
+/// host-b's window `main:0` into `group` on host-b, as a person there would put it; then the menu of this machine's group `label` (`▾ web`),
+/// once it lists host-b's tab: the service's next poll sees the change there.
+fn group_menu_with_host_b(d: &Far, group: &str, label: &str) -> String {
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", group],
+    );
+    let in_group = format!(r#""group":"{group}""#);
+    d.lab
+        .wait("the service lists host-b's tab in the group", |v| {
+            v.get("hosts")
+                .and_then(|h| h.as_array())
+                .unwrap_or_default()
+                .iter()
+                .any(|h| {
+                    h.get("host").and_then(|n| n.as_str()) == Some("host-b")
+                        && h.to_string().contains(&in_group)
+                })
+        });
+    // the bar lays the remote pill out again after that poll: a click on a place that moved opens nothing, and is made again
+    daneel_lab::until(
+        "host-b's tab in the group's menu",
+        std::time::Duration::from_secs(30),
+        std::time::Duration::from_millis(20),
+        || {
+            d.right_at(d.at(label), label);
+            let opened = daneel_lab::try_until(
+                "the group's menu",
+                std::time::Duration::from_secs(3),
+                std::time::Duration::from_millis(20),
+                || {
+                    let t = d.out.ok(&SEE);
+                    if t.contains("Rename…") {
+                        Ok(t)
+                    } else {
+                        Err(t)
+                    }
+                },
+            );
+            match opened {
+                Ok(t) if t.contains("host-b · 1 tab") => Ok(t),
+                Ok(t) => {
+                    d.out.press_when("lab:0", "Rename…", &["Escape"]);
+                    screen_once(&d.out, |t| !menu_open(t));
+                    Err(t)
+                }
+                Err(t) => Err(t),
+            }
+        },
+    )
+}
+
+/// This machine's tabs as `NAME=GROUP`, once `pred` holds.
+fn groups_here(d: &Far, pred: impl Fn(&str) -> bool) -> String {
+    d.until(
+        &[
+            "list-windows",
+            "-t",
+            "main",
+            "-F",
+            "#{window_name}=#{@daneel_group}",
+        ],
+        pred,
+    )
+}
+
+/// One name on two machines is one group (groups.md §2): Rename… on its name's menu renames it here and on host-b, there by the repository's
+/// agent over the lab's sshd and the person's own login (far_group's Set over the tabs the service lists in it there); the menu counts host-b's
+/// tab and names its machine first; Take out of the group then takes it out on both. Negatives: with `rename_everywhere` calling group.rs's
+/// rename alone, host-b kept web and the wait for api there was red; with the menu's Take out back on `out`, host-b kept api.
+#[test]
+fn a_groups_rename_and_take_out_reach_every_machine_that_has_it() {
+    let Some((d, _svc)) = far("grpall") else {
+        return;
+    };
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    let menu = group_menu_with_host_b(&d, "web", "▾ web");
+    assert!(menu.contains("web group · 2 tabs"), "{menu}");
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out
+        .press_when("lab:0", "rename web group › web", &["-l", "api"]);
+    d.out.press_when("lab:0", "› api", &["Enter"]);
+    d.toast("Renamed web to api: 2 tabs");
+    assert_eq!(far_group_there(&d), "api");
+    groups_here(&d, |t| t.contains("wtab=api"));
+    let menu = group_menu_with_host_b(&d, "api", "▾ api");
+    assert!(menu.contains("api group · 2 tabs"), "{menu}");
+    d.out.press_when("lab:0", "Take out of the group", &["o"]);
+    d.toast("Out of api: 2 tabs");
+    assert_eq!(far_group_there(&d), "");
+    groups_here(&d, |t| t.contains("wtab=") && !t.contains("=api"));
+}
+
+/// A real agent with `group` but without its check (`group-if`), over the lab's sshd: a rename on every machine counts host-b out before any
+/// call (the listing it would go by may be a poll old), says so, and renames here; host-b's tab keeps web. Negative: with counted_out_for
+/// blind to can_group_if, host-b was renamed by the unchecked verb and the wait for the words was red.
+#[test]
+fn a_groups_rename_counts_out_a_real_agent_without_the_check() {
+    let Some((d, _svc)) = far_agent("grpoldif", Some(&agent_without_group_if())) else {
+        return;
+    };
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    group_menu_with_host_b(&d, "web", "▾ web");
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out
+        .press_when("lab:0", "rename web group › web", &["-l", "api"]);
+    d.out.press_when("lab:0", "› api", &["Enter"]);
+    groups_here(&d, |t| t.contains("wtab=api"));
+    d.toast("Renamed web to api: 1 of 2 · panel");
+    missed(
+        &d,
+        "Renamed web to api: 1 of 2 · host-b's agent is older: update it there",
+    );
+    assert_eq!(far_group_there(&d), "web");
+}
+
+/// Rename… goes by the name its menu was opened on: a member that went to another group while the line was open does not take that group
+/// along. Here wtab leaves web for db meanwhile (as another client could move it); the rename reaches web where it still is, host-b, and
+/// db stays db. Negative: with rename.rs passing the member and its group read again at the Enter, wtab was api.
+#[test]
+fn a_groups_rename_goes_by_the_name_its_menu_was_opened_on() {
+    let Some((d, _svc)) = far("grpold") else {
+        return;
+    };
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    group_menu_with_host_b(&d, "web", "▾ web");
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out
+        .press_when("lab:0", "rename web group › web", &["-l", "api"]);
+    d.here(&["set-option", "-w", "-t", "main:wtab", "@daneel_group", "db"]);
+    d.out.press_when("lab:0", "› api", &["Enter"]);
+    d.toast("Renamed web to api: 1 tab");
+    assert_eq!(far_group_there(&d), "api");
+    assert!(groups_here(&d, |t| t.contains("wtab=")).contains("wtab=db"));
+}
+
+/// The panel's missed list (`daneel panel --missed`, as the counts menu opens it) in a window of its own, once it says `words`: its words
+/// in one line. The window is closed after, and the bar is the client's again.
+fn missed(d: &Far, words: &str) -> String {
+    let panel = format!("'{}' panel --missed", env!("CARGO_BIN_EXE_daneel"));
+    d.here(&["new-window", "-t", "main:", "-n", "pnl", &panel]);
+    let flat = |t: &str| {
+        t.split(|c: char| c.is_whitespace() || c == '│')
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // a panel that starts beside other tests' took more than the lab's 5 s to draw its list (28 Dec: a blank window, the test red only so)
+    let t = flat(&daneel_lab::until(
+        "the panel's missed list",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(50),
+        || {
+            let t = d.out.ok(&SEE);
+            if flat(&t).contains(words) {
+                Ok(t)
+            } else {
+                Err(t)
+            }
+        },
+    ));
+    d.here(&["kill-window", "-t", "main:pnl"]);
+    screen_once(&d.out, |t| t.contains("│hosts") && !flat(t).contains(words));
+    t
+}
+
+/// The same with host-b not reached (the stand-in's `unreached`: ssh refused before anything was asked): here renamed, host-b keeps web,
+/// said as not done, machine first, with how to apply it again; then, with a listing older than host-b (its tab gone there since the
+/// poll, the stand-in's `gone`), Take out says that tab is gone and offers nothing to apply again. Both calls are check-and-sets (`from` the
+/// old group; a tab moved there since: the next test). Negative: with `again_there` giving None for NotReached, the wait for "still web on
+/// host-b" was red.
+#[test]
+fn a_groups_rename_says_a_machine_not_reached_and_a_take_out_a_tab_gone_there() {
+    let Some((d, _svc)) = far("grpunr") else {
+        return;
+    };
+    let calls = d.stand_in("host-b unreached\n");
+    let (server, pane) = d.far_key();
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    group_menu_with_host_b(&d, "web", "▾ web");
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out
+        .press_when("lab:0", "rename web group › web", &["-l", "api"]);
+    d.out.press_when("lab:0", "› api", &["Enter"]);
+    assert_eq!(
+        d.calls(&calls, 1),
+        [format!("host-b {server} set {pane} api from web")]
+    );
+    groups_here(&d, |t| t.contains("wtab=api"));
+    d.toast("Renamed web to api: 1 of 2 · panel");
+    let t = missed(
+        &d,
+        "still web on host-b: rename web again to apply it there · host-b not reached: nothing was asked",
+    );
+    assert!(!t.contains("may still be"), "{t}");
+    assert_eq!(far_group_there(&d), "web");
+    // host-b's tab into api there by hand; the next call finds it gone
+    group_menu_with_host_b(&d, "api", "▾ api");
+    std::fs::write(d.lab.h.path("far"), "host-b gone\n").expect("write");
+    d.out.press_when("lab:0", "Take out of the group", &["o"]);
+    assert_eq!(
+        d.calls(&calls, 2)[1],
+        format!("host-b {server} clear {pane} - from api")
+    );
+    groups_here(&d, |t| t.contains("wtab=") && !t.contains("=api"));
+    d.toast("Out of api: 1 of 2 · panel");
+    let t = missed(&d, "Out of api: 1 of 2 · on host-b: that tab is gone");
+    assert!(!t.contains("again to apply"), "{t}");
+}
+
+/// A rename on every machine checks the old group there: host-b's tab left web since the poll (the stand-in's `moved`, what the agent's
+/// group-if answers then), so it is left as it is and said so, with nothing to apply again; then an agent with `group` but not its check
+/// (`old-if`) is counted out and never called, here renamed all the same. Negatives: with far.rs's everywhere sending the unchecked call,
+/// the stand-in answered ok and the toast said 2 of 2; with Changed said as Gone, the wait for "in another group now" was red.
+#[test]
+fn a_groups_rename_leaves_a_tab_that_moved_there_and_an_agent_without_the_check() {
+    let Some((d, _svc)) = far("grpmoved") else {
+        return;
+    };
+    let calls = d.stand_in("host-b moved\n");
+    let (server, pane) = d.far_key();
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    group_menu_with_host_b(&d, "web", "▾ web");
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out
+        .press_when("lab:0", "rename web group › web", &["-l", "api"]);
+    d.out.press_when("lab:0", "› api", &["Enter"]);
+    assert_eq!(
+        d.calls(&calls, 1),
+        [format!("host-b {server} set {pane} api from web")]
+    );
+    groups_here(&d, |t| t.contains("wtab=api"));
+    d.toast("Renamed web to api: 1 of 2 · panel");
+    let t = missed(
+        &d,
+        "Renamed web to api: 1 of 2 · on host-b: that tab is in another group now, left as it is",
+    );
+    assert!(!t.contains("again to apply"), "{t}");
+    // an agent without the check: counted out before any call
+    std::fs::write(d.lab.h.path("far"), "host-b old-if\n").expect("write");
+    group_menu_with_host_b(&d, "api", "▾ api");
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out
+        .press_when("lab:0", "rename api group › api", &["-l", "docs"]);
+    d.out.press_when("lab:0", "› docs", &["Enter"]);
+    groups_here(&d, |t| t.contains("wtab=docs"));
+    d.toast("Renamed api to docs: 1 of 2 · panel");
+    missed(
+        &d,
+        "Renamed api to docs: 1 of 2 · host-b's agent is older: update it there",
+    );
+    assert_eq!(
+        d.calls(&calls, 1).len(),
+        1,
+        "an agent without the check was called"
+    );
+}
+
+/// The service stopped: the group's Rename… does not rename here alone, which would split it from host-b's without a word; it says why and
+/// changes nothing. Negative: with group_there taking no answer for no other machine, wtab was api and the wait for the words was red.
+#[test]
+fn a_groups_rename_without_the_service_changes_nothing_and_says_why() {
+    let Some((d, mut svc)) = far("grpnosvc") else {
+        return;
+    };
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    group_menu_with_host_b(&d, "web", "▾ web");
+    d.out.press_when("lab:0", "Rename…", &["Escape"]);
+    screen_once(&d.out, |t| !menu_open(t));
+    let pid = svc.0.id().to_string();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "kill returns at once: the signal is sent, nothing waited for"
+    )]
+    let killed = std::process::Command::new("kill")
+        .args(["-TERM", &pid])
+        .status()
+        .expect("kill");
+    assert!(killed.success());
+    daneel_lab::until(
+        "the service ends on SIGTERM",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || match svc.0.try_wait() {
+            Ok(Some(_)) => Ok(()),
+            other => Err(format!("{other:?}")),
+        },
+    );
+    d.right_at(d.at("▾ web"), "▾ web");
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out
+        .press_when("lab:0", "rename web group › web", &["-l", "api"]);
+    d.out.press_when("lab:0", "› api", &["Enter"]);
+    // without the service the words go to the client's status line, there for display-time only (a poll of the screen missed them in 8 of
+    // 20 slow rounds); tmux's message log keeps them
+    d.until(&["show-messages"], |t| {
+        t.contains("nothing done: the service does not answer")
+    });
+    groups_here(&d, |t| t.contains("wtab=web"));
+    assert_eq!(far_group_there(&d), "web");
+}
+
+/// A machine that does not answer meanwhile (host-b's tmux stopped once the new name is typed): here the group is renamed, the hosts line
+/// says how many of how many with where the rest is, and the panel's missed list says host-b's part whole, machine first, with how to apply
+/// it again, as one where it may or may not be done (no answer in time). Negative: with `again_there` None for all, the wait for "rename
+/// web again" in the missed list was red.
+#[test]
+fn a_groups_rename_says_the_machine_it_did_not_reach_and_how_to_apply_it_again() {
+    let Some((d, _svc)) = far("grpfrz") else {
+        return;
+    };
+    d.shows("dbx");
+    d.group_tab("wtab", "web");
+    group_menu_with_host_b(&d, "web", "▾ web");
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out
+        .press_when("lab:0", "rename web group › web", &["-l", "api"]);
+    // resumed however the test ends: the lab's teardown waits on that server
+    struct Thaw(Option<daneel_lab::Frozen>);
+    impl Drop for Thaw {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                f.resume();
+            }
+        }
+    }
+    let frozen = Thaw(Some(d.lab.h.freeze_tmux("host-b")));
+    d.out.press_when("lab:0", "› api", &["Enter"]);
+    groups_here(&d, |t| t.contains("wtab=api"));
+    d.toast("Renamed web to api: 1 of 2 · panel");
+    let t = missed(
+        &d,
+        "may still be web on host-b: rename web again to apply it there",
+    );
+    assert!(t.contains("Renamed web to api: 1 of 2"), "{t}");
+    drop(frozen);
+    // measured 28 Dec in the lab: still web from its going on to 7 s after (every 100 ms for 1 s, then at 7 s): the call given up at its
+    // deadline did not change it later
+    std::thread::sleep(std::time::Duration::from_secs(2)); // sleep: what a late change there would have needed
+    assert_eq!(far_group_there(&d), "web");
 }
 
 /// Whether a renaming of `tab` began (the bar's DANEEL_RENAMING, or the stub's "rename" line).

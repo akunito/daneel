@@ -286,14 +286,22 @@ pub fn rename(config: &Config, window: &str) -> Result<(), Error> {
         .ok_or_else(|| Error::new(Code::Unknown, "that window is gone"))
 }
 
-/// Renames the group that the window `member` (`@` and its number) is in, in the terminal of a popup: the same line as a tab's.
-pub fn rename_group(config: &Config, member: &str) -> Result<(), Error> {
+/// Renames the group that the window `member` (`@` and its number) is in, in the terminal of a popup: the same line as a tab's. On every
+/// machine that has the group (bar_menu `rename_everywhere`).
+pub fn rename_group(
+    config: &Config,
+    client: &str,
+    runtime: Option<&std::path::Path>,
+    member: &str,
+) -> Result<(), Error> {
     let old = daneel_client::group::name_of(config, member)?;
     let what = daneel_i18n::menus::RENAME_GROUP_WHAT
         .fill(&[&old])
         .to_string();
     match edit(&what, &old)? {
-        Some(new) => daneel_client::group::rename(config, member, &new),
+        Some(new) => {
+            daneel_client::bar_menu::rename_everywhere(config, client, runtime, &old, &new)
+        }
         None => Ok(()),
     }
 }

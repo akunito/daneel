@@ -5334,6 +5334,7 @@ mod tests {
             ended_since: 0,
             usage: false,
             can_group: None,
+            can_group_if: None,
             can_move: None,
         };
         let asks = Some(AgentState::Blocked(daneel_core::state::Block::Unspecified));

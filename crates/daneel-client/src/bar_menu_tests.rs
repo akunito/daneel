@@ -1053,6 +1053,7 @@ fn far_sessions_are_read_by_checked_keys() {
         ended_since: 0,
         usage: false,
         can_group: None,
+        can_group_if: None,
         can_move: None,
     };
     let answered = far_of(&config, &keys, Some(std::slice::from_ref(&h)));
@@ -1176,4 +1177,64 @@ fn side_by_side_holds_for_two_to_four_of_this_machine() {
         panes.expect("dim").0,
         "Show side by side in one tab · 5 panes, at most 4"
     );
+}
+
+/// A group's name whose group has tabs on other machines too (far.rs `there`): its title counts them, each machine's line is under the
+/// group's own items, and Take out of the group runs `out-group` by its name (every machine, read when chosen), not `out` over this
+/// machine's tabs; Rename… stays the same line, whose verb renames everywhere. A selection's menu and a tab's never take them. Negative: with
+/// `there_tabs > 0` left out of Take out, its run was `out` with api's two tabs here.
+#[test]
+fn a_groups_menu_counts_and_takes_out_its_tabs_on_other_machines() {
+    let tabs = tabs();
+    let there = [far::There {
+        label: "bee".into(),
+        keys: vec!["host-b/1-2/3".into(), "host-b/1-2/5".into()],
+    }];
+    let looks = Looks::default();
+    let menu_of = |chosen: &[u32], clicked| {
+        let targets = acts_on(&tabs, chosen, clicked);
+        menu_there(
+            &tabs,
+            &targets,
+            &[],
+            &there,
+            clicked,
+            chosen,
+            &looks,
+            &REACH,
+            80,
+        )
+    };
+    let m = menu_of(&[], Clicked::Group(0));
+    assert_eq!(m.title, "api group · 4 tabs");
+    let shown = labels(&m);
+    assert_eq!(
+        &shown[..6],
+        [
+            "Select its tabs",
+            "Fold",
+            "Rename…",
+            "Colour ▸",
+            "bee · 2 tabs",
+            "-"
+        ],
+        "{shown:?}"
+    );
+    let run = |m: &Menu, label: &str| {
+        m.entries
+            .iter()
+            .find_map(|e| match e {
+                Entry::Item { label: l, run, .. } if l == label => Some(run.as_str().to_owned()),
+                _ => None,
+            })
+            .expect("that item")
+    };
+    let out = run(&m, "Take out of the group");
+    assert!(out.contains("out-group") && out.contains("api"), "{out}");
+    assert!(carried(&m, "Take out").is_empty(), "{out}");
+    assert!(run(&m, "Rename…").contains("rename"));
+    // a tab's menu: this machine's alone, as before
+    let m = menu_of(&[], Clicked::Tab(1));
+    assert!(!labels(&m).contains(&"bee · 2 tabs"));
+    assert_eq!(carried(&m, "Take out"), [1]);
 }

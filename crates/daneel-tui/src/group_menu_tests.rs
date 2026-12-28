@@ -226,11 +226,21 @@ fn a_groups_folder_has_its_own_menu() {
     // Mark seen reaches api here, nothing there (db works): the door's alone, counted of the group's three
     assert!(t.contains("Mark seen  1 of 3"), "{t}");
     assert!(t.contains("Show side by side in one tab  2 of 3"), "{t}");
-    // Rename… would rename host-a's tabs alone and split the group: dim, with why (web's, on host-a only, is not)
+    // Rename… renames it on every machine that has it (bar_menu/far.rs everywhere): not dim, its line opens
+    assert!(!t.contains("Rename… ·") && !t.contains("Rename…:"), "{t}");
     assert_eq!(p.key(Key::Char('r')), Then::Stay);
-    assert!(p.renaming.is_none());
-    assert!(text(&mut p, 100, 30).contains("Rename…: it has tabs on another machine too"));
+    assert!(p.renaming.is_some());
     p.key(Key::Esc);
+    assert!(p.renaming.is_none());
+    // Take out on its own menu: the group by its name, on every machine, not the rows on screen
+    cursor_on(&mut p, "infra");
+    p.key(Key::Char('.'));
+    assert_eq!(
+        p.key(Key::Char('o')),
+        Then::GroupOut {
+            name: "infra".to_owned()
+        }
+    );
 
     // a machine's folder has no group's menu
     let mut q = panel(&crate::folders_tests::remote_answer());
@@ -564,4 +574,45 @@ fn a_groups_menu_acts_on_its_hidden_rows_too() {
     );
     assert!(!of.contains(&"api"), "{of:?}");
     assert!(text(&mut p, 100, 30).contains(" web group · 3 tabs "));
+}
+
+/// A group only another machine has (host-b's ops, as after a rename that did not reach it): its folder's Rename… and Take out are not dim
+/// for having no tab here, and go by its name (bar_menu/far.rs `everywhere` reaches it there): what "rename web again" in a result means.
+/// Negative: with Rename…'s early `None` in sel_why taken out, Rename… was dim with "none of this machine" and its line did not open.
+#[test]
+fn a_group_only_another_machine_has_is_renamed_and_taken_out_by_its_name() {
+    let answer = format!(
+        r#"{{"hosts":[{},{}]}}"#,
+        host("host-a", &[pane(1, "api", r#""done""#, None)]),
+        host("host-b", &[pane(3, "db", r#""working""#, Some("ops"))]),
+    );
+    let mut p = panel(&answer);
+    cursor_on(&mut p, "ops");
+    p.key(Key::Char('.'));
+    assert!(p.sel_menu.as_ref().is_some_and(|m| m.group.is_some()));
+    assert_eq!(p.sel_why(Item::Rename), None);
+    assert_eq!(p.sel_why(Item::TakeOut), None);
+    p.key(Key::Char('r'));
+    assert!(p.renaming.is_some());
+    for _ in 0.."ops".len() {
+        p.key(Key::Backspace);
+    }
+    for c in "infra".chars() {
+        p.key(Key::Char(c));
+    }
+    assert_eq!(
+        p.key(Key::Enter),
+        Then::RenameGroup {
+            old: "ops".to_owned(),
+            new: "infra".to_owned()
+        }
+    );
+    cursor_on(&mut p, "ops");
+    p.key(Key::Char('.'));
+    assert_eq!(
+        p.key(Key::Char('o')),
+        Then::GroupOut {
+            name: "ops".to_owned()
+        }
+    );
 }

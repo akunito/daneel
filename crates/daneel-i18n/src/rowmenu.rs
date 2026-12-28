@@ -184,8 +184,6 @@ crate::texts! {
     SWAP_SESSIONS = "in {0} sessions: tabs trade places in one";
     /// why Show side by side in one tab is dim; {0}: how many sessions the tabs are in
     SIDE_SESSIONS = "in {0} sessions: it joins one session's tabs";
-    /// why a group's Rename… is dim: it has tabs on another machine, which the rename here would leave under the old name
-    RENAME_FAR = "it has tabs on another machine too";
     /// the line where the joined group's name is typed; {0}: how many groups
     JOIN_LINE = "join {0} groups into";
     /// the line where the group's name is typed; {0}: how many tabs

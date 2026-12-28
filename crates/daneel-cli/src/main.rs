@@ -1836,10 +1836,20 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["fold", member] => menus::fold(&c, &[member], true),
         ["unfold", member] => menus::fold(&c, &[member], false),
         ["fold-each", ref members @ ..] => menus::fold(&c, members, true),
-        ["renamed", ref windows @ ..] => menus::renamed(&c, &var("DANEEL_PROMPTED")?, windows),
+        ["renamed", ref windows @ ..] => menus::renamed(
+            &c,
+            &client,
+            runtime().as_deref(),
+            &var("DANEEL_PROMPTED")?,
+            windows,
+        ),
+        // a group's Take out on its name's menu where other machines have tabs in it too (bar_menu/far.rs `everywhere`)
+        ["out-group", name] => menus::out_group(&c, &client, runtime().as_deref(), name),
         ["rename", member] => menus::open_rename(&c, &client, member, &program()?),
         // in the popup that `rename` opens
-        ["rename-group", member] => daneel_tui::rename_group(&c, member),
+        ["rename-group", member] => {
+            daneel_tui::rename_group(&c, &client, runtime().as_deref(), member)
+        }
         ["swap", one, other] => daneel_client::group::swap(&c, one, other),
         ["seen", ref windows @ ..] => menus::seen(&c, &client, windows),
         // what came of it is said to the client, as a tab's Snooze and Export say theirs

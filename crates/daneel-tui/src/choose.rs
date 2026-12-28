@@ -785,20 +785,8 @@ impl Panel {
                     _ => None,
                 };
             }
-            // group.rs rename renames this machine's tabs: a group with tabs on another machine too would split (the bar has no group items
-            // where other machines' sessions are in it)
-            Item::Rename => {
-                let name = self.menu_folder().map(|f| self.folders[f].name.as_str());
-                let far = self.hosts.iter().any(|h| {
-                    self.own.name.as_deref() != Some(h.name.as_str())
-                        && h.panes
-                            .iter()
-                            .any(|p| p.group.is_some() && p.group.as_deref() == name)
-                });
-                if far {
-                    return Some(Cow::Borrowed(t::RENAME_FAR.get()));
-                }
-            }
+            // on every machine that has the group (bar_menu/far.rs `everywhere`), this one's tabs or none
+            Item::Rename => return None,
             _ => {}
         }
         let rows = self.targets();
@@ -1163,6 +1151,12 @@ impl Panel {
                         ids,
                     },
                 };
+            }
+            // a group's own menu: the group on every machine that has it, as its Rename… (bar_menu/far.rs `everywhere`)
+            Item::TakeOut if let Some(f) = self.menu_folder() => {
+                let name = self.folders[f].name.clone();
+                self.sel_done();
+                return Then::GroupOut { name };
             }
             Item::TakeOut => {
                 if self.refused_busy() {

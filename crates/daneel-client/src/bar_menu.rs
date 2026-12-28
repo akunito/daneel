@@ -482,7 +482,38 @@ pub fn menu_with(
     r: &Reach,
     columns: usize,
 ) -> Menu {
-    let title = title_with(tabs, targets, far, clicked);
+    menu_there(tabs, targets, far, &[], clicked, chosen, looks, r, columns)
+}
+
+/// The same where a group's name was clicked whose group has tabs on other machines too (`there`, far.rs: one name on two machines is one
+/// group): counted in its title, each machine's line under its own items, and Take out of the group takes them out there too (`out-group`), as
+/// Rename… renames them (`rename_everywhere`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "menu_with's and the group's tabs on other machines"
+)]
+pub fn menu_there(
+    tabs: &[Tab],
+    targets: &[&Tab],
+    far: &[Far],
+    there: &[far::There],
+    clicked: Clicked,
+    chosen: &[u32],
+    looks: &Looks,
+    r: &Reach,
+    columns: usize,
+) -> Menu {
+    let of_one = far.is_empty() && of_group(targets, clicked).is_some();
+    let there = if of_one { there } else { &[] };
+    let there_tabs: usize = there.iter().map(|t| t.keys.len()).sum();
+    let title = match of_group(targets, clicked) {
+        Some(name) if there_tabs > 0 => {
+            let n = (targets.len() + there_tabs) as u64;
+            let count = text::TABS_PIECE.fill(n, &[&n]).to_string();
+            text::GROUP_TITLE.fill(&[&name, &count]).to_string()
+        }
+        _ => title_with(tabs, targets, far, clicked),
+    };
     let all = targets.len() + far.len();
     let ids: Vec<u32> = targets.iter().map(|t| t.id).collect();
     let grouped: Vec<u32> = targets
@@ -494,6 +525,19 @@ pub fn menu_with(
         Some(name) => group_items(r, name, &ids, chosen, looks, columns),
         None => Vec::new(),
     };
+    // machine first, as the selection's other machines' sessions below
+    for t in there {
+        let n = t.keys.len() as u64;
+        let tabs = text::TABS_PIECE.fill(n, &[&n]).to_string();
+        entries.push(Entry::Said {
+            mark: None,
+            text: text::REMOTE_TITLE.fill(&[&t.label, &tabs]).to_string(),
+            ink: Some(theme::text()),
+        });
+    }
+    if !there.is_empty() {
+        entries.push(Entry::Line);
+    }
     // machine first, as the panel's questions list another machine's rows
     if !far.is_empty() && !(targets.is_empty() && far.len() == 1) {
         for f in far.iter().take(FAR_LINES) {
@@ -594,7 +638,16 @@ pub fn menu_with(
         .filter(|f| f.out.is_none() && f.group.is_some())
         .map(|f| f.key.as_str())
         .collect();
-    if !grouped.is_empty() || !far_grouped.is_empty() {
+    if there_tabs > 0
+        && let Some(name) = of_group(targets, clicked)
+    {
+        // by its name: by the time it is chosen a member may be in another group
+        entries.push(item(
+            text::TAKE_OUT.get().to_owned(),
+            "o",
+            r.run(&["out-group", name], &[]),
+        ));
+    } else if !grouped.is_empty() || !far_grouped.is_empty() {
         entries.push(item(
             counted(text::TAKE_OUT.get(), grouped.len() + far_grouped.len(), all),
             "o",
@@ -1282,10 +1335,18 @@ fn open_at(
         x,
         snooze: config.snooze_minutes,
     };
-    let m = menu_with(
+    // a group's tabs on other machines, as the service lists them: only where the configuration has another machine
+    let there = match of_group(&targets, clicked).filter(|_| far.is_empty()) {
+        Some(name) if config.enabled_hosts().any(|h| !h.local) => far_hosts(config, runtime)
+            .map(|h| far::there(config, &h, name))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let m = menu_there(
         &tabs,
         &targets,
         &far,
+        &there,
         clicked,
         &chosen,
         &group::looks(),
@@ -2034,13 +2095,117 @@ pub fn named(
     }
 }
 
-/// The group of the first of those windows, under the typed name.
-pub fn renamed(config: &Config, pid: &str, windows: &[&str]) -> Result<(), Error> {
+/// The group of the first of those windows, under the typed name, on every machine that has it (`rename_everywhere`).
+pub fn renamed(
+    config: &Config,
+    client: &str,
+    runtime: Option<&std::path::Path>,
+    pid: &str,
+    windows: &[&str],
+) -> Result<(), Error> {
     let member = windows.first().and_then(|w| w.rsplit(':').next());
     match (typed(config, pid, windows)?, member) {
-        (Some(name), Some(member)) => group::rename(config, member, &name),
+        // the prompt holds no name: the group is the member's when the name is typed
+        (Some(name), Some(member)) => {
+            let old = group::name_of(config, member)?;
+            rename_everywhere(config, client, runtime, &old, &name)
+        }
         _ => Ok(()),
     }
+}
+
+/// The tabs of the group `name` on other machines, as the service lists them. Refused where the configuration has another machine and the
+/// service does not answer: renaming here alone would split the group without a word of it (audit).
+fn group_there(
+    config: &Config,
+    runtime: Option<&std::path::Path>,
+    name: &str,
+) -> Result<(Vec<crate::panel::HostPanes>, Vec<far::There>), Error> {
+    if !config.enabled_hosts().any(|h| !h.local) {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let hosts = far_hosts(config, runtime).ok_or_else(|| {
+        Error::new(
+            Code::NoService,
+            text::GROUP_UNCHECKED.fill(&[&name]).to_string(),
+        )
+    })?;
+    let there = far::there(config, &hosts, name);
+    Ok((hosts, there))
+}
+
+/// What came of a group's operation on every machine: a toast where all was done; else the count on the hosts line (a toast has 48 cells)
+/// and the whole, machine by machine, in the panel's missed list (Move here's way), at the first tab not done; without a service, the error
+/// that the menu's caller tells.
+fn told(
+    config: &Config,
+    client: &str,
+    hosts: &[crate::panel::HostPanes],
+    there: &[far::There],
+    done: &far::Everywhere,
+) -> Result<(), Error> {
+    let (all, said) = done.said();
+    if all {
+        crate::own::tell(config, client, crate::toast::Kind::Result, "group", &said);
+        return Ok(());
+    }
+    // far.rs `group` answers in the keys' order
+    let missed = there
+        .iter()
+        .flat_map(|t| &t.keys)
+        .zip(&done.far)
+        .find(|(_, o)| o.got.is_err())
+        .and_then(|(k, _)| crate::remote::key_parts(k));
+    let row = missed.and_then(|(host, server, pane)| {
+        let h = hosts.iter().find(|h| h.name == host)?;
+        let p = h.panes.iter().find(|p| p.pane_id == i64::from(pane))?;
+        Some(crate::OutcomeAt {
+            host,
+            server,
+            pane,
+            window: p.window,
+            name: &p.window_name,
+        })
+    });
+    match row {
+        Some(at) => {
+            let kind = crate::toast::Kind::Failure;
+            crate::own::tell_outcome(config, client, kind, "group", &at, &done.short(), &said);
+            Ok(())
+        }
+        None => Err(Error::new(Code::Unknown, said)),
+    }
+}
+
+/// A group's Rename… from the bar: the group `old`, by the name its menu was opened on (a member may be in another group by now), on every
+/// machine that has it (far.rs `everywhere`), said machine by machine; where no other machine has it, group.rs's own rename, which says
+/// nothing when done.
+pub fn rename_everywhere(
+    config: &Config,
+    client: &str,
+    runtime: Option<&std::path::Path>,
+    old: &str,
+    new: &str,
+) -> Result<(), Error> {
+    let (hosts, there) = group_there(config, runtime, old)?;
+    if there.is_empty() {
+        return group::rename_named(config, old, new);
+    }
+    let done = far::everywhere(config, &hosts, &there, old, Some(new))?;
+    told(config, client, &hosts, &there, &done)
+}
+
+/// A group's Take out of the group from its name's menu, where other machines have tabs in it too: every tab of the group `name` (the one
+/// the menu was opened on), on every machine.
+pub fn out_group(
+    config: &Config,
+    client: &str,
+    runtime: Option<&std::path::Path>,
+    name: &str,
+) -> Result<(), Error> {
+    let (hosts, there) = group_there(config, runtime, name)?;
+    let done = far::everywhere(config, &hosts, &there, name, None)?;
+    told(config, client, &hosts, &there, &done)
 }
 
 #[cfg(test)]

@@ -223,10 +223,15 @@ pub enum Then {
     },
     /// Fold the groups: each by its name, this desktop's look, as the bar's `fold-each`.
     FoldGroups(Vec<String>),
-    /// A group's Rename…: the group of that name here takes the new one (`daneel group rename`).
+    /// A group's Rename…: the group of that name takes the new one, here and on every other machine that has it (bar_menu/far.rs
+    /// `everywhere`).
     RenameGroup {
         old: String,
         new: String,
+    },
+    /// A group's Take out on its own menu: every tab of it out, here and on every other machine that has it.
+    GroupOut {
+        name: String,
     },
     /// A group's Colour ▸: its slot on this desktop, 0 automatic (`daneel group colour`).
     Colour {

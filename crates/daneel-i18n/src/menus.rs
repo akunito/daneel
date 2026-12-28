@@ -271,6 +271,21 @@ crate::texts! {
     FAR_SEEN = "Marked seen";
     /// the same after the panel's Snooze over other machines' rows; {0} for how many minutes
     FAR_SNOOZED = "Snoozed {0} m";
+    /// the same after a group's Rename… on every machine that has it; {0} the old name, {1} the new
+    FAR_RENAMED = "Renamed {0} to {1}";
+    /// the same after a group's Take out on every machine that has it; {0} its name
+    FAR_GROUP_OUT = "Out of {0}";
+    /// after a group's Rename…, first among the reasons: the machines it did not reach keep the old name; {0} those machines, {1} the old name
+    AGAIN_RENAME = "still {1} on {0}: rename {1} again to apply it there";
+    /// the same after a group's Take out; {0} those machines, {1} the group's name
+    AGAIN_OUT = "still in {1} on {0}: take {1} out again to apply it there";
+    /// AGAIN_RENAME for the machines that gave no answer in time or could not confirm: it may or may not be done there
+    MAYBE_RENAME = "may still be {1} on {0}: rename {1} again to apply it there";
+    /// the same after a group's Take out
+    MAYBE_OUT = "may still be in {1} on {0}: take {1} out again to apply it there";
+    /// a group's Rename… or Take out refused: other machines have machines that may have it, and the service, which lists their tabs, does not
+    /// answer; {0} the group's name
+    GROUP_UNCHECKED = "nothing done: the service does not answer, so {0}'s tabs on other machines cannot be checked";
     /// such a toast where all were done; {0} what was done, {1} how many tabs
     FAR_ALL = "{0}: {1}";
     /// where some were not; {0} what was done, {1} how many were, {2} of how many, {3} why not, machine by machine
@@ -280,6 +295,8 @@ crate::texts! {
     WHY_GONE = "on {0}: that tab is gone";
     /// its agent does not have the verb
     WHY_TOO_OLD = "{0}'s agent is older: update it there";
+    /// the service on this machine is older than the bar and does not say whether that machine's agent can check a group first
+    WHY_SERVICE_OLD = "not on {0}: the service here is older, start it again";
     /// its agent comes along with every call (hosts.<n>.deliver = "streamed")
     WHY_STREAMED = "{0} is streamed: only on its own machine";
     /// no tmux server answers there: nothing changed
@@ -300,6 +317,8 @@ crate::texts! {
     WHY_UNKNOWN = "on {0}: no answer in time, it may or may not be done: look at its pill";
     /// the agent could not confirm it
     WHY_UNCONFIRMED = "on {0}: not confirmed, look at its pill";
+    /// a rename or take-out on every machine: that tab left the group there since the bar looked, so it was left as it is
+    WHY_MOVED = "on {0}: that tab is in another group now, left as it is";
     /// another error, as said; {1} what
     WHY_SAID = "on {0}: {1}";
     /// Mark seen over another machine's tab that is not done any more there

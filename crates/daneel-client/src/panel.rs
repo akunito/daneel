@@ -100,6 +100,8 @@ pub struct HostPanes {
     pub usage: bool,
     /// Its agent has the verb `group` (far_group.rs), as its last hello said; `None` from a service that does not say, or before an answer.
     pub can_group: Option<bool>,
+    /// The same for its check-and-set (`group_if_verb`, far_group.rs CAPABILITY_IF): what a rename on every machine asks.
+    pub can_group_if: Option<bool>,
     /// Its agent has Move's verb `end-agent` (move_here.rs), as its last hello said; `None` from a service that does not say, or before an
     /// answer.
     pub can_move: Option<bool>,
@@ -549,6 +551,7 @@ fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
         ended_since: 0,
         usage: v.get("use").and_then(Value::as_bool) == Some(true),
         can_group: v.get("group_verb").and_then(Value::as_bool),
+        can_group_if: v.get("group_if_verb").and_then(Value::as_bool),
         can_move: v.get("move_verb").and_then(Value::as_bool),
     })
 }

@@ -356,7 +356,7 @@ fn usage(m: &str) -> Error {
     Error::new(Code::Usage, m)
 }
 
-fn checked(name: &str) -> Result<(), Error> {
+pub(crate) fn checked(name: &str) -> Result<(), Error> {
     if name_ok(name) {
         Ok(())
     } else {
@@ -489,16 +489,22 @@ fn read(config: &Config) -> Result<(String, BTreeMap<String, String>), Error> {
 /// The windows of the group, each once, in the order of `group ls`; a group with none is refused.
 pub(crate) fn members(config: &Config, name: &str) -> Result<Vec<String>, Error> {
     checked(name)?;
+    let ids = named_here(config, name)?;
+    if ids.is_empty() {
+        let none = daneel_i18n::send::NO_GROUP.fill(&[&name]).to_string();
+        return Err(usage(&none));
+    }
+    Ok(ids)
+}
+
+/// The tabs of this server in the group `name` (`@N`, each once), none where it has none.
+pub fn named_here(config: &Config, name: &str) -> Result<Vec<String>, Error> {
     let (listed, groups) = read(config)?;
     let mut ids: Vec<String> = Vec::new();
     for r in rows(&listed, &groups) {
         if r.window.group == name && !ids.iter().any(|i| i == r.window.id) {
             ids.push(r.window.id.to_owned());
         }
-    }
-    if ids.is_empty() {
-        let none = daneel_i18n::send::NO_GROUP.fill(&[&name]).to_string();
-        return Err(usage(&none));
     }
     Ok(ids)
 }

@@ -2407,6 +2407,166 @@ fn the_forced_key_never_marks_or_renames() {
     assert_eq!(mutated_group, (Some(2), "ERR bad_group\n".into()));
 }
 
+/// `group-if`, a rename or take-out on every machine: as `group`, but only a window still in the group named first on stdin changes; a tab
+/// that left it since the client's listing is `CHANGED` and keeps its own (the audit's case: a tab moved there from web to db, then a rename
+/// of web). The check and the set are one tmux call a window. Names as `group`'s rule; nothing after them on stdin. Negative, by hand: with
+/// the if-shell's condition always true, the moved tab took the new name and this test was red.
+#[test]
+fn group_if_changes_only_a_window_still_in_the_old_group() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-grpif");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    s.ok(&["new-window", "-t", "lab:1"]);
+    s.ok(&["new-window", "-t", "lab:2"]);
+    s.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    s.ok(&[
+        "new-window",
+        "-t",
+        "lab:3",
+        "daneel",
+        "view",
+        "host-b",
+        "1-1",
+        "3",
+    ]);
+    let pane = |w: &str| {
+        let p = s.ok(&["display-message", "-p", "-t", w, "#{pane_id}"]);
+        p.trim().trim_start_matches('%').to_owned()
+    };
+    let (a, b, c, v) = (pane("lab:0"), pane("lab:1"), pane("lab:2"), pane("lab:3"));
+    let group = |w: &str| {
+        s.ok(&["show-options", "-wqv", "-t", w, "@daneel_group"])
+            .trim_end()
+            .to_owned()
+    };
+    let set = |w: &str, g: &str| {
+        s.ok(&["set-option", "-w", "-t", w, "@daneel_group", g]);
+    };
+    let window = |w: &str| {
+        s.ok(&["display-message", "-p", "-t", w, "#{window_id}"])
+            .trim()
+            .to_owned()
+    };
+    let helpers_gone = |w: &str| {
+        let left = s.ok(&["show-options", "-wq", "-t", w]);
+        assert!(
+            !left.contains("@daneel_expect") && !left.contains("@daneel_new"),
+            "{left}"
+        );
+    };
+    // another server's id: nothing changes (20)
+    set("lab:0", "web");
+    assert_eq!(
+        mark_in(
+            "sh",
+            s.sock(),
+            &["group-if", "1-1", "set", &a],
+            b"web\napi\n"
+        ),
+        (Some(20), String::new())
+    );
+    assert_eq!(group("lab:0"), "web");
+    for shell in shells() {
+        set("lab:0", "web");
+        set("lab:1", "db");
+        s.ok(&["set-option", "-wu", "-t", "lab:2", "@daneel_group"]);
+        let (rc, out) = mark_in(
+            shell,
+            s.sock(),
+            &["group-if", id, "set", &a, &b, &c, &v, "999"],
+            b"web\napi\n",
+        );
+        assert_eq!(rc, Some(0), "{shell}");
+        assert_eq!(
+            out,
+            format!(
+                "OK %{a} {}\nCHANGED %{b}\nCHANGED %{c}\nGONE %{v}\nGONE %999\nOK grouped\n",
+                window("lab:0")
+            ),
+            "{shell}"
+        );
+        assert_eq!(
+            (
+                group("lab:0"),
+                group("lab:1"),
+                group("lab:2"),
+                group("lab:3")
+            ),
+            ("api".into(), "db".into(), String::new(), String::new()),
+            "{shell}"
+        );
+        helpers_gone("lab:0");
+        helpers_gone("lab:1");
+    }
+    // a name as it is, quotes, $, braces and a final ; included (measured on 3.8a: set -wF takes the stored value once), and back from it;
+    // an old name with , and } compares right (it rides in an option); the comparison is exact (Web is not web)
+    let odd = "a\"b'c $HOME {x} y;";
+    let mut input = b"api\n".to_vec();
+    input.extend_from_slice(odd.as_bytes());
+    input.push(b'\n');
+    assert_eq!(
+        mark_in("sh", s.sock(), &["group-if", id, "set", &a], &input).0,
+        Some(0)
+    );
+    assert_eq!(group("lab:0"), odd);
+    let mut back = odd.as_bytes().to_vec();
+    back.extend_from_slice(b"\nweb\n");
+    assert_eq!(
+        mark_in("sh", s.sock(), &["group-if", id, "set", &a], &back).0,
+        Some(0)
+    );
+    assert_eq!(group("lab:0"), "web");
+    set("lab:2", "p,q}r");
+    assert_eq!(
+        mark_in("sh", s.sock(), &["group-if", id, "set", &c], b"p,q}r\ns\n"),
+        (
+            Some(0),
+            format!("OK %{c} {}\nOK grouped\n", window("lab:2"))
+        )
+    );
+    set("lab:2", "Web");
+    assert_eq!(
+        mark_in("sh", s.sock(), &["group-if", id, "set", &c], b"web\ns\n"),
+        (Some(0), format!("CHANGED %{c}\nOK grouped\n"))
+    );
+    assert_eq!(group("lab:2"), "Web");
+    // clear from web: the window still in web leaves it, the one in db keeps db
+    assert_eq!(
+        mark_in("sh", s.sock(), &["group-if", id, "clear", &a, &b], b"web\n"),
+        (
+            Some(0),
+            format!("OK %{a} {}\nCHANGED %{b}\nOK grouped\n", window("lab:0"))
+        )
+    );
+    assert_eq!(
+        (group("lab:0"), group("lab:1")),
+        (String::new(), "db".into())
+    );
+    helpers_gone("lab:0");
+    // refusals, before tmux is asked anything: a name of the rule's, a set without its new name, anything after the names, no old name
+    set("lab:1", "db");
+    for (args, input) in [
+        (vec!["group-if", id, "set", &b], &b"db\na#b\n"[..]),
+        (vec!["group-if", id, "set", &b], b"d%b\napi\n"),
+        (vec!["group-if", id, "set", &b], b"db\n"),
+        (vec!["group-if", id, "set", &b], b"db\napi\nmore\n"),
+        (vec!["group-if", id, "clear", &b], b"db\napi\n"),
+        (vec!["group-if", id, "clear", &b], b""),
+        (vec!["group-if", id, "clear", &b], b"\n"),
+    ] {
+        assert_eq!(
+            mark_in("sh", s.sock(), &args, input),
+            (Some(2), "ERR bad_group\n".into()),
+            "{:?}",
+            String::from_utf8_lossy(input)
+        );
+    }
+    assert_eq!(group("lab:1"), "db");
+}
+
 /// B4's `group`: the windows of the given panes get the name read on stdin, or lose their group, only on that server, only panes the snapshot
 /// shows (never a view's), each window in a call of its own; then that server's layout and saver run. A name tmux would mishandle is refused.
 #[test]

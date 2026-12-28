@@ -1108,9 +1108,43 @@ pub fn run(
                                 panel.say(e.said_bare().to_string());
                             }
                         }
+                        // this machine's alone as group.rs renames it; with other machines' tabs in it, there too, set aside as Put in group…
                         Then::RenameGroup { old, new } => {
-                            if let Err(e) = daneel_client::group::rename_named(&mine, &old, &new) {
-                                panel.say(e.said_bare().to_string());
+                            let there =
+                                daneel_client::bar_menu::far::there(&mine, &panel.hosts, &old);
+                            if there.is_empty() {
+                                if let Err(e) =
+                                    daneel_client::group::rename_named(&mine, &old, &new)
+                                {
+                                    panel.say(e.said_bare().to_string());
+                                }
+                            } else {
+                                let ask = everywhere(&mine, &panel.hosts, there, old, Some(new));
+                                act_aside(&mut acting, &mut panel, asked_wake.try_clone(), ask);
+                            }
+                        }
+                        // as Rename…: this machine's alone at once, with other machines' set aside
+                        Then::GroupOut { name } => {
+                            let there =
+                                daneel_client::bar_menu::far::there(&mine, &panel.hosts, &name);
+                            if there.is_empty() {
+                                let out = daneel_client::group::named_here(&mine, &name).and_then(
+                                    |ids| {
+                                        let ids: Vec<&str> =
+                                            ids.iter().map(String::as_str).collect();
+                                        // none given is the caller's window to group.rs
+                                        if ids.is_empty() {
+                                            return Ok(());
+                                        }
+                                        daneel_client::group::clear(&mine, &ids)
+                                    },
+                                );
+                                if let Err(e) = out {
+                                    panel.say(e.said_bare().to_string());
+                                }
+                            } else {
+                                let ask = everywhere(&mine, &panel.hosts, there, name, None);
+                                act_aside(&mut acting, &mut panel, asked_wake.try_clone(), ask);
                             }
                         }
                         Then::Colour { name, slot } => {
@@ -1674,6 +1708,27 @@ fn far_grouped(
             &ids,
             &far,
         )
+    }
+}
+
+/// A group's Rename… (`new`) or Take out on every machine that has it, as the work set aside runs it: what to say of it.
+fn everywhere(
+    config: &daneel_core::config::Config,
+    hosts: &[daneel_client::panel::HostPanes],
+    there: Vec<daneel_client::bar_menu::far::There>,
+    old: String,
+    new: Option<String>,
+) -> impl FnOnce() -> String + Send + 'static {
+    let (config, hosts) = (config.clone(), hosts.to_vec());
+    move || match daneel_client::bar_menu::far::everywhere(
+        &config,
+        &hosts,
+        &there,
+        &old,
+        new.as_deref(),
+    ) {
+        Ok(done) => done.said().1,
+        Err(e) => e.said_bare().to_string(),
     }
 }
 
