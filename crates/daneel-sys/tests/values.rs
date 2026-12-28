@@ -214,3 +214,36 @@ fn sha256_command_is_this_systems() {
         Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     );
 }
+
+/// The peer's pid of a Unix socket is the process at its other end: this one, for a pair and for a connection it makes to itself.
+#[test]
+fn a_sockets_peer_is_its_process() {
+    let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+    assert_eq!(daneel_sys::peer_pid(a.as_fd()).unwrap(), std::process::id());
+    let dir = std::env::temp_dir().join(format!("dt-peer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("s");
+    let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    // a connection to a listener: the accepting side's peer (a wrong value read, the uid or another field, is not this pid). A child's
+    // connection is the service test's (asks.rs's reviewer by its process).
+    let c = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+    let (s, _) = l.accept().unwrap();
+    assert_eq!(daneel_sys::peer_pid(s.as_fd()).unwrap(), std::process::id());
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A process's parent: a child's is this process, this one's is the test runner's parent of record, a pid gone has none.
+#[test]
+fn a_childs_parent_is_this_process() {
+    let mut c = Command::new("sleep").arg("30").spawn().unwrap();
+    let up = daneel_sys::parent_pid(c.id());
+    let _ = c.kill();
+    let _ = c.wait();
+    assert_eq!(up, Some(std::process::id()));
+    assert_eq!(
+        daneel_sys::parent_pid(std::process::id()),
+        Some(std::os::unix::process::parent_id())
+    );
+    assert_eq!(daneel_sys::parent_pid(c.id()), None, "a pid gone");
+}

@@ -2854,6 +2854,48 @@ fn save_asks(toasting: &Toasting, log: &Log, write: Option<(u64, String, PathBuf
     }
 }
 
+/// Whether `asker` (a process) runs in this machine's pane `%pane`: the pane's first process (`#{pane_pid}`) is the asker or one of its
+/// ancestors, at most 64 up. A process that left its parent is the child of init or a subreaper then, and is refused: its pane is not known.
+fn asked_from_pane(config: &Config, pane: u32, asker: Option<u32>) -> bool {
+    let Some(mut p) = asker else {
+        return false;
+    };
+    let Some(first) = pane_first_pid(config, pane) else {
+        return false;
+    };
+    for _ in 0..64 {
+        if p == first {
+            return true;
+        }
+        match daneel_sys::parent_pid(p) {
+            Some(up) if up > 1 && up != p => p = up,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// `#{pane_pid}` of this machine's pane `%pane`.
+fn pane_first_pid(config: &Config, pane: u32) -> Option<u32> {
+    #[cfg(test)]
+    if let Some(p) = TEST_PANE_PID.with(std::cell::Cell::get) {
+        return Some(p);
+    }
+    let target = format!("%{pane}");
+    daneel_transport::local_tmux(
+        config,
+        &["display-message", "-p", "-t", &target, "#{pane_pid}"],
+        Duration::from_secs(2),
+    )
+    .and_then(|o| o.trim().parse::<u32>().ok())
+}
+
+// The unit tests of review_in have no tmux: the pane's first process they say, for answer() called on their own thread.
+#[cfg(test)]
+thread_local! {
+    static TEST_PANE_PID: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
 /// `daneel review`'s request after its header: `HOST PANE CALLER_PID CALLER_PANE TEXT` (`-` for a caller not known; the text to the end of
 /// the line). Kept only from the reviewer's pane (asks.rs `not_reviewer`, against this machine's latest answer) on an open ask, with a text
 /// that `review_refused` passes. It writes the ask inbox's memory and file and the log's `ask.review` (host and pane, never the text), and
@@ -2865,6 +2907,7 @@ fn review_in(
     toasting: &Toasting,
     log: &Log,
     args: &str,
+    asker: Option<u32>,
 ) -> &'static str {
     let mut f = args.splitn(5, ' ');
     let (Some(host), Some(Ok(pane)), Some(pid), Some(at), Some(text)) = (
@@ -2899,6 +2942,11 @@ fn review_in(
     let here = hosts.iter().any(|h| h.local && h.name == host);
     if crate::asks::reviews_itself(here.then_some(pane), caller) {
         return "ERR not_reviewer self\n";
+    }
+    // and by the process that asks: the pane it names must be one of its ancestors (the reviewer's agent and what it runs). $TMUX_PANE is a
+    // word any process of this user can set; the socket's peer pid is the kernel's (asks MEDIUM of 26 Dec, by design until now)
+    if !caller.is_some_and(|(_, at)| asked_from_pane(config, at, asker)) {
+        return "ERR not_reviewer outside\n";
     }
     let mut kept = false;
     keep_asks(toasting, log, host, |i| match i.review(host, pane, text) {
@@ -3312,7 +3360,9 @@ fn answer(
             && g.starts_with(&format!("{} ", request("review", config).trim_end())) =>
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
-            let said = review_in(config, hosts, states, toasting, log, rest);
+            // the kernel's word for who asks, taken before anything else is read of it (a pid of its own a peer cannot choose)
+            let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
+            let said = review_in(config, hosts, states, toasting, log, rest, asker);
             // kept: the panel's next answer and the bar show it at once
             if said == "ok\n" {
                 changed.notify();
@@ -4271,6 +4321,10 @@ pub fn review_now(
         b"ERR not_reviewer self\n" => Err(Error::new(
             Code::NotReviewer,
             "a pane never reviews its own ask",
+        )),
+        b"ERR not_reviewer outside\n" => Err(Error::new(
+            Code::NotReviewer,
+            "this process does not run in the pane its $TMUX_PANE names: run it in the reviewer's pane itself (the service checks the asking process, not its environment)",
         )),
         b"ERR not_reviewer unknown\n" => Err(Error::new(
             Code::NotReviewer,
@@ -5920,6 +5974,8 @@ mod tests {
             ..State::default()
         })];
         let changed = Changed::default();
+        // the pane's first process: this test's own, so that the asker (this process, the socket pair's peer) runs in it
+        TEST_PANE_PID.with(|c| c.set(Some(std::process::id())));
         let said = |config: &Config, rest: &str| {
             let (a, b) = UnixStream::pair().expect("pair");
             let l = format!("{} {rest}\n", request("review", config).trim_end());
@@ -5966,6 +6022,14 @@ mod tests {
             said(&with(""), "host-a 6 42 5 fine"),
             "ERR not_reviewer unset\n"
         );
+        // the reviewer's pane named, but asked by a process outside it (here: the pane's first process is init, no ancestor's of this one)
+        TEST_PANE_PID.with(|c| c.set(Some(1)));
+        assert_eq!(
+            said(&config, "host-a 6 42 5 fine"),
+            "ERR not_reviewer outside\n"
+        );
+        none("outside");
+        TEST_PANE_PID.with(|c| c.set(Some(std::process::id())));
         none("unset");
         assert_eq!(said(&config, "host-a 6 42 5 looks fine to me"), "ok\n");
         // a kept review wakes the service's threads at once: the bar and the panel's next answer show it
@@ -6399,6 +6463,8 @@ mod tests {
         use std::os::unix::net::UnixStream;
         const R: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
         let (_, host) = missed_config();
+        // the pane's first process: this test's own (the asker of its reviews, the socket pair's peer), as in the test above
+        TEST_PANE_PID.with(|c| c.set(Some(std::process::id())));
         let with = |reviewer: &str| {
             daneel_core::config::from_value(
                 daneel_json::parse(&format!(

@@ -213,9 +213,10 @@ pub fn caller_from(server_var: Option<&str>, pane_var: Option<&str>) -> Option<(
 
 /// Why the caller may not review, as the socket's word: `unset` (no `asks.reviewer`), `unknown` (no caller, no answer of this machine yet,
 /// another terminal server, or no such pane in it), `other` (the pane carries another conversation, or none); `None`: it is the reviewer's
-/// pane. Checked against `here`, the service's latest answer of this machine. A label, not a proof: it trusts `$TMUX` and `$TMUX_PANE`, so
-/// any process of this user, the reviewed agent too, can claim to be the reviewer (and can set a pane's conversation option). The hard limit
-/// does not rest on it: a review reaches no pane. Hardening by the socket peer's credentials is later work.
+/// pane. Checked against `here`, the service's latest answer of this machine. By itself a label: it trusts `$TMUX` and `$TMUX_PANE`; the
+/// service then requires the pane to be an ancestor of the asking process, by the socket's peer pid (service.rs `asked_from_pane`). A process
+/// of this user can still set a pane's conversation option, and one that runs in the reviewer's pane is the reviewer's. The hard limit does not
+/// rest on either: a review reaches no pane.
 pub(crate) fn not_reviewer(
     reviewer: Option<&str>,
     here: Option<&Reply>,

@@ -65,6 +65,22 @@ const O_NOFOLLOW: c_int = 0x100;
 /// For `OpenOptionsExt::custom_flags`: an open that refuses a symbolic link as the path's last part (ELOOP), so that a link put in place
 /// of a file after it was checked is not followed.
 pub const OPEN_NOFOLLOW: i32 = O_NOFOLLOW;
+// The peer's pid of a Unix socket: Linux SO_PEERCRED's struct ucred (SOL_SOCKET 1 and SO_PEERCRED 17 on x86_64 and aarch64, libc 0.2.185's
+// generic arch; mips, powerpc and sparc have others, and get none here); macOS LOCAL_PEERPID at SOL_LOCAL (0 and 0x002).
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+const PEER_LEVEL: c_int = 1;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+const PEER_NAME: c_int = 17;
+#[cfg(target_os = "macos")]
+const PEER_LEVEL: c_int = 0;
+#[cfg(target_os = "macos")]
+const PEER_NAME: c_int = 0x002;
 #[cfg(target_os = "linux")]
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGKILL: c_int = 9;
@@ -123,6 +139,8 @@ unsafe extern "C" {
     fn __error() -> *mut c_int;
     fn setsid() -> c_int;
     fn kill(pid: c_int, sig: c_int) -> c_int;
+    fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mut c_void, len: *mut u32)
+    -> c_int;
     #[cfg(target_os = "linux")]
     fn prctl(option: c_int, ...) -> c_int;
     fn getuid() -> c_uint;
@@ -377,6 +395,105 @@ pub fn nudge(pid: u32) {
     if pid > 1 {
         // SAFETY: kill takes no pointers.
         unsafe { kill(pid, c_int::from(SIGWINCH)) };
+    }
+}
+
+/// `struct ucred`.
+#[cfg(target_os = "linux")]
+#[repr(C)]
+#[derive(Default)]
+struct Ucred {
+    pid: c_int,
+    uid: c_uint,
+    gid: c_uint,
+}
+
+/// The pid of the process at the other end of a connected Unix socket, as the kernel took it at the connect (Linux) or as it is (macOS): not
+/// a word of the peer's own, as an environment variable is. Linux on other arches than x86_64 and aarch64: Unsupported.
+pub fn peer_pid(fd: BorrowedFd<'_>) -> io::Result<u32> {
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    {
+        let mut c = Ucred::default();
+        let mut len = std::mem::size_of::<Ucred>() as u32;
+        // SAFETY: the value is a struct ucred of its own size, len says that size; the fd is borrowed for the call.
+        let r = unsafe {
+            getsockopt(
+                fd.as_raw_fd(),
+                PEER_LEVEL,
+                PEER_NAME,
+                (&raw mut c).cast(),
+                &raw mut len,
+            )
+        };
+        if r != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let _ = (c.uid, c.gid);
+        u32::try_from(c.pid)
+            .ok()
+            .filter(|&p| p > 0)
+            .ok_or_else(|| io::Error::other("no peer pid"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut pid: c_int = 0;
+        let mut len = std::mem::size_of::<c_int>() as u32;
+        // SAFETY: the value is one pid_t (c_int), len says its size; the fd is borrowed for the call.
+        let r = unsafe {
+            getsockopt(
+                fd.as_raw_fd(),
+                PEER_LEVEL,
+                PEER_NAME,
+                (&raw mut pid).cast(),
+                &raw mut len,
+            )
+        };
+        if r != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        u32::try_from(pid)
+            .ok()
+            .filter(|&p| p > 0)
+            .ok_or_else(|| io::Error::other("no peer pid"))
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    {
+        let _ = fd;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// The parent of process `pid`, or None (gone, or not to be read). Linux: field 4 of /proc/PID/stat, after the name in parentheses (which may
+/// hold blanks and parentheses: the last ") " ends it); macOS: `ps -o ppid= -p PID` (no /proc there).
+pub fn parent_pid(pid: u32) -> Option<u32> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let (_, rest) = stat.rsplit_once(") ")?;
+        rest.split(' ').nth(1)?.parse().ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "ps prints one number and ends; no stdin, no tty"
+        )]
+        let o = Command::new("ps")
+            .args(["-o", "ppid=", "-p"])
+            .arg(pid.to_string())
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        if !o.status.success() {
+            return None;
+        }
+        std::str::from_utf8(&o.stdout).ok()?.trim().parse().ok()
     }
 }
 

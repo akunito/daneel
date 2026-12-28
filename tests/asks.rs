@@ -684,17 +684,65 @@ fn conversation_pane(l: &Lab, conversation: &str) -> String {
     )
 }
 
-/// `daneel --json review ARGS` as run in `pane` of host-c (its `$TMUX` and `$TMUX_PANE`; none: run outside tmux): exit code and envelope.
+/// `daneel --json review ARGS` as run in `pane` of host-c (none: run outside tmux): exit code and envelope. Run by the pane itself, its
+/// process respawned (`respawn-pane -k` keeps the pane's id and options, measured on 3.8a): the service checks that the pane is the asking
+/// process's ancestor, by the socket's peer pid, so a CLI of the test's with the pane's $TMUX_PANE is refused (`review_as`).
 fn review_from(l: &Lab, pane: Option<&str>, args: &[&str]) -> (Option<i32>, Value) {
+    let Some(p) = pane else {
+        return envelope(
+            &l.daneel(&[&["--json", "review"], args].concat())
+                .output()
+                .expect("spawn"),
+        );
+    };
+    let q = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
+    let n = REVIEWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (out, rc) = (
+        l.h.path(&format!("review-{n}.out")),
+        l.h.path(&format!("review-{n}.rc")),
+    );
+    let cmd = format!(
+        "cd /; env -i TMUX=\"$TMUX\" TMUX_PANE=\"$TMUX_PANE\" PATH={path} HOME={home} XDG_CONFIG_HOME={home}/c XDG_STATE_HOME={home}/state XDG_RUNTIME_DIR={run} TMUX_TMPDIR={run} CLAUDE_CONFIG_DIR={home}/.claude {bin} --json review {args} >{out} 2>&1; echo $? >{rc}.tmp; mv {rc}.tmp {rc}; exec sleep 600",
+        path = q(&l.h.client_path().to_string_lossy()),
+        home = q(&l.h.path("").to_string_lossy()),
+        run = q(&l.h.runtime().to_string_lossy()),
+        bin = q(env!("CARGO_BIN_EXE_daneel")),
+        args = args.iter().map(|a| q(a)).collect::<Vec<_>>().join(" "),
+        out = q(&out.to_string_lossy()),
+        rc = q(&rc.to_string_lossy()),
+    );
+    l.h.tmux("host-c", &["respawn-pane", "-k", "-t", p, &cmd]);
+    let code = daneel_lab::until(
+        "the review in the pane ends",
+        Duration::from_secs(20),
+        Duration::from_millis(20),
+        || {
+            std::fs::read_to_string(&rc)
+                .map_err(|e| e.to_string())?
+                .trim()
+                .parse::<i32>()
+                .map_err(|e| e.to_string())
+        },
+    );
+    let o = Output {
+        status: std::os::unix::process::ExitStatusExt::from_raw(code << 8),
+        stdout: std::fs::read(&out).expect("the review's output"),
+        stderr: Vec::new(),
+    };
+    envelope(&o)
+}
+
+static REVIEWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// `daneel --json review ARGS` from the test's own process with `pane`'s $TMUX and $TMUX_PANE: what any process of the user could claim.
+fn review_as(l: &Lab, pane: &str, args: &[&str]) -> (Option<i32>, Value) {
     let mut c = l.daneel(&[&["--json", "review"], args].concat());
-    if let Some(p) = pane {
-        let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
-        c.env(
-            "TMUX",
-            format!("{},{pid},0", l.h.path("host-c/tmux").display()),
-        )
-        .env("TMUX_PANE", p);
-    }
+    let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
+    c.env(
+        "TMUX",
+        format!("{},{pid},0", l.h.path("host-c/tmux").display()),
+    )
+    .env("TMUX_PANE", pane);
     envelope(&c.output().expect("spawn"))
 }
 
@@ -776,6 +824,10 @@ fn the_reviewer_reviews_an_open_ask() {
         let (rc, v) = review_from(&l, Some(&reviewer), &["host-a", &a, bad]);
         assert_eq!((rc, code(&v)), (Some(2), Some("usage")), "{bad:?}: {v}");
     }
+    // the reviewer's $TMUX and $TMUX_PANE claimed by a process outside its pane (any process of the user could): refused by the asker's pid
+    let (rc, v) = review_as(&l, &reviewer, &["host-a", &a, text]);
+    assert_eq!((rc, code(&v)), (Some(5), Some("not_reviewer")), "{v}");
+    assert!(v.to_string().contains("does not run in the pane"), "{v}");
     let host_a = |list: &[Value]| -> Value {
         list.iter()
             .find(|x| field(x, "host").as_str() == Some("host-a"))
@@ -1327,9 +1379,9 @@ fn a_private_ask_is_withheld_from_the_reviewer() {
     .expect("utf-8");
     assert!(!theirs.contains("private"), "{theirs:?}");
     // review of the private ask: what a pane with no open ask gets, word for word but its number
-    let (rc, v) = from_pane(&l, Some(&reviewer), &["review", "host-a", &a0, "fine"]);
+    let (rc, v) = review_from(&l, Some(&reviewer), &["host-a", &a0, "fine"]);
     assert_eq!((rc, code(&v)), (Some(6), Some("no_ask")), "{v}");
-    let (rc2, v2) = from_pane(&l, Some(&reviewer), &["review", "host-a", "999", "fine"]);
+    let (rc2, v2) = review_from(&l, Some(&reviewer), &["host-a", "999", "fine"]);
     assert_eq!((rc2, code(&v2)), (Some(6), Some("no_ask")), "{v2}");
     let message = |v: &Value| {
         v.get("error")
