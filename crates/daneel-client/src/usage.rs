@@ -969,10 +969,11 @@ pub(crate) fn projects() -> Option<PathBuf> {
         .map(|d| d.join("projects"))
 }
 
-/// The transcripts changed within the kept window: `<project>/*.jsonl` and `<project>/<session>/subagents/agent-*.jsonl`, the least lately
-/// changed first. Only these files are looked at (a stat each); folders by their entry type alone. The order: a fork's file begins with its
-/// parent's lines (the same message ids), and the file read first takes an id: in read_dir's order a first read with no state could give
-/// the parent's answers to the fork (audit of usage-local, LOW 8); the parent's file was there first.
+/// The transcripts changed within the kept window: `<project>/*.jsonl` and `<project>/<session>/subagents/agent-*.jsonl`, the first made
+/// first (birth time; where the file system keeps none, the last change), then by path. Only these files are looked at (a stat each);
+/// folders by their entry type alone. The order: a fork's file begins with its parent's lines (the same message ids), and the file read
+/// first takes an id: in read_dir's order a first read with no state could give the parent's answers to the fork (audit of usage-local,
+/// LOW 8). By birth, not by the last write: a parent that goes on after its fork is written later than it (the second audit).
 fn walk(root: &Path, now: SystemTime) -> Vec<(PathBuf, (u64, u64))> {
     let keep = Duration::from_secs(KEEP_MIN as u64 * 60);
     let mut found: Vec<(SystemTime, PathBuf, (u64, u64))> = Vec::new();
@@ -982,7 +983,7 @@ fn walk(root: &Path, now: SystemTime) -> Vec<(PathBuf, (u64, u64))> {
             && let Ok(t) = m.modified()
             && !now.duration_since(t).is_ok_and(|d| d > keep)
         {
-            found.push((t, p, (m.dev(), m.ino())));
+            found.push((m.created().unwrap_or(t), p, (m.dev(), m.ino())));
         }
     };
     let Ok(projects) = std::fs::read_dir(root) else {
@@ -1020,7 +1021,7 @@ fn walk(root: &Path, now: SystemTime) -> Vec<(PathBuf, (u64, u64))> {
             }
         }
     }
-    found.sort_unstable_by_key(|f| f.0);
+    found.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     found.into_iter().map(|(_, p, k)| (p, k)).collect()
 }
 
@@ -1944,28 +1945,31 @@ mod tests {
         // the negative: from a day and a half later none is recent
         let later = SystemTime::now() + Duration::from_secs(36 * 3600);
         assert!(walk(&p, later).is_empty());
-        // the least lately changed first, whatever the names and read_dir say: a fork (written later) after its parent
+        // the first made first, whatever the names, read_dir and the last writes say: the parent goes on after its fork (written last),
+        // and still comes before it. Where the file system keeps no birth time (a sandbox's), the order falls back to the last change: then
+        // it is the times', and the assertion says which it checked.
+        let made = ["zz-parent.jsonl", "mm-other.jsonl", "aa-fork.jsonl"];
+        for name in made {
+            std::fs::write(p.join("proj-a").join(name), "").unwrap();
+            std::thread::sleep(Duration::from_millis(20)); // sleep: a birth time later than the one before
+        }
         let now = SystemTime::now();
-        for (name, ago) in [
-            ("zz-parent.jsonl", 600),
-            ("aa-fork.jsonl", 60),
-            ("mm-other.jsonl", 300),
-        ] {
-            let f = p.join("proj-a").join(name);
-            std::fs::write(&f, "").unwrap();
+        let touch = |name: &str, ago: u64| {
             std::fs::File::options()
                 .write(true)
-                .open(&f)
+                .open(p.join("proj-a").join(name))
                 .unwrap()
                 .set_modified(now - Duration::from_secs(ago))
                 .unwrap();
-        }
-        std::fs::File::options()
-            .write(true)
-            .open(p.join("proj-a").join(format!("{A}.jsonl")))
+        };
+        touch("mm-other.jsonl", 300);
+        touch("aa-fork.jsonl", 60);
+        touch("zz-parent.jsonl", 10);
+        touch(&format!("{A}.jsonl"), 900);
+        let births = std::fs::metadata(p.join("proj-a").join(made[0]))
             .unwrap()
-            .set_modified(now - Duration::from_secs(900))
-            .unwrap();
+            .created()
+            .is_ok();
         let order: Vec<String> = walk(&p, now)
             .into_iter()
             .filter_map(|(f, _)| f.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -1976,15 +1980,15 @@ mod tests {
                     || n.starts_with(A)
             })
             .collect();
-        assert_eq!(
-            order,
-            [
-                format!("{A}.jsonl"),
-                "zz-parent.jsonl".into(),
-                "mm-other.jsonl".into(),
-                "aa-fork.jsonl".into()
-            ]
-        );
+        // A's file was made at the test's start, before all three, and is the oldest by its time too
+        let want = if births {
+            [made[0], made[1], made[2]]
+        } else {
+            [made[1], made[2], made[0]]
+        };
+        let mut want: Vec<String> = want.map(str::to_owned).to_vec();
+        want.insert(0, format!("{A}.jsonl"));
+        assert_eq!(order, want, "birth times: {births}");
     }
 
     #[test]
