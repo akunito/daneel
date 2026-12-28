@@ -5353,3 +5353,97 @@ fn end_agent_signals_no_pid_used_again_and_marks_no_pane_that_changed() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The group verb and a view's session (audit of B4's build, LOW 2; probed right then, untested): a window linked into a view session
+/// (`_dnl_7`) and into a real one is grouped, a window only in the view session is GONE, and `@dnl_agent` changes neither; after the server
+/// really started again, the old id answers 20 and nothing is set.
+#[test]
+fn group_takes_a_window_a_real_session_shows_and_no_view_sessions_own() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-gview");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim().to_owned();
+    s.ok(&["new-session", "-d", "-s", "_dnl_7", "exec sleep 1000"]);
+    s.ok(&["link-window", "-s", "lab:0", "-t", "_dnl_7:5"]);
+    let pane = |w: &str| {
+        s.ok(&["display-message", "-p", "-t", w, "#{pane_id}"])
+            .trim()
+            .trim_start_matches('%')
+            .to_owned()
+    };
+    let window = |w: &str| {
+        s.ok(&["display-message", "-p", "-t", w, "#{window_id}"])
+            .trim()
+            .to_owned()
+    };
+    let group = |w: &str| {
+        s.ok(&["show-options", "-wqv", "-t", w, "@daneel_group"])
+            .trim_end()
+            .to_owned()
+    };
+    let (linked, only) = (pane("lab:0"), pane("_dnl_7:0"));
+    for agent in ["", "1"] {
+        if agent.is_empty() {
+            s.ok(&["set-option", "-gu", "@dnl_agent"]);
+        } else {
+            s.ok(&["set-option", "-g", "@dnl_agent", agent]);
+        }
+        let name = if agent.is_empty() { "infra\n" } else { "web\n" };
+        assert_eq!(
+            mark_in(
+                "sh",
+                s.sock(),
+                &["group", &id, "set", &linked, &only],
+                name.as_bytes()
+            ),
+            (
+                Some(0),
+                format!(
+                    "OK %{linked} {}\nGONE %{only}\nOK grouped\n",
+                    window("lab:0")
+                )
+            ),
+            "@dnl_agent {agent:?}"
+        );
+        assert_eq!(group("lab:0"), name.trim_end(), "@dnl_agent {agent:?}");
+        assert_eq!(
+            group("_dnl_7:0"),
+            "",
+            "the view session's own window, @dnl_agent {agent:?}"
+        );
+    }
+    // the server started again on the same socket: its old id answers 20, and the new server's windows get nothing
+    s.ok(&["kill-server"]);
+    // as dtl_start starts one: no configuration but this, the lab's shell (audit: Server::command passes only -S). kill-server returns
+    // before the old server has exited: a client then may reach the dying one, "server exited unexpectedly" (1 of 20 slowed rounds,
+    // 28 Dec), so the start is tried again until the old one has gone, as tests/bar_menu.rs does
+    daneel_lab::until(
+        "a new server, once the old one has gone",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(50),
+        || {
+            s.tmux(&[
+                "-f",
+                "/dev/null",
+                "new-session",
+                "-d",
+                "-s",
+                "lab",
+                "exec sleep 1000",
+            ])
+            .status
+            .success()
+            .then_some(())
+            .ok_or_else(|| "not yet".to_owned())
+        },
+    );
+    s.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    let now = pane("lab:0");
+    assert_eq!(
+        mark_in("sh", s.sock(), &["group", &id, "set", &now], b"infra\n"),
+        (Some(20), String::new())
+    );
+    assert_eq!(group("lab:0"), "");
+}
