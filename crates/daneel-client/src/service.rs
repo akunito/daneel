@@ -4325,7 +4325,7 @@ pub fn review_now(
         )),
         b"ERR not_reviewer twice\n" => Err(Error::new(
             Code::NotReviewer,
-            "another pane carries the reviewer's conversation id too: no review is kept until one of them is gone (a copy of the id could be anyone's)",
+            "another pane carries the reviewer's conversation id too: no review is kept until one of them is gone (a copy of the id could be anyone's; a reviewer that crashed leaves its id on its old pane: close that pane, or unset its @claude_session)",
         )),
         b"ERR not_reviewer outside\n" => Err(Error::new(
             Code::NotReviewer,
