@@ -2360,7 +2360,8 @@ fn the_shares_are_over_every_machine_with_numbers() {
         "{seen}"
     );
 
-    // the negative: an agent that lists usage but refuses it: no numbers, the refusal logged, asked once
+    // the negative: an agent that lists usage (and usage2) but refuses both: no numbers, the refusal logged, asked once each (usage2,
+    // refused, then usage at once)
     drop(svc);
     state_saved(now / 60 - 1);
     l.h.install_agent(
@@ -2391,7 +2392,29 @@ fn the_shares_are_over_every_machine_with_numbers() {
             && row(t, "host-b").contains("3h    —  24h    —")
     });
     std::thread::sleep(Duration::from_secs(2)); // sleep: a refused verb is not asked again within these polls
-    assert_eq!(l.usage_calls("host-b") - before, 1, "{seen}");
+    assert_eq!(l.usage_calls("host-b") - before, 2, "{seen}");
+
+    // an agent that refuses usage2 alone (a wrapper of the person's that lets only the verbs it knows through): asked usage at once, its
+    // numbers shown as before
+    drop(svc);
+    l.h.install_agent(
+        "host-b",
+        &AGENT.replacen(
+            "\tusage | usage2) usage_verb ;;\n",
+            "\tusage) usage_verb ;;\n",
+            1,
+        ),
+    );
+    let before = l.usage_calls("host-b");
+    let svc = l.service();
+    let seen = screen("host-b's numbers after usage2 refused", &|t| {
+        t.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("· use: 2 of 3 machines")
+    });
+    std::thread::sleep(Duration::from_secs(2)); // sleep: what is counted is that no third ask comes within these polls
+    assert_eq!(l.usage_calls("host-b") - before, 2, "{seen}");
 
     // the negative: an agent of before, which does not list usage: never asked
     drop(svc);

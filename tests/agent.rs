@@ -3823,15 +3823,16 @@ fn usage2_sends_a_fresh_limits_line_and_nothing_else() {
         std::os::unix::fs::symlink(&real, &file).expect("link");
         assert_eq!(run("usage2", false), None, "{shell}: a link");
         std::fs::remove_file(&file).expect("rm");
-        // a large one (no newline): not read
-        aged(&"1".repeat(4000), 0);
-        assert_eq!(run("usage2", false), None, "{shell}: 4000 bytes");
-        // the folder from neither HOME nor XDG_STATE_HOME: none, though the lab's file is good
+        // a good line in a large file: not read (find's -size: the line alone would pass)
+        aged(&format!("{line}\n{}\n", "1".repeat(2000)), 0);
+        assert_eq!(run("usage2", false), None, "{shell}: a file of 2 KB");
+        // a relative XDG_STATE_HOME and no HOME: no folder, though `st/daneel/limits` from here is a good file (a relative path would read it)
         aged(&format!("{line}\n"), 0);
         let o = Command::new(shell)
             .args([AGENT, "usage2", "n1"])
             .env_clear()
             .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .env("XDG_STATE_HOME", "st")
             .current_dir(&home)
             .output()
             .expect("spawn agent");

@@ -253,7 +253,7 @@ usage_verb() {
 # one of 28 minutes and not of 31; BSD find rounds the minutes up, by its source: 29 minutes at most there, and a file up to two minutes
 # ahead passes, which the client's own 60 s allows), at most 80 bytes of the line's own alphabet (digits, `h`, `d`, `.`, blank); the
 # client parses it. A verb of its own: a client of before would count the line rejected. Not a link; a plain file (-f), so that a FIFO in
-# its place is not read; under 1024 bytes (-size -3, blocks of 512), so that `read` never takes a huge line byte by byte. A find without
+# its place is not read; at most 1024 bytes (-size -3, blocks of 512 rounded up), so that `read` never takes a huge line byte by byte. A find without
 # -mmin gives no line.
 limits_line() {
 	lim=$1/daneel/limits

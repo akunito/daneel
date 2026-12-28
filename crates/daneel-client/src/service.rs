@@ -1112,27 +1112,29 @@ pub fn serve(
                         let i = hosts.iter().position(|x| std::ptr::eq(*x, h));
                         let state = i.map(|i| &states[i]);
                         // usage2 where the agent lists it and that agent has not refused it (a wrapper of the person's that lets only
-                        // the verbs it knows through): a refusal is remembered by the agent's version, and the next ask is usage
-                        let version =
-                            |s: &State| s.last.as_ref().map(|(r, _)| r.agent.version.clone());
-                        let two = state.is_some_and(|s| {
+                        // the verbs it knows through): a refusal is remembered by the agent's version, and usage is asked at once
+                        let (two, version) = state.map_or((false, None), |s| {
                             let s = lock(s);
-                            s.last.as_ref().is_some_and(|(r, _)| r.agent.can("usage2"))
-                                && s.usage2_refused.as_deref().is_none_or(|v| {
-                                    Some(v)
-                                        != s.last.as_ref().map(|(r, _)| r.agent.version.as_str())
-                                })
+                            let agent = s.last.as_ref().map(|(r, _)| &r.agent);
+                            let version = agent.map(|a| a.version.clone());
+                            let two = agent.is_some_and(|a| a.can("usage2"))
+                                && (s.usage2_refused.is_none() || s.usage2_refused != version);
+                            (two, version)
                         });
-                        let a = agents.ask(h, if two { "usage2" } else { "usage" });
+                        let mut a = agents.ask(h, if two { "usage2" } else { "usage" });
+                        let refused = two && matches!(&a, Err(e) if e.code == Code::AgentError);
+                        if refused {
+                            a = agents.ask(h, "usage");
+                        }
                         if let Some(s) = state {
                             let mut s = lock(s);
+                            if refused {
+                                s.usage2_refused = version;
+                            }
                             match &a {
                                 // an answer says the limits, or that there are none fresh
                                 Ok(r) => s.limits = r.limits.clone().map(|l| (l, unix_now())),
-                                Err(e) if two && e.code == Code::AgentError => {
-                                    s.usage2_refused = version(&s);
-                                    s.limits = None;
-                                }
+                                Err(_) if refused => s.limits = None,
                                 // any other failure leaves what came last to age out (FAR_KEEP)
                                 Err(_) => {}
                             }
@@ -3200,8 +3202,13 @@ fn status_now(
         .iter()
         .zip(&held)
         .map(|(h, s)| {
-            // only beside an answer in date and no error: a host lost or down says that, not its plan
-            (!h.local && s.error.is_none() && s.is_current(now, limit))
+            // only beside an answer in date and no error shown (the row's own rule below: one poll missed shows nothing): a host lost
+            // or down says that, not its plan
+            let shown = s
+                .error
+                .as_ref()
+                .is_some_and(|(e, _)| s.misses >= 2 || s.asleep.is_some() || e.needs_person());
+            (!h.local && !shown && s.is_current(now, limit))
                 .then(|| far_limits(s))
                 .flatten()
                 .map(|l| crate::limits::chip(&l, config.bar.limits_warn))

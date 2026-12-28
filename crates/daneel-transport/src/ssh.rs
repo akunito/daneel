@@ -172,7 +172,7 @@ impl<'a> Ssh<'a> {
         // agent comes with every call. Only a verb that reads is made again: one that acts must never run twice (none of them comes here today).
         // Renewed at a missing agent only when the connection there is the one whose agent answered last: a host whose agent stays gone is not
         // renewed at every poll (two more ssh runs each, and a host parked for a person was tried past its rule: 31 calls against 29, 2026-12-27).
-        let reads = matches!(verb, "hello" | "usage") || verb.starts_with("snapshot");
+        let reads = matches!(verb, "hello" | "usage" | "usage2") || verb.starts_with("snapshot");
         let socket = self
             .socket(host)
             .filter(|_| self.role == Role::Ctl && !host.streamed);

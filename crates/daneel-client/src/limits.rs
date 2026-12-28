@@ -1,5 +1,6 @@
 //! The plan's limits: what Claude Code's status line says of the account's 5-hour and 7-day windows, for a machine's chip on the hosts
-//! line: this machine's from its file, another's from the same line its agent sends (`usage2`, service.rs far_limits). The status line command writes `$XDG_STATE_HOME/daneel/limits`, one line of up to two windows, each `NAME PCT RESET`
+//! line: this machine's from its file, another's from the same line its agent sends (`usage2`, service.rs far_limits). The status
+//! line command writes `$XDG_STATE_HOME/daneel/limits`, one line of up to two windows, each `NAME PCT RESET`
 //! (`5h 62 1767000000 7d 81.5 1767400000`; NAME `5h` or `7d`, PCT 0 to 100, RESET epoch seconds); its mtime is when it was written. Measured
 //! on Claude Code 2.1.354 (28 Dec, one account): no `rate_limits` before the session's first answer, then only `seven_day`; so each window
 //! stands alone, and one that is not there is not drawn (never as 0 %). No tokens are spent and no credential is read: the numbers come with
