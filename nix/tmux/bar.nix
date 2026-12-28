@@ -142,8 +142,8 @@ let
   askMark = k: plate: "#{?#{DANEEL_SNOOZED},#{E:@daneel_s_${k}},#[fg=${ground}]#[bg=${plate}]#[bold]!}";
   askSnoozed = mark: plate: "#{?${snoozed},#[fg=${mark dim}]◷,#[fg=${ground}]#[bg=${plate}]#[bold]!}";
   # A pane in doubt (DANEEL_DOUBT, pushed by the service in DANEEL_SNOOZED's form: this machine's by pane id, another machine's as its tab's
-  # @daneel_target): its state's mark in the look's dim ink, an ask without its plate. No rule puts one there yet: the list stays empty
-  # until a quiet rule is measured (docs/configuration.md). Only while Daneel's line is in date, as the snoozes.
+  # @daneel_target): its state's mark in the look's dim ink, an ask without its plate. The service names the ended agents' panes there
+  # (service.rs doubted_now); a quiet rule waits until it is measured (docs/configuration.md). A tab of this machine tests its active pane. Only while Daneel's line is in date, as the snoozes.
   doubted = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},#{||:#{m:* #{pane_id} *,#{DANEEL_DOUBT}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_DOUBT}}}}}";
   # the marks without colours, after the look's dim ink
   dimChain = "#{s/^[ #].*z$/x/;s/^askz$/ !/;s/^errorz$/ ✗/;s/^donez$/ ✓/;s/^busyz$/ ⧗/;s/^runsz$/ ▸/;s/^offz$/ ◐/;s/^[^ ].*$/  /:${state}z}";

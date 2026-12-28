@@ -433,8 +433,8 @@ pub(crate) fn pulse(config: &Config, pulses: &str) -> Option<Vec<Client>> {
 }
 
 /// The panes whose state is in doubt (bar.nix `doubted`: their marks dim), every client redrawn, and the layout run by that redraw: it
-/// leaves a doubted ask out of the plates the picture draws (@daneel_gasked). Alone in its list, outside `room`'s: empty while no rule fills
-/// it; the rule that does bounds it to ARGV_MAX, as `toast` does its own.
+/// leaves a doubted ask out of the plates the picture draws (@daneel_gasked). Alone in its list, outside `room`'s: the ended agents' panes,
+/// a few bytes each (` %12`, ` host-b/PID-START/12`), so not bounded yet; a quiet rule that may name many bounds it to ARGV_MAX, as `toast` does its own.
 pub(crate) fn doubt(config: &Config, doubted: &str) -> Option<Vec<Client>> {
     frame(config, "DANEEL_DOUBT", doubted, false, false)
 }

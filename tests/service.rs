@@ -1158,7 +1158,7 @@ fn an_ask_of_this_machine_is_snoozed_too() {
     }
 }
 
-/// DANEEL_DOUBT, the panes whose state is in doubt (no rule names one yet): the service pushes it empty once at its start, as a service of
+/// DANEEL_DOUBT, the panes whose state is in doubt (here none: the lab's pane is not ended): the service pushes it empty once at its start, as a service of
 /// before may have left a list, and not again while it does not change. Counted by what a push would do: a list set by hand afterwards stays
 /// through frames that the service draws for new states. And with nothing snoozed DANEEL_SNOOZED is empty, not a blank (the bar tests it).
 #[test]
@@ -1203,6 +1203,80 @@ fn the_doubt_list_is_pushed_empty_once() {
         "DANEEL_DOUBT= %7 ",
         "pushed again with nothing changed"
     );
+}
+
+/// An ended agent's tab keeps its pane's word (@claude), so its mark would say ask or done while the counts and the panel say ended: the
+/// service names its pane in DANEEL_DOUBT, whose marks the bar draws dim and without the ask's plate. A dead pane (remain-on-exit) with an
+/// ask is named; the live pane's ask beside it is not, and counts; the dead pane gone, the list is empty again.
+#[test]
+fn an_ended_agents_pane_is_doubted() {
+    let Some(l) = Lab::with(
+        "dend",
+        r#"{"interval_ms":500,"timeout_ms":600}"#,
+        &["here"],
+        |h| {
+            format!(
+                r#","self":{{"name":"here"}},"tmux":{{"socket":"{}","push":true}}"#,
+                h.path("here/tmux").display()
+            )
+        },
+    ) else {
+        return;
+    };
+    let env = |v: &str| l.h.tmux("here", &["show-environment", "-gh", v]);
+    // a list of before, which the service replaces (show-environment fails on a variable not there yet)
+    l.h.tmux(
+        "here",
+        &["set-environment", "-gh", "DANEEL_DOUBT", " %999 "],
+    );
+    let _service = l.service();
+    let ms = Duration::from_millis;
+    let until = |what: &str, want: &str, var: &str| {
+        daneel_lab::until(what, Duration::from_secs(15), ms(20), || {
+            let e = env(var);
+            if e == want { Ok(()) } else { Err(e) }
+        });
+    };
+    until("pushed empty", "DANEEL_DOUBT=", "DANEEL_DOUBT");
+    l.set_state("here", "ask");
+    daneel_lab::until("the live ask", Duration::from_secs(15), ms(20), || {
+        let e = env("DANEEL_STATUS");
+        if e.contains("!1") { Ok(()) } else { Err(e) }
+    });
+    assert_eq!(env("DANEEL_DOUBT"), "DANEEL_DOUBT=", "a live ask");
+    l.h.tmux("here", &["set-option", "-g", "remain-on-exit", "on"]);
+    let pane = l.h.tmux(
+        "here",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            "exit 0",
+        ],
+    );
+    let pane = pane.trim();
+    daneel_lab::until("dead", Duration::from_secs(15), ms(20), || {
+        let d = l.h.tmux(
+            "here",
+            &["display-message", "-p", "-t", pane, "#{pane_dead}"],
+        );
+        if d.trim() == "1" { Ok(()) } else { Err(d) }
+    });
+    l.h.tmux("here", &["set-option", "-p", "-t", pane, "@claude", "ask"]);
+    until(
+        "the ended ask",
+        &format!("DANEEL_DOUBT= {pane} "),
+        "DANEEL_DOUBT",
+    );
+    // the live ask alone is counted
+    let status = env("DANEEL_STATUS");
+    assert!(status.contains("!1") && !status.contains("!2"), "{status}");
+    l.h.tmux("here", &["kill-pane", "-t", pane]);
+    until("gone", "DANEEL_DOUBT=", "DANEEL_DOUBT");
 }
 
 /// `config diff` (board 41): what the files say against what the running service runs; keys a popup reads when it opens are not the service's.

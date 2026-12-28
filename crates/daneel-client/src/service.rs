@@ -1402,7 +1402,7 @@ fn keep_bar(
             lock(&toasting.queue).1 = c;
             pulsed = Some(p);
         }
-        let d = doubted_now();
+        let d = doubted_now(hosts, states, config);
         if shown.is_some()
             && doubted.as_deref() != Some(d.as_str())
             && let Some(c) = bar::doubt(config, &d)
@@ -3233,12 +3233,49 @@ fn status_now(
     (line, bar)
 }
 
-/// The panes whose state is in doubt, for DANEEL_DOUBT in DANEEL_SNOOZED's form (` %5 host-b/PID-START/7 `, `status_now`), or empty. No rule
-/// puts a pane there yet: the quiet rule (an ask or a working pane that has printed nothing for a while) waits for a measured day, and its
-/// tests for daneel-lab's printing fakes (`redraws_then_quiet`, `spins_then_stops`). Empty, not a blank: the bar tests the variable before
-/// it looks for a pane.
-fn doubted_now() -> String {
-    String::new()
+/// The panes whose state is in doubt, for DANEEL_DOUBT in DANEEL_SNOOZED's form (` %5 host-b/PID-START/7 `, `status_now`), or empty: the
+/// ended agents (`believe`'s Ended) that still have a word, which the bar's tab mark reads from @claude or the view's title and would draw
+/// as live; dim, as the panel's faint row of an ended one. The quiet rule (an ask or a working pane that has printed nothing for a while)
+/// waits for a measured day, and its tests for daneel-lab's printing fakes (`redraws_then_quiet`, `spins_then_stops`). Empty, not a
+/// blank: the bar tests the variable before it looks for a pane. Only answers in date, as the snoozes.
+fn doubted_now(hosts: &[&Host], states: &[Mutex<State>], config: &Config) -> String {
+    let (now, limit) = (since_boot(), age_limit(config));
+    let mut out = String::new();
+    for (h, s) in hosts.iter().zip(states) {
+        let s = lock(s);
+        if let Some((r, _)) = s.last.as_ref().filter(|_| s.is_current(now, limit)) {
+            ended_panes(&mut out, (!h.local).then_some(h.name.as_str()), r);
+        }
+    }
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    out
+}
+
+/// `doubted_now`'s entries of one answer, each ` %PANE` (this machine's) or ` HOST/PID-START/PANE`; each pane once (a session group lists it
+/// in each session).
+fn ended_panes(out: &mut String, host: Option<&str>, r: &Reply) {
+    let Some(server) = r.server.as_ref() else {
+        return;
+    };
+    for (i, p) in r.panes.iter().enumerate() {
+        let b = daneel_core::state::believe(p);
+        if b.degree != daneel_core::state::Degree::Ended
+            || b.last.is_none()
+            || r.panes[..i].iter().any(|q| q.pane_id == p.pane_id)
+        {
+            continue;
+        }
+        let _ = match host {
+            None => write!(out, " %{}", p.pane_id),
+            Some(h) => write!(
+                out,
+                " {h}/{}-{}/{}",
+                server.pid, server.start_time, p.pane_id
+            ),
+        };
+    }
 }
 
 fn socket_path(runtime: &Path) -> PathBuf {
@@ -5345,6 +5382,37 @@ mod tests {
             line("twin")
         );
         daneel_proto::parse(text.as_bytes(), "n").expect("parses")
+    }
+
+    /// DANEEL_DOUBT's entries of one answer: an ended agent that still has a word (a shell in front, no agent in its start command; a dead
+    /// pane), each pane once although a session group lists it twice; a live one, an ended one with no word, or no server: none.
+    #[test]
+    fn an_ended_agents_pane_is_doubted_once() {
+        let ended = |command: &str, start: Option<bool>, dead: bool, state: &str| {
+            let mut r = reply(42, 99, state);
+            for p in &mut r.panes {
+                p.command = command.to_owned();
+                p.agent_start = start;
+                p.dead = dead;
+            }
+            let (mut here, mut there) = (String::new(), String::new());
+            ended_panes(&mut here, None, &r);
+            ended_panes(&mut there, Some("host-b"), &r);
+            (here, there)
+        };
+        let shell = ended("zsh", Some(false), false, "ask");
+        assert_eq!(shell, (" %5".to_owned(), " host-b/42-99/5".to_owned()));
+        assert_eq!(ended("claude", Some(false), true, "done").0, " %5", "dead");
+        assert_eq!(ended("claude", Some(true), false, "ask").0, "", "live");
+        assert_eq!(ended("zsh", None, false, "ask").0, "", "not said: kept");
+        assert_eq!(ended("zsh", Some(false), false, "").0, "", "no word");
+        let mut r = reply(42, 99, "ask");
+        r.panes[0].command = "zsh".to_owned();
+        r.panes[0].agent_start = Some(false);
+        r.server = None;
+        let mut none = String::new();
+        ended_panes(&mut none, None, &r);
+        assert_eq!(none, "", "no server");
     }
 
     /// The inbox thread's view of the local host: nothing before an answer; one miss changes nothing; down or too old, no session; a
