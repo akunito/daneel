@@ -321,7 +321,11 @@ impl<'a> Ssh<'a> {
                 .name("ssh-stopped".into())
                 .spawn(move || {
                     std::thread::sleep(after); // sleep: until every call on the stopped master has met its deadline
-                    daneel_sys::terminate(pid);
+                    // a master that ended meanwhile left its number free: only a process still named ssh gets it (batch audit: on macOS,
+                    // pids up to 99999, another process of this user could have it by now)
+                    if is_ssh(pid) {
+                        daneel_sys::terminate(pid);
+                    }
                 });
         }
         stopped
@@ -357,6 +361,17 @@ impl<'a> Ssh<'a> {
         // A connection that is stuck does not obey; without its socket it is no longer used, and its keepalive ends it.
         let _ = std::fs::remove_file(socket);
     }
+}
+
+/// Whether `pid` is a process named ssh now (`ps -o comm=`: a name, or a path on macOS): none, or another program, is no master of ours.
+fn is_ssh(pid: u32) -> bool {
+    let mut c = Command::new("ps");
+    c.args(["-o", "comm=", "-p"]).arg(pid.to_string());
+    run(&mut c, Duration::from_secs(2), 4096).is_ok_and(|f| {
+        f.status.success()
+            && std::str::from_utf8(&f.stdout)
+                .is_ok_and(|o| o.trim().rsplit('/').next() == Some("ssh"))
+    })
 }
 
 /// The master's pid from `-O check`'s "Master running (pid=N)" (ssh writes it on stderr, ending `\r\n`: measured, OpenSSH 10.5p1).
@@ -2180,6 +2195,32 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
 
     /// `-O check`'s line, as OpenSSH 10.5p1 writes it on stderr (with `\r\n`), and what is not one.
+    /// Only a process named ssh is a master to end: this test's own process is not, a program run under the name ssh is, a pid of none
+    /// is not.
+    #[test]
+    fn only_a_process_named_ssh_is_a_master() {
+        assert!(!is_ssh(std::process::id()));
+        let dir = std::env::temp_dir().join(format!("dt-isssh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let ssh = dir.join("ssh");
+        // a shell under the name ssh (coreutils' one binary refuses a name it does not know); `; :` keeps it from exec'ing the sleep
+        let sh = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|d| d.join("sh"))
+            .find(|p| p.is_file())
+            .expect("sh on PATH");
+        std::os::unix::fs::symlink(&sh, &ssh).expect("symlink");
+        let mut child = Command::new(&ssh)
+            .args(["-c", "sleep 30; :"])
+            .spawn()
+            .expect("spawn");
+        let named = is_ssh(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!is_ssh(child.id()), "a pid gone is no master");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(named, "a process named ssh");
+    }
+
     #[test]
     fn the_masters_pid_is_read_from_its_check() {
         assert_eq!(master_pid(b"Master running (pid=4242)\r\n"), Some(4242));
