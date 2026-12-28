@@ -559,7 +559,7 @@ struct Seen {
 }
 
 /// Where a file was left: bytes read (to the end of the last whole line), a hash of its first bytes (`HEAD`, at most that many, 0: not
-/// known, as in a state of before) and its change time as last seen (not saved: after a start each file is looked at once).
+/// known, as in a state of before) and its modification time as last seen (not saved: after a start each file is looked at once).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Mark {
     at: u64,
@@ -768,11 +768,13 @@ impl Tally {
         let when = (meta.mtime(), meta.mtime_nsec());
         let mark = self.files.get(&key).copied().unwrap_or_default();
         let mut at = mark.at;
-        if size < at || (at > 0 && mark.head != 0 && head_of(&mut f, at)? != mark.head) {
+        // the head of the first `at` bytes as they are now: kept when it matches, as nothing before `at` was read again
+        let now_head = if size < at { 0 } else { head_of(&mut f, at)? };
+        if size < at || (mark.head != 0 && now_head != mark.head) {
             at = 0;
         }
         if size == at {
-            let head = head_of(&mut f, at)?;
+            let head = if at == mark.at { now_head } else { 0 };
             self.files.insert(key, Mark { at, head, when });
             return Ok(0);
         }
@@ -948,11 +950,8 @@ impl Tally {
                     let mut n = || w.next()?.parse::<u64>().ok();
                     let (dev, ino, at) = (n()?, n()?, n()?);
                     // a state of before has no HEAD: not known, the file is not checked by it once
-                    let head = match w.clone().next() {
-                        Some(h) => {
-                            w.next();
-                            h.parse().ok()?
-                        }
+                    let head = match w.next() {
+                        Some(h) => h.parse().ok()?,
                         None => 0,
                     };
                     t.files.insert(
