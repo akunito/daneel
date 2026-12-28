@@ -147,6 +147,17 @@ pub fn maybe_done(e: &daneel_core::Error) -> bool {
             && !before_the_command(&e.message)
 }
 
+/// What the panel says of a failed call there, `{0}` the error's own words: `maybe` where it may have been done (`maybe_done`), else `not`.
+pub fn failed_words(
+    e: &daneel_core::Error,
+    maybe: &daneel_i18n::T,
+    not: &daneel_i18n::T,
+) -> String {
+    (if maybe_done(e) { maybe } else { not })
+        .fill(&[&e.said_bare()])
+        .to_string()
+}
+
 /// ssh's own words for a connection that never was (OpenSSH 10's messages, as ssh.rs `failure` passes its last stderr line on).
 pub(crate) fn before_the_command(said: &str) -> bool {
     const BEFORE: [&str; 5] = [
@@ -199,6 +210,24 @@ pub fn capable(host: &str, known: Option<bool>) -> Option<bool> {
 mod tests {
     use super::*;
     use daneel_core::{Code, Error};
+
+    /// The panel's seen, rename and their undo all say a failure through failed_words: the maybe words with the error's own where it may
+    /// have been done, the not words else. Negative: with the two swapped, both asserts are red.
+    #[test]
+    fn the_panels_words_are_maybe_only_where_it_may_have_been_done() {
+        use daneel_i18n::errors::{MAYBE_RENAMED, NOT_RENAMED};
+        let late = Error::new(Code::HostTimeout, "no answer within 5 s");
+        assert_eq!(
+            failed_words(&late, &MAYBE_RENAMED, &NOT_RENAMED),
+            MAYBE_RENAMED.fill(&[&late.said_bare()]).to_string()
+        );
+        let refused = Error::new(Code::AgentError, "its agent said something else");
+        assert_eq!(
+            failed_words(&refused, &MAYBE_RENAMED, &NOT_RENAMED),
+            NOT_RENAMED.fill(&[&refused.said_bare()]).to_string()
+        );
+        assert!(failed_words(&late, &MAYBE_RENAMED, &NOT_RENAMED).contains("no answer within 5 s"));
+    }
 
     /// The panel's seen and rename say "may or may not" for what may have been done there: a timeout and a connection that went once the
     /// command may have gone; never for ssh's own words of a connection never made, nor for an agent's refusal.

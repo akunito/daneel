@@ -741,14 +741,11 @@ pub fn run(
                                         "it is not done any more"
                                     })
                                 }
-                                Err(e) if daneel_client::far_group::maybe_done(&e) => Cow::Owned(
-                                    errors::MAYBE_MARKED_SEEN
-                                        .fill(&[&e.said_bare()])
-                                        .to_string(),
-                                ),
-                                Err(e) => Cow::Owned(
-                                    errors::NOT_MARKED_SEEN.fill(&[&e.said_bare()]).to_string(),
-                                ),
+                                Err(e) => Cow::Owned(daneel_client::far_group::failed_words(
+                                    &e,
+                                    &errors::MAYBE_MARKED_SEEN,
+                                    &errors::NOT_MARKED_SEEN,
+                                )),
                             };
                             panel.say(said);
                         }
@@ -791,12 +788,11 @@ pub fn run(
                                     }));
                                     Cow::Borrowed("renamed")
                                 }
-                                Err(e) if daneel_client::far_group::maybe_done(&e) => Cow::Owned(
-                                    errors::MAYBE_RENAMED.fill(&[&e.said_bare()]).to_string(),
-                                ),
-                                Err(e) => Cow::Owned(
-                                    errors::NOT_RENAMED.fill(&[&e.said_bare()]).to_string(),
-                                ),
+                                Err(e) => Cow::Owned(daneel_client::far_group::failed_words(
+                                    &e,
+                                    &errors::MAYBE_RENAMED,
+                                    &errors::NOT_RENAMED,
+                                )),
                             };
                             panel.say(said);
                         }
@@ -833,12 +829,11 @@ pub fn run(
                                 Ok(false) => {
                                     Cow::Borrowed(daneel_i18n::panel::NOT_UNDONE_CHANGED.get())
                                 }
-                                Err(e) if daneel_client::far_group::maybe_done(&e) => Cow::Owned(
-                                    errors::MAYBE_UNDONE.fill(&[&e.said_bare()]).to_string(),
-                                ),
-                                Err(e) => Cow::Owned(
-                                    errors::NOT_UNDONE.fill(&[&e.said_bare()]).to_string(),
-                                ),
+                                Err(e) => Cow::Owned(daneel_client::far_group::failed_words(
+                                    &e,
+                                    &errors::MAYBE_UNDONE,
+                                    &errors::NOT_UNDONE,
+                                )),
                             };
                             panel.say(said);
                         }
@@ -883,12 +878,11 @@ pub fn run(
                                 Ok(None) => {
                                     Cow::Borrowed(daneel_i18n::panel::NOT_UNDONE_TAB_CHANGED.get())
                                 }
-                                Err(e) if daneel_client::far_group::maybe_done(&e) => Cow::Owned(
-                                    errors::MAYBE_UNDONE.fill(&[&e.said_bare()]).to_string(),
-                                ),
-                                Err(e) => Cow::Owned(
-                                    errors::NOT_UNDONE.fill(&[&e.said_bare()]).to_string(),
-                                ),
+                                Err(e) => Cow::Owned(daneel_client::far_group::failed_words(
+                                    &e,
+                                    &errors::MAYBE_UNDONE,
+                                    &errors::NOT_UNDONE,
+                                )),
                             };
                             panel.say(said);
                         }
