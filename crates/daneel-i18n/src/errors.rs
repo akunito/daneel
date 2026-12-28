@@ -163,6 +163,8 @@ crate::texts! {
     MAYBE_MARKED_SEEN = "it may or may not be marked seen there: {0}";
     /// panel: the connection went once the command may have gone; {0}: why
     MAYBE_RENAMED = "it may or may not be renamed there: {0}";
+    /// panel, u on another machine: the connection went once the command may have gone; {0}: why
+    MAYBE_UNDONE = "it may or may not be undone there: {0}";
     /// panel; {0}: why
     EXPORT_FAILED = "export failed: {0}", "falló la exportación: {0}", "eksport nie powiódł się: {0}";
     /// panel; {0}: why

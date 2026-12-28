@@ -833,6 +833,9 @@ pub fn run(
                                 Ok(false) => {
                                     Cow::Borrowed(daneel_i18n::panel::NOT_UNDONE_CHANGED.get())
                                 }
+                                Err(e) if daneel_client::far_group::maybe_done(&e) => Cow::Owned(
+                                    errors::MAYBE_UNDONE.fill(&[&e.said_bare()]).to_string(),
+                                ),
                                 Err(e) => Cow::Owned(
                                     errors::NOT_UNDONE.fill(&[&e.said_bare()]).to_string(),
                                 ),
@@ -880,6 +883,9 @@ pub fn run(
                                 Ok(None) => {
                                     Cow::Borrowed(daneel_i18n::panel::NOT_UNDONE_TAB_CHANGED.get())
                                 }
+                                Err(e) if daneel_client::far_group::maybe_done(&e) => Cow::Owned(
+                                    errors::MAYBE_UNDONE.fill(&[&e.said_bare()]).to_string(),
+                                ),
                                 Err(e) => Cow::Owned(
                                     errors::NOT_UNDONE.fill(&[&e.said_bare()]).to_string(),
                                 ),
