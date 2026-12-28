@@ -2194,7 +2194,6 @@ mod tests {
     }
     use std::os::unix::process::ExitStatusExt;
 
-    /// `-O check`'s line, as OpenSSH 10.5p1 writes it on stderr (with `\r\n`), and what is not one.
     /// Only a process named ssh is a master to end: this test's own process is not, a program run under the name ssh is, a pid of none
     /// is not.
     #[test]
@@ -2203,14 +2202,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dt-isssh-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("mkdir");
         let ssh = dir.join("ssh");
-        // a shell under the name ssh (coreutils' one binary refuses a name it does not know); `; :` keeps it from exec'ing the sleep
+        // a shell under the name ssh (coreutils' one binary refuses a name it does not know), waiting on its own stdin: no child of its own
+        // to outlive the kill (audit: a `sleep` it forked stayed 30 s)
         let sh = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
             .map(|d| d.join("sh"))
             .find(|p| p.is_file())
             .expect("sh on PATH");
         std::os::unix::fs::symlink(&sh, &ssh).expect("symlink");
         let mut child = Command::new(&ssh)
-            .args(["-c", "sleep 30; :"])
+            .args(["-c", "read x"])
+            .stdin(Stdio::piped())
             .spawn()
             .expect("spawn");
         let named = is_ssh(child.id());
@@ -2221,6 +2222,7 @@ mod tests {
         assert!(named, "a process named ssh");
     }
 
+    /// `-O check`'s line, as OpenSSH 10.5p1 writes it on stderr (with `\r\n`), and what is not one.
     #[test]
     fn the_masters_pid_is_read_from_its_check() {
         assert_eq!(master_pid(b"Master running (pid=4242)\r\n"), Some(4242));
