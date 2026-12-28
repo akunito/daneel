@@ -52,6 +52,7 @@ The same in JSON:
 | `panel.groups` | `true` | the rows of a group (a tab's `@daneel_group`, as `ls --json` gives it, another machine's as that machine says it) stand under its folder, every machine's together, after NEED YOU and before the rows of no group, this machine's groups first; another machine's rows in no group stand in a folder of that machine's, after the groups; the folder says its machines (one not reached says so), what of it is in NEED YOU and its counts, and folds with `panel.keys.fold`; off, every row stands under its host. `group:NAME` in the filter works either way |
 | `panel.show_shells` | `false` | the panel lists panes with no agent in them too; off, it lists agents only (the palette finds any tab by its name, its session or its folder) |
 | `panel.ask_text` | `false` | an asking row of the panel shows the question its agent asks, dim after its words (below, The panel); `daneel asks` and `daneel ls --json` give it too (`question`). Off, the question is shown and given nowhere. A private pane's question (`asks.private_groups`, `daneel private`) is never given, to any caller, setting or not: null, as for a pane that does not ask. Read when a command or the panel starts, as `panel.show_shells`, and by the service before each poll: off, it asks no host for the questions |
+| `panel.by_project` | `false` | the panel opens with the rows not waiting and in no group under their folder's name, over every machine (each row names its machine; two folders of one name are told apart by the folder above), the machines' headings above them; `p` (`panel.keys.by_project`) switches it, and what it chose is kept for the next panel (`$XDG_STATE_HOME/daneel/panel-by`) and wins over this setting |
 | `panel.keys.open` | `Enter` | opens a pane; one of another machine, in a tab |
 | `panel.keys.down` | `Down` | the next pane |
 | `panel.keys.up` | `Up` | the pane before |
@@ -63,6 +64,7 @@ The same in JSON:
 | `panel.keys.prev_group` | `BackTab`, `Left` | the first pane of the machine before |
 | `panel.keys.filter` | `/` | only show what contains a text |
 | `panel.keys.state` | `!` | only show what asks, then what failed, what is done, what works, and everything again |
+| `panel.keys.by_project` | `p` | the rows by project or by machine (`panel.by_project`) |
 | `panel.keys.seen` | `x` | a pane of this machine that is done no longer waits for somebody |
 | `panel.keys.snooze` | `z` | an ask off the queue for `snooze.minutes` (still shown, not counted, not next), or back on it; until its pane no longer asks, or the client service restarts (kept in memory only) |
 | `panel.keys.help` | `?` | the keys |

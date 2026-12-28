@@ -123,7 +123,7 @@ fn run(s: &Server, root: &Path, runtime: &Path) {
 /// in a popup of the lab server (the panes of this machine, the host menu) keeps $TMUX: that server is the one it shows.
 fn run_with(s: &Server, root: &Path, runtime: &Path, args: &str) {
     let cmd = format!(
-        "cd /; env -u TMUX TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel{args}; echo rc $?; exec sleep 1000",
+        "cd /; env -u TMUX TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_STATE_HOME={0}/state XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel{args}; echo rc $?; exec sleep 1000",
         root.display(),
         runtime.display(),
         env!("CARGO_BIN_EXE_daneel")
@@ -2436,4 +2436,82 @@ fn home_on_the_first_pane_and_a_key_in_one_batch_do_both() {
     s.press_when(PANE, "w2", &["Home"]);
     s.press_when(PANE, "w2", &["Home", "."]);
     wait_for(&s, |t| t.contains("Rename…"));
+}
+
+/// by project: host-a's api and host-b's front in one folder `web`, host-c's cli in `tool`. `p` puts each under its folder's name with
+/// its machine said, the machines' headings above; a panel opened again opens so (what `p` chose is kept); `p` again: by machine, and kept so.
+#[test]
+fn p_lists_the_rows_by_project_and_the_next_panel_too() {
+    let Some(l) = Lab::with("byproj", r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}"}}"#,
+            h.path("host-c/tmux").display()
+        )
+    }) else {
+        return;
+    };
+    let web = l.h.path("p/web");
+    let tool = l.h.path("q/tool");
+    std::fs::create_dir_all(&web).expect("mkdir");
+    std::fs::create_dir_all(&tool).expect("mkdir");
+    for (host, name, dir) in [
+        ("host-a", "api", &web),
+        ("host-b", "front", &web),
+        ("host-c", "cli", &tool),
+    ] {
+        let dir = dir.to_str().expect("UTF-8");
+        l.h.tmux(
+            host,
+            &["new-window", "-d", "-t", "main:1", "-c", dir, "-n", name],
+        );
+        l.h.tmux(
+            host,
+            &["set-option", "-p", "-t", "main:1", "@claude", "working"],
+        );
+    }
+    let _svc = l.service();
+    let s = Server::start("byprojp");
+    s.ok(&["set-option", "-g", "status", "off"]);
+    s.ok(&["set-option", "-g", "window-style", "fg=white,bg=black"]);
+    resize(&s, 120, 30);
+    let at = |t: &str, what: &str| t.lines().position(|l| l.contains(what));
+    let heading = |t: &str, name: &str| t.lines().position(|l| l.trim_end() == format!(" {name}"));
+    let by_project = |t: &str| {
+        let (w, c) = (heading(t, "web"), heading(t, "tool"));
+        let (api, front, cli) = (
+            at(t, "host-a 1 api"),
+            at(t, "host-b 1 front"),
+            at(t, "host-c 1 cli"),
+        );
+        w.is_some()
+            && c.is_some()
+            && api.is_some()
+            && front.is_some()
+            && cli.is_some()
+            && c < w
+            && w < api
+            && w < front
+            && c < cli
+            && cli < w
+    };
+    run(&s, &l.h.path(""), &l.h.runtime());
+    // by machine first: no project heading
+    let t = wait_for(&s, |t| {
+        t.contains("1 api") && t.contains("1 front") && t.contains("1 cli")
+    });
+    assert!(heading(&t, "web").is_none(), "{t}");
+    s.press_when(PANE, "1 front", &["p"]);
+    let t = wait_for(&s, by_project);
+    // the machines' headings above the projects
+    assert!(at(&t, "host-b") < heading(&t, "tool"), "{t}");
+    let kept = l.h.path("state/daneel/panel-by");
+    assert_eq!(std::fs::read_to_string(&kept).expect("kept"), "project\n");
+    // a panel opened again: by project from the start
+    run(&s, &l.h.path(""), &l.h.runtime());
+    let t = wait_for(&s, |t| t.contains("1 front") && t.contains("1 cli"));
+    assert!(by_project(&t), "{t}");
+    s.press_when(PANE, "1 front", &["p"]);
+    let t = wait_for(&s, |t| t.contains("1 front") && heading(t, "web").is_none());
+    assert!(!by_project(&t), "{t}");
+    assert_eq!(std::fs::read_to_string(&kept).expect("kept"), "machine\n");
 }

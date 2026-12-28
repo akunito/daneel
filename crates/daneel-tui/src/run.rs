@@ -96,6 +96,10 @@ fn take(news: News, mine: &mut Config, panel: &mut Panel, now: i64) -> bool {
     if let Some(c) = news.config {
         redraw = daneel_client::needs_full_redraw(&mine.theme, &c.theme);
         configure(panel, &c);
+        // a reload leaves the rows as `p` left them; a panel.by_project changed in it wins (a config set after a `p`)
+        if c.open.by_project != mine.open.by_project {
+            panel.by_project(c.open.by_project);
+        }
         *mine = c;
     }
     if let Some(l) = news.looks {
@@ -248,6 +252,9 @@ pub fn run(
     let name = config.self_name.clone();
     let mut panel = Panel::new(config.keys.clone(), Own { name, home });
     configure(&mut panel, config);
+    // what `p` last chose wins over the setting at the start; read here only, not at a reload
+    let by = crate::recent::by_project_path().and_then(|f| crate::recent::by_project(&f));
+    panel.by_project(by.unwrap_or(config.open.by_project));
     panel.hidden = own::hidden(config).unwrap_or_default();
     if let Some(s) = state {
         panel.only(s);
@@ -485,6 +492,11 @@ pub fn run(
                         _ => Then::Stay,
                     } {
                         Then::Stay => {}
+                        Then::ByProject(on) => {
+                            if let Some(f) = crate::recent::by_project_path() {
+                                let _ = crate::recent::save_by_project(on, &f);
+                            }
+                        }
                         Then::Close => {
                             end.why = "closed by a key";
                             return Ok(());
@@ -1533,6 +1545,51 @@ mod tests {
         let off = c(r#"{"hosts":{"host-a":{}},"privacy":{"palette_history":false}}"#);
         assert_eq!(super::history_file(&on), crate::recent::path());
         assert_eq!(super::history_file(&off), None);
+    }
+
+    /// A reload leaves the rows as `p` left them; a panel.by_project changed in the reload wins. Negative: the same setting again changes
+    /// nothing.
+    #[test]
+    fn a_reload_keeps_what_p_chose_unless_the_setting_changed() {
+        let c = |t: &str| {
+            daneel_core::config::from_value(daneel_json::parse(t).expect("JSON")).expect("valid")
+        };
+        let socket = daneel_lab::LabRoot::place("run-by").join("none");
+        let cfg = |on: bool| {
+            c(&format!(
+                r#"{{"hosts":{{"host-a":{{}}}},"panel":{{"by_project":{on}}},"tmux":{{"socket":"{}"}}}}"#,
+                socket.display()
+            ))
+        };
+        let mut mine = cfg(false);
+        let mut panel = super::Panel::new(
+            mine.keys.clone(),
+            super::Own {
+                name: None,
+                home: None,
+            },
+        );
+        super::configure(&mut panel, &mine);
+        panel.by_project(true);
+        let again = |mine: &mut daneel_core::config::Config, panel: &mut super::Panel, on: bool| {
+            let news = super::News {
+                config: Some(cfg(on)),
+                ..super::News::default()
+            };
+            super::take(news, mine, panel, 0);
+        };
+        again(&mut mine, &mut panel, false);
+        assert!(panel.by_project, "a reload undid p");
+        again(&mut mine, &mut panel, true);
+        assert!(panel.by_project);
+        panel.by_project(false);
+        again(&mut mine, &mut panel, true);
+        assert!(!panel.by_project, "the same setting again undid p");
+        again(&mut mine, &mut panel, false);
+        assert!(!panel.by_project);
+        panel.by_project(false);
+        again(&mut mine, &mut panel, true);
+        assert!(panel.by_project, "a changed setting did not win");
     }
 
     /// D6c's News carries the whole configuration: after a reload `mine` is the new one and a key changed in it works (found: it stayed the start one).

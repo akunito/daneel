@@ -15,6 +15,8 @@ pub enum Do {
     PrevGroup,
     Filter,
     State,
+    /// The rows by project (the folder's name, over every machine) or by machine.
+    ByProject,
     Seen,
     Snooze,
     Help,
@@ -73,6 +75,7 @@ const ALL: &[Entry] = &[
     (Do::PrevGroup, "prev_group", &["BackTab", "Left"], &["h"]),
     (Do::Filter, "filter", &["/"], &[]),
     (Do::State, "state", &["!"], &[]),
+    (Do::ByProject, "by_project", &["p"], &[]),
     (Do::Seen, "seen", &["x"], &[]),
     (Do::Snooze, "snooze", &["z"], &[]),
     (Do::Help, "help", &["?"], &[]),

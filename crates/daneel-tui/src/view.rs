@@ -1031,6 +1031,11 @@ impl Panel {
                         f.put(x, y, order, faint_style(), f.width());
                     }
                     Line::Host(h) => self.heading(f, y, &self.hosts[h]),
+                    // by project: the folder's name over the rows of every machine in it
+                    Line::Project(at) => {
+                        let name = self.projects.get(at).map_or("", String::as_str);
+                        f.put(1, y, name, head_style(), f.width());
+                    }
                     Line::Folder(at) => {
                         self.folder_row(f, y, at, sel);
                         self.rows[y] = Some(i);
@@ -1416,7 +1421,7 @@ impl Panel {
             {
                 let (h, p) = (&self.hosts[host], &self.hosts[host].panes[pane]);
                 let at = columns(&place(h, p, Say::row(waiting, w)));
-                if waiting || self.foldered(p) {
+                if waiting || self.foldered(p) || self.by_project {
                     c.host = c.host.max(columns(self.label(&h.name)));
                 }
                 if waiting && w < 80 {
@@ -1642,8 +1647,8 @@ impl Panel {
         f.put(2, y, m, style, 1);
         let name = faint(if waiting { head_style() } else { text_style() });
         let mut x = 4;
-        // under a folder its machine is said, as in NEED YOU: a folder holds the rows of every machine
-        if waiting || self.foldered(p) {
+        // under a folder its machine is said, as in NEED YOU: a folder holds the rows of every machine; so does a project
+        if waiting || self.foldered(p) || self.by_project {
             let host = if waiting { name } else { faint_style() };
             f.put(x, y, self.label(&h.name), host, c.host);
             x += c.host + 1;
@@ -1651,7 +1656,7 @@ impl Panel {
         // a machine not reached: its row stays under its folder with the last state seen, and says so where the age goes (a heading says it
         // for the rows under it, NEED YOU's row its own way). One rule with the counts (P1's audit, LOW 3): not reached is what is not counted
         // (`counts`); a machine silent for less than stale.after, its answer still counted, is only faint, with its age
-        let away = !waiting && !h.counts() && self.in_folder(at.0, p);
+        let away = !waiting && !h.counts() && (self.in_folder(at.0, p) || self.by_project);
         let age = if away {
             Some(pv::NOT_REACHED.get().to_owned())
         } else {

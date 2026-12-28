@@ -36,6 +36,7 @@ crate::texts! {
     PICK_A_HOST = "pick a host, pane, link…", "elegir equipo, panel…", "wskaż komputer, panel…";
     THIS_SCREEN = "this screen", "esta pantalla", "ten ekran";
 
+    BY_PROJECT_HELP = "rows by project (the folder's name, over every machine) or by machine";
     STATES_ORDER = "asks → errors → done → working → all", "pregunta → errores → hecho → en curso → todo", "pyta → błędy → zrobione → pracuje → wszystkie";
     /// {0}: keys.prefix.next's key as tmux writes it (NEXT_NEEDS where it has none)
     NEXT_NEEDS_PREFIX = "next that needs you (prefix {0})", "siguiente pendiente (prefijo {0})", "następny do zrobienia (prefiks {0})";

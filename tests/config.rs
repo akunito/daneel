@@ -1311,8 +1311,8 @@ fn set_of_a_key_another_action_holds_warns_and_still_writes() {
     assert!(err.contains("takes it from seen"), "{err}");
     assert!(err.contains("seen is left with no key"), "{err}");
     assert!(h.get("local.toml").contains("open = \"x\""));
-    // a free key: no warning
-    let o = bin(&["config", "set", "panel.keys.up", "p"]);
+    // a free key: no warning (not p since by_project holds it)
+    let o = bin(&["config", "set", "panel.keys.up", "d"]);
     assert_eq!(o.status.code(), Some(0));
     assert_eq!(String::from_utf8(o.stderr).unwrap(), "");
     let o = bin(&["--json", "config", "set", "panel.keys.down", "z"]);
@@ -1508,7 +1508,7 @@ fn key_warnings_follow_the_effect_not_the_scope() {
     assert_eq!(err, "");
     assert!(out.contains("takes it from snooze"), "{out}");
     // a layer above the one written: nothing changes, so nothing is said
-    let (_, err) = bin(&["config", "set", "panel.keys.up", "p"]);
+    let (_, err) = bin(&["config", "set", "panel.keys.up", "d"]);
     assert_eq!(err, "");
     let (_, err) = bin(&["config", "set", "panel.keys.up", "q", "--scope", "shared"]);
     assert_eq!(err, "", "local.toml's p wins over config.toml's q");

@@ -14,6 +14,10 @@ const MOST: u64 = 64 * 1024;
 
 /// `$XDG_STATE_HOME/daneel/palette` or `~/.local/state/daneel/palette`. As the XDG specification says, a relative one is ignored.
 pub fn path() -> Option<PathBuf> {
+    state("palette")
+}
+
+fn state(name: &str) -> Option<PathBuf> {
     let abs = |k| {
         std::env::var_os(k)
             .map(PathBuf::from)
@@ -21,7 +25,31 @@ pub fn path() -> Option<PathBuf> {
     };
     abs("XDG_STATE_HOME")
         .or_else(|| abs("HOME").map(|h| h.join(".local/state")))
-        .map(|d| d.join("daneel/palette"))
+        .map(|d| d.join("daneel").join(name))
+}
+
+/// What `p` last chose (`daneel/panel-by`: `project` or `machine`); None: never, or unreadable, and panel.by_project says.
+pub fn by_project(file: &Path) -> Option<bool> {
+    let mut text = String::new();
+    std::fs::File::open(file)
+        .and_then(|f| f.take(64).read_to_string(&mut text))
+        .ok()?;
+    match text.trim_end() {
+        "project" => Some(true),
+        "machine" => Some(false),
+        _ => None,
+    }
+}
+
+/// `$XDG_STATE_HOME/daneel/panel-by`.
+pub fn by_project_path() -> Option<PathBuf> {
+    state("panel-by")
+}
+
+/// Whole or not at all, as `save`.
+pub fn save_by_project(on: bool, file: &Path) -> std::io::Result<()> {
+    // no fsync: one word of preference, at a key press on the panel's thread; the rename keeps it whole
+    write_whole(file, if on { "project\n" } else { "machine\n" }, false)
 }
 
 /// Nothing there, or unreadable: nothing used yet.
@@ -37,12 +65,17 @@ pub fn load(file: &Path) -> Uses {
 
 /// Whole or not at all: written beside it and renamed over it. Two palettes at once: the last one to close wins, and one use of the other is lost.
 pub fn save(uses: &Uses, file: &Path) -> std::io::Result<()> {
+    write_whole(file, &uses.text(), true)
+}
+
+fn write_whole(file: &Path, text: &str, sync: bool) -> std::io::Result<()> {
     let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let temp = dir.join(format!(".palette.{}", std::process::id()));
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("state");
+    let temp = dir.join(format!(".{name}.{}", std::process::id()));
     let _ = std::fs::remove_file(&temp);
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -50,8 +83,8 @@ pub fn save(uses: &Uses, file: &Path) -> std::io::Result<()> {
         .mode(0o600)
         .open(&temp)
         .and_then(|mut f| {
-            f.write_all(uses.text().as_bytes())?;
-            f.sync_all()
+            f.write_all(text.as_bytes())?;
+            if sync { f.sync_all() } else { Ok(()) }
         })
         .and_then(|()| std::fs::rename(&temp, file));
     if written.is_err() {
@@ -191,6 +224,24 @@ mod tests {
             (mode(file.parent().expect("dir")), mode(&file)),
             (0o700, 0o600)
         );
+        let left: Vec<_> = std::fs::read_dir(file.parent().expect("dir"))
+            .expect("dir")
+            .collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+    }
+
+    /// What `p` chose is read back; a file that says neither, or none, is "never chosen" and the setting decides.
+    #[test]
+    fn the_rows_by_project_are_kept_whole() {
+        let root = daneel_lab::LabRoot::new("by");
+        let file = root.path().join("state/daneel/panel-by");
+        assert_eq!(by_project(&file), None);
+        save_by_project(true, &file).expect("saved");
+        assert_eq!(by_project(&file), Some(true));
+        save_by_project(false, &file).expect("saved again");
+        assert_eq!(by_project(&file), Some(false));
+        std::fs::write(&file, "projec").expect("write");
+        assert_eq!(by_project(&file), None);
         let left: Vec<_> = std::fs::read_dir(file.parent().expect("dir"))
             .expect("dir")
             .collect();

@@ -46,6 +46,8 @@ pub(crate) enum Named {
 pub enum Then {
     Stay,
     Close,
+    /// `p` switched the rows by project (true) or by machine: kept for the next panel (recent::save_by_project).
+    ByProject(bool),
     /// With a pane of this machine, on the server with that number.
     Open {
         server: i64,
@@ -328,6 +330,8 @@ pub(crate) enum Line {
     /// Over the panes that wait for somebody, whatever their host; how many.
     Waiting(usize),
     Host(usize),
+    /// By project: a folder's name over the rows of every machine in it; its index in `projects`.
+    Project(usize),
     Blank,
     Pane {
         host: usize,
@@ -432,6 +436,11 @@ pub struct Panel {
     pub(crate) preview_lines: usize,
     /// `panel.show_shells`: panes with no agent are rows too.
     pub(crate) show_shells: bool,
+    /// `p` (panel.by_project at the start): the rows not waiting and in no group under their folder's name over every machine, the
+    /// machines' headings above them; else under their machine.
+    pub(crate) by_project: bool,
+    /// By project: each heading's words, as `arrange` made them (Line::Project's index).
+    pub(crate) projects: Vec<String>,
     /// `panel.ask_text`: an asking row draws its agent's question. Off, none is drawn, and the service is not asked for any.
     pub(crate) ask_text: bool,
     /// The hosts whose agent is sent along with every call (`deliver = "streamed"`): their panes cannot open in a tab (board 44).
@@ -550,6 +559,8 @@ impl Panel {
             snooze_minutes: 15,
             preview_lines: 6,
             show_shells: false,
+            by_project: false,
+            projects: Vec::new(),
             ask_text: false,
             streamed: Vec::new(),
             unsynced: Vec::new(),
@@ -877,6 +888,11 @@ impl Panel {
                 }
                 return self.act(d);
             }
+            Do::ByProject => {
+                self.by_project = !self.by_project;
+                self.arrange_from_the_top();
+                return Then::ByProject(self.by_project);
+            }
             Do::State => {
                 self.only = match self.only {
                     None => Some(0),
@@ -1104,6 +1120,14 @@ impl Panel {
     /// The groups' colours and folds the poll read, before its answer (`news` arranges).
     pub fn group_looks(&mut self, looks: Vec<GroupLook>) {
         self.looks = looks;
+    }
+
+    /// panel.by_project.
+    pub fn by_project(&mut self, on: bool) {
+        let was = self.was();
+        self.by_project = on;
+        self.arrange();
+        self.settle(was);
     }
 
     /// panel.show_shells.
@@ -1378,7 +1402,11 @@ impl Panel {
         self.fold_wish.retain(|(n, f, at)| {
             at.elapsed() < FOLD_WAIT && !self.looks.iter().any(|l| l.name == *n && l.folded == *f)
         });
-        let folders = self.make_folders();
+        let mut folders = self.make_folders();
+        // by project, a machine's folder would hold rows that go under their project
+        if self.by_project {
+            folders.retain(|f| f.machine.is_none());
+        }
         let hosts = &self.hosts;
         let key = |h: usize, p: usize| order(h, &hosts[h].panes[p]);
         let mut waiting = Vec::new();
@@ -1439,7 +1467,6 @@ impl Panel {
         let own = self.own.name.as_deref();
         // the rows of a group under its folder, this machine's first; the rest under their hosts
         let mut hidden = 0;
-        let mut folders = folders;
         if !folders.is_empty() {
             let of = |&(h, p): &(usize, usize)| {
                 folder_of(&folders, h, hosts[h].panes[p].group.as_deref())
@@ -1482,7 +1509,6 @@ impl Panel {
                 lines.extend(rows.iter().map(|r| line(r, false)));
             }
         }
-        let mut others = others.iter().peekable();
         // "no agent is running" only where every host has said so (audit of 5d5013c: a host not known yet, or failed, may have some)
         self.calm = all
             && self.only_host.is_none()
@@ -1519,15 +1545,28 @@ impl Panel {
                 .map_or(o, |l| l.1.as_str());
             self.own_line = daneel_i18n::panel::OWN_HERE.fill(&[&label]).to_string();
         }
-        for (h, host) in hosts.iter().enumerate() {
-            let host_ok = self.only_host.as_ref().is_none_or(|n| *n == host.name);
-            // a machine with a folder of its own: the folder says what its heading would
-            let foldered = folders.iter().any(|f| f.machine == Some(h));
-            if host_ok && !foldered && (all || others.peek().is_some_and(|o| o.0 == h)) {
-                lines.push(Line::Host(h));
+        if self.by_project {
+            // the machines' headings first, what each says of its machine (not reached, asleep, its counts), then the projects
+            for (h, host) in hosts.iter().enumerate() {
+                let host_ok = self.only_host.as_ref().is_none_or(|n| *n == host.name);
+                if host_ok && (all || others.iter().any(|o| o.0 == h)) {
+                    lines.push(Line::Host(h));
+                }
             }
-            while let Some(o) = others.next_if(|o| o.0 == h) {
-                lines.push(line(o, false));
+            self.projects = projects(&others, hosts, &mut lines, |r| line(r, false));
+        } else {
+            self.projects.clear();
+            let mut others = others.iter().peekable();
+            for (h, host) in hosts.iter().enumerate() {
+                let host_ok = self.only_host.as_ref().is_none_or(|n| *n == host.name);
+                // a machine with a folder of its own: the folder says what its heading would
+                let foldered = folders.iter().any(|f| f.machine == Some(h));
+                if host_ok && !foldered && (all || others.peek().is_some_and(|o| o.0 == h)) {
+                    lines.push(Line::Host(h));
+                }
+                while let Some(o) = others.next_if(|o| o.0 == h) {
+                    lines.push(line(o, false));
+                }
             }
         }
         // a folded folder's rows are listed, only not drawn
@@ -2014,6 +2053,71 @@ fn id_of(hosts: &[HostPanes], inbox: &[Waiting], folders: &[Folder], l: &Line) -
 
 fn is_pane(l: &Line) -> bool {
     matches!(l, Line::Pane { .. })
+}
+
+/// By project: `rows` (by host, then their order) under one heading per folder name (a path's last part: `/srv/web` and `/x/u/web` are
+/// one project `web`, as the same project cloned under another home on each machine), sorted by name; where its rows' folders differ above
+/// that, the heading names the folders above it (`web · srv, u`). `lines` gets a Project line and its rows for each; the headings' words
+/// are returned, Line::Project's index into them. A pane whose folder is not known (an empty path) is under `?`.
+fn projects(
+    rows: &[(usize, usize)],
+    hosts: &[HostPanes],
+    lines: &mut Vec<Line>,
+    line: impl Fn(&(usize, usize)) -> Line,
+) -> Vec<String> {
+    // (last part, the part above it) of a path that is not empty nor the root, without allocating
+    fn parts(p: &str) -> (&str, &str) {
+        let p = p.trim_end_matches('/');
+        match p.rsplit_once('/') {
+            Some((up, last)) => (last, up.rsplit_once('/').map_or(up, |(_, u)| u)),
+            None => (p, ""),
+        }
+    }
+    let key = |&(h, p): &(usize, usize)| {
+        let path = hosts[h].panes[p].path.as_str();
+        if path.is_empty() {
+            ("?", "")
+        } else if path.trim_end_matches('/').is_empty() {
+            ("/", "")
+        } else {
+            parts(path)
+        }
+    };
+    // each row's (name, above) once; the projects: a name and the rows' indexes, in the rows' order
+    let keys: Vec<(&str, &str)> = rows.iter().map(key).collect();
+    let mut names: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (i, (name, _)) in keys.iter().enumerate() {
+        match names.iter_mut().find(|(n, _)| n == name) {
+            Some((_, at)) => at.push(i),
+            None => names.push((name, vec![i])),
+        }
+    }
+    names.sort_by(|a, b| {
+        let (x, y) = (a.0.as_bytes(), b.0.as_bytes());
+        x.iter()
+            .map(u8::to_ascii_lowercase)
+            .cmp(y.iter().map(u8::to_ascii_lowercase))
+            .then(x.cmp(y))
+    });
+    let mut words = Vec::with_capacity(names.len());
+    for (name, at) in names {
+        let mut above: Vec<&str> = Vec::new();
+        for &i in &at {
+            let up = keys[i].1;
+            if !up.is_empty() && !above.contains(&up) {
+                above.push(up);
+            }
+        }
+        let heading = if above.len() > 1 {
+            format!("{name} · {}", above.join(", "))
+        } else {
+            name.to_owned()
+        };
+        lines.push(Line::Project(words.len()));
+        words.push(heading);
+        lines.extend(at.iter().map(|&i| line(&rows[i])));
+    }
+    words
 }
 
 /// A row the cursor rests on.

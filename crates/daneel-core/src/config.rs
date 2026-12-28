@@ -96,6 +96,9 @@ pub struct OnOpen {
     /// text on more screens is the owner's choice. The asker sends it with its request, and the service reads it again
     /// before a poll (daneel-client ask_text.rs), so it needs no reload for it.
     pub ask_text: bool,
+    /// `panel.by_project`: the panel opens with its rows under their folder's name over every machine, not under their machine;
+    /// `p` (keys.by_project) switches it while the panel is open.
+    pub by_project: bool,
     /// `hosts.<name>.sync_name`, by host name, sorted: the word the sync program's lease line names that machine by. Move here (daneel-client
     /// move_here.rs) offers a session of a host only where it is set, and goes on only from a lease held by that word to one released by it.
     pub sync_names: Vec<(String, String)>,
@@ -851,6 +854,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         show_shells: t.table("panel")?.bool("show_shells")?.unwrap_or(false),
         groups: t.table("panel")?.bool("groups")?.unwrap_or(true),
         ask_text: t.table("panel")?.bool("ask_text")?.unwrap_or(false),
+        by_project: t.table("panel")?.bool("by_project")?.unwrap_or(false),
     };
 
     let mut hosts = Vec::new();

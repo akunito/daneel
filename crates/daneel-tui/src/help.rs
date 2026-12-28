@@ -78,6 +78,7 @@ pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
         &t::FIND,
         &[
             e(D(Do::State), &t::STATES_ORDER, true),
+            e(D(Do::ByProject), &t::BY_PROJECT_HELP, true),
             e(
                 K::Prefixed("a", 1, &t::NEXT_NEEDS),
                 &t::NEXT_NEEDS_PREFIX,

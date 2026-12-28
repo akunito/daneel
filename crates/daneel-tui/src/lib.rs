@@ -31,6 +31,8 @@ mod newsession;
 mod palette;
 mod peek;
 #[cfg(test)]
+mod project_tests;
+#[cfg(test)]
 mod props;
 pub mod question;
 mod recent;

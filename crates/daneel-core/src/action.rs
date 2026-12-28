@@ -161,6 +161,13 @@ pub static ACTIONS: &[Action] = &[
         panel: false,
     },
     Action {
+        id: "panel.by_project",
+        args: &[],
+        risk: Risk::None,
+        summary: "rows by project (the folder's name, over every machine) or by machine",
+        panel: true,
+    },
+    Action {
         id: "panel.choose",
         args: &[],
         risk: Risk::None,

@@ -25,6 +25,7 @@ crate::texts! {
     ERROR_LIST = "list the error codes", "listar los códigos de error", "wypisz kody błędów";
     INIT_DETECT = "propose a configuration", "proponer una configuración", "zaproponuj konfigurację";
     PALETTE_SHOW = "find any action, agent pane or host by a few letters, and run it", "encontrar cualquier acción, panel de agente o equipo con unas pocas letras y ejecutarlo", "znajdź dowolną akcję, panel agenta lub komputer po kilku literach i uruchom go";
+    PANEL_BY_PROJECT = "rows by project (the folder's name, over every machine) or by machine";
     PANEL_CHOOSE = "the selected row into the selection or out of it", "la fila seleccionada entra en la selección o sale de ella", "wybrany wiersz do zaznaczenia lub z niego";
     PANEL_CHOOSE_ALL = "every row of the section into the selection or out of it", "todas las filas de la sección entran en la selección o salen de ella", "wszystkie wiersze sekcji do zaznaczenia lub z niego";
     PANEL_CHOOSE_RANGE = "every row from the last one chosen to the selected one into the selection", "todas las filas desde la última elegida hasta la seleccionada entran en la selección", "wszystkie wiersze od ostatnio wybranego do wybranego do zaznaczenia";
@@ -104,6 +105,7 @@ pub static BY_ACTION: &[(&str, &crate::T)] = &[
     ("file.send", &FILE_SEND),
     ("init.detect", &INIT_DETECT),
     ("palette.show", &PALETTE_SHOW),
+    ("panel.by_project", &PANEL_BY_PROJECT),
     ("panel.choose", &PANEL_CHOOSE),
     ("panel.choose_all", &PANEL_CHOOSE_ALL),
     ("panel.choose_range", &PANEL_CHOOSE_RANGE),
