@@ -3147,6 +3147,14 @@ fn status_now(
     room: Option<usize>,
 ) -> (String, status::Bar) {
     let (now, limit) = (since_boot(), age_limit(config));
+    // a file of 40 bytes, read at each bar (the status line writes it at its renders); before the hosts' locks, and only with a host here
+    let limits = hosts
+        .iter()
+        .any(|h| h.local)
+        .then(crate::limits::path)
+        .flatten()
+        .and_then(|f| crate::limits::read(&f, unix_now()))
+        .map(|l| crate::limits::chip(&l, config.bar.limits_warn));
     let held: Vec<_> = states.iter().map(lock).collect();
     // `date +%z` only while a host is down, which is when a time is shown
     let utc = if held.iter().any(|s| s.down.is_some() || s.asleep.is_some()) {
@@ -3179,6 +3187,7 @@ fn status_now(
                 back: config.bar.motion == daneel_core::config::Motion::Full
                     && s.back.is_some_and(|b| b.elapsed() < BACK_TINT),
                 asleep: s.asleep,
+                limits: if h.local { limits.as_deref() } else { None },
             }
         })
         .collect();

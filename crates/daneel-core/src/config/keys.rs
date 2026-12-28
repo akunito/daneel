@@ -1053,6 +1053,15 @@ pub const ALL: &[Key] = &[
         &daneel_i18n::keys::BAR_CTX_WARN_PCT,
     ),
     key(
+        "bar.limits.warn_pct",
+        Int(1, 100),
+        Some("80"),
+        None,
+        Shared,
+        Reload,
+        &daneel_i18n::keys::BAR_LIMITS_WARN_PCT,
+    ),
+    key(
         "away.show_s",
         Int(2, 60),
         Some("8"),

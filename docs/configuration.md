@@ -135,6 +135,7 @@ The same in JSON:
 | `bar.clock` | `true` | the hosts line ends with this machine's name and the time; `false`: the name only |
 | `bar.ctx.show` | `true` | whether the current tab shows how much context its agent has used |
 | `bar.ctx.warn_pct` | `85` | from this many percent that is shown in yellow (50 to 99) |
+| `bar.limits.warn_pct` | `80` | from this many percent a window of the plan's limits is shown in yellow (1 to 100); see [The plan's limits](#the-plans-limits) |
 | `away.show_s` | `8` | how long the line of what happened while you were away stays, once you are back (2 to 60) |
 | `mouse.counts_click` | `panel` | a click on a count of the bar opens the panel with only those; `off`: nothing |
 | `mouse.right_click_menu` | `true` | a right click on a tab opens Daneel's tab menu (on a chosen tab or a group's name, the menu over the selection or the group); `false`: tmux's own. Either way, while Daneel is on it replaces a binding of one's own on tmux's right-press menus (`MouseDown3StatusLeft`, `MouseDown3Empty`, `M-MouseDown3Pane`, `M-MouseDown3Status`, `M-MouseDown3StatusLeft`, `M-MouseDown3Empty`), so that a held press is not taken for a tab's; off gives back tmux's own bindings, not one's own. One's own binding loaded after Daneel's wins, and then that key does not clear the mark of a press |
@@ -374,6 +375,23 @@ The hosts line is read as `#{E:DANEEL_HOSTS}`: each client draws it for itself, 
 `daneel ?` means that no service keeps the line. A service that is stopped takes its line away within three seconds (a restart shows no gap). One that crashed or was killed cannot: its line is shown for half a minute, and then until tmux next draws the bar by itself (`status-interval`).
 
 `daneel status` prints the same line; it only asks the service, so it returns at once.
+
+### The plan's limits
+
+How much of the account's 5-hour and 7-day windows is used can stand after this machine's chip on the hosts line, from 80 columns: `5h 12% · 7d 81%`, a window from `bar.limits.warn_pct` in yellow. Claude Code gives the numbers to its status line command on each render (`rate_limits` in its input, for subscribers, after the session's first answer; no tokens are spent and no credential is read), and that command writes them where the service reads them: `$XDG_STATE_HOME/daneel/limits` (else `~/.local/state/daneel/limits`), one line of up to two windows, each `NAME PCT RESET`, NAME `5h` or `7d`, PCT the percent used (0 to 100, decimals allowed), RESET the epoch second it starts again: `5h 12 1767000000 7d 81.5 1767400000`. Its modification time is when it was written. Write it whole (a temporary file renamed over it): a half-written one is malformed for a bar. Each window stands alone: Claude Code may give one of them only, and one not given is not drawn, never as 0 %. A window past its reset is left out; a file not written for 30 minutes (no session renders any more), dated in the future, malformed or not a plain file draws nothing.
+
+A status line command can write it with jq, beside whatever it prints:
+
+```sh
+in=$(cat)
+lim=$(printf '%s' "$in" | jq -r '[(.rate_limits // {}) as $r | ["5h", "five_hour"], ["7d", "seven_day"] | . as [$n, $k] | $r[$k]
+  | select(type == "object" and (.used_percentage | type) == "number" and (.resets_at | type) == "number")
+  | "\($n) \(.used_percentage | floor) \(.resets_at | floor)"] | join(" ")')
+f=${XDG_STATE_HOME:-$HOME/.local/state}/daneel/limits
+[ -z "$lim" ] || { mkdir -p "${f%/*}" && printf '%s\n' "$lim" >"$f.$$" && mv -f "$f.$$" "$f"; }
+```
+
+The service and the status line must agree on the folder: a service started by systemd or launchd may have another `XDG_STATE_HOME` than the shell, or none (then `~/.local/state`).
 
 ## The panel
 

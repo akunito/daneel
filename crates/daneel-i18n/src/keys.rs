@@ -233,6 +233,7 @@ crate::texts! {
     BAR_CLOCK = "the hosts line ends with this machine's name and the time", "la línea de equipos termina con el nombre de este equipo y la hora", "linia komputerów kończy się nazwą tego komputera i godziną";
     /// settings, bar: the current tab shows how much context its agent has used
     BAR_CTX_SHOW = "the current tab shows how much context its agent has used", "la pestaña actual muestra cuánto contexto ha usado su agente", "bieżąca karta pokazuje, ile kontekstu użył jej agent";
+    BAR_LIMITS_WARN_PCT = "from this many percent a window of the plan's limits (5h, 7d, after this machine's chip) is shown in yellow";
     /// settings, bar: from this many percent the context is shown in yellow
     BAR_CTX_WARN_PCT = "from this many percent the context is shown in yellow", "a partir de este porcentaje el contexto se muestra en amarillo", "od tego procentu kontekst jest pokazywany na żółto";
     /// settings, away: how long the line of what happened while you were away stays

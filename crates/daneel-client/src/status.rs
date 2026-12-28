@@ -38,6 +38,8 @@ pub(crate) struct HostStatus<'a> {
     pub back: bool,
     /// Unix seconds: its machine is off the network since then; its chip says that in place of the retrying.
     pub asleep: Option<i64>,
+    /// The plan's limits as its chip draws them (limits::chip), after the host's own chip in its wide form; None: not known, no chip.
+    pub limits: Option<&'a str>,
 }
 
 /// `!2 ✗1 ✓1 ⧗2 host-b ◐5m`: what waits for the user over all hosts, the most urgent first, then each host that does not answer. Blank: all is well.
@@ -240,15 +242,19 @@ fn bar_of(
             }
         }
         // board 43: a calm host says so where there is room for the words (ROOMY columns): one more branch in the wide one
+        // the plan's limits last, in the wide chip only: under 80 columns the name and a glyph (board 48)
+        let lim = h.limits.unwrap_or_default();
         let wide = if lean {
             escaped(&short)
-        } else if calm.is_empty() {
+        } else if calm.is_empty() && lim.is_empty() {
             escaped(&one)
+        } else if calm.is_empty() {
+            escaped(&format!("{one}{lim}"))
         } else {
             format!(
                 "#{{?#{{e|>=|:#{{client_width}},{ROOMY}}},{},{}}}",
-                escaped(&format!("{one}{calm}")),
-                escaped(&one)
+                escaped(&format!("{one}{calm}{lim}")),
+                escaped(&format!("{one}{lim}"))
             )
         };
         let tail = format!(
@@ -829,6 +835,50 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
 pub(crate) mod tests {
     use super::*;
 
+    /// The plan's limits: after the chip of the host that has them, from 80 columns (NARROW) only; a host without has none.
+    /// Negative: under 80 columns, and with none known, not drawn.
+    #[test]
+    fn the_plans_limits_stand_after_their_hosts_wide_chip() {
+        let chip = crate::limits::chip(
+            &crate::limits::Limits {
+                five_hour: None,
+                seven_day: Some(crate::limits::Window { pct: 81, reset: 0 }),
+            },
+            80,
+        );
+        let ok = |host, limits| HostStatus {
+            host,
+            label: host,
+            counts: Some(Counts::default()),
+            rejected: 0,
+            panes: 1,
+            error: None,
+            age: Some(Duration::ZERO),
+            stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+            asleep: None,
+            limits,
+        };
+        let hosts = [ok("host-a", Some(chip.as_str())), ok("host-b", None)];
+        let line = bar_marked(&hosts, Some("host-a"), true, 2).hosts;
+        for width in [100, 200] {
+            let drawn = plain(&at_width(&line, width));
+            // last on its chip: after the inbox's mark
+            assert!(drawn.find("✉2") < drawn.find("7d"), "{width}: {drawn}");
+            assert_eq!(drawn.matches("7d 81%%").count(), 1, "{width}: {drawn}");
+            let (own, _) = drawn.split_once("host-b").expect("both");
+            assert!(own.contains("7d 81%%"), "{width}: {drawn}");
+            assert!(!drawn.contains("5h"), "{width}: {drawn}");
+        }
+        assert!(!plain(&at_width(&line, 70)).contains("7d"), "narrow");
+        let none = [ok("host-a", None), ok("host-b", None)];
+        let line = bar_marked(&none, Some("host-a"), true, 0).hosts;
+        assert!(!plain(&at_width(&line, 200)).contains("7d"));
+    }
+
     /// The inbox's mark: on this machine's chip alone, at every width; none with no order.
     #[test]
     fn waiting_orders_are_marked_on_this_machines_chip() {
@@ -846,6 +896,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let hosts = [ok("host-a"), ok("host-b")];
         for width in [70, 100, 200] {
@@ -883,6 +934,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let b = bar(&[ok("host-a"), ok("host-b")], None, true);
         let hosts = shown(&b.hosts);
@@ -924,6 +976,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let narrow = |h| plain(&at_width(&bar(&[h], Some("host-a"), true).hosts, 70));
         let gone = narrow(h(None, Some(&off), Some(Duration::from_secs(100_000))));
@@ -981,6 +1034,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let line = plain(&bar(&[h], Some("host-a"), true).hosts);
         assert!(line.contains("equipos"), "{line}");
@@ -1022,6 +1076,7 @@ pub(crate) mod tests {
                 tick: None,
                 back: false,
                 asleep: None,
+                limits: None,
             })
             .collect();
         let b = bar(&rows, Some("host-0"), true);
@@ -1047,6 +1102,7 @@ pub(crate) mod tests {
                 tick: None,
                 back: false,
                 asleep: None,
+                limits: None,
             })
             .collect();
         // past the room `bar::show`'s list leaves: the short chips only, all of them, none of the words
@@ -1156,6 +1212,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         }
     }
 
@@ -1183,6 +1240,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         // the one that asks is the last
         let rows: Vec<HostStatus> = (0..many)
@@ -1296,6 +1354,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let gone = Error::new(Code::HostAuth, "x").human("y");
         let mut lost = ok("host-c", Counts::default());
@@ -1369,6 +1428,7 @@ pub(crate) mod tests {
             tick: Some(1067),
             back: false,
             asleep: None,
+            limits: None,
         };
         let drawn = |h: HostStatus| bar(&[h], None, true);
         let recent = drawn(h(&gone, Some(5)));
@@ -1409,6 +1469,7 @@ pub(crate) mod tests {
             tick: Some(3800),
             back: false,
             asleep: Some(3600),
+            limits: None,
         };
         for age in [5, 90_000] {
             let drawn = bar(&[h(age)], None, true).hosts;
@@ -1441,6 +1502,7 @@ pub(crate) mod tests {
             tick: Some(1067),
             back: false,
             asleep: None,
+            limits: None,
         };
         let drawn = |e| bar(&[h(e)], None, true);
         assert!(
@@ -1483,6 +1545,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let soon = Stale {
             after: Duration::from_secs(60),
@@ -1523,6 +1586,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let hostile = Error::new(Code::HostUnreachable, "#[fg=red]#(id) %H");
         let human = Error::new(Code::HostAuth, "x");
@@ -1540,6 +1604,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         for (hosts, want) in [
             (vec![], ""),
@@ -1584,6 +1649,7 @@ pub(crate) mod tests {
                     tick: None,
                     back: false,
                     asleep: None,
+                    limits: None,
                 }],
                 "host-c …",
             ),
@@ -1701,6 +1767,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let b = bar(
             &[h("host-a", "here"), h("host-b", "a,b}c")],
@@ -1739,6 +1806,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let b = bar(&[h], Some("host-a"), true);
         assert!(
@@ -1904,6 +1972,7 @@ pub(crate) mod tests {
             tick: None,
             back: false,
             asleep: None,
+            limits: None,
         };
         let b = bar(
             &[
@@ -2019,6 +2088,7 @@ pub(crate) mod tests {
             tick: Some(1067),
             back: true,
             asleep: None,
+            limits: None,
         };
         let b = bar(&[host(None, Some(c)), host(Some(&off), None)], None, true);
         let popup = crate::menu::settings_popup("daneel", "bar")

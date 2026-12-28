@@ -45,6 +45,7 @@
   "bar.clock": true,
   "bar.ctx.show": true,
   "bar.ctx.warn_pct": 85,
+  "bar.limits.warn_pct": 80,
   "away.show_s": 8,
   "mouse.counts_click": "panel",
   "mouse.right_click_menu": true,

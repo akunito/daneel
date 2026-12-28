@@ -37,6 +37,7 @@ mod inbox_orders;
 mod inbox_store;
 mod inbox_view;
 pub mod lang;
+mod limits;
 mod line;
 mod list;
 pub mod menu;

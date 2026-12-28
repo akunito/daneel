@@ -4836,3 +4836,53 @@ fn the_tab_menus_dialog_is_full_width_under_80_columns() {
         });
     }
 }
+
+/// the plan's limits: what the status line wrote (`$XDG_STATE_HOME/daneel/limits`, its mtime the writing time) stands after this
+/// machine's chip on the hosts line as tmux draws it, `%` as it is (the line is expanded again with strftime: the chip writes `%%`). A
+/// window past its reset goes at the next bar; no file, no chip. Negative first: before the file, nothing.
+#[test]
+fn the_plans_limits_stand_after_this_machines_chip() {
+    let Some(l) = Lab::bar("limits", POLL, true) else {
+        return;
+    };
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    t(&["set-option", "-g", "status-right-length", "200"]);
+    t(&[
+        "set-option",
+        "-g",
+        "status-right",
+        &format!("[{BAR_HOSTS}]"),
+    ]);
+    let file = l.h.path("state/daneel/limits");
+    std::fs::create_dir_all(file.parent().expect("dir")).expect("mkdir");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let _s = l.service();
+    l.wait_bar(0, "the hosts line", |b| {
+        b.is_some_and(|b| b.contains("host-c"))
+    });
+    let b = l.bar_of(0).unwrap_or_default();
+    assert!(!b.contains("7d"), "{b}");
+    std::fs::write(
+        &file,
+        format!("5h 12 {} 7d 81.5 {}\n", now + 3600, now + 7200),
+    )
+    .expect("write");
+    l.wait_bar(0, "the limits", |b| {
+        b.is_some_and(|b| b.contains("host-c") && b.contains("5h 12% · 7d 81%"))
+    });
+    let b = l.bar_of(0).unwrap_or_default();
+    assert!(!b.contains("%%"), "{b}");
+    assert!(b.find("host-c") < b.find("5h 12%"), "{b}");
+    // the 5-hour window past its reset: the 7-day alone
+    std::fs::write(&file, format!("5h 12 {} 7d 81 {}\n", now - 1, now + 7200)).expect("write");
+    l.wait_bar(0, "the 7-day alone", |b| {
+        b.is_some_and(|b| b.contains("7d 81%") && !b.contains("5h"))
+    });
+    std::fs::remove_file(&file).expect("rm");
+    l.wait_bar(0, "no chip", |b| {
+        b.is_some_and(|b| b.contains("host-c") && !b.contains("7d"))
+    });
+}

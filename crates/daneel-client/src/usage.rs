@@ -1384,7 +1384,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// `path` opened for reading only if it is a plain file when opened: non-blocking, so a FIFO swapped in after the look (same user) cannot
 /// hold the usage thread in open() for good (audit of usage-local, LOW 3); its kind is read again from the open file. A link is followed, as
 /// before: the history of a person who links a file of theirs is still theirs. A plain file reads as without O_NONBLOCK.
-fn open_plain(path: &Path) -> std::io::Result<Option<std::fs::File>> {
+pub(crate) fn open_plain(path: &Path) -> std::io::Result<Option<std::fs::File>> {
     let f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(daneel_sys::OPEN_NONBLOCK)
