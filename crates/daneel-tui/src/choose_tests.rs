@@ -113,7 +113,7 @@ fn the_menu_acts_on_this_machines_chosen_tabs() {
     let t = text(&mut p, 100, 24);
     assert!(t.contains(" 3 selected "), "{t}");
     assert!(
-        t.contains("1 of another machine left out but for the group items"),
+        t.contains("1 of another machine left out but for Mark seen, Snooze and groups"),
         "{t}"
     );
     assert!(
@@ -268,7 +268,7 @@ fn another_machines_rows_go_into_a_group_and_out_of_it_there() {
     p.key(Key::Char('.'));
     let t = text(&mut p, 100, 24);
     assert!(
-        t.contains("2 of another machine left out but for the group items"),
+        t.contains("2 of another machine left out but for Mark seen, Snooze and groups"),
         "{t}"
     );
     p.key(Key::Char('g'));
@@ -308,4 +308,165 @@ fn another_machines_rows_go_into_a_group_and_out_of_it_there() {
     p.key(Key::Char('.'));
     assert_eq!(p.key(Key::Char('o')), Then::Stay);
     assert!(text(&mut p, 100, 24).contains("none of them is in a group"));
+}
+
+/// Another machine's chosen rows that Mark seen or Snooze reaches go with this machine's tabs (`Then::DoorFar`), by their keys: Mark seen a
+/// done one's, never a streamed one's; Snooze one that asks, not one snoozed already. The labels count what is reached of every tab; where
+/// nothing there is reached it is the door's alone, as before, and where nothing at all is, the item is dim and says why.
+#[test]
+fn another_machines_rows_are_marked_seen_and_snoozed_there() {
+    let answer = answer()
+        .replace(
+            r#""window_name":"db","command":"claude","state":"working""#,
+            r#""window_name":"db","command":"claude","state":"done""#,
+        )
+        .replace(
+            r#""window_name":"front","command":"claude","state":"working""#,
+            r#""window_name":"front","command":"claude","state":"ask""#,
+        );
+    let mut p = panel(&answer);
+    let choose = |p: &mut crate::model::Panel, rows: &[&str]| {
+        p.end_selection();
+        for row in rows {
+            cursor_on(p, row);
+            p.key(Key::Char('a'));
+        }
+        p.key(Key::Char('.'));
+    };
+    choose(&mut p, &["db", "front", "api", "deploy"]);
+    let t = text(&mut p, 100, 24);
+    assert!(t.contains("Mark seen  2 of 4"), "{t}");
+    assert!(t.contains("Snooze 15 m  1 of 4"), "{t}");
+    assert!(
+        t.contains("2 of another machine left out but for Mark seen, Snooze"),
+        "{t}"
+    );
+    // this machine's tabs it reaches only, as the bar's: api, not deploy, which is not done
+    assert_eq!(
+        p.key(Key::Char('x')),
+        Then::DoorFar {
+            act: Act::Seen,
+            windows: Tabs {
+                server: 1,
+                ids: vec![1]
+            },
+            far: vec!["host-b/1-2/3".to_owned()]
+        }
+    );
+    assert!(names(&p).is_empty());
+    choose(&mut p, &["db", "front", "api", "deploy"]);
+    assert_eq!(
+        p.key(Key::Char('z')),
+        Then::DoorFar {
+            act: Act::Snooze,
+            windows: Tabs::default(),
+            far: vec!["host-b/1-2/4".to_owned()]
+        }
+    );
+    // a group's own menu shares the items: infra's rows here and there
+    let mut g = panel(&answer);
+    cursor_on(&mut g, "infra");
+    g.key(Key::Char('.'));
+    assert!(g.sel_menu.as_ref().is_some_and(|m| m.group.is_some()));
+    assert_eq!(
+        g.key(Key::Char('x')),
+        Then::DoorFar {
+            act: Act::Seen,
+            windows: Tabs {
+                server: 1,
+                ids: vec![1]
+            },
+            far: vec!["host-b/1-2/3".to_owned()]
+        }
+    );
+    // only another machine's: Mark seen there alone, no tab here
+    choose(&mut p, &["db"]);
+    assert_eq!(
+        p.key(Key::Char('x')),
+        Then::DoorFar {
+            act: Act::Seen,
+            windows: Tabs::default(),
+            far: vec!["host-b/1-2/3".to_owned()]
+        }
+    );
+    // none of them asks, there either: dim, and why; the done one's Mark seen has no count where it is all
+    choose(&mut p, &["db"]);
+    assert_eq!(p.key(Key::Char('z')), Then::Stay);
+    let t = text(&mut p, 100, 24);
+    assert!(t.contains("none of them asks"), "{t}");
+    assert!(
+        t.contains("Mark seen ") && !t.contains("Mark seen  1 of 1"),
+        "{t}"
+    );
+    // a streamed machine's agent keeps nothing to mark: the door's alone, and alone it is dim with why
+    p.streamed(vec!["host-b".to_owned()]);
+    choose(&mut p, &["db", "api"]);
+    assert_eq!(
+        p.key(Key::Char('x')),
+        Then::Door {
+            act: Act::Seen,
+            windows: Tabs {
+                server: 1,
+                ids: vec![1]
+            }
+        }
+    );
+    // its reason beside the item, whole at 100 columns and begun at 80 (audit: the other machines' line placed it past 88), before any
+    // press puts it in the footer too
+    choose(&mut p, &["db"]);
+    let item = |t: &str| {
+        t.lines()
+            .find(|l| l.contains("x   Mark seen"))
+            .unwrap_or_else(|| panic!("{t}"))
+            .to_owned()
+    };
+    let wide = item(&text(&mut p, 100, 24));
+    assert!(
+        wide.contains("host-b is streamed: only on its own machine"),
+        "{wide}"
+    );
+    let narrow = item(&text(&mut p, 80, 24));
+    assert!(narrow.contains("host-b is streamed"), "{narrow}");
+    assert_eq!(p.key(Key::Char('x')), Then::Stay);
+    // one snoozed already there is not snoozed again
+    let snoozed = answer.replace(
+        r#""window_name":"front","command":"claude","state":"ask","path":"/srv/example/front","title":"","activity":5"#,
+        r#""window_name":"front","command":"claude","state":"ask","path":"/srv/example/front","title":"","activity":5,"snoozed_until":99"#,
+    );
+    assert_ne!(snoozed, answer);
+    // and where every one that asks is, Snooze is left out, as the bar leaves it out
+    let mut q = panel(&snoozed);
+    choose(&mut q, &["front"]);
+    assert_eq!(q.key(Key::Char('z')), Then::Stay);
+    let t = text(&mut q, 100, 24);
+    assert!(t.contains("Mark seen") && !t.contains("z   Snooze"), "{t}");
+}
+
+/// While one of the selection's items is being done on its thread, another is refused before it ends anything: said, and the selection and
+/// its menu stay (audit: the refused one had ended the selection).
+#[test]
+fn a_refused_item_keeps_the_selection() {
+    let mut p = panel(&answer());
+    for row in ["api", "deploy"] {
+        cursor_on(&mut p, row);
+        p.key(Key::Char('a'));
+    }
+    p.key(Key::Char('.'));
+    p.acting = true;
+    for k in ['x', 'z', 'o'] {
+        assert_eq!(p.key(Key::Char(k)), Then::Stay, "{k}");
+        assert_eq!(names(&p), ["api", "deploy"], "{k}");
+        assert!(p.sel_menu.is_some(), "{k}");
+    }
+    p.key(Key::Char('e'));
+    assert_eq!(p.key(Key::Char('t')), Then::Stay);
+    assert!(text(&mut p, 100, 24).contains("one action at a time"));
+    assert_eq!(names(&p), ["api", "deploy"]);
+    p.key(Key::Esc);
+    if p.sel_menu.is_none() {
+        p.key(Key::Char('.'));
+    }
+    p.acting = false;
+    assert!(matches!(p.key(Key::Char('x')), Then::Door { .. }));
+    assert!(names(&p).is_empty());
 }

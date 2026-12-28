@@ -4568,6 +4568,146 @@ fn an_older_real_agent_is_counted_out_and_nothing_changes_there() {
     assert!(!rows.exists(), "host-b's layout ran");
 }
 
+/// The panel's selection over other machines' rows (plans' B4, L4), the real calls: Snooze over host-a's asking session and host-b's done one
+/// snoozes host-a's in this machine's service, as the row's own `z`, and nothing of host-b's; Mark seen over the same two marks host-b's seen
+/// on host-b's own tmux server, by the repository's agent over the lab's sshd and the person's own login (far.rs `seen`, the bar's), and
+/// nothing on host-a, which asks. Each is said in the footer as the bar's toast says it, and the menu counts what each reaches.
+#[test]
+fn the_panels_mark_seen_and_snooze_reach_another_machines_rows() {
+    let Some((d, _svc)) = far("pnlfar") else {
+        return;
+    };
+    d.lab.set_state("host-a", "ask");
+    d.lab.set_state("host-b", "done");
+    let state = |host: &str| {
+        d.lab
+            .h
+            .tmux(host, &["show-options", "-pv", "-t", "main:0", "@claude"])
+            .trim()
+            .to_owned()
+    };
+    let program = d.lab.daneel(&[]).get_program().to_owned();
+    let popup = format!(
+        "display-popup -E -w 110 -h 36 -e DANEEL_CLIENT=#{{client_name}} '{} panel'",
+        program.to_str().expect("UTF-8")
+    );
+    d.here(&["bind-key", "-n", "F12", "run-shell", "-C", &popup]);
+    d.shows("dbx");
+    d.out.press_when("lab:0", "dbx", &["F12"]);
+    // NEED YOU: the ask first, then the done one; C-a takes the section
+    d.shows("host-b 0 dbx");
+    d.out.press_when("lab:0", "host-a 0 logs", &["Home", "C-a"]);
+    d.out
+        .press_when("lab:0", "2 selected · esc ends it", &["."]);
+    d.shows("2 of another machine left out but for Mark seen, Snooze");
+    d.out.press_when("lab:0", "Snooze 15 m  1 of 2", &["z"]);
+    d.shows("Snoozed 15 m: 1 tab");
+    let snoozed = |v: &daneel_json::Value| {
+        let mut out = Vec::new();
+        for h in v
+            .get("hosts")
+            .and_then(|h| h.as_array())
+            .into_iter()
+            .flatten()
+        {
+            for p in h
+                .get("panes")
+                .and_then(|p| p.as_array())
+                .into_iter()
+                .flatten()
+            {
+                if p.get("snoozed").and_then(|z| z.as_i64()).unwrap_or(0) > 0 {
+                    let host = h.get("host").and_then(|n| n.as_str()).unwrap_or("");
+                    out.push(host.to_owned());
+                }
+            }
+        }
+        out
+    };
+    d.lab.wait("host-a's snoozed", |v| snoozed(v) == ["host-a"]);
+    assert_eq!(state("host-b"), "done");
+    // snoozed last: the done one first now
+    d.out
+        .press_when("lab:0", "Snoozed 15 m: 1 tab", &["Home", "C-a"]);
+    d.out
+        .press_when("lab:0", "2 selected · esc ends it", &["."]);
+    d.out.press_when("lab:0", "Mark seen  1 of 2", &["x"]);
+    d.shows("Marked seen: 1 tab");
+    assert_eq!(state("host-b"), "idle");
+    assert_eq!(state("host-a"), "ask");
+}
+
+/// The panel's Mark seen over a done tab of this machine and host-b's done session in one selection: the door marks this machine's, host-b's
+/// agent host-b's, and the footer counts both in one text. Then the same with host-b's tmux frozen meanwhile: this machine's tab is seen all
+/// the same, held back by nothing, and host-b's is said as the bar says a call with no answer in time (far.rs `seen_why`).
+#[test]
+fn the_panels_mark_seen_over_this_machine_and_a_frozen_one() {
+    let Some((d, _svc)) = far("pnlboth") else {
+        return;
+    };
+    // not a shell: a shell under a state is an agent that ended (state.rs judge)
+    d.here(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:",
+        "-n",
+        "hjob",
+        "exec sleep 1000",
+    ]);
+    let done = || {
+        d.here(&["set-option", "-p", "-t", "main:hjob", "@claude", "done"]);
+        d.lab.set_state("host-b", "done");
+    };
+    done();
+    let here = || {
+        d.here(&["show-options", "-pv", "-t", "main:hjob", "@claude"])
+            .trim()
+            .to_owned()
+    };
+    let there = || {
+        d.lab
+            .h
+            .tmux(
+                "host-b",
+                &["show-options", "-pv", "-t", "main:0", "@claude"],
+            )
+            .trim()
+            .to_owned()
+    };
+    let program = d.lab.daneel(&[]).get_program().to_owned();
+    let popup = format!(
+        "display-popup -E -w 110 -h 36 -e DANEEL_CLIENT=#{{client_name}} '{} panel'",
+        program.to_str().expect("UTF-8")
+    );
+    d.here(&["bind-key", "-n", "F12", "run-shell", "-C", &popup]);
+    d.shows("dbx");
+    d.out.press_when("lab:0", "dbx", &["F12"]);
+    let both_done = |t: &str| {
+        t.contains("✓ host-b 0 dbx")
+            && t.lines()
+                .any(|l| l.contains("✓ here") && l.contains("1 hjob"))
+    };
+    screen_once(&d.out, both_done);
+    d.out.press_when("lab:0", "1 hjob", &["Home", "C-a"]);
+    d.out
+        .press_when("lab:0", "2 selected · esc ends it", &["."]);
+    d.out.press_when("lab:0", "x   Mark seen", &["x"]);
+    d.shows("Marked seen: 2 tabs");
+    assert_eq!((here(), there()), ("idle".to_owned(), "idle".to_owned()));
+    // done again, as the panel shows it, then host-b's tmux stops answering
+    done();
+    screen_once(&d.out, both_done);
+    let frozen = d.lab.h.freeze_tmux("host-b");
+    d.out.press_when("lab:0", "1 hjob", &["Home", "C-a"]);
+    d.out
+        .press_when("lab:0", "2 selected · esc ends it", &["."]);
+    d.out.press_when("lab:0", "x   Mark seen", &["x"]);
+    d.shows("Marked seen: 1 of 2 · on host-b: no answer in time");
+    assert_eq!(here(), "idle");
+    frozen.resume();
+}
+
 /// Whether a renaming of `tab` began (the bar's DANEEL_RENAMING, or the stub's "rename" line).
 fn renaming(d: &Desk, log: &std::path::Path, tab: &str) -> bool {
     let echo = id(d, tab);

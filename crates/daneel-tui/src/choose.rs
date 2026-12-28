@@ -1,9 +1,10 @@
 //! The panel's selection: rows chosen with `a`, `A` and C-a (keymap `choose*`), counted in the title, and its menu (`.` while any is chosen),
 //! whose items are the door's (daneel-client bar_menu/door.rs) over this machine's chosen tabs: Mark seen, Snooze, Export as ▸, Close… and
 //! Restart… (asked as the door asks, on this client once the panel has gone), Put in group… and Take out. The door acts on this machine's
-//! tabs: another machine's chosen rows stay chosen, and the menu says that only Put in group… and Take out reach them, there through
-//! far_group over the person's own login (plans' B4, L4: daneel-client bar_menu/far.rs, the bar's same function). Esc ends the selection
-//! before it closes the panel.
+//! tabs: another machine's chosen rows stay chosen, and the menu says that only Mark seen, Snooze and the group items reach them (plans' B4,
+//! L4, the bar's same functions): Put in group… and Take out there through far_group over the person's own login, Mark seen through their
+//! agents' `seen` over it (daneel-client bar_menu/far.rs), Snooze through this machine's service, as the row's own `z`. Esc ends the
+//! selection before it closes the panel.
 //!
 //! The bar's items that hold only for some (bar_menu.rs `menu_with`), by the same verbs: Swap the two (two tabs of this machine, group.rs
 //! `swap`), Show side by side in one tab (side.rs `rule`, then the door's `side`), Join the groups into one… and Fold the groups (two whole
@@ -270,6 +271,71 @@ impl Panel {
         out
     }
 
+    /// Those of `rows` that Mark seen (a done one) or Snooze (one that asks) reaches, as the bar's `menu_with` has them: this machine's that the
+    /// door reaches; another machine's from a server it knows, Mark seen's never a streamed one's (its agent keeps nothing to mark), Snooze's
+    /// not one snoozed already.
+    fn reached(&self, i: Item, rows: &[(usize, usize)]) -> Rows {
+        rows.iter()
+            .copied()
+            .filter(|&(h, p)| {
+                let (host, pane) = (&self.hosts[h], &self.hosts[h].panes[p]);
+                let holds = match i {
+                    Item::Seen => pane.state == Some(AgentState::Done),
+                    Item::Snooze => rank(pane.state) == Some(0),
+                    _ => false,
+                };
+                holds
+                    && if self.own.name.as_deref() == Some(host.name.as_str()) {
+                        self.door_reaches(host, pane)
+                    } else {
+                        host.server.is_some()
+                            && match i {
+                                Item::Seen => !self.streamed.contains(&host.name),
+                                _ => pane.snoozed == 0,
+                            }
+                    }
+            })
+            .collect()
+    }
+
+    /// Rows that ask, every one of them snoozed already and none reached: the bar leaves Snooze out of its menu then (`menu_with`).
+    fn all_snoozed(&self, rows: &[(usize, usize)]) -> bool {
+        self.reached(Item::Snooze, rows).is_empty()
+            && rows
+                .iter()
+                .any(|&(h, p)| rank(self.hosts[h].panes[p].state) == Some(0))
+    }
+
+    /// Why Mark seen or Snooze reaches none of the menu's rows.
+    fn reach_why(&self, i: Item) -> Option<Cow<'static, str>> {
+        let rows = self.targets();
+        if !self.reached(i, &rows).is_empty() {
+            return None;
+        }
+        let mut far = rows
+            .iter()
+            .map(|&(h, p)| (&self.hosts[h], &self.hosts[h].panes[p]))
+            .filter(|(h, _)| self.own.name.as_deref() != Some(h.name.as_str()));
+        let here = rows
+            .iter()
+            .any(|&(h, p)| self.door_reaches(&self.hosts[h], &self.hosts[h].panes[p]));
+        if !here && far.clone().next().is_none() {
+            return Some(Cow::Borrowed(t::NONE_OF_THIS_MACHINE.get()));
+        }
+        if i == Item::Seen
+            && let Some((h, _)) = far
+                .find(|(h, p)| p.state == Some(AgentState::Done) && self.streamed.contains(&h.name))
+        {
+            let label = self.label(&h.name);
+            let why = daneel_i18n::menus::WHY_STREAMED.fill(&[&label]).to_string();
+            return Some(Cow::Owned(why));
+        }
+        Some(Cow::Borrowed(match i {
+            Item::Seen => t::NONE_OF_THEM_DONE.get(),
+            _ => t::NONE_OF_THEM_ASKS.get(),
+        }))
+    }
+
     /// The tabs of this machine's rows the menu acts on that are in a group: what Take out takes here.
     pub(crate) fn chosen_grouped(&self) -> Tabs {
         let mut tabs = Tabs::default();
@@ -450,7 +516,11 @@ impl Panel {
                 None,
             ]);
         }
-        out.extend_from_slice(&ITEMS[..4]);
+        out.extend(
+            ITEMS[..4]
+                .iter()
+                .filter(|i| **i != Some(Item::Snooze) || !self.all_snoozed(&rows)),
+        );
         let before = out.len();
         out.extend(
             SOME.iter()
@@ -507,6 +577,19 @@ impl Panel {
                     )),
                     None => label(i, self.snooze_minutes),
                 }
+            }
+            // what it reaches, of every tab: this machine's and other machines' alike
+            Item::Seen | Item::Snooze => {
+                let rows = rows();
+                let reached = self.reached(i, &rows);
+                if reached.is_empty() {
+                    return label(i, self.snooze_minutes);
+                }
+                Cow::Owned(counted(
+                    &label(i, self.snooze_minutes),
+                    self.tab_count(&reached),
+                    self.tab_count(&rows),
+                ))
             }
             Item::FoldGroups => match self.whole_rows(&rows()) {
                 Some((whole, _)) => {
@@ -657,6 +740,15 @@ impl Panel {
         self.sel_menu = None;
     }
 
+    /// Whether an item done on the selection's thread is refused, one being done there already: said, and the selection and its menu stay
+    /// (audit: a refused one had ended the selection).
+    fn refused_busy(&mut self) -> bool {
+        if self.acting {
+            self.say(daneel_i18n::panel::ONE_DOOR.get());
+        }
+        self.acting
+    }
+
     /// After an item: the selection's menu ends the selection with it; a group's closes, and the selection stays (groups.md: on a group's
     /// name, that group).
     fn sel_done(&mut self) {
@@ -678,6 +770,7 @@ impl Panel {
             | Item::Join
             | Item::FoldGroups => return None,
             Item::Group if !self.chosen_far(false).is_empty() => return None,
+            Item::Seen | Item::Snooze => return self.reach_why(i),
             Item::TakeOut => {
                 return (self.chosen_grouped().ids.is_empty() && self.chosen_far(true).is_empty())
                     .then(|| Cow::Borrowed(t::NONE_IN_A_GROUP.get()));
@@ -729,12 +822,6 @@ impl Panel {
             sessions.len()
         };
         match i {
-            Item::Seen if !here.iter().any(|p| p.state == Some(AgentState::Done)) => {
-                Some(Cow::Borrowed(t::NONE_OF_THEM_DONE.get()))
-            }
-            Item::Snooze if !here.iter().any(|p| rank(p.state) == Some(0)) => {
-                Some(Cow::Borrowed(t::NONE_OF_THEM_ASKS.get()))
-            }
             Item::Close | Item::Restart => {
                 let n = sessions(&|_| true);
                 (n > 1).then(|| Cow::Owned(t::IN_SESSIONS.fill(&[&n]).to_string()))
@@ -925,6 +1012,9 @@ impl Panel {
     }
 
     fn sel_export(&mut self, format: Format) -> Then {
+        if self.refused_busy() {
+            return Then::Stay;
+        }
         let (windows, _) = self.chosen_tabs();
         self.sel_done();
         Then::Door {
@@ -1075,15 +1165,39 @@ impl Panel {
                 };
             }
             Item::TakeOut => {
+                if self.refused_busy() {
+                    return Then::Stay;
+                }
                 let (windows, far) = (self.chosen_grouped(), self.chosen_far(true));
                 self.sel_done();
                 return Then::TakeOut { windows, far };
             }
-            Item::Seen => Act::Seen,
-            Item::Snooze => Act::Snooze,
+            // other machines' rows that it reaches go with this machine's tabs, which go to the door as before
+            Item::Seen | Item::Snooze => {
+                let act = if i == Item::Seen {
+                    Act::Seen
+                } else {
+                    Act::Snooze
+                };
+                let reached = self.reached(i, &rows);
+                let far = self.far_of(&reached, false);
+                if !far.is_empty() {
+                    if self.refused_busy() {
+                        return Then::Stay;
+                    }
+                    // this machine's tabs it reaches only, as the bar's (bar_menu.rs `seen`): counted and said as those
+                    let (windows, _) = self.tabs_of(&reached);
+                    self.sel_done();
+                    return Then::DoorFar { act, windows, far };
+                }
+                act
+            }
             Item::Close => Act::Close,
             Item::Restart => Act::Restart,
         };
+        if !matches!(act, Act::Close | Act::Restart) && self.refused_busy() {
+            return Then::Stay;
+        }
         self.sel_done();
         match act {
             Act::Close | Act::Restart => Then::DoorAsk { act, windows },

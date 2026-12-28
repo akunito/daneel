@@ -558,7 +558,7 @@ impl Panel {
             }
         } else {
             if others > 0 {
-                let said = daneel_i18n::rowmenu::OTHERS_GROUP_ONLY
+                let said = daneel_i18n::rowmenu::OTHERS_REACHED
                     .fill(&[&others])
                     .to_string();
                 rows.push(Some((
@@ -589,20 +589,23 @@ impl Panel {
             .max()
             .unwrap_or(0)
             .max(3);
-        let lw = rows
-            .iter()
-            .flatten()
-            .map(|r| columns(&r.1))
-            .max()
-            .unwrap_or(0);
+        // the items' labels place the reasons: the other machines' line, as long as most, would put them past 88 columns (audit)
+        let (lw, ow) = rows.iter().flatten().fold((0, 0), |(l, o), r| {
+            if r.2.as_deref() == Some("") {
+                (l, o.max(columns(&r.1)))
+            } else {
+                (l.max(columns(&r.1)), o)
+            }
+        });
         let rw = rows
             .iter()
             .flatten()
             .map(|r| r.2.as_deref().map_or(0, columns))
             .max()
             .unwrap_or(0);
-        let inner =
-            (1 + kw + 1 + lw + if rw > 0 { 2 + rw } else { 0 } + 1).max(columns(&title) + 2);
+        let inner = (1 + kw + 1 + lw + if rw > 0 { 2 + rw } else { 0 } + 1)
+            .max(1 + kw + 1 + ow + 1)
+            .max(columns(&title) + 2);
         let width = (inner + 2).min(w);
         let height = rows.len() + 2;
         let bottom = f.height().saturating_sub(2);

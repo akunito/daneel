@@ -167,8 +167,8 @@ crate::texts! {
     SEL_TAKE_OUT = "Take out of the group";
     /// why Take out is dim
     NONE_IN_A_GROUP = "none of them is in a group";
-    /// the selection's menu, over its items: {0} chosen rows of other machines, which only the group items reach
-    OTHERS_GROUP_ONLY = "{0} of another machine left out but for the group items";
+    /// the selection's menu, over its items: {0} chosen rows of other machines, which only Mark seen, Snooze and the group items reach
+    OTHERS_REACHED = "{0} of another machine left out but for Mark seen, Snooze and groups";
     /// the selection's Export as ▸
     AS_PLAIN_TEXT = "Plain text", "Texto plano", "Zwykły tekst";
     AS_ITS_COLOURS = "With its colours", "Con sus colores", "Z kolorami";

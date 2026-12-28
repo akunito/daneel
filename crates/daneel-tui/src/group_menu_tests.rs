@@ -218,11 +218,13 @@ fn a_groups_folder_has_its_own_menu() {
     let t = text(&mut p, 100, 30);
     assert!(t.contains(" infra group · 3 tabs "), "{t}");
     assert!(
-        t.contains("1 of another machine left out but for the group items"),
+        t.contains("1 of another machine left out but for Mark seen, Snooze and groups"),
         "{t}"
     );
     // two tabs here and one there: no Swap; side by side holds for this machine's two
     assert!(!has(&p, Item::Swap));
+    // Mark seen reaches api here, nothing there (db works): the door's alone, counted of the group's three
+    assert!(t.contains("Mark seen  1 of 3"), "{t}");
     assert!(t.contains("Show side by side in one tab  2 of 3"), "{t}");
     // Rename… would rename host-a's tabs alone and split the group: dim, with why (web's, on host-a only, is not)
     assert_eq!(p.key(Key::Char('r')), Then::Stay);

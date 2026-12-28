@@ -8,6 +8,8 @@ crate::texts! {
     DOOR_RESULT = "{0} · {1} of {2} tabs", "{0} · {1} de {2} pestañas", "{0} · {1} z {2} kart";
     /// the same, some left out: {3} how many, {4} why (the door's words)
     DOOR_RESULT_LEFT = "{0} · {1} of {2} tabs · {3} left: {4}", "{0} · {1} de {2} pestañas · {3} fuera: {4}", "{0} · {1} z {2} kart · pominięte {3}: {4}";
+    /// a toast after the panel closed while one of the selection's items was being done: the rest of it is not done, nor said
+    LEFT_ACTING = "the panel closed while it acted: some of it may not be done, look at the rows";
     /// said to a second item of the selection while the first is still being done, on its own thread
     ONE_DOOR = "one action at a time: the last is still being done", "una acción a la vez: la anterior aún sigue", "jedna akcja naraz: poprzednia jeszcze trwa";
     /// the footer line after the selection's Put in group…; {0}: the group, {1}: how many tabs

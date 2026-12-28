@@ -192,6 +192,13 @@ pub enum Then {
         act: daneel_client::bar_menu::door::Act,
         windows: Tabs,
     },
+    /// The selection's Mark seen or Snooze with other machines' rows that it reaches (`far`, keys): the door over this machine's tabs as `Door`,
+    /// and theirs as the bar's (daneel-client bar_menu/far.rs `seen`; this machine's service's snooze), said in one text.
+    DoorFar {
+        act: daneel_client::bar_menu::door::Act,
+        windows: Tabs,
+        far: Vec<String>,
+    },
     /// The selection's Close… or Restart…: the door's question, on this client once the panel has gone.
     DoorAsk {
         act: daneel_client::bar_menu::door::Act,
@@ -432,6 +439,8 @@ pub struct Panel {
     pub(crate) menu_rows: Vec<(usize, usize, usize, usize)>,
     /// `snooze.minutes`: how long `z` takes an ask off the queue.
     pub(crate) snooze_minutes: i64,
+    /// One of the selection's items is being done on its thread (run.rs `acting`): another is refused before it ends the selection.
+    pub(crate) acting: bool,
     /// `panel.preview_lines`: lines of the preview; 0, none.
     pub(crate) preview_lines: usize,
     /// `panel.show_shells`: panes with no agent are rows too.
@@ -552,6 +561,7 @@ impl Panel {
             views: None,
             looked: false,
             export_dir: String::new(),
+            acting: false,
             rows_of: None,
             menu_box: None,
             rows: Vec::new(),

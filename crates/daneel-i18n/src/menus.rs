@@ -269,6 +269,8 @@ crate::texts! {
     FAR_OUT = "Out of their groups";
     /// the same after Mark seen
     FAR_SEEN = "Marked seen";
+    /// the same after the panel's Snooze over other machines' rows; {0} for how many minutes
+    FAR_SNOOZED = "Snoozed {0} m";
     /// such a toast where all were done; {0} what was done, {1} how many tabs
     FAR_ALL = "{0}: {1}";
     /// where some were not; {0} what was done, {1} how many were, {2} of how many, {3} why not, machine by machine

@@ -481,6 +481,7 @@ pub fn run(
                 if i > 0 && matches!(e, Event::Key(_) | Event::Mouse(_)) {
                     drop(panel.render(w, h));
                 }
+                panel.acting = acting.0.is_some();
                 match e {
                     Event::Quit => {
                         end.why = terminal.quit_why();
@@ -1018,6 +1019,12 @@ pub fn run(
                             };
                             act_aside(&mut acting, &mut panel, asked_wake.try_clone(), ask);
                         }
+                        // other machines' rows too: on the same thread, after this machine's tabs (Mark seen's calls take up to 5 s each)
+                        Then::DoorFar { act, windows, far } => {
+                            let (config, service) = (mine.clone(), service.clone());
+                            let ask = move || door_far(&config, &service, act, &windows, &far);
+                            act_aside(&mut acting, &mut panel, asked_wake.try_clone(), ask);
+                        }
                         // Close… and Restart… ask on this client, where the panel was: it goes first
                         Then::DoorAsk { act, windows } => {
                             match own::ask_later(&mine, act.word(), windows.server, &windows.ids) {
@@ -1198,7 +1205,7 @@ pub fn run(
             }
         }
     })();
-    leave(&mine, &service, &panel);
+    leave(&mine, &service, &panel, acting.0.is_some());
     let Some(mut a) = question else {
         return result;
     };
@@ -1216,10 +1223,21 @@ pub fn run(
 }
 
 /// The panel ends: what its list of missed ones showed is seen too (board 47: cleared when the panel is closed after `N` showed it).
-fn leave(config: &Config, service: &Path, panel: &Panel) {
+/// `acting`: one of the selection's items was still being done; its thread ends with the panel, and what it did not reach yet (other
+/// machines' calls, one after another) is not done: a toast says so, where the client is known.
+fn leave(config: &Config, service: &Path, panel: &Panel, acting: bool) {
     let ids = panel.missed_shown();
     if !ids.is_empty() {
         let _ = daneel_client::missed_clear(config, service, &ids);
+    }
+    if acting && let Some(client) = own::whose(config) {
+        own::tell(
+            config,
+            &client,
+            daneel_client::toast::Kind::Hint,
+            "panel",
+            daneel_i18n::panel::LEFT_ACTING.get(),
+        );
     }
 }
 
@@ -1245,7 +1263,6 @@ fn door_said(
     minutes: i64,
 ) -> String {
     use daneel_client::bar_menu::door::Act;
-    use daneel_json::Value;
     let item = match act {
         Act::Seen => crate::choose::Item::Seen,
         Act::Snooze => crate::choose::Item::Snooze,
@@ -1254,6 +1271,25 @@ fn door_said(
     };
     let what = crate::choose::label(item, minutes);
     let what = what.trim_end_matches(" ▸");
+    let (done, all, why) = door_counts(act, data);
+    if done == all {
+        daneel_i18n::panel::DOOR_RESULT
+            .fill(&[&what, &done, &all])
+            .to_string()
+    } else {
+        daneel_i18n::panel::DOOR_RESULT_LEFT
+            .fill(&[&what, &done, &all, &(all - done), &why])
+            .to_string()
+    }
+}
+
+/// The door's answer: how many it did, of how many, and why the first left out was.
+fn door_counts(
+    act: daneel_client::bar_menu::door::Act,
+    data: &daneel_json::Value,
+) -> (i64, i64, &str) {
+    use daneel_client::bar_menu::door::Act;
+    use daneel_json::Value;
     let int = |k: &str| data.get(k).and_then(Value::as_i64).unwrap_or(0);
     let list = |k: &str| data.get(k).and_then(Value::as_array).unwrap_or_default();
     // side's answer is its lists (door.rs `side`): the joined, those a failing list missed, those left out, each with its why
@@ -1276,14 +1312,113 @@ fn door_said(
         first_why(list("tabs"))
     }
     .unwrap_or_default();
-    if done == all {
-        daneel_i18n::panel::DOOR_RESULT
-            .fill(&[&what, &done, &all])
-            .to_string()
+    (done, all, why)
+}
+
+/// The selection's Mark seen or Snooze over this machine's tabs (the door, as `Then::Door`) and other machines' rows (`far`, keys): Mark seen
+/// there by their agents' `seen` over the person's own login, the bar's (far.rs `seen`: a machine left at its first failure), Snooze by this
+/// machine's service, as the row's own `z`. Said in one text as the bar says it (far.rs `said`), machine by machine.
+fn door_far(
+    config: &Config,
+    service: &Path,
+    act: daneel_client::bar_menu::door::Act,
+    windows: &crate::model::Tabs,
+    far: &[String],
+) -> String {
+    use daneel_client::bar_menu::door::{self, Act};
+    use daneel_client::bar_menu::far as there;
+    let mut here = there::Here::default();
+    if !windows.ids.is_empty() {
+        let program = std::env::current_exe()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let over = door::Over::Windows(&windows.ids, windows.server);
+        let got = door::run(config, Some(service), act, over, &program);
+        here = door_here(
+            act,
+            got.as_ref()
+                .map(|d| &d.data)
+                .map_err(|e| e.said_bare().to_string()),
+            windows.ids.len(),
+        );
+    }
+    let keys: Vec<&str> = far.iter().map(String::as_str).collect();
+    let (what, got) = if act == Act::Seen {
+        let got = there::seen(config, &keys);
+        // the panel shows the service's answers: those machines' now, not at their next poll (as the row's own Mark seen)
+        let mut asked: Vec<&str> = Vec::new();
+        for (key, one) in keys.iter().zip(&got) {
+            if let (Ok(()), Some((host, ..))) = (&one.got, daneel_client::remote::key_parts(key))
+                && !asked.contains(&host)
+            {
+                asked.push(host);
+                let _ = daneel_client::connect_now(config, service, host);
+            }
+        }
+        (daneel_i18n::menus::FAR_SEEN.get().to_owned(), got)
     } else {
-        daneel_i18n::panel::DOOR_RESULT_LEFT
-            .fill(&[&what, &done, &all, &(not + left), &why])
-            .to_string()
+        let minutes = config.snooze_minutes;
+        let got = keys
+            .iter()
+            .map(|key| snooze_key(config, service, key, minutes))
+            .collect();
+        let what = daneel_i18n::menus::FAR_SNOOZED
+            .fill(&[&minutes])
+            .to_string();
+        (what, got)
+    };
+    there::said(&what, &here, &got).1
+}
+
+/// This machine's part of `door_far`, of `n` tabs: what the door answered, or why it did not act. An empty why is none.
+fn door_here(
+    act: daneel_client::bar_menu::door::Act,
+    got: Result<&daneel_json::Value, String>,
+    n: usize,
+) -> daneel_client::bar_menu::far::Here {
+    use daneel_client::bar_menu::far::Here;
+    match got {
+        Ok(data) => {
+            let (done, all, why) = door_counts(act, data);
+            Here {
+                done: usize::try_from(done).unwrap_or(0),
+                all: usize::try_from(all).unwrap_or(0),
+                why: (done < all && !why.is_empty()).then(|| why.to_owned()),
+            }
+        }
+        Err(why) => Here {
+            done: 0,
+            all: n,
+            why: (!why.is_empty()).then_some(why),
+        },
+    }
+}
+
+/// The service's snooze of another machine's row by its key, as `snooze` (the row's own `z`): what came of it, for far.rs `said`.
+fn snooze_key(
+    config: &Config,
+    service: &Path,
+    key: &str,
+    minutes: i64,
+) -> daneel_client::bar_menu::far::One {
+    use daneel_client::bar_menu::far::{One, Why};
+    use daneel_client::far_group::{Outcome, UNCONFIGURED};
+    let found = daneel_client::remote::key_parts(key).and_then(|(host, server, pane)| {
+        let h = config
+            .enabled_hosts()
+            .find(|h| h.name == host && !h.local)?;
+        Some((h, server, pane))
+    });
+    let Some((h, server, pane)) = found else {
+        return One {
+            label: key.split('/').next().unwrap_or(key).to_owned(),
+            got: Err(Why::Was(Outcome::Refused(UNCONFIGURED))),
+        };
+    };
+    One {
+        label: h.label().to_owned(),
+        got: snooze_id(config, service, &h.name, server, pane, minutes)
+            .map_err(|why| Why::Said(why.into_owned())),
     }
 }
 
@@ -1478,7 +1613,19 @@ fn snooze(
 ) -> Result<(), Cow<'static, str>> {
     let id = format!("{}-{}", server.pid, server.start_time);
     let pane = u32::try_from(pane).unwrap_or(u32::MAX);
-    daneel_client::snooze_why(config, service, host, &id, pane, minutes).map_err(|(why, _)| {
+    snooze_id(config, service, host, &id, pane, minutes)
+}
+
+/// `snooze` by the server's `PID-START`.
+fn snooze_id(
+    config: &Config,
+    service: &Path,
+    host: &str,
+    id: &str,
+    pane: u32,
+    minutes: i64,
+) -> Result<(), Cow<'static, str>> {
+    daneel_client::snooze_why(config, service, host, id, pane, minutes).map_err(|(why, _)| {
         use daneel_client::Unsnoozed;
         Cow::Borrowed(match why {
             Unsnoozed::NotSnoozed => errors::NOT_SNOOZED_NOW.get(),
@@ -1533,6 +1680,78 @@ mod tests {
         assert!(matches!(&slot, Some((2, Ok(s))) if s.private == 2));
         super::newest(&mut slot, 3, of(3));
         assert!(matches!(&slot, Some((3, Ok(s))) if s.private == 3));
+    }
+
+    /// The selection's Mark seen and Snooze over other machines' rows alone are said as the bar says them, machine by machine: a machine that
+    /// left the configuration is counted out with its reason, before any call or service.
+    #[test]
+    fn other_machines_rows_are_said_as_the_bar_says_them() {
+        use daneel_client::bar_menu::door::Act;
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{}}}"#).expect("JSON"),
+        )
+        .expect("valid");
+        let service = std::path::Path::new("/nonexistent");
+        let far = ["host-z/1-2/3".to_owned()];
+        let none = crate::model::Tabs::default();
+        assert_eq!(
+            super::door_far(&config, service, Act::Seen, &none, &far),
+            "Marked seen: 0 of 1 · host-z is not in the configuration any more"
+        );
+        assert_eq!(
+            super::door_far(&config, service, Act::Snooze, &none, &far),
+            "Snoozed 15 m: 0 of 1 · host-z is not in the configuration any more"
+        );
+    }
+
+    /// This machine's tabs and other machines' rows in one text, as the bar's: the door's count and its first why with theirs, machine by
+    /// machine; an empty why is none, and the door's refusal counts every tab here as not done.
+    #[test]
+    fn this_machines_tabs_and_other_machines_rows_are_said_together() {
+        use daneel_client::bar_menu::door::Act;
+        use daneel_client::bar_menu::far::{Here, One, Why, said};
+        use daneel_client::far_group::Outcome;
+        let json = |t: &str| daneel_json::parse(t).expect("JSON");
+        let one = json(
+            r#"{"done":1,"not":1,"left":0,"tabs":[{"done":true},{"done":false,"why":"it is not done any more"}]}"#,
+        );
+        let here = super::door_here(Act::Seen, Ok(&one), 2);
+        assert_eq!(
+            here,
+            Here {
+                done: 1,
+                all: 2,
+                why: Some("it is not done any more".to_owned())
+            }
+        );
+        let far = [
+            One {
+                label: "host-b".to_owned(),
+                got: Ok(()),
+            },
+            One {
+                label: "host-c".to_owned(),
+                got: Err(Why::Was(Outcome::NotReached)),
+            },
+        ];
+        assert_eq!(
+            said("Marked seen", &here, &far).1,
+            "Marked seen: 2 of 4 · here: it is not done any more · host-c not reached: nothing was asked"
+        );
+        let both = json(r#"{"done":2,"not":0,"left":0,"tabs":[{"done":true},{"done":true}]}"#);
+        let here = super::door_here(Act::Seen, Ok(&both), 2);
+        assert_eq!(
+            said("Marked seen", &here, &far[..1]).1,
+            "Marked seen: 3 tabs"
+        );
+        let blank = json(r#"{"done":0,"not":1,"left":0,"tabs":[{"done":false,"why":""}]}"#);
+        assert_eq!(super::door_here(Act::Seen, Ok(&blank), 1).why, None);
+        let refused = super::door_here(Act::Snooze, Err("tmux did not answer".to_owned()), 2);
+        assert_eq!(
+            said("Snoozed 15 m", &refused, &far[..1]).1,
+            "Snoozed 15 m: 1 of 3 · here: tmux did not answer"
+        );
+        assert_eq!(super::door_here(Act::Seen, Err(String::new()), 1).why, None);
     }
 
     /// privacy.palette_history false: the palette has no file to read or write.
