@@ -3605,7 +3605,7 @@ fn answer(
     let (now, limit) = (since_boot(), age_limit(config));
     // before the hosts' states, let go first: the order is a state, then the inbox (the poll loop's see_asks), never the other way
     let privacy = ask_text.then(|| lock(&toasting.asks).privacy());
-    let report = {
+    let mut report = {
         let held: Vec<_> = states.iter().map(lock).collect();
         if !held.iter().all(|s| s.is_current(now, limit)) {
             return Ok(());
@@ -3619,6 +3619,8 @@ fn answer(
         r.push_data("bar_budget", status::Cut::json(Some(*lock(&toasting.cut))));
         r
     };
+    // a file read, after the hosts' locks
+    report.push_data("limits", crate::limits::now_json());
     peer.write_all(report.to_wire().as_bytes())
 }
 

@@ -52,6 +52,8 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
     // what a running service last cut of the bar: it knows that, whoever was asked for the panes
     let budget = runtime.and_then(|rt| crate::service::budget(config, rt));
     r.push_data("bar_budget", crate::status::Cut::json(budget));
+    // this machine's plan, as its status line wrote it (limits.rs); another machine's is not known here yet
+    r.push_data("limits", crate::limits::now_json());
     Ok(r)
 }
 

@@ -1278,6 +1278,57 @@ fn an_ended_agents_pane_is_doubted() {
     until("gone", "DANEEL_DOUBT=", "DANEEL_DOUBT");
 }
 
+/// `ls --json`'s `data.limits`: this machine's plan as its status line wrote it, by `ls` alone and by the service; a window not known is
+/// null, nothing known is null whole. Negative first: no file, null.
+#[test]
+fn ls_says_the_plans_limits() {
+    let Some(l) = Lab::new("ljson", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let ls = || {
+        let o = l.daneel(&["--json", "ls"]).output().expect("spawn");
+        let v = daneel_json::parse(String::from_utf8_lossy(&o.stdout).trim()).expect("JSON");
+        let d = v.get("data").expect("data");
+        let f = |k: &str| d.get(k).map(ToString::to_string).unwrap_or_default();
+        (f("source"), f("limits"))
+    };
+    assert_eq!(ls(), (r#""hosts""#.to_owned(), "null".to_owned()));
+    let file = l.h.path("state/daneel/limits");
+    std::fs::create_dir_all(file.parent().expect("dir")).expect("mkdir");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let (a, b) = (now + 3600, now + 7200);
+    std::fs::write(&file, format!("5h 12 {a} 7d 81.5 {b}\n")).expect("write");
+    let both = format!(
+        r#"{{"five_hour":{{"used_percentage":12,"resets_at":{a}}},"seven_day":{{"used_percentage":81,"resets_at":{b}}}}}"#
+    );
+    assert_eq!(ls(), (r#""hosts""#.to_owned(), both.clone()));
+    let _service = l.service();
+    daneel_lab::until(
+        "the service answers",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let got = ls();
+            if got.0 == r#""service""# {
+                Ok(())
+            } else {
+                Err(format!("{got:?}"))
+            }
+        },
+    );
+    assert_eq!(ls().1, both);
+    std::fs::write(&file, format!("5h 12 {} 7d 81 {b}\n", now - 1)).expect("write");
+    assert_eq!(
+        ls().1,
+        format!(r#"{{"five_hour":null,"seven_day":{{"used_percentage":81,"resets_at":{b}}}}}"#)
+    );
+    std::fs::remove_file(&file).expect("rm");
+    assert_eq!(ls(), (r#""service""#.to_owned(), "null".to_owned()));
+}
+
 /// `config diff` (board 41): what the files say against what the running service runs; keys a popup reads when it opens are not the service's.
 #[test]
 fn diff_says_what_the_service_does_not_run_yet() {

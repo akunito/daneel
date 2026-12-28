@@ -129,9 +129,56 @@ pub(crate) fn chip(l: &Limits, warn: u8) -> String {
     out
 }
 
+/// For `ls --json`'s `limits`, this machine's plan as the chip has it: each window `{"used_percentage", "resets_at"}` (the status line's
+/// names; the percent floored as drawn) or null when not known; the whole null when nothing is (no file, stale, malformed, all reset).
+pub(crate) fn json(l: Option<&Limits>) -> daneel_json::Value {
+    use daneel_json::Value;
+    let window = |w: Option<Window>| {
+        w.map_or(Value::Null, |w| {
+            Value::object([
+                ("used_percentage", Value::Int(w.pct.into())),
+                ("resets_at", Value::Int(w.reset)),
+            ])
+        })
+    };
+    l.map_or(Value::Null, |l| {
+        Value::object([
+            ("five_hour", window(l.five_hour)),
+            ("seven_day", window(l.seven_day)),
+        ])
+    })
+}
+
+/// This machine's, read now (`json`).
+pub(crate) fn now_json() -> daneel_json::Value {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0);
+    json(path().and_then(|f| read(&f, now)).as_ref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ls --json`'s `limits`: the windows that are there, the other null; nothing known, null whole.
+    #[test]
+    fn ls_says_the_windows_known_and_null_for_the_rest() {
+        let l = Limits {
+            five_hour: None,
+            seven_day: Some(Window {
+                pct: 81,
+                reset: 1_800_100_000,
+            }),
+        };
+        assert_eq!(
+            json(Some(&l)).to_string(),
+            r#"{"five_hour":null,"seven_day":{"used_percentage":81,"resets_at":1800100000}}"#
+        );
+        assert_eq!(json(None).to_string(), "null");
+    }
 
     const NOW: i64 = 1_800_000_000;
 

@@ -393,6 +393,8 @@ f=${XDG_STATE_HOME:-$HOME/.local/state}/daneel/limits
 
 The service and the status line must agree on the folder: a service started by systemd or launchd may have another `XDG_STATE_HOME` than the shell, or none (then `~/.local/state`).
 
+`daneel ls --json` says the same in `data.limits`: `{"five_hour": W, "seven_day": W}`, each W `{"used_percentage": 81, "resets_at": 1767400000}` (the percent floored, as drawn) or null for a window not known; `limits` is null when nothing is (no file, stale, malformed, every window reset). It is this machine's file, read when asked (by the service when it answers, else by `ls`); another machine's plan is not known yet.
+
 ## The panel
 
 `daneel panel` shows the panes of every machine, from the running service: first those that wait for somebody, then the rest machine by machine, and the last lines of the selected one if it is on this machine. `Enter` goes to a pane of this machine, or opens one of another machine in a tab of your session (the one it has already, if there is one). In a tmux popup:
