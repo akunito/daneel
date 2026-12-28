@@ -1144,6 +1144,12 @@ pub enum MoveEnded {
 
 /// Move: `daneel-agent end-agent SERVER PANE SESSION NONCE DEADLINE` over the person's own login (the forced key's list has no end-agent).
 /// `session` must be a lowercase UUID and `nonce` 8 to 32 of [0-9a-z]; the call waits up to `wait` seconds (1 to 60) there, plus a margin.
+/// `works`: what [`move_works`] gave for the question; the agent refuses the end (`works_changed`) where another one runs by then. `None`: it
+/// was not known (an older agent, which takes no such word), and nothing is compared.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the verb's own words, each checked here"
+)]
 pub fn end_agent(
     config: &Config,
     host: &Host,
@@ -1152,19 +1158,20 @@ pub fn end_agent(
     session: &str,
     nonce: &str,
     wait: u32,
+    works: Option<&[u32]>,
 ) -> Result<MoveEnded, Error> {
     if !(1..=60).contains(&wait) || !move_words_ok(server, session, nonce) {
         return Err(Error::new(Code::Usage, "not a move's words"));
     }
     let (p, w) = (pane.to_string(), wait.to_string());
-    let deadline = Duration::from_secs(u64::from(wait) + 15);
-    let f = change_run(
-        config,
-        host,
-        &["end-agent", server, &p, session, nonce, &w],
-        Stdio::null(),
-        deadline,
-    )?;
+    let deadline = Duration::from_secs(u64::from(wait) + 20);
+    let works = works.map(|l| match l {
+        [] => "-".to_owned(),
+        l => l.iter().map(u32::to_string).collect::<Vec<_>>().join(","),
+    });
+    let mut args = vec!["end-agent", server, &p, session, nonce, &w];
+    args.extend(works.as_deref());
+    let f = change_run(config, host, &args, Stdio::null(), deadline)?;
     if f.status.code() == Some(20) {
         return Ok(MoveEnded::ServerChanged);
     }
@@ -1183,6 +1190,40 @@ pub fn end_agent(
         },
     }
 }
+
+/// Move: `daneel-agent move-works SERVER PANE SESSION`: the commands of that Claude that still run there, by pid, over the person's own
+/// login; it changes nothing. `None`: the agent cannot tell how many (a child of no known kind, or it works or asks now).
+pub fn move_works(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    session: &str,
+    deadline: Duration,
+) -> Result<Option<Vec<u32>>, Error> {
+    if !move_words_ok(server, session, "00000000") {
+        return Err(Error::new(Code::Usage, "not a move's words"));
+    }
+    let p = pane.to_string();
+    let said = change(config, host, &["move-works", server, &p, session], deadline)?;
+    Ok(works_said(&said))
+}
+
+/// Read strictly: anything but the agent's own line is not a number.
+fn works_said(said: &str) -> Option<Vec<u32>> {
+    let list = said.strip_prefix("OK works ")?;
+    if list == "-" {
+        return Some(Vec::new());
+    }
+    let pids: Vec<u32> = list
+        .split(',')
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    (pids.len() <= WORKS_MOST).then_some(pids)
+}
+
+/// More than these are not counted: the list goes back to the agent as one word.
+pub const WORKS_MOST: usize = 64;
 
 /// Move: `daneel-agent close-moved SERVER PANE SESSION NONCE`: `Ok(true)` the tab the move left is closed, `Ok(false)` it was left as it is.
 pub fn close_moved(
@@ -2343,5 +2384,29 @@ mod tests {
         assert_eq!(e.path.as_deref(), Some("hosts.host-b"));
         assert!(e.to_json().to_string().contains(r#""path":"hosts.host-b""#));
         assert_eq!(e.to_string().matches("hosts.host-b").count(), 1, "{e}");
+    }
+}
+
+#[cfg(test)]
+mod works_tests {
+    /// The agent's count is a number only in its own words: what it is unsure of, a refusal or another shape is none.
+    #[test]
+    fn only_the_agents_own_list_is_a_count() {
+        use super::works_said;
+        assert_eq!(works_said("OK works -"), Some(Vec::new()));
+        assert_eq!(works_said("OK works 12,345"), Some(vec![12, 345]));
+        let many = vec!["7"; super::WORKS_MOST + 1].join(",");
+        for not in [
+            "OK unsure",
+            "NO working",
+            "OK works ",
+            "OK works 1,,2",
+            "OK works 1 2",
+            "OK works x",
+            "",
+            &format!("OK works {many}"),
+        ] {
+            assert_eq!(works_said(not), None, "{not}");
+        }
     }
 }

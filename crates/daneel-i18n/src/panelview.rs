@@ -211,6 +211,8 @@ crate::texts! {
     MENU_LABEL [same] = "menu", "menú", "menu";
     /// the footer's note that the preview is not drawn at this width
     PREVIEW_HIDDEN = "preview hidden", "sin previa", "bez podglądu";
+    /// where the text under the missed list is cut; {0}: how many lines are below
+    MORE_BELOW = "↓ {0} more", "↓ {0} más", "↓ jeszcze {0}";
     /// the footer's missed hint; {0}: how many
     MISSED_FOOTER = "missed {0}", "perdidos {0}", "nieodebrane {0}";
     /// a pane whose command is a shell, its row's words

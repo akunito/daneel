@@ -53,8 +53,11 @@ fn request_q(verb: &str, config: &Config, on: bool) -> String {
 
 /// Longer than any request: a snooze line is about 105 bytes with a host name of 32 bytes (`check_name`'s limit); a toast's text is at most
 /// 48 cells (4 bytes each at most) and a subject, after the verb, its hash, a client and a kind; a review is at most 200 characters (4 bytes
-/// each at most) after the verb, its hash, a host and three numbers (`review_in`).
-const MAX_REQUEST: u64 = 1024;
+/// each at most) after the verb, its hash, a host and three numbers (`review_in`); a `told` line has TOLD_BYTES of text, twice that at most as
+/// JSON, and about 300 bytes around it.
+const MAX_REQUEST: u64 = 4096;
+/// What a `told` request says in words, at most: Move's longest outcome is about 800 bytes with two host names of 32 and ssh's own words.
+const TOLD_BYTES: usize = 1600;
 const _: () = assert!(
     "review ".len() + 17 + 33 + 3 * 11 + 4 * crate::asks::REVIEW_MOST + 1 < MAX_REQUEST as usize
 );
@@ -3456,6 +3459,20 @@ fn answer(
             lock(&toasting.missed).clear(&ids);
             return peer.write_all(b"ok\n");
         }
+        // an action's outcome, for the missed list: a JSON object (`told`)
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("told", config).trim_end())) =>
+        {
+            let said = match told_in(hosts, g.trim_end().splitn(3, ' ').nth(2).unwrap_or("")) {
+                Some(e) => {
+                    lock(&toasting.missed).tell(e);
+                    changed.notify();
+                    "ok\n"
+                }
+                None => "ERR usage\n",
+            };
+            return peer.write_all(said.as_bytes());
+        }
         g if g.starts_with("panel ") => {
             return peer.write_all(panel::other_config().to_string().as_bytes());
         }
@@ -3695,6 +3712,7 @@ fn entry_of_news(n: &News, unix: i64) -> crate::missed::Entry {
         kind,
         at: unix,
         left: false,
+        told: None,
     }
 }
 
@@ -3760,6 +3778,7 @@ fn entry_of_item(i: &daneel_infra::notify::Item, unix: i64) -> Option<crate::mis
         kind: i.kind,
         at: unix,
         left: false,
+        told: None,
     })
 }
 
@@ -3925,6 +3944,82 @@ pub fn toast(
         "ok" => Ok(()),
         other => Err(Error::new(Code::NoService, format!("no toast: {other:?}"))),
     }
+}
+
+/// The pane an outcome is about.
+#[derive(Clone, Copy, Debug)]
+pub struct OutcomeAt<'a> {
+    pub host: &'a str,
+    /// Its tmux server there, `PID-START`.
+    pub server: &'a str,
+    pub pane: u32,
+    pub window: i64,
+    pub name: &'a str,
+}
+
+/// An action's outcome into the service's missed list (missed.rs `tell`): `short` for the list's line, `whole` to be read in the panel.
+/// `Err` when there is no service, or an older one: the caller says all of it where it can.
+pub fn told(
+    config: &Config,
+    runtime: &Path,
+    at: &OutcomeAt<'_>,
+    failed: bool,
+    short: &str,
+    whole: &str,
+) -> Result<(), Error> {
+    let o = Value::object([
+        ("host", Value::from(at.host)),
+        ("server", Value::from(at.server)),
+        ("pane", Value::Int(i64::from(at.pane))),
+        ("window", Value::Int(at.window)),
+        ("name", Value::from(toast_field(at.name, 256).as_str())),
+        ("failed", Value::Bool(failed)),
+        ("short", Value::from(toast_field(short, 64).as_str())),
+        (
+            "whole",
+            Value::from(toast_field(whole, TOLD_BYTES).as_str()),
+        ),
+    ]);
+    let line = format!("{} {o}\n", request("told", config).trim_end());
+    let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
+        .map_err(|e| Error::new(Code::NoService, format!("not kept: {e}")))?;
+    match String::from_utf8_lossy(&said).trim_end() {
+        "ok" => Ok(()),
+        other => Err(Error::new(Code::NoService, format!("not kept: {other:?}"))),
+    }
+}
+
+/// `told`'s object as the service takes it: a host of its own, texts without control characters, within their limits.
+fn told_in(hosts: &[&Host], json: &str) -> Option<crate::missed::Entry> {
+    let v = daneel_json::parse(json).ok()?;
+    let s = |k: &str| v.get(k).and_then(Value::as_str);
+    let n = |k: &str| v.get(k).and_then(Value::as_i64);
+    let (pid, start) = s("server")?.split_once('-')?;
+    let host = hosts.iter().find(|h| Some(h.name.as_str()) == s("host"))?;
+    let (short, whole) = (s("short")?, s("whole")?);
+    if short.is_empty() || whole.is_empty() {
+        return None;
+    }
+    Some(crate::missed::Entry {
+        id: 0,
+        host: host.name.clone(),
+        server: (pid.parse().ok()?, start.parse().ok()?),
+        pane: u32::try_from(n("pane")?).ok()?,
+        window: n("window")?,
+        session: String::new(),
+        name: toast_field(s("name")?, 256),
+        kind: if v.get("failed")?.as_bool()? {
+            daneel_infra::notify::Kind::Error
+        } else {
+            daneel_infra::notify::Kind::Done
+        },
+        at: unix_now(),
+        left: false,
+        told: Some(crate::missed::Told {
+            short: toast_field(short, 64),
+            whole: toast_field(whole, TOLD_BYTES),
+        }),
+    })
 }
 
 /// A right click on a client's toast: it goes (board 23). `Err` when there was none, or no service that knows toasts.
@@ -6888,12 +6983,37 @@ mod tests {
         assert_eq!(said(&format!("{head}\n")), "");
         assert_eq!(left(), 1);
         // too long: the limit cuts it before its newline, and nothing is cleared
-        let long = format!("{head} {}{}\n", ids[1], ",1".repeat(600));
+        let long = format!("{head} {}{}\n", ids[1], ",1".repeat(2100));
         assert!(long.len() > MAX_REQUEST as usize);
         assert_eq!(said(&long), "");
         assert_eq!(left(), 1);
         assert_eq!(said(&format!("{head} {}\n", ids[1])), "ok\n");
         assert_eq!(left(), 0);
+        // an outcome, as `told` writes it: the longest text, quotes in it, still fits the line; a host that is not the service's is refused
+        let told = |host: &str, whole: &str| {
+            format!(
+                "{} {}\n",
+                request("told", &config).trim_end(),
+                Value::object([
+                    ("host", Value::from(host)),
+                    ("server", Value::from("42-99")),
+                    ("pane", Value::Int(5)),
+                    ("window", Value::Int(3)),
+                    ("name", Value::from("w")),
+                    ("failed", Value::Bool(true)),
+                    ("short", Value::from("nothing opened here")),
+                    ("whole", Value::from(whole)),
+                ])
+            )
+        };
+        let whole = "\"".repeat(TOLD_BYTES);
+        assert_eq!(said(&told("host-a", &whole)), "ok\n");
+        assert_eq!(said(&told("host-z", "x")), "ERR usage\n");
+        assert_eq!(said(&told("host-a", "")), "ERR usage\n");
+        let l = lock(&toasting.missed);
+        let kept: Vec<_> = l.entries().iter().filter_map(|e| e.told.clone()).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].whole, whole);
     }
 
     /// The panel's report carries the list: `now` follows the pane's state, then "gone", and a clear by ids keeps what came meanwhile.

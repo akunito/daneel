@@ -1605,6 +1605,8 @@ mod tests {
             kind: "asks".into(),
             at: 0,
             now: "working".into(),
+            short: String::new(),
+            whole: String::new(),
         };
         told.missed = vec![one.clone(), one.clone()];
         let mut other = host("host-b", Health::Ok, Some(1), vec![]);

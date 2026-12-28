@@ -133,6 +133,9 @@ pub struct Missed {
     pub at: i64,
     /// Its state today (`asks`, `error`, `done`, `working`, `idle`), or `gone`.
     pub now: String,
+    /// What an action on that pane said (Move here's outcome), for the line and to be read whole; both empty: the entry is the pane's state.
+    pub short: String,
+    pub whole: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -488,6 +491,8 @@ fn missed(v: &Value) -> Option<(String, Missed)> {
             kind: text(v, "kind")?,
             at: int("at")?,
             now: text(v, "now")?,
+            short: text(v, "short").unwrap_or_default(),
+            whole: text(v, "whole").unwrap_or_default(),
         },
     ))
 }

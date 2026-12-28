@@ -37,10 +37,14 @@ struct Moving {
 }
 
 /// The lab: host-b's Claude in window dbx of infra (its folder one here too: the lab's machines share a disk), in state `state`; the panel on
-/// a key of a client of this machine.
+/// a key of a client of this machine. `works`: how many background commands the stand-in runs as Claude does, each a process group of its own
+/// whose output goes to a file `tasks/ID.output` (measured on claude 2.1.354); beside them its `sleep` is in its own group, as an MCP server
+/// is; the file `more` asks it for one more, and goes once that runs. `on_term`: what the stand-in does on its TERM besides ending.
 fn moving(
     name: &str,
     state: &str,
+    works: usize,
+    on_term: &dyn Fn(&daneel_lab::Hosts) -> String,
     window: &dyn Fn(&daneel_lab::Hosts) -> String,
 ) -> Option<Moving> {
     let tmux = tmux_bin();
@@ -89,11 +93,20 @@ fn moving(
     let dir = std::fs::canonicalize(&dir).expect("real");
     // the stand-in, the lab's fake agent (bash under the name claude, which tmux and ps name so): its TERM ends it and its sleep, as
     // claude's SessionEnd would have pushed and released
+    let tasks = lab.h.path("tasks");
+    std::fs::create_dir_all(&tasks).expect("mkdir");
+    let background: String = (0..works)
+        .map(|n| format!("sleep 600 >{}/b{n}.output & w=\"$w $!\"; ", tasks.display()))
+        .collect();
     let claude = daneel_lab::as_agent_in(
         &lab.h.path("stand"),
         &format!(
-            "trap \"kill \\$s; echo ended >{}; exit 0\" TERM; sleep 600 & s=$!; wait $s",
-            lab.h.path("ended").display()
+            "trap 'kill $s $w; {} echo ended >{}; exit 0' TERM; w=; sleep 600 & s=$!; set -m; {background}set +m; \
+             while [ ! -e {more} ]; do sleep 0.1; done; set -m; sleep 600 >{}/more.output & w=\"$w $!\"; set +m; rm {more}; wait $s",
+            on_term(&lab.h),
+            lab.h.path("ended").display(),
+            tasks.display(),
+            more = lab.h.path("more").display()
         ),
     );
     lab.h.tmux(
@@ -198,6 +211,22 @@ impl Moving {
         )
     }
 
+    /// The panel's missed list, opened from its key and `N`: its words in one line, the popup's borders and line ends taken out.
+    fn missed(&self, words: &str) -> String {
+        self.out.press_when_no_popup("lab:0", &["C-b", "g"]);
+        self.out.popup("lab:0", "host-b");
+        self.out.press_when("lab:0", "missed 1", &["N"]);
+        let flat = |t: &str| {
+            t.split(|c: char| c.is_whitespace() || c == '│')
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        flat(&self.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+            flat(t).contains(words)
+        }))
+    }
+
     fn there(&self) -> String {
         self.lab.h.tmux(
             "host-b",
@@ -216,7 +245,7 @@ fn exists(p: &Path) -> bool {
 /// answer (move_here.rs `go`) is red at `seen`; the close never asked is red at the wait for host-b's tab to go.
 #[test]
 fn a_move_ends_it_there_continues_it_here_and_closes_the_old_tab_last() {
-    let Some(m) = moving("mvgo", "idle", &|_| "dbx".to_owned()) else {
+    let Some(m) = moving("mvgo", "idle", 0, &|_| String::new(), &|_| "dbx".to_owned()) else {
         return;
     };
     let q = m.ask("dbx");
@@ -262,14 +291,18 @@ fn a_move_ends_it_there_continues_it_here_and_closes_the_old_tab_last() {
 /// tests/agent.rs; this one holds that the client says it and does nothing after it.
 #[test]
 fn a_working_claude_is_not_ended_and_nothing_opens_here() {
-    let Some(m) = moving("mvbusy", "busy", &|_| "dbx".to_owned()) else {
+    let Some(m) = moving("mvbusy", "busy", 0, &|_| String::new(), &|_| {
+        "dbx".to_owned()
+    }) else {
         return;
     };
     let q = m.ask("dbx");
     assert!(q.contains("Wait until it is done"), "{q}");
     let before = m.here(&["list-windows", "-a", "-F", "#{window_id}"]);
     m.out.press_when("lab:0", "Keep it there", &["m"]);
-    m.shows("not moved: it is working on host-b: wait until it is done");
+    // the outcome, short, with where the rest is; and there the whole of it
+    m.shows("not moved · panel N: why");
+    m.missed("not moved: it is working on host-b: wait until it is done; it goes on on host-b");
     assert!(!exists(&m.ended), "the stand-in was ended");
     assert!(!exists(&m.seen), "a tab opened here");
     assert_eq!(
@@ -293,7 +326,7 @@ fn a_working_claude_is_not_ended_and_nothing_opens_here() {
 #[test]
 fn a_hostile_window_name_is_carried_as_text_and_runs_nothing() {
     let planted = std::cell::RefCell::new(PathBuf::new());
-    let Some(m) = moving("mvname", "idle", &|h| {
+    let Some(m) = moving("mvname", "idle", 0, &|_| String::new(), &|h| {
         *planted.borrow_mut() = h.path("PLANTED");
         format!("#(touch {})", h.path("PLANTED").display())
     }) else {
@@ -313,4 +346,105 @@ fn a_hostile_window_name_is_carried_as_text_and_runs_nothing() {
     ]);
     assert!(tabs.lines().any(|l| l == format!("{name}|{ID}")), "{tabs}");
     assert!(!planted.exists(), "the name ran");
+}
+
+/// Before the yes the question says how many commands of its Claude still run there and that they end with it, and Enter still keeps:
+/// nothing ended, nothing opened. Its own `sleep`, in Claude's process group as an MCP server is, is not counted. Negative: the same without
+/// such commands says that none runs (a count of every child is red at both).
+#[test]
+fn the_question_says_how_many_background_commands_end() {
+    let Some(m) = moving("mvworks", "idle", 2, &|_| String::new(), &|_| {
+        "dbx".to_owned()
+    }) else {
+        return;
+    };
+    let q = m.ask("dbx");
+    assert!(
+        q.contains("2 commands of its Claude still run on host-b and end with it"),
+        "{q}"
+    );
+    m.out.press_when("lab:0", "Keep it there", &["Enter"]);
+    m.out
+        .wait(&["capture-pane", "-p", "-t", "lab:0"], daneel_lab::no_popup);
+    assert!(!exists(&m.ended), "Enter ended it");
+    assert!(m.there().lines().any(|l| l == "dbx|0"), "{}", m.there());
+    let Some(m) = moving("mvnone", "idle", 0, &|_| String::new(), &|_| {
+        "dbx".to_owned()
+    }) else {
+        return;
+    };
+    let q = m.ask("dbx");
+    assert!(
+        q.contains("No command of its Claude still runs on host-b"),
+        "{q}"
+    );
+}
+
+/// A command that starts there between the question and the yes: the person said yes to two, so nothing ends and nothing opens, and the outcome
+/// says what may be starting them and what to do. Negative, a mutant: the client not passing the question's list on (`Real::end`) ends it.
+#[test]
+fn a_command_that_starts_after_the_question_ends_nothing() {
+    let Some(m) = moving("mvmore", "idle", 2, &|_| String::new(), &|_| {
+        "dbx".to_owned()
+    }) else {
+        return;
+    };
+    let q = m.ask("dbx");
+    assert!(q.contains("2 commands of its Claude still run"), "{q}");
+    let more = m.lab.h.path("more");
+    std::fs::write(&more, "").expect("write");
+    daneel_lab::until(
+        "one more command there",
+        Duration::from_secs(20),
+        Duration::from_millis(20),
+        || {
+            if more.exists() {
+                Err("not yet".to_owned())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    m.out.press_when("lab:0", "Keep it there", &["m"]);
+    m.shows("not moved · panel N: why");
+    let t = m.missed("something new seems to run on host-b since the question");
+    assert!(
+        t.contains("wait until it has finished, then Move again"),
+        "{t}"
+    );
+    assert!(!exists(&m.ended), "the stand-in was ended");
+    assert!(!exists(&m.seen), "a tab opened here");
+    assert!(m.there().lines().any(|l| l == "dbx|0"), "{}", m.there());
+}
+
+/// The connection lost once the end was asked there (the stand-in's TERM ends the call to the agent, both ends of it): the outcome is short on
+/// the screen, and the whole of it, with how to go on, is in the panel's missed list, in words that do not claim that Claude ended.
+#[test]
+fn a_lost_connection_is_said_short_and_read_whole_in_the_panel() {
+    let Some(m) = moving(
+        "mvlost",
+        "idle",
+        0,
+        // only this move's call: its nonce is on the pane, and no other command line has it after end-agent
+        &|h| {
+            format!(
+                "n=$(\"{}\" -S \"{}\" show-options -pqv -t \"$TMUX_PANE\" @daneel_moving); n=${{n%%:*}}; [ -z \"$n\" ] || pkill -9 -f \"end-agent.*$n\";",
+                tmux_bin().display(),
+                h.path("host-b/tmux").display()
+            )
+        },
+        &|_| "dbx".to_owned(),
+    ) else {
+        return;
+    };
+    m.ask("dbx");
+    m.out.press_when("lab:0", "Keep it there", &["m"]);
+    m.shows("nothing opened here · panel N: why");
+    assert!(!exists(&m.seen), "a tab opened here");
+    let t = m.missed("may or may not have ended there");
+    assert!(
+        t.contains("nothing was opened here; it can go on on host-b with `claude --resume"),
+        "{t}"
+    );
+    assert!(t.contains(ID), "{t}");
 }

@@ -13,16 +13,16 @@ pub use local::peek as peek_here;
 pub use local::{
     inside as tmux_inside, last_arg, literal, person_prefix, socket as local_socket,
     tmux as local_tmux, tmux_at as local_tmux_at, tmux_bytes as local_tmux_bytes,
-    tmux_input as local_tmux_input, tmux_opened as local_tmux_opened,
-    tmux_opened_child as local_tmux_opened_child,
+    tmux_finished as local_tmux_finished, tmux_input as local_tmux_input,
+    tmux_opened as local_tmux_opened, tmux_opened_child as local_tmux_opened_child,
 };
 pub use run::{Finished, RunError, run, run_with};
 pub use ssh::{
-    Ended, GROUP_MAX, Grouped, How, MoveEnded, Offered, Retitled, Role,
+    Ended, GROUP_MAX, Grouped, How, MoveEnded, Offered, Retitled, Role, WORKS_MOST,
     close_moved as remote_close_moved, close_view, end_agent as remote_end_agent,
-    group as remote_group, group_name_ok, history as remote_history, key_file, offered_in,
-    offered_key, paste as remote_paste, private_dir, rename as remote_rename,
-    retitle as remote_retitle, seen as remote_seen, sendable_command,
+    group as remote_group, group_name_ok, history as remote_history, key_file,
+    move_works as remote_move_works, offered_in, offered_key, paste as remote_paste, private_dir,
+    rename as remote_rename, retitle as remote_retitle, seen as remote_seen, sendable_command,
     unmark_moved as remote_unmark_moved, unrename as remote_unrename, unseen as remote_unseen,
     view, view_number,
 };

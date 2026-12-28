@@ -46,6 +46,16 @@ pub const PLAN_VAR: &str = "DANEEL_MOVE_PLAN";
 pub const CAPABILITY: &str = "end-agent";
 /// The toasts' subject: each step's toast takes the place of the one before.
 const SUBJECT: &str = "move";
+/// The agent's count of what still runs there: own_login's ConnectTimeout (10 s) and its tmux calls. Past it the question gives no number.
+const WORKS_DEADLINE: Duration = Duration::from_secs(12);
+
+// The outcomes as the hosts line has them, first and at most 30 cells: a toast has 45, and where the rest is comes after (own.rs outcome_line).
+/// It goes on there, untouched.
+const NOT_MOVED: &str = "not moved";
+/// Whatever became of Claude there (ended, or it may have): only this is sure in every such case.
+const NOTHING_OPENED: &str = "nothing opened here";
+const MAYBE_OPENED: &str = "may have opened here";
+const OLD_TAB_LEFT: &str = "moved here, old tab left";
 
 /// What the child does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +84,12 @@ pub struct Plan {
     /// The client the toasts go to, and the tmux session here the tab opens in.
     pub client: String,
     pub session: String,
+    /// Its tab's index and name there, for the outcome's line in the panel's missed list.
+    pub window: i64,
+    pub window_name: String,
+    /// The commands counted in the question the person said yes to, by pid: the agent refuses the end where another one runs by then. `None`: the
+    /// question gave no number and said that all of it ends, and nothing is compared.
+    pub works: Option<Vec<u32>>,
 }
 
 /// The nonce of a move: the time in nanoseconds and the process id, in base 36 (13 and up to 7 characters), from no secret.
@@ -162,6 +178,14 @@ impl Plan {
             ),
             ("client", Value::from(self.client.as_str())),
             ("session", Value::from(self.session.as_str())),
+            ("window", Value::Int(self.window)),
+            ("window_name", Value::from(self.window_name.as_str())),
+            (
+                "works",
+                self.works.as_ref().map_or(Value::Null, |l| {
+                    Value::Array(l.iter().map(|p| Value::Int(i64::from(*p))).collect())
+                }),
+            ),
         ])
         .to_string()
     }
@@ -188,6 +212,16 @@ impl Plan {
             _ => return None,
         };
         let (client, session) = (s("client")?, s("session")?);
+        let window_name = s("window_name")?;
+        let works = match v.get("works")? {
+            Value::Null => None,
+            l => Some(
+                l.as_array()?
+                    .iter()
+                    .map(|p| p.as_i64().and_then(|p| u32::try_from(p).ok()))
+                    .collect::<Option<Vec<u32>>>()?,
+            ),
+        };
         let word = |w: &str| !w.is_empty() && w.len() <= 256 && !w.chars().any(char::is_control);
         if !daneel_core::config::valid_name(host)
             || !server_ok(server)
@@ -197,6 +231,10 @@ impl Plan {
             || !word(path)
             || !word(client)
             || !word(session)
+            || window_name.len() > 256
+            || works
+                .as_ref()
+                .is_some_and(|l| l.len() > daneel_transport::WORKS_MOST)
         {
             return None;
         }
@@ -212,8 +250,34 @@ impl Plan {
             group,
             client: client.to_owned(),
             session: session.to_owned(),
+            window: v.get("window")?.as_i64()?,
+            window_name: window_name.to_owned(),
+            works,
         })
     }
+
+    fn place(&self) -> crate::OutcomeAt<'_> {
+        crate::OutcomeAt {
+            host: &self.host,
+            server: &self.server,
+            pane: self.pane,
+            window: self.window,
+            name: &self.window_name,
+        }
+    }
+}
+
+/// How a move or a wait ended, said to the person: short on the hosts line, whole in the panel's missed list.
+fn outcome(config: &Config, plan: &Plan, kind: Kind, short: &str, whole: &str) {
+    let (client, at) = (&plan.client, plan.place());
+    crate::own::tell_outcome(config, client, kind, SUBJECT, &at, short, whole);
+}
+
+/// The panel could not start what the person answered.
+pub fn not_started(config: &Config, plan: &Plan, why: &str) {
+    // never "nothing was asked there": the agent was, for the question's count
+    let whole = format!("not moved: {why}; it goes on on {}", plan.host);
+    outcome(config, plan, Kind::Failure, NOT_MOVED, &whole);
 }
 
 /// The lease line as Move reads it, against host-b's word (`holder`).
@@ -317,17 +381,29 @@ pub enum Tab {
     NotYet,
 }
 
+/// Why there is no pane to look at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoTab {
+    /// Nothing opened here.
+    None(Cow<'static, str>),
+    /// It may have opened, or open yet.
+    Unsure(Cow<'static, str>),
+}
+
 /// What the move does on the machines and the person's screen: the real one (`Real`), or the unit tests' stand-in.
 pub trait Ways {
     fn lease(&mut self) -> Leased;
     fn end(&mut self) -> Result<MoveEnded, Error>;
-    /// The tab here: its pane (`%N`), or why none opened.
-    fn open(&mut self) -> Result<String, Cow<'static, str>>;
+    /// The tab here: its pane (`%N`).
+    fn open(&mut self) -> Result<String, NoTab>;
     fn look(&mut self, pane: &str) -> Tab;
     fn close(&mut self) -> Result<bool, Error>;
     /// host-b's pane back as it was before the end, the mark gone: after a failure past the end.
     fn unmark(&mut self) -> Result<bool, Error>;
+    /// A step.
     fn say(&mut self, kind: Kind, what: &str);
+    /// The end: `short` where it is seen, `whole` where it can be read.
+    fn outcome(&mut self, kind: Kind, short: &str, whole: &str);
     fn pause(&mut self, d: Duration);
 }
 
@@ -342,7 +418,7 @@ pub enum Outcome {
     NotMoved,
     /// Claude ended there (or may have), nothing opened here.
     EndedThere,
-    /// The tab here opened and has not answered (or refused): host-b's tab left as it was.
+    /// The tab here opened, or may have, and has not answered (or refused): host-b's tab left as it was.
     Unanswered,
 }
 
@@ -367,6 +443,9 @@ fn refused(id: &str, host: &str) -> String {
         "at_it" => format!("someone is at it on {host} (typed in the last minute)"),
         "no_agent" => format!("no claude runs in that pane on {host}"),
         "two_agents" => format!("two claude processes run in that pane on {host}"),
+        "works_changed" => format!(
+            "something new seems to run on {host} since the question: a sub-agent there may be starting commands one after another; wait until it has finished, then Move again"
+        ),
         "changed" => format!("that pane changed on {host} while it was checked"),
         other => format!("{host}'s agent refused it ({})", shown(other)),
     }
@@ -397,8 +476,8 @@ fn never_reached(e: &Error) -> bool {
 }
 
 /// A failure past the end with nothing opened here (re-audit R5): host-b's pane gets back its own remain-on-exit and loses this move's
-/// mark (the agent's `unmark-moved`, only where the mark is this move's), and the toast says so; then `what`.
-fn back(w: &mut impl Ways, host: &str, what: &str) {
+/// mark (the agent's `unmark-moved`, only where the mark is this move's), and the outcome says so after `what`.
+fn back(w: &mut impl Ways, host: &str, short: &str, what: &str) {
     let back = match w.unmark() {
         Ok(true) => format!("; {host}'s tab is given back"),
         Ok(false) => String::new(),
@@ -412,17 +491,18 @@ fn back(w: &mut impl Ways, host: &str, what: &str) {
             e.said_bare()
         ),
     };
-    w.say(Kind::Failure, &format!("{what}{back}"));
+    w.outcome(Kind::Failure, short, &format!("{what}{back}"));
 }
 
-/// The move, in its order. Each step is said, and only the last toast is the outcome.
+/// The move, in its order. Each step is said, and only the last toast is the outcome (`Ways::outcome`, but for a move with nothing left over).
 pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
     let host = plan.host.as_str();
     w.say(Kind::Result, &format!("checking that {host} holds it"));
     let l = w.lease();
     if l != Leased::Held {
-        w.say(
+        w.outcome(
             Kind::Failure,
+            NOT_MOVED,
             &format!("not moved: {}; it goes on on {host}", not_held(&l, host)),
         );
         return Outcome::NotMoved;
@@ -431,8 +511,9 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
     match w.end() {
         Ok(MoveEnded::Ended) => {}
         Ok(MoveEnded::NotEnded) => {
-            w.say(
+            w.outcome(
                 Kind::Failure,
+                NOTHING_OPENED,
                 &format!(
                     "Claude did not end on {host} within {END_WAIT_S} s (it may still end there): nothing was opened here; {}",
                     go_on(host, &plan.id)
@@ -441,22 +522,25 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
             return Outcome::NotMoved;
         }
         Ok(MoveEnded::Refused(id)) => {
-            w.say(
+            w.outcome(
                 Kind::Failure,
+                NOT_MOVED,
                 &format!("not moved: {}; it goes on on {host}", refused(&id, host)),
             );
             return Outcome::NotMoved;
         }
         Ok(MoveEnded::ServerChanged) => {
-            w.say(
+            w.outcome(
                 Kind::Failure,
+                NOT_MOVED,
                 &format!("not moved: {host}'s tmux started again since; it goes on there"),
             );
             return Outcome::NotMoved;
         }
         Err(e) if never_reached(&e) => {
-            w.say(
+            w.outcome(
                 Kind::Failure,
+                NOT_MOVED,
                 &format!(
                     "not moved: {host} could not be reached ({}); it goes on there",
                     e.said_bare()
@@ -471,8 +555,9 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                 Code::AgentMissing | Code::PaneGone | Code::TmuxDown | Code::Usage
             ) =>
         {
-            w.say(
+            w.outcome(
                 Kind::Failure,
+                NOT_MOVED,
                 &format!("not moved: {host} says {}; it goes on there", e.said_bare()),
             );
             return Outcome::NotMoved;
@@ -481,6 +566,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
             back(
                 w,
                 host,
+                NOTHING_OPENED,
                 &format!(
                     "{host} did not answer: Claude may or may not have ended there; nothing was opened here; {}",
                     go_on(host, &plan.id)
@@ -504,6 +590,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                 back(
                     w,
                     host,
+                    NOTHING_OPENED,
                     &format!(
                         "Claude has ended on {host}, and it is open on {who} now: nothing was opened here"
                     ),
@@ -514,6 +601,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                 back(
                     w,
                     host,
+                    NOTHING_OPENED,
                     &format!(
                         "Claude has ended on {host}, but {host} has not released it ({}): nothing was opened here; {}",
                         not_held(&l, host),
@@ -532,6 +620,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
             back(
                 w,
                 host,
+                NOTHING_OPENED,
                 &format!(
                     "Claude has ended on {host}, but {why} within {} s: nothing was opened here; {}",
                     RELEASE_MOST.as_secs(),
@@ -549,10 +638,23 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
     );
     let pane = match w.open() {
         Ok(p) => p,
-        Err(why) => {
+        // host-b's mark stays, as for a tab that is silent: it may go on here
+        Err(NoTab::Unsure(why)) => {
+            w.outcome(
+                Kind::Failure,
+                MAYBE_OPENED,
+                &format!(
+                    "Claude has ended on {host}; its tab may or may not have opened here ({why}): look for it here first; {host}'s tab is left as it is and Move is refused there for 5 minutes; if there is none here, {}",
+                    go_on(host, &plan.id)
+                ),
+            );
+            return Outcome::Unanswered;
+        }
+        Err(NoTab::None(why)) => {
             back(
                 w,
                 host,
+                NOTHING_OPENED,
                 &format!(
                     "Claude has ended on {host}; the tab here did not open: {why}; {}",
                     go_on(host, &plan.id)
@@ -570,6 +672,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                 back(
                     w,
                     host,
+                    "the tab here ended",
                     &format!(
                         "Claude has ended on {host}; the tab here says: {}; {}",
                         wrap_said(code),
@@ -582,6 +685,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                 back(
                     w,
                     host,
+                    "the tab here ended",
                     &format!(
                         "Claude has ended on {host}; the tab here closed before it answered; {}",
                         go_on(host, &plan.id)
@@ -590,8 +694,9 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                 return Outcome::Unanswered;
             }
             Tab::Other => {
-                w.say(
+                w.outcome(
                     Kind::Failure,
+                    "the tab here is another one",
                     &format!(
                         "the tab here holds another conversation: {host}'s tab is left as it was"
                     ),
@@ -601,8 +706,9 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
             Tab::NotYet => {}
         }
         if waited >= ANSWER_MOST {
-            w.say(
+            w.outcome(
                 Kind::Failure,
+                "the tab here did not answer",
                 &format!(
                     "Claude has ended on {host}; the tab here has not answered within {} s: {host}'s tab is left as it is; {}",
                     ANSWER_MOST.as_secs(),
@@ -628,8 +734,9 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
             Outcome::Moved
         }
         Ok(false) => {
-            w.say(
+            w.outcome(
                 Kind::Result,
+                OLD_TAB_LEFT,
                 &format!(
                     "{moved}; {host}'s tab is left open: something still runs there, someone is at it, or it changed"
                 ),
@@ -637,8 +744,9 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
             Outcome::MovedLeft
         }
         Err(e) if crate::far_group::maybe_done(&e) => {
-            w.say(
+            w.outcome(
                 Kind::Result,
+                "moved here, old tab maybe left",
                 &format!(
                     "{moved}; {host}'s tab may or may not be closed: {}",
                     e.said_bare()
@@ -647,8 +755,9 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
             Outcome::MovedLeft
         }
         Err(e) => {
-            w.say(
+            w.outcome(
                 Kind::Result,
+                OLD_TAB_LEFT,
                 &format!(
                     "{moved}; {host}'s tab could not be closed: {}",
                     e.said_bare()
@@ -709,8 +818,10 @@ fn far_host<'c>(config: &'c Config, name: &str) -> Result<&'c Host, Cow<'static,
 }
 
 /// The question's lines: the session by its row (machine, session:index, the name as text, the folder's last part), what ends there, and
-/// what a working one does. Plain text drawn by the panel, never a tmux format (audit M7).
-pub fn question(row: &Row<'_>, waits: bool) -> Vec<String> {
+/// what a working one does. Plain text drawn by the panel, never a tmux format (audit M7). `works`: how many commands of that Claude still run
+/// there, as its agent counted them (`None`: not known, and then no number is said). Not called background commands: a sub-agent's own look
+/// the same.
+pub fn question(row: &Row<'_>, waits: bool, works: Option<usize>) -> Vec<String> {
     let folder = row.path.rsplit('/').find(|p| !p.is_empty()).unwrap_or("/");
     let host = row.host;
     let mut lines = vec![
@@ -722,6 +833,21 @@ pub fn question(row: &Row<'_>, waits: bool) -> Vec<String> {
             shown(folder)
         ),
         String::new(),
+        // first of all that ends there: work that is lost is what a person would keep it for
+        match works {
+            Some(0) => format!(
+                "No command of its Claude still runs on {host}. A sub-agent still at work there would end too: it cannot be seen from here."
+            ),
+            Some(1) => format!(
+                "1 command of its Claude still runs on {host} and ends with it. So would a sub-agent still at work there, which cannot be counted."
+            ),
+            Some(n) => format!(
+                "{n} commands of its Claude still run on {host} and end with it. So would a sub-agent still at work there, which cannot be counted."
+            ),
+            None => format!(
+                "Whatever it still runs in the background on {host} ends with it: how much that is could not be told."
+            ),
+        },
         format!(
             "Claude ends on {host}: it gets its own signal to end (SIGTERM), its hooks push the conversation, and the hub's lease is released."
         ),
@@ -742,8 +868,24 @@ pub fn question(row: &Row<'_>, waits: bool) -> Vec<String> {
 }
 
 /// Before the question: everything that can be known here (the configuration, the folder, the lease held by host-b's word). Takes up to
-/// the lease's deadline: the panel runs it on a thread. `Err`: what the panel says, and nothing is asked.
+/// the lease's deadline and that agent's (WORKS_DEADLINE): the panel runs it on a thread. `Err`: what the panel says, and nothing is asked;
+/// its line may be cut, so the missed list has it whole too.
 pub fn ask(config: &Config, row: &Row<'_>) -> Result<Asked, Cow<'static, str>> {
+    known(config, row).map_err(|why| {
+        let whole = format!("{NOT_MOVED}: {why}");
+        let at = crate::OutcomeAt {
+            host: row.host,
+            server: row.server,
+            pane: row.pane,
+            window: row.window,
+            name: row.window_name,
+        };
+        crate::own::keep_outcome(config, &at, true, NOT_MOVED, &whole);
+        whole.into()
+    })
+}
+
+fn known(config: &Config, row: &Row<'_>) -> Result<Asked, Cow<'static, str>> {
     let sync = config
         .sync_command
         .as_deref()
@@ -773,16 +915,30 @@ pub fn ask(config: &Config, row: &Row<'_>) -> Result<Asked, Cow<'static, str>> {
         .to_owned();
     let l = lease_now(sync, &row.id, holder);
     if l != Leased::Held {
-        return Err(Cow::Owned(format!(
-            "{}: nothing is moved",
-            not_held(&l, &h.name)
-        )));
+        return Err(not_held(&l, &h.name).into());
     }
     let (client, session) = crate::own::client_session(config)?;
     let waits = matches!(
         row.state,
         Some(AgentState::Working | AgentState::Blocked(_))
     );
+    // While it works, what it waits for would be counted too, and Move is refused then anyway. No answer, an older agent (it refuses the
+    // verb) and one that cannot tell are the same to the person: not known.
+    let works = if waits {
+        None
+    } else {
+        daneel_transport::remote_move_works(
+            config,
+            h,
+            row.server,
+            row.pane,
+            row.id.as_str(),
+            WORKS_DEADLINE,
+        )
+        .ok()
+        .flatten()
+    };
+    let count = works.as_ref().map(Vec::len);
     Ok(Asked {
         plan: Plan {
             does: Does::Move,
@@ -799,9 +955,12 @@ pub fn ask(config: &Config, row: &Row<'_>) -> Result<Asked, Cow<'static, str>> {
                 .map(str::to_owned),
             client,
             session,
+            window: row.window,
+            window_name: row.window_name.chars().take(64).collect(),
+            works,
         },
         state: row.state,
-        lines: question(row, waits),
+        lines: question(row, waits, count),
     })
 }
 
@@ -934,10 +1093,11 @@ impl Ways for Real<'_> {
             self.plan.id.as_str(),
             &self.plan.nonce,
             END_WAIT_S,
+            self.plan.works.as_deref(),
         )
     }
 
-    fn open(&mut self) -> Result<String, Cow<'static, str>> {
+    fn open(&mut self) -> Result<String, NoTab> {
         crate::own::move_open(self.config, self.sync, self.plan)
     }
 
@@ -993,6 +1153,10 @@ impl Ways for Real<'_> {
         crate::own::tell(self.config, &self.plan.client, kind, SUBJECT, what);
     }
 
+    fn outcome(&mut self, kind: Kind, short: &str, whole: &str) {
+        outcome(self.config, self.plan, kind, short, whole);
+    }
+
     fn pause(&mut self, d: Duration) {
         std::thread::sleep(d);
     }
@@ -1012,7 +1176,7 @@ pub fn child(config: &Config, file: &Path) -> i32 {
     let host = match far_host(config, &plan.host) {
         Ok(h) => h,
         Err(why) => {
-            say(Kind::Failure, &format!("not moved: {why}"));
+            not_started(config, &plan, &why);
             return 1;
         }
     };
@@ -1023,13 +1187,11 @@ pub fn child(config: &Config, file: &Path) -> i32 {
         config.sync_command.as_deref(),
         config.open.sync_name(&host.name),
     ) else {
-        say(
-            Kind::Failure,
-            &format!(
-                "not moved: sync.command or hosts.{}.sync_name is not set any more",
-                host.name
-            ),
+        let why = format!(
+            "sync.command or hosts.{}.sync_name is not set any more",
+            host.name
         );
+        not_started(config, &plan, &why);
         return 1;
     };
     let mut real = Real {
@@ -1049,6 +1211,7 @@ pub fn child(config: &Config, file: &Path) -> i32 {
 /// toast says to Move again. Nothing is asked of that machine but what the service polls anyway.
 fn wait(config: &Config, plan: &Plan, say: &dyn Fn(Kind, &str)) -> i32 {
     let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) else {
+        // no service is found without it either: said here, whole
         say(Kind::Failure, "not waiting: XDG_RUNTIME_DIR is not set");
         return 1;
     };
@@ -1076,9 +1239,17 @@ fn wait(config: &Config, plan: &Plan, say: &dyn Fn(Kind, &str)) -> i32 {
             0
         }
         Err(e) => {
-            say(
+            let whole = format!(
+                "stopped waiting for it on {}: {}; nothing was moved, it goes on there",
+                plan.host,
+                e.said_bare()
+            );
+            outcome(
+                config,
+                plan,
                 Kind::Failure,
-                &format!("stopped waiting for it on {}: {}", plan.host, e.said_bare()),
+                "stopped waiting for it",
+                &whole,
             );
             1
         }
@@ -1104,6 +1275,9 @@ mod tests {
             group: Some("infra".into()),
             client: "/dev/pts/9".into(),
             session: "main".into(),
+            window: 1,
+            window_name: "dbx".into(),
+            works: Some(vec![12, 34]),
         }
     }
 
@@ -1113,13 +1287,15 @@ mod tests {
         leases: Vec<Leased>,
         asked: usize,
         end: Option<Result<MoveEnded, Error>>,
-        open: Option<Result<String, Cow<'static, str>>>,
+        open: Option<Result<String, NoTab>>,
         looks: Vec<Tab>,
         looked: usize,
         close: Option<Result<bool, Error>>,
         unmark: Option<Result<bool, Error>>,
         calls: Vec<&'static str>,
         said: Vec<(Kind, String)>,
+        /// The outcome's short words.
+        short: Option<String>,
         slept: Duration,
     }
 
@@ -1134,7 +1310,7 @@ mod tests {
             self.calls.push("end");
             self.end.take().unwrap_or(Ok(MoveEnded::Ended))
         }
-        fn open(&mut self) -> Result<String, Cow<'static, str>> {
+        fn open(&mut self) -> Result<String, NoTab> {
             self.calls.push("open");
             self.open.take().unwrap_or(Ok("%7".into()))
         }
@@ -1155,9 +1331,21 @@ mod tests {
         fn say(&mut self, kind: Kind, what: &str) {
             self.said.push((kind, what.to_owned()));
         }
+        fn outcome(&mut self, kind: Kind, short: &str, whole: &str) {
+            assert!(self.short.is_none(), "one outcome");
+            self.short = Some(short.to_owned());
+            self.said.push((kind, whole.to_owned()));
+        }
         fn pause(&mut self, d: Duration) {
             self.slept += d;
         }
+    }
+
+    /// The bar cuts a toast's text at 45 cells (toast.rs): the outcome and where the rest is are both read.
+    fn fits_the_line(short: &str) {
+        let line = crate::own::outcome_line(short, "N");
+        assert!(line.starts_with(short) && line.ends_with("panel N: why"));
+        assert!(daneel_term::columns(&line) <= 45, "{line}");
     }
 
     fn last(s: &Script) -> (Kind, &str) {
@@ -1226,6 +1414,7 @@ mod tests {
             assert_eq!(go(&plan(), &mut s), Outcome::Unanswered, "{look:?}");
             assert!(!s.calls.contains(&"close"), "{look:?}: {:?}", s.calls);
             assert!(last(&s).1.contains(said), "{look:?}: {}", last(&s).1);
+            fits_the_line(s.short.as_deref().expect("an outcome"));
         }
     }
 
@@ -1295,6 +1484,11 @@ mod tests {
                 Ok(MoveEnded::Refused("two_agents".into())),
                 Outcome::NotMoved,
                 "two claude",
+            ),
+            (
+                Ok(MoveEnded::Refused("works_changed".into())),
+                Outcome::NotMoved,
+                "something new seems to run on host-b",
             ),
             (
                 Ok(MoveEnded::Refused("changed".into())),
@@ -1378,7 +1572,7 @@ mod tests {
         cases.push((
             Script {
                 leases: vec![Leased::Held, Leased::Released],
-                open: Some(Err("that folder does not exist here".into())),
+                open: Some(Err(NoTab::None("that folder does not exist here".into()))),
                 ..Script::default()
             },
             Outcome::EndedThere,
@@ -1406,6 +1600,15 @@ mod tests {
             let (k, t) = last(&s);
             assert_eq!(k, Kind::Failure, "{said}");
             assert!(t.contains(said), "{said}: {t}");
+            // each has its outcome, short: "not moved" only where nothing was sent to Claude there, and all of it on the hosts line
+            let short = s
+                .short
+                .as_deref()
+                .unwrap_or_else(|| panic!("no outcome: {t}"));
+            let untouched = want == Outcome::NotMoved && !said.contains("did not end");
+            let wanted = if untouched { NOT_MOVED } else { NOTHING_OPENED };
+            assert_eq!(short, wanted, "{said}");
+            fits_the_line(short);
             // after the end the person is told where it can go on, by hand there or here once released (audit M6)
             if want == Outcome::EndedThere && !said.contains("now") {
                 assert!(t.contains(&format!("claude --resume {ID}")), "{said}: {t}");
@@ -1488,6 +1691,25 @@ mod tests {
             assert_eq!(s.calls.contains(&"unmark"), back, "{look:?}: {:?}", s.calls);
             assert!(!s.calls.contains(&"close"), "{look:?}");
         }
+        // a tab that may have opened: not said that none did, where to look first, and then how it goes on
+        let mut s = Script {
+            leases: vec![Leased::Held, Leased::Released],
+            open: Some(Err(NoTab::Unsure(
+                "tmux here did not answer in time".into(),
+            ))),
+            ..Script::default()
+        };
+        assert_eq!(go(&plan(), &mut s), Outcome::Unanswered);
+        assert!(!s.calls.contains(&"unmark") && !s.calls.contains(&"close"));
+        assert_eq!(s.short.as_deref(), Some(MAYBE_OPENED));
+        fits_the_line(MAYBE_OPENED);
+        let t = last(&s).1;
+        assert!(
+            t.contains("may or may not have opened here") && t.contains("look for it here first"),
+            "{t}"
+        );
+        assert!(t.contains(&format!("claude --resume {ID}")), "{t}");
+        assert!(!t.contains("nothing was opened"), "{t}");
         // the good path asks nothing of the kind
         let mut s = Script {
             leases: vec![Leased::Held, Leased::Released],
@@ -1524,6 +1746,9 @@ mod tests {
             assert_eq!(go(&plan(), &mut s), Outcome::MovedLeft);
             let (k, t) = last(&s);
             assert_eq!(k, Kind::Result);
+            let short = s.short.as_deref().expect("an outcome");
+            assert!(short.starts_with("moved here, old tab"), "{short}");
+            fits_the_line(short);
             assert!(
                 t.starts_with("moved here, in infra; ") && t.contains(said),
                 "{t}"
@@ -1598,6 +1823,12 @@ mod tests {
         assert_eq!(bad(&|q| q.path = "relative".into()), None);
         assert_eq!(bad(&|q| q.group = Some("a#b".into())), None);
         assert_eq!(bad(&|q| q.client = "a\nb".into()), None);
+        assert_eq!(bad(&|q| q.works = Some(vec![1; 65])), None);
+        let unknown = Plan {
+            works: None,
+            ..p.clone()
+        };
+        assert_eq!(Plan::from_json(&unknown.to_json()), Some(unknown));
         let forged = p
             .to_json()
             .replace(ID, "0F8E2C1A-9B3D-4E5F-A6B7-C8D9E0F1A2B3");
@@ -1686,7 +1917,7 @@ mod tests {
             group: None,
             state: None,
         };
-        let q = question(&row, false);
+        let q = question(&row, false, Some(0));
         assert_eq!(
             q[0],
             "Move host-b · main:1 #(touch planted)? (in proj) here?"
@@ -1697,12 +1928,33 @@ mod tests {
         );
         assert!(!q.iter().any(|l| l.contains("Wait until it is done")));
         assert!(
-            question(&row, true)
+            question(&row, true, None)
                 .iter()
                 .any(|l| l.contains("Wait until it is done"))
         );
         // nothing for a person names a board, phase or ticket
-        for l in question(&row, true) {
+        let digit = |l: &str| l.contains(|c: char| c.is_ascii_digit());
+        // a number only where there is one, and in every case that background work ends there
+        let said = |n| question(&row, false, n)[2].clone();
+        assert!(said(Some(0)).starts_with("No command of its Claude still runs on host-b."));
+        assert!(
+            said(Some(1))
+                .starts_with("1 command of its Claude still runs on host-b and ends with it.")
+        );
+        assert!(
+            said(Some(3))
+                .starts_with("3 commands of its Claude still run on host-b and end with it.")
+        );
+        let unknown = said(None);
+        assert!(
+            unknown.contains("in the background on host-b ends with it") && !digit(&unknown),
+            "{unknown}"
+        );
+        // a sub-agent's own commands look the same: never called background ones where they are counted
+        for n in [0, 1, 3] {
+            assert!(!said(Some(n)).contains("background"), "{n}");
+        }
+        for l in question(&row, true, None) {
             for w in ["board", "phase", "ticket", "plan"] {
                 assert!(
                     !l.to_lowercase()

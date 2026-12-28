@@ -1,5 +1,6 @@
 //! Board 47's "missed" list: what the service showed as a toast or sent to the desktop, newest first, for the panel's `N`. In the service's
-//! memory only: a restart forgets it (DECISION d5e-missed).
+//! memory only: a restart forgets it (DECISION d5e-missed). Beside them what an action that ended out of sight said (Move here's outcome): the
+//! line shows it short, the panel all of it.
 
 use daneel_core::state::AgentState;
 use daneel_infra::notify::Kind;
@@ -24,12 +25,32 @@ pub struct Entry {
     pub at: i64,
     /// A poll saw the item out of `kind` since (answered, idle): the same kind again is a new event, not this one.
     pub left: bool,
+    /// Set: this is not the pane's state but what an action on it said, and only the panel's having shown it takes it away.
+    pub told: Option<Told>,
+}
+
+/// An outcome: `short` for a line, `whole` to be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told {
+    pub short: String,
+    pub whole: String,
 }
 
 pub struct List {
     next: u64,
     /// Newest first.
     items: Vec<Entry>,
+}
+
+impl Entry {
+    fn same_pane(&self, e: &Entry) -> bool {
+        self.host == e.host && self.server == e.server && self.pane == e.pane
+    }
+
+    /// The entry of that pane's state (`e`'s pane).
+    fn of_state(&self, e: &Entry) -> bool {
+        self.told.is_none() && self.same_pane(e)
+    }
 }
 
 pub fn kind_word(k: Kind) -> &'static str {
@@ -119,11 +140,8 @@ impl List {
 
     /// One entry per pane. The same event (that pane, that kind, never left since) keeps its entry, its id, its time and its place: a toast and
     /// the desktop notification ~10 s later both list one ask, and a list that moved under the panel's cursor sent Enter to another pane (F0).
-    pub fn add(&mut self, mut e: Entry) {
-        if let Some(o) = self
-            .items
-            .iter_mut()
-            .find(|o| o.host == e.host && o.server == e.server && o.pane == e.pane)
+    pub fn add(&mut self, e: Entry) {
+        if let Some(o) = self.items.iter_mut().find(|o| o.of_state(&e))
             && o.kind == e.kind
             && !o.left
         {
@@ -132,11 +150,22 @@ impl List {
             o.session = e.session;
             return;
         }
+        self.items.retain(|o| !o.of_state(&e));
+        self.insert(e);
+    }
+
+    /// What an action on that pane said, beside the pane's own entry and beside what an earlier one said, which is unread; the same words again
+    /// are one entry, the newer.
+    pub fn tell(&mut self, e: Entry) {
+        self.items
+            .retain(|o| o.told.is_none() || o.told != e.told || !o.same_pane(&e));
+        self.insert(e);
+    }
+
+    fn insert(&mut self, mut e: Entry) {
         self.next += 1;
         e.id = self.next;
         e.left = false;
-        self.items
-            .retain(|o| !(o.host == e.host && o.server == e.server && o.pane == e.pane));
         self.items.insert(0, e);
         self.items.truncate(MAX);
     }
@@ -156,7 +185,7 @@ impl List {
         }
         let server = r.server.as_ref().map(|s| (s.pid, s.start_time));
         self.items.retain_mut(|e| {
-            if e.host != host || Some(e.server) != server {
+            if e.told.is_some() || e.host != host || Some(e.server) != server {
                 return true;
             }
             let Some(p) = r.panes.iter().find(|p| p.pane_id == e.pane) else {
@@ -186,15 +215,18 @@ impl List {
             return;
         }
         self.items.retain(|e| {
-            !parsed
-                .iter()
-                .any(|&(h, p, s, n)| h == e.host && (p, s) == e.server && n == e.pane)
+            e.told.is_some()
+                || !parsed
+                    .iter()
+                    .any(|&(h, p, s, n)| h == e.host && (p, s) == e.server && n == e.pane)
         });
     }
 
-    /// Whether an entry belongs to a host that `local` does not call this machine's.
+    /// Whether an entry that a look at its pane takes away belongs to a host that `local` does not call this machine's.
     pub fn has_remote(&self, local: impl Fn(&str) -> bool) -> bool {
-        self.items.iter().any(|e| !local(&e.host))
+        self.items
+            .iter()
+            .any(|e| e.told.is_none() && !local(&e.host))
     }
 
     /// The entries the panel showed, by id.
@@ -226,6 +258,9 @@ impl List {
             self.items
                 .iter()
                 .map(|e| {
+                    let told = |f: fn(&Told) -> &str| {
+                        e.told.as_ref().map_or(Value::Null, |t| Value::from(f(t)))
+                    };
                     Value::object([
                         ("id", Value::Int(e.id as i64)),
                         ("host", Value::from(e.host.as_str())),
@@ -243,6 +278,8 @@ impl List {
                         ("kind", Value::from(kind_word(e.kind))),
                         ("at", Value::Int(e.at)),
                         ("now", Value::from(Self::now_in(e, reply_of(&e.host)))),
+                        ("short", told(|t| &t.short)),
+                        ("whole", told(|t| &t.whole)),
                     ])
                 })
                 .collect(),
@@ -378,7 +415,43 @@ pub(crate) mod tests {
             kind,
             at,
             left: false,
+            told: None,
         }
+    }
+
+    /// What an action said is not the pane's state: a look at the pane there (host-b's own client, a view here) and an ask of the same pane
+    /// leave it, a second outcome of that pane takes its place, and only the panel's clear takes it away. Negative: the pane's own entry
+    /// beside it goes with the look.
+    #[test]
+    fn what_an_action_said_stays_until_it_was_read() {
+        let told = |whole: &str| Entry {
+            told: Some(Told {
+                short: "nothing opened here".into(),
+                whole: whole.into(),
+            }),
+            ..entry("host-a", 1, Kind::Error, 20)
+        };
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Asks, 10));
+        l.tell(told("first"));
+        assert_eq!(l.len(), 2, "beside the pane's own");
+        l.add(entry("host-a", 1, Kind::Error, 30));
+        assert_eq!(l.len(), 2, "an error of the pane replaces its ask only");
+        l.seen("host-a", &reply(100, vec![pane(1, 4, "error", true)]));
+        assert_eq!(l.len(), 1);
+        l.seen_by_target(&["host-a/7-100/1"]);
+        assert!(!l.has_remote(|_| false), "no look is asked for it");
+        // another failure of that pane does not take the unread one away; the same words again are one entry
+        l.tell(told("second"));
+        l.tell(told("second"));
+        let whole: Vec<_> = l
+            .items
+            .iter()
+            .filter_map(|e| e.told.as_ref().map(|t| t.whole.as_str()))
+            .collect();
+        assert_eq!(whole, ["second", "first"]);
+        l.clear(&[l.items[0].id]);
+        assert_eq!(l.len(), 1, "each is cleared by itself");
     }
 
     #[test]

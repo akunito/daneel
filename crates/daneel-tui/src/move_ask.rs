@@ -32,7 +32,7 @@ fn style(fg: u32, bg: u32, attrs: u8) -> Style {
 }
 
 /// `text` in lines of at most `w` columns, at blanks where there are some.
-fn wrapped(text: &str, w: usize) -> Vec<String> {
+pub(crate) fn wrapped(text: &str, w: usize) -> Vec<String> {
     let w = w.max(8);
     let mut out = Vec::new();
     let mut line = String::new();

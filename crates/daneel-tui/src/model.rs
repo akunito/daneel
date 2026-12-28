@@ -460,6 +460,8 @@ pub struct Panel {
         std::time::Instant,
     )>,
     pub(crate) missed_top: usize,
+    /// The chosen outcome's text, where it is cut: the entry's id, the first line drawn, and how many each drawing shows and leaves below.
+    pub(crate) missed_text: Reading,
     /// `E`: the sessions the service saw end, in the queue's place.
     pub(crate) ended_open: bool,
     /// Newest first: host and entry, as indexes into `hosts`.
@@ -550,6 +552,7 @@ impl Panel {
             missed_cur: Cursor::default(),
             acted: None,
             missed_top: 0,
+            missed_text: Reading::default(),
             ended_open: false,
             ended_rows: Vec::new(),
             ended_cur: Cursor::default(),
@@ -1655,7 +1658,10 @@ impl Panel {
                 |on| {
                     rows.iter().position(|&(h, m)| {
                         let (h, e) = (&hosts[h], &hosts[h].missed[m]);
-                        e.pane == on.pane && Some(e.server) == on.server && h.name == on.host
+                        e.pane == on.pane
+                            && Some(e.server) == on.server
+                            && h.name == on.host
+                            && on.order == outcome_id(e)
                     })
                 },
                 |at| rows.len().checked_sub(1).map(|last| at.min(last)),
@@ -1667,6 +1673,8 @@ impl Panel {
     fn missed_choose(&mut self, at: usize) {
         let on = self.missed_rows.get(at).map(|&r| missed_id(&self.hosts, r));
         self.missed_cur.choose(at, on);
+        // until it is drawn: the next key is another entry's
+        self.missed_text = Reading::default();
     }
 
     pub(crate) fn missed_show(&mut self) {
@@ -1677,6 +1685,7 @@ impl Panel {
         self.missed_seen.clear();
         self.missed_cur = Cursor::default();
         self.missed_top = 0;
+        self.missed_text = Reading::default();
         self.missed_arrange();
     }
 
@@ -1715,6 +1724,16 @@ impl Panel {
             Some(Do::Open) => return self.missed_go(),
             Some(Do::Help) => {
                 self.help = true;
+                return Then::Stay;
+            }
+            // a text that is cut is read to its end, and back to its start, before the next entry
+            Some(Do::Down) if self.missed_text.below > 0 => {
+                self.missed_text.top += self.missed_text.shown;
+                return Then::Stay;
+            }
+            Some(Do::Up) if self.missed_text.top > 0 => {
+                let t = &mut self.missed_text;
+                t.top = t.top.saturating_sub(t.shown.max(1));
                 return Then::Stay;
             }
             Some(Do::Down) => (at + 1).min(last),
@@ -1892,9 +1911,23 @@ fn missed_id(hosts: &[HostPanes], (h, m): (usize, usize)) -> Id {
         host: h.name.clone(),
         server: Some(e.server),
         pane: e.pane,
-        order: None,
+        order: outcome_id(e),
         folder: None,
     }
+}
+
+/// Where one is in a text that has not room for all of it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Reading {
+    pub(crate) id: u64,
+    pub(crate) top: usize,
+    pub(crate) shown: usize,
+    pub(crate) below: usize,
+}
+
+/// An outcome's entry is beside the pane's own: told apart by its id.
+fn outcome_id(e: &daneel_client::panel::Missed) -> Option<String> {
+    (!e.whole.is_empty()).then(|| e.id.to_string())
 }
 
 fn id_of(hosts: &[HostPanes], inbox: &[Waiting], folders: &[Folder], l: &Line) -> Option<Id> {

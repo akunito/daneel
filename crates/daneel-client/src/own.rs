@@ -631,8 +631,9 @@ pub(crate) fn move_open(
     config: &Config,
     sync: &str,
     plan: &crate::move_here::Plan,
-) -> Result<String, std::borrow::Cow<'static, str>> {
-    let real = continue_folder(config, &plan.path)?;
+) -> Result<String, crate::move_here::NoTab> {
+    use crate::move_here::NoTab;
+    let real = continue_folder(config, &plan.path).map_err(NoTab::None)?;
     let argv = crate::folder::tab_argv(
         &plan.session,
         &real,
@@ -641,17 +642,41 @@ pub(crate) fn move_open(
         &plan.id,
         &crate::continue_here::tab_end(),
     )
-    .ok_or("that folder's name is not UTF-8 here")?;
+    .ok_or(NoTab::None("that folder's name is not UTF-8 here".into()))?;
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let pane = local_tmux(config, &args, DEADLINE).ok_or("tmux did not open the tab")?;
-    let pane = pane.trim().to_owned();
-    if !pane.starts_with('%') {
-        return Err("tmux did not say which tab it opened".into());
-    }
+    let pane = opened_pane(daneel_transport::local_tmux_finished(
+        config, &args, DEADLINE,
+    ))?;
     if let Some(name) = plan.group.as_deref().filter(|g| crate::group::name_ok(g)) {
         continue_in_group(config, &plan.client, &pane, name, "move");
     }
     Ok(pane)
+}
+
+/// The pane of `tab_argv`'s call. new-window comes first in it and says its pane at once: a pane said is open whatever failed after it, and a tmux
+/// that failed without one opened nothing. One that was not done in time still opens it once it goes on (local.rs `tmux`).
+fn opened_pane(
+    ran: Result<daneel_transport::Finished, daneel_transport::RunError>,
+) -> Result<String, crate::move_here::NoTab> {
+    use crate::move_here::NoTab;
+    use daneel_transport::RunError;
+    let f = match ran {
+        Ok(f) => f,
+        Err(RunError::Spawn(e)) => return Err(NoTab::None(format!("tmux: {e}").into())),
+        Err(RunError::Timeout) => {
+            return Err(NoTab::Unsure("tmux here did not answer in time".into()));
+        }
+        Err(_) => return Err(NoTab::Unsure("tmux's answer could not be read".into())),
+    };
+    let said = String::from_utf8_lossy(&f.stdout);
+    let pane = said.trim();
+    if pane.starts_with('%') {
+        Ok(pane.to_owned())
+    } else if f.status.success() {
+        Err(NoTab::Unsure("tmux did not say which tab it opened".into()))
+    } else {
+        Err(NoTab::None("tmux refused to open the tab".into()))
+    }
 }
 
 /// Fork here: a new conversation from that session's, in a new tab on this machine, whatever the parent is (closed, open here or open on
@@ -2246,6 +2271,64 @@ pub fn tell(config: &Config, client: &str, kind: crate::toast::Kind, subject: &s
     say(config, client, &[], &what);
 }
 
+/// The outcome of something that ended out of the person's sight (Move here): `short` on the hosts line, with the panel's key for the rest, and
+/// `whole` in the panel's missed list, where it stays until it was read. Without a service that keeps it, all of it in the toast, the
+/// outcome first.
+pub fn tell_outcome(
+    config: &Config,
+    client: &str,
+    kind: crate::toast::Kind,
+    subject: &str,
+    at: &crate::OutcomeAt<'_>,
+    short: &str,
+    whole: &str,
+) {
+    let what = if keep_outcome(
+        config,
+        at,
+        kind == crate::toast::Kind::Failure,
+        short,
+        whole,
+    ) {
+        outcome_line(short, missed_key(config))
+    } else {
+        format!("{short}: {whole}")
+    };
+    tell(config, client, kind, subject, &what);
+}
+
+/// `whole` into the missed list alone; whether a service took it.
+pub(crate) fn keep_outcome(
+    config: &Config,
+    at: &crate::OutcomeAt<'_>,
+    failed: bool,
+    short: &str,
+    whole: &str,
+) -> bool {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .is_some_and(|r| crate::told(config, &r, at, failed, short, whole).is_ok())
+}
+
+/// The panel's key for its missed list; empty: it has none.
+fn missed_key(config: &Config) -> &str {
+    config
+        .keys
+        .all()
+        .find(|(n, _)| *n == "missed")
+        .and_then(|(_, k)| k.first())
+        .map_or("", String::as_str)
+}
+
+/// A toast has 45 cells of text: the outcome is at most 30 of them.
+pub(crate) fn outcome_line(short: &str, key: &str) -> String {
+    if key.is_empty() {
+        format!("{short} · panel: why")
+    } else {
+        format!("{short} · panel {key}: why")
+    }
+}
+
 fn say(config: &Config, client: &str, how: &[&str], what: &str) {
     let argv = said(client, how, what);
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
@@ -2267,6 +2350,33 @@ fn said(client: &str, how: &[&str], what: &str) -> Vec<String> {
 /// with `-` or the text end in `;` (audit D3 L5).
 fn message(what: &str) -> String {
     daneel_transport::last_arg(&drawn(what, 0)).into_owned()
+}
+
+#[cfg(test)]
+#[test]
+fn a_tab_that_may_have_opened_is_not_said_not_to_have() {
+    use crate::move_here::NoTab;
+    use daneel_transport::{Finished, RunError};
+    use std::os::unix::process::ExitStatusExt as _;
+    let ran = |code: i32, out: &str| {
+        opened_pane(Ok(Finished {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: out.into(),
+            stderr: Vec::new(),
+        }))
+    };
+    assert_eq!(ran(0, "%7\n"), Ok("%7".to_owned()));
+    // new-window worked, a set-option after it did not
+    assert_eq!(ran(1, "%7\n"), Ok("%7".to_owned()));
+    assert!(matches!(ran(1, ""), Err(NoTab::None(_))));
+    assert!(matches!(ran(0, ""), Err(NoTab::Unsure(_))));
+    let failed = |e| opened_pane(Err(e));
+    assert!(matches!(failed(RunError::Timeout), Err(NoTab::Unsure(_))));
+    assert!(matches!(failed(RunError::TooLarge), Err(NoTab::Unsure(_))));
+    assert!(matches!(
+        failed(RunError::Spawn(std::io::Error::other("no"))),
+        Err(NoTab::None(_))
+    ));
 }
 
 #[cfg(test)]

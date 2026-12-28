@@ -1,7 +1,7 @@
 //! This machine: its own agent, which is built in, and its tmux server.
 
 use crate::agent;
-use crate::run::{RunError, run};
+use crate::run::{Finished, RunError, run};
 use crate::ssh::{MAX_ANSWER, answer};
 use daneel_core::config::Config;
 use daneel_core::{Code, Error};
@@ -224,6 +224,22 @@ pub fn tmux_input(
 /// does what it was asked once it goes on, even if the client that asked was killed (measured on 3.7b).
 pub fn tmux(config: &Config, args: &[&str], deadline: Duration) -> Option<String> {
     tmux_at(&socket(config)?, args, deadline)
+}
+
+/// [`tmux`] with how it went, for a caller that must know whether what it asked may have been done.
+pub fn tmux_finished(
+    config: &Config,
+    args: &[&str],
+    deadline: Duration,
+) -> Result<Finished, RunError> {
+    let socket = socket(config)
+        .ok_or_else(|| RunError::Spawn(std::io::Error::other("no tmux server is running here")))?;
+    let mut c = Command::new("tmux");
+    c.args(["-N", "-u", "-S"])
+        .arg(socket)
+        .args(args)
+        .env_remove("TMUX");
+    run(&mut c, deadline, 64 << 10)
 }
 
 /// [`tmux`] for a server named by its socket.

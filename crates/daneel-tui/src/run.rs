@@ -1163,13 +1163,7 @@ pub fn run(
     };
     a.plan.does = does;
     if let Err(why) = daneel_client::move_here::start(&a.plan, config_file) {
-        own::tell(
-            &mine,
-            &a.plan.client,
-            daneel_client::toast::Kind::Failure,
-            "move",
-            &format!("not moved: {why}"),
-        );
+        daneel_client::move_here::not_started(&mine, &a.plan, &why);
     }
     result
 }

@@ -1,6 +1,6 @@
 //! docs/img/panel.png is what it should look like.
 
-use crate::model::{Line, Panel, Peek, STATES, queued, rank, says};
+use crate::model::{Line, Panel, Peek, Reading, STATES, queued, rank, says};
 use daneel_client::panel::{Health, HostPanes, PaneRow, Usage, waits};
 use daneel_core::theme;
 use daneel_i18n::panelview as pv;
@@ -1076,11 +1076,51 @@ impl Panel {
             return;
         }
         let tall = if w < 56 { 2 } else { 1 };
-        let room = body / tall;
+        let at = self.missed_cur.at().min(n - 1);
+        // the chosen one's outcome (Move here's), whole, under the list, which keeps at least its row
+        let (h, m) = self.missed_rows[at];
+        let whole = match self.hosts[h].missed[m].whole.as_str() {
+            "" => Vec::new(),
+            t => crate::move_ask::wrapped(t, w.saturating_sub(2)),
+        };
+        let under = match whole.len() {
+            0 => 0,
+            l => (l + 1).min(body.saturating_sub(tall)),
+        };
+        let shown = under.saturating_sub(1);
+        let e = self.hosts[h].missed[m].id;
+        let mut text = std::mem::take(&mut self.missed_text);
+        if text.id != e {
+            text = Reading { id: e, ..text };
+            text.top = 0;
+        }
+        text.top = text.top.min(whole.len().saturating_sub(shown));
+        text.shown = shown;
+        // no line fits: nothing to go on in
+        text.below = if shown == 0 {
+            0
+        } else {
+            whole.len() - text.top - shown
+        };
+        self.missed_text = text;
+        if shown > 0 {
+            rule(f, above + body - under);
+            if text.below > 0 {
+                let more = format!(" {} ", pv::MORE_BELOW.fill(&[&text.below.to_string()]));
+                let x = w.saturating_sub(daneel_term::columns(&more) + 1);
+                f.put(x, above + body - under, &more, faint_style(), w - x);
+            }
+            for (i, l) in whole.iter().skip(text.top).take(shown).enumerate() {
+                let y = above + body - under + 1 + i;
+                f.put(1, y, l, text_style(), w.saturating_sub(2));
+            }
+        }
+        // its end drawn; keys of one batch may have passed a page that was never shown
+        let read = shown > 0 && text.below == 0;
+        let room = (body - under) / tall;
         if room == 0 {
             return;
         }
-        let at = self.missed_cur.at().min(n - 1);
         // a page is entries, as `missed_key` steps them
         self.page = room;
         self.missed_top = self.missed_top.min(at).max((at + 1).saturating_sub(room));
@@ -1106,8 +1146,8 @@ impl Panel {
         {
             let y = above + (row - self.missed_top) * tall;
             let e = &self.hosts[h].missed[m];
-            // drawn is shown: only these are cleared when the list is left
-            if !self.missed_seen.contains(&e.id) {
+            // drawn is shown: only these are cleared when the list is left; an outcome once its end was drawn
+            if (e.whole.is_empty() || (row == at && read)) && !self.missed_seen.contains(&e.id) {
                 self.missed_seen.push(e.id);
             }
             let sel = row == at;
@@ -1126,13 +1166,14 @@ impl Panel {
                 _ => marks()[2],
             };
             f.put(9, y, glyph, style, 1);
-            let name = if e.now == "gone" {
+            let name = if e.now == "gone" && e.whole.is_empty() {
                 faint_style()
             } else {
                 head_style()
             };
             let place = &places[row - self.missed_top];
             let words = match e.now.as_str() {
+                _ if !e.whole.is_empty() => e.short.clone(),
                 "gone" => pv::GONE_AFTER.fill(&[&e.kind]).to_string(),
                 now if now == e.kind => e.kind.clone(),
                 now => pv::NOW_AFTER.fill(&[&e.kind, &now]).to_string(),
@@ -4031,6 +4072,92 @@ mod tests {
         assert_eq!(e.key(Key::Char('N')), Then::Stay);
         assert_eq!(e.key(Key::Esc), Then::Stay);
         assert!(!e.missed_open);
+    }
+
+    /// An outcome in the list (Move here's) says it short on its line and whole under the list while it is the chosen one, whatever the width;
+    /// it is seen, and cleared, only once all of it was drawn: not from a row that was not chosen, nor from a body too low for it.
+    #[test]
+    fn an_outcome_is_read_whole_under_the_list_and_cleared_only_then() {
+        use crate::model::Then;
+        use daneel_term::Key;
+        let whole = "host-b did not answer: Claude may or may not have ended there; nothing was opened here; it can go on on host-b with `claude --resume 0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3` there, or here with Continue here once host-b has released it";
+        // the pane of the newest entry, which has one of its own too; a little older than that
+        let more = MISSED.replacen(
+            r#""missed": ["#,
+            &format!(r#""missed": [{{"id":10,"host":"host-b","server":{{"pid":11,"start_time":101}},"pane":0,"window":0,"name":"agent","kind":"error","at":1800031100,"now":"gone","short":"nothing opened here","whole":"{whole}"}},"#),
+            1,
+        );
+        assert_ne!(more, MISSED, "the fixture has the field as written here");
+        let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        for (w, h) in [(180, 30), (80, 24), (50, 24)] {
+            let mut p = with(&more);
+            p.key(Key::Char('N'));
+            let t = text(&mut p, w, h);
+            assert!(t.contains("nothing opened here"), "{w}: {t}");
+            assert!(!t.contains("may or may not"), "not the chosen one: {t}");
+            assert!(!p.missed_shown().contains(&10), "{w}");
+            let at = p
+                .missed_rows
+                .iter()
+                .position(|&(h, m)| p.hosts[h].missed[m].id == 10);
+            for _ in 0..at.expect("listed") {
+                p.key(Key::Down);
+            }
+            // too low for all of it: not read
+            let _ = text(&mut p, w, 3);
+            assert!(!p.missed_shown().contains(&10), "{w}: cut");
+            let t = text(&mut p, w, h);
+            assert!(flat(&t).contains(whole), "{w}: {t}");
+            // the next answer leaves it chosen, though its pane has another entry
+            p.news(
+                from_wire(&daneel_json::parse(&more).expect("JSON")).expect("an answer"),
+                0,
+            );
+            let t = text(&mut p, w, h);
+            assert!(flat(&t).contains(whole), "{w}: {t}");
+            let Then::MissedDone(ids) = p.key(Key::Esc) else {
+                panic!("the clear");
+            };
+            assert!(ids.contains(&10), "{w}");
+        }
+        // a small popup: it is cut with a sign, ↓ goes on in it before it goes to the next entry, and its end read is read
+        let mut cut = 0;
+        for h in 8..16 {
+            let mut p = with(&more);
+            p.key(Key::Char('N'));
+            let row = p
+                .missed_rows
+                .iter()
+                .position(|&(h, m)| p.hosts[h].missed[m].id == 10);
+            let at = row.expect("listed");
+            for _ in 0..at {
+                p.key(Key::Down);
+            }
+            let mut t = text(&mut p, 50, h);
+            let mut seen = String::new();
+            for _ in 0..20 {
+                seen.push_str(&t);
+                if p.missed_shown().contains(&10) {
+                    break;
+                }
+                let sign = t
+                    .split("↓ ")
+                    .skip(1)
+                    .any(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+                assert!(sign, "no sign of the rest at {h}: {t}");
+                cut += 1;
+                p.key(Key::Down);
+                t = text(&mut p, 50, h);
+                assert_eq!(p.missed_cur.at(), at, "{h}: {t}");
+            }
+            assert!(p.missed_shown().contains(&10), "{h}: {t}");
+            for word in whole.split(' ') {
+                assert!(seen.contains(word), "{h}: {word} not shown: {seen}");
+            }
+            p.key(Key::Down);
+            assert_eq!(p.missed_cur.at(), at + 1, "{h}");
+        }
+        assert!(cut > 0, "no height cut it");
     }
 
     /// ⏎ goes to the pane as the queue's ⏎ does (here: a tab; another machine's: a view), and says so when the pane is gone.

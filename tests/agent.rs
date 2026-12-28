@@ -2385,6 +2385,7 @@ fn the_forced_key_never_marks_or_renames() {
         "x end-agent abc",
         "x close-moved abc",
         "x unmark-moved abc",
+        "x move-works abc",
         "daneel-agent group 1-1 set 0 abc",
         "daneel-agent group 1-1 clear 0 abc",
     ];
@@ -4063,6 +4064,7 @@ fn a_frozen_server_holds_up_no_verb_a_person_starts() {
         vec!["end-agent", &server, pane, SID, "nonce0001", "2"],
         vec!["close-moved", &server, pane, SID, "nonce0001"],
         vec!["unmark-moved", &server, pane, "nonce0001"],
+        vec!["move-works", &server, pane, SID],
     ]
     .into_iter()
     .map(|v| v.into_iter().map(str::to_owned).collect())
@@ -4774,6 +4776,109 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What Claude runs in the background, for Move's question: its children that lead a group of their own and write to `…/tasks/ID.output`, or
+/// whose argv names Claude's shell snapshot; a child in its own group is a server of its own and not counted; one of neither kind (a hook that
+/// stays) makes it `unsure`, never a number. end-agent with the question's list refuses once another one runs, sends no TERM and leaves no
+/// mark; one that ended meanwhile is no reason to refuse. Negatives: the same list with nothing new ends it, and five words (a client of
+/// before) compare nothing.
+#[test]
+fn move_works_counts_what_ends_with_claude_and_a_new_one_refuses_the_end() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-works");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let dir = std::path::Path::new(s.sock()).with_extension("works");
+    std::fs::create_dir_all(dir.join("tasks")).expect("mkdir");
+    // each file asks the stand-in for one child, and goes once it runs; `less` ends the last one
+    let stand = daneel_lab::as_agent_in(
+        &dir,
+        &format!(
+            "cd '{}'; k=; trap 'kill $k; exit 0' TERM; sleep 600 & k=$!\n\
+             while :; do\n\
+             if [ -e work ]; then set -m; sleep 600 >tasks/b$RANDOM.output & set +m; k=\"$k $!\"; last=$!; rm work; fi\n\
+             if [ -e argv ]; then set -m; sh -c 'while :; do sleep 0.2; done' /x/shell-snapshots/snapshot-1.sh >/dev/null & set +m; k=\"$k $!\"; last=$!; rm argv; fi\n\
+             if [ -e hook ]; then set -m; sleep 600 >/dev/null & set +m; k=\"$k $!\"; last=$!; rm hook; fi\n\
+             if [ -e less ]; then kill $last; wait $last; rm less; fi\n\
+             sleep 0.05; done 2>/dev/null",
+            dir.display()
+        ),
+    );
+    s.ok(&["new-window", "-t", "lab:1", &stand]);
+    let p = s.ok(&["display-message", "-p", "-t", "lab:1", "#{pane_id}"]);
+    let p = p.trim().trim_start_matches('%').to_owned();
+    let pane = format!("%{p}");
+    for (k, v) in [("@claude_session", SID), ("@claude", "done")] {
+        s.ok(&["set-option", "-p", "-t", &pane, k, v]);
+    }
+    let ask = |what: &str| {
+        std::fs::write(dir.join(what), "").expect("write");
+        until(what, W, E, || {
+            if dir.join(what).exists() {
+                Err("not yet".to_owned())
+            } else {
+                Ok(())
+            }
+        });
+    };
+    let works = || mark(s.sock(), &["move-works", id, &p, SID]);
+    until("the stand-in without background work", W, E, || {
+        let r = works();
+        if r == (Some(0), "OK works -\n".into()) {
+            Ok(())
+        } else {
+            Err(format!("{r:?}"))
+        }
+    });
+    let list = || {
+        let (code, out) = works();
+        assert_eq!(code, Some(0), "{out}");
+        out.strip_prefix("OK works ")
+            .unwrap_or_else(|| panic!("no list: {out}"))
+            .trim()
+            .to_owned()
+    };
+    ask("work");
+    ask("argv");
+    let two = list();
+    assert_eq!(two.split(',').count(), 2, "{two}");
+    // a child of no known kind that stays: no number
+    ask("hook");
+    assert_eq!(works(), (Some(0), "OK unsure\n".into()));
+    let end = |l: &str| mark(s.sock(), &["end-agent", id, &p, SID, "nonce0041", "5", l]);
+    let refused = (Some(0), "NO works_changed\n".to_owned());
+    assert_eq!(end(&two), refused);
+    ask("less");
+    assert_eq!(list(), two);
+    // one the person was not told of
+    ask("work");
+    let three = list();
+    assert_eq!(three.split(',').count(), 3, "{three}");
+    assert_eq!(end(&two), refused);
+    assert_eq!(end("-"), refused);
+    let marked = s.ok(&["show-options", "-pqv", "-t", &pane, "@daneel_moving"]);
+    assert_eq!(marked.trim(), "");
+    // while it works what it waits for looks the same: no count; another session: none of its business
+    s.ok(&["set-option", "-p", "-t", &pane, "@claude", "busy"]);
+    assert_eq!(works(), (Some(0), "NO working\n".into()));
+    s.ok(&["set-option", "-p", "-t", &pane, "@claude", "done"]);
+    assert_eq!(
+        mark(
+            s.sock(),
+            &["move-works", id, &p, "00000000-0000-4000-8000-000000000000"]
+        ),
+        (Some(0), "NO not_that_session\n".into())
+    );
+    for bad in ["1 2", "", "x"] {
+        assert_eq!(end(bad).0, Some(2), "{bad:?}");
+    }
+    // one fewer than the person said yes to: it ends
+    ask("less");
+    assert_eq!(end(&three), (Some(0), "OK ended\n".into()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Move's close-moved: the tab a move left closes only under that move's mark, as the window's only pane, dead (or running nothing under
 /// its shell), its session id empty or that one; else it is left, its mark and remain-on-exit given back.
 #[test]
@@ -5115,6 +5220,42 @@ while :; do sleep 0.1; done
         mark(b.sock(), &["end-agent", id, &p1, SID, "nonce0013", "2"]),
         (Some(0), "NO at_it\n".into())
     );
+    // someone who comes to that tab while the agent counts what runs there (its `ps -ww`): who is at it is the last look before the mark
+    b.ok(&["select-window", "-t", "lab:0"]);
+    let shim = dir.join("shim");
+    std::fs::create_dir_all(&shim).expect("mkdir");
+    let path = std::env::var_os("PATH").expect("PATH");
+    let real = |name: &str| {
+        std::env::split_paths(&path)
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
+            .expect("on PATH")
+    };
+    daneel_lab::write_program(
+        &shim.join("ps"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in *' -ww '*) : >'{}'; '{}' -S '{}' select-window -t lab:1 ;; esac\nexec '{}' \"$@\"\n",
+            shim.join("counted").display(),
+            real("tmux").display(),
+            b.sock(),
+            real("ps").display()
+        ),
+    );
+    let o = Command::new("sh")
+        .arg(AGENT)
+        .args(["end-agent", id, &p1, SID, "nonce0018", "2", "-"])
+        .env_clear()
+        .env(
+            "PATH",
+            std::env::join_paths(std::iter::once(shim.clone()).chain(std::env::split_paths(&path)))
+                .expect("PATH"),
+        )
+        .env("LC_ALL", "C.UTF-8")
+        .env("DANEEL_TMUX_SOCKET", b.sock())
+        .output()
+        .expect("spawn agent");
+    assert!(shim.join("counted").exists(), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "NO at_it\n", "{o:?}");
     // close-moved under the same client: a dead tab with the move's mark is left, its mark given back
     b.ok(&[
         "set-option",
