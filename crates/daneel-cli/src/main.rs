@@ -43,7 +43,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   group fold NAME         fold the group on this desktop; group unfold NAME
   group close|restart NAME  ask, on a client of the group's session (this one, else the last active), whether to close or restart its tabs,
                           as the bar's menu does; nothing is done without a person's yes there, and with no client it refuses (--json too)
-  group seen|snooze NAME  mark its done tabs seen, take the ones that ask off the queue for snooze.minutes (--json too)
+  group seen|snooze NAME  mark its done tabs seen, take the ones that ask off the queue for snooze.minutes, on every machine that has the
+                          group (--json too)
   group export NAME [--format txt|md|ansi]  a file of each of its tabs in export.dir, as a tab's Export as ▸ (--json too)
   group side NAME         its 2 to 4 tabs of this machine (4 panes at most) joined into the first one's tab, tiled, as the bar's Show side by
                           side in one tab: nothing is closed but their emptied windows, views are left out (--json too)

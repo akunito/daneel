@@ -560,4 +560,4 @@ pub fn panel_group(
 
 #[cfg(test)]
 #[path = "far_tests.rs"]
-mod tests;
+pub(super) mod tests;

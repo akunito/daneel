@@ -12,6 +12,13 @@
 //! session's latest client; with `--select` on the client whose selection it is. With no client, or a menu or popup open on it, they refuse
 //! and say why, and no question is left open by a refusal. This guards against a slip (a person's stray key, an assistant's guess); it is
 //! no boundary against a program of the same user, which can close a tab, or run what the yes runs, by itself.
+//!
+//! Other machines: by a group's name the door also takes the group's sessions on every other machine as this machine's service lists them
+//! (`far_keys`: one a tab, by the pane the item holds for), and with `--select` the chosen remote pills; each is listed with its machine. Seen reaches
+//! them as the bar's Mark seen does (their agents' `seen`, over the person's own login), Snooze as the bar's Snooze (this machine's service
+//! keeps the list); close, restart, export and side leave them and say so (only that machine's own bar ends or moves its processes). Without
+//! the service's listing nothing of theirs is known: this machine's part is done all the same, and the answer says the others were not
+//! checked (`far_checked`), as nothing is split by it (a rename, which would split the group, refuses then: far.rs `everywhere`).
 
 use super::{Tab, Verb, holds};
 use daneel_core::config::Config;
@@ -74,12 +81,200 @@ pub struct Done {
     pub data: Value,
 }
 
+/// Other machines' sessions of what the door acts on (bar_menu `far_of`, with their states as the service has them). `checked`: false where
+/// other machines are configured and the service gave no listing. `quiet`: the machines whose listing the service no longer believes
+/// (`HostPanes::counts`, as the bar's Mark seen skips them): their sessions are said and not asked.
+struct Elsewhere {
+    far: Vec<super::Far>,
+    checked: bool,
+    quiet: Vec<String>,
+}
+
+const NONE_ELSEWHERE: Elsewhere = Elsewhere {
+    far: Vec::new(),
+    checked: true,
+    quiet: Vec::new(),
+};
+
+/// Why an unchecked one is left, or the door says it checked none.
+const UNCHECKED: &str = "the service does not answer: other machines were not checked";
+
+/// Whether `act` holds for that pane of another machine, as the service lists it: Mark seen a done one, Snooze one that asks and is not
+/// snoozed (the bar's rules for a remote pill).
+fn holds_far(act: Act, p: &crate::panel::PaneRow) -> bool {
+    use daneel_core::state::AgentState as S;
+    match act {
+        Act::Seen => matches!(p.state, Some(S::Done)),
+        Act::Snooze => matches!(p.state, Some(S::Blocked(_))) && p.snoozed == 0,
+        _ => false,
+    }
+}
+
+/// A tab there: its window (`PaneRow::tab`); a service that sends no tab makes each pane one.
+fn tab_of(p: &crate::panel::PaneRow) -> i64 {
+    if p.tab >= 0 { p.tab } else { -1 - p.pane_id }
+}
+
+/// The machine, server and tab there of a key, as `hosts` lists it.
+fn tab_at<'h>(hosts: &'h [crate::panel::HostPanes], key: &str) -> Option<(&'h str, i64, i64, i64)> {
+    let (host, server, pane) = crate::remote::key_parts(key)?;
+    let h = hosts.iter().find(|h| h.name == host)?;
+    let s = h.server?;
+    if format!("{}-{}", s.pid, s.start_time) != server {
+        return None;
+    }
+    let p = h.panes.iter().find(|p| p.pane_id == i64::from(pane))?;
+    Some((h.name.as_str(), s.pid, s.start_time, tab_of(p)))
+}
+
+/// The keys (`HOST/SERVER/PANE`) the door takes on other machines, one a tab: by a group's name each tab of the group on an enabled other
+/// machine with a server, as `hosts` lists them, by the pane that `act` holds for, else its first listed (a tab says the state that needs
+/// you most of all its panes: its first pane alone missed an agent in a second one, audit); with a selection, its chosen keys. A tab that a
+/// view tab here shows (`views`: the panes they target, as tab_pane gives them) is left out whichever of its panes the view targets: the
+/// view's own tab acts for it, once.
+fn far_keys(
+    config: &Config,
+    hosts: Option<&[crate::panel::HostPanes]>,
+    act: Act,
+    group: Option<&str>,
+    chosen: &[String],
+    views: &[String],
+) -> Vec<String> {
+    let Some(hosts) = hosts else {
+        // nothing is known there: a selection's keys are said as unchecked, a group's are none
+        return match group {
+            Some(_) => Vec::new(),
+            None => chosen
+                .iter()
+                .filter(|k| !views.contains(k))
+                .cloned()
+                .collect(),
+        };
+    };
+    let viewed: Vec<(&str, i64, i64, i64)> =
+        views.iter().filter_map(|k| tab_at(hosts, k)).collect();
+    let Some(name) = group else {
+        return chosen
+            .iter()
+            .filter(|k| !views.contains(k) && tab_at(hosts, k).is_none_or(|t| !viewed.contains(&t)))
+            .cloned()
+            .collect();
+    };
+    let mut keys = Vec::new();
+    for h in hosts {
+        let Some(s) = h.server else { continue };
+        if !config.enabled_hosts().any(|c| c.name == h.name && !c.local) {
+            continue;
+        }
+        let mut taken: Vec<i64> = Vec::new();
+        for p in h.panes.iter().filter(|p| p.group.as_deref() == Some(name)) {
+            let tab = tab_of(p);
+            if taken.contains(&tab) || viewed.contains(&(h.name.as_str(), s.pid, s.start_time, tab))
+            {
+                continue;
+            }
+            taken.push(tab);
+            let pick = h
+                .panes
+                .iter()
+                .find(|q| tab_of(q) == tab && holds_far(act, q))
+                .unwrap_or(p);
+            let Ok(pane) = u32::try_from(pick.pane_id) else {
+                continue;
+            };
+            keys.push(format!("{}/{}-{}/{pane}", h.name, s.pid, s.start_time));
+        }
+    }
+    keys
+}
+
+/// Other machines' sessions of a group's name or a selection's keys, for `act`. The view tabs among `sessions` are read only where another
+/// machine is configured and something is asked there.
+fn elsewhere(
+    config: &Config,
+    runtime: Option<&std::path::Path>,
+    act: Act,
+    group: Option<&str>,
+    chosen: &[String],
+    sessions: &[(String, Vec<Tab>)],
+) -> Elsewhere {
+    if !config.enabled_hosts().any(|h| !h.local) || (group.is_none() && chosen.is_empty()) {
+        return NONE_ELSEWHERE;
+    }
+    let views = viewed(config, sessions);
+    let hosts = super::far_hosts(config, runtime);
+    let keys = far_keys(config, hosts.as_deref(), act, group, chosen, &views);
+    let quiet = hosts
+        .iter()
+        .flatten()
+        .filter(|h| !h.counts())
+        .map(|h| h.name.clone())
+        .collect();
+    Elsewhere {
+        far: super::far_of(config, &keys, hosts.as_deref()),
+        checked: hosts.is_some(),
+        quiet,
+    }
+}
+
+/// The panes that this machine's view tabs among `sessions` show, as keys.
+fn viewed(config: &Config, sessions: &[(String, Vec<Tab>)]) -> Vec<String> {
+    sessions
+        .iter()
+        .flat_map(|(_, tabs)| tabs)
+        .filter(|t| !t.machine.is_empty())
+        .filter_map(|t| crate::own::tab_pane(config, &format!("@{}", t.id)).ok())
+        .map(|(host, server, pane)| format!("{host}/{server}/{pane}"))
+        .collect()
+}
+
+/// What a result says of another machine's session: its machine as shown, then `SESSION:WINDOW NAME` there.
+fn far_json(f: &super::Far) -> (String, Vec<(String, Value)>) {
+    let machine = crate::remote::key_parts(&f.key).map_or("", |k| k.0);
+    let shown = if f.named.is_empty() {
+        f.label.clone()
+    } else {
+        format!("{} {}", f.label, f.named)
+    };
+    let o = vec![
+        ("machine".to_owned(), Value::from(machine)),
+        ("label".to_owned(), Value::from(f.label.as_str())),
+        ("key".to_owned(), Value::from(f.key.as_str())),
+        ("named".to_owned(), Value::from(f.named.as_str())),
+    ];
+    (shown, o)
+}
+
+/// Other machines' sessions left by close, restart, export and side, each said: the lines of the text and the JSON's.
+fn far_left(act: Act, e: &Elsewhere, text: &mut String) -> Vec<Value> {
+    let why = match act {
+        Act::Close => "another machine's session: not closed from here",
+        Act::Restart => "another machine's session: not restarted from here",
+        Act::Export(_) => "another machine's session: not exported from here",
+        Act::Side => "another machine's session: not joined",
+        Act::Seen | Act::Snooze => unreachable!("they reach it"),
+    };
+    let mut out = Vec::with_capacity(e.far.len());
+    for f in &e.far {
+        let (shown, mut o) = far_json(f);
+        let _ = writeln!(text, "{shown}  left: {why}");
+        o.push(("done".to_owned(), Value::Bool(false)));
+        o.push(("left".to_owned(), Value::Bool(true)));
+        o.push(("why".to_owned(), Value::from(why)));
+        out.push(Value::Object(o));
+    }
+    if !e.checked {
+        let _ = writeln!(text, "{UNCHECKED}");
+    }
+    out
+}
+
 fn tmux(config: &Config, args: &[&str]) -> Result<String, Error> {
     local_tmux(config, args, DEADLINE)
         .ok_or_else(|| Error::new(Code::TmuxDown, "tmux did not answer"))
 }
 
-/// The tabs of the group on the bars of this tmux, each session's as its bar has them (a view's own session is no bar).
+/// The tabs of the group on the bars of this tmux, each session's as its bar has them (a view's own session is no bar); none: an empty list.
 fn group_tabs(
     config: &Config,
     name: &str,
@@ -95,16 +290,9 @@ fn group_tabs(
             "#{session_id}",
         ],
     )?;
-    let out = each_once(config, listed.lines(), first, |t| {
+    each_once(config, listed.lines(), first, |t| {
         t.group.as_deref() == Some(name)
-    })?;
-    if out.is_empty() {
-        return Err(Error::new(
-            Code::Usage,
-            format!("no tab is in a group {name:?} here"),
-        ));
-    }
-    Ok(out)
+    })
 }
 
 /// The tabs that `keep` keeps on the bars of these sessions, by session, each once: a window is in every session of a session group, and in
@@ -249,9 +437,27 @@ pub fn run(
 ) -> Result<Done, Error> {
     let caller = caller(config);
     let own = || caller.as_deref().and_then(|c| session_of(config, c).ok());
-    let sessions: Vec<(String, Vec<Tab>)> = match over {
-        Over::Group(name) => group_tabs(config, name, own().as_deref())?,
-        Over::Windows(ids, server) => windows_tabs(config, ids, server, own().as_deref())?,
+    let (sessions, far): (Vec<(String, Vec<Tab>)>, Elsewhere) = match over {
+        Over::Group(name) => {
+            let sessions = group_tabs(config, name, own().as_deref())?;
+            let far = elsewhere(config, runtime, act, Some(name), &[], &sessions);
+            if sessions.is_empty() && far.far.is_empty() {
+                let unchecked = if far.checked {
+                    String::new()
+                } else {
+                    format!("; {UNCHECKED}")
+                };
+                return Err(Error::new(
+                    Code::Usage,
+                    format!("no tab is in a group {name:?} here{unchecked}"),
+                ));
+            }
+            (sessions, far)
+        }
+        Over::Windows(ids, server) => (
+            windows_tabs(config, ids, server, own().as_deref())?,
+            NONE_ELSEWHERE,
+        ),
         Over::Chosen => {
             let client = caller.as_deref().ok_or_else(|| {
                 Error::new(
@@ -260,28 +466,32 @@ pub fn run(
                 )
             })?;
             let session = session_of(config, client)?;
-            let chosen: Vec<u32> = crate::select::chosen(client, &session)?
-                .iter()
-                .filter_map(|w| super::number(w))
-                .collect();
+            let (picked, keys) = crate::select::chosen_both(client, &session)?;
+            let chosen: Vec<u32> = picked.iter().filter_map(|w| super::number(w)).collect();
             let tabs: Vec<Tab> = super::read(config, &session)?
                 .into_iter()
                 .filter(|t| chosen.contains(&t.id))
                 .collect();
-            if tabs.is_empty() {
+            let sessions = if tabs.is_empty() {
+                Vec::new()
+            } else {
+                vec![(session, tabs)]
+            };
+            let far = elsewhere(config, runtime, act, None, &keys, &sessions);
+            if sessions.is_empty() && far.far.is_empty() {
                 return Err(Error::new(
                     Code::Usage,
                     "nothing is chosen on this client's bar",
                 ));
             }
-            vec![(session, tabs)]
+            (sessions, far)
         }
     };
     let here = config
         .self_name
         .clone()
         .unwrap_or_else(daneel_sys::hostname);
-    let head = vec![
+    let mut head = vec![
         ("verb".to_owned(), Value::from(act.word())),
         (
             "group".to_owned(),
@@ -291,7 +501,20 @@ pub fn run(
             },
         ),
     ];
-    match act {
+    head.push(("far_checked".to_owned(), Value::Bool(far.checked)));
+    if sessions.is_empty() && !matches!(act, Act::Seen | Act::Snooze) {
+        let mut said = String::new();
+        far_left(act, &far, &mut said);
+        return Err(Error::new(
+            Code::Usage,
+            format!(
+                "{} does not reach another machine's sessions from here, and none of these is this machine's: nothing was done ({})",
+                act.word(),
+                said.trim_end().replace('\n', "; ")
+            ),
+        ));
+    }
+    let mut done = match act {
         Act::Close | Act::Restart => ask(
             config,
             act,
@@ -300,12 +523,28 @@ pub fn run(
             caller.as_deref(),
             program,
             head,
-        ),
-        Act::Seen | Act::Snooze | Act::Export(_) => {
-            each(config, runtime, act, &sessions, &here, head)
+        )?,
+        Act::Seen | Act::Snooze => {
+            return each(config, runtime, act, &sessions, &far, &here, head);
         }
-        Act::Side => side(config, over, &sessions, caller.as_deref(), &here, head),
+        Act::Export(_) => each(
+            config,
+            runtime,
+            act,
+            &sessions,
+            &NONE_ELSEWHERE,
+            &here,
+            head,
+        )?,
+        Act::Side => side(config, over, &sessions, caller.as_deref(), &here, head)?,
+    };
+    if !far.far.is_empty() || !far.checked {
+        let elsewhere = far_left(act, &far, &mut done.text);
+        if let Value::Object(o) = &mut done.data {
+            o.push(("elsewhere".to_owned(), Value::Array(elsewhere)));
+        }
     }
+    Ok(done)
 }
 
 /// Side: this machine's own tabs of one session that no other session holds, joined into the first; the others said as left, and the tabs
@@ -524,12 +763,15 @@ fn ask(
 /// A tab and the session it is in.
 type Placed<'a> = (&'a str, &'a Tab);
 
-/// Seen, snooze and export: each tab that the item holds for, what came of it; the others said as left.
+/// Seen, snooze and export: each tab that the item holds for, what came of it; the others said as left. Then other machines' sessions (seen
+/// and snooze only), by the bar's rules: Mark seen a done one, never a streamed machine's (its agent keeps nothing); Snooze one that asks and
+/// is not snoozed already.
 fn each(
     config: &Config,
     runtime: Option<&std::path::Path>,
     act: Act,
     sessions: &[(String, Vec<Tab>)],
+    far: &Elsewhere,
     here: &str,
     mut head: Vec<(String, Value)>,
 ) -> Result<Done, Error> {
@@ -595,15 +837,110 @@ fn each(
         let _ = writeln!(text, "{shown}  left: {why_left}");
         out.push(Value::Object(o));
     }
+    let mut far_left = 0usize;
+    let mut far_first: Option<Error> = None;
+    if !far.far.is_empty() {
+        let streamed = |f: &super::Far| f.out == Some(crate::far_group::STREAMED);
+        let why_not = |f: &super::Far| -> Option<String> {
+            if !far.checked {
+                return Some(UNCHECKED.to_owned());
+            }
+            let host = crate::remote::key_parts(&f.key).map_or("", |k| k.0);
+            if far.quiet.iter().any(|q| q == host) {
+                return Some("its machine does not answer now: not asked".to_owned());
+            }
+            match act {
+                Act::Seen if streamed(f) => Some(super::far::why_text(
+                    &f.label,
+                    &super::far::Why::Was(crate::far_group::Outcome::Refused(
+                        crate::far_group::STREAMED,
+                    )),
+                )),
+                // the service's state, known whether or not this machine's bar is loaded
+                Act::Seen if f.state != "done" => Some("nothing done to mark seen".to_owned()),
+                Act::Snooze if f.state != "ask" => Some("it does not ask".to_owned()),
+                Act::Snooze if f.snoozed => Some("snoozed already".to_owned()),
+                _ => None,
+            }
+        };
+        let (acted, left): (Vec<&super::Far>, Vec<&super::Far>) =
+            far.far.iter().partition(|f| why_not(f).is_none());
+        let keys: Vec<&str> = acted.iter().map(|f| f.key.as_str()).collect();
+        // each failure keeps a code of its kind, which the exit says where nothing else was done
+        let got: Vec<Result<(), Error>> = match act {
+            Act::Seen => super::far::seen(config, &keys)
+                .into_iter()
+                .map(|o| {
+                    o.got.map_err(|w| {
+                        use crate::far_group::Outcome as O;
+                        let code = match &w {
+                            super::far::Why::Was(O::Gone) => Code::PaneGone,
+                            super::far::Why::Was(O::NotReached) => Code::HostUnreachable,
+                            super::far::Why::Was(O::Unknown) => Code::HostTimeout,
+                            _ => Code::Unknown,
+                        };
+                        Error::new(code, super::far::why_text(&o.label, &w))
+                    })
+                })
+                .collect(),
+            Act::Snooze => {
+                let runtime = runtime
+                    .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+                super::snooze_each(config, runtime, &keys)
+                    .into_iter()
+                    .map(|r| r.map(drop))
+                    .collect()
+            }
+            _ => unreachable!("only seen and snooze reach another machine"),
+        };
+        for (f, r) in acted.iter().zip(&got) {
+            let (shown, mut o) = far_json(f);
+            match r {
+                Ok(()) => {
+                    done += 1;
+                    o.push(("done".to_owned(), Value::Bool(true)));
+                    let _ = writeln!(text, "{shown}  {}", act.word());
+                }
+                Err(e) => {
+                    not += 1;
+                    far_first.get_or_insert_with(|| e.clone());
+                    o.push(("done".to_owned(), Value::Bool(false)));
+                    o.push(("why".to_owned(), Value::from(e.message.as_str())));
+                    let _ = writeln!(text, "{shown}  not: {}", e.message);
+                }
+            }
+            out.push(Value::Object(o));
+        }
+        for f in &left {
+            let why = why_not(f).unwrap_or_default();
+            let (shown, mut o) = far_json(f);
+            o.push(("done".to_owned(), Value::Bool(false)));
+            o.push(("left".to_owned(), Value::Bool(true)));
+            o.push(("why".to_owned(), Value::from(why.as_str())));
+            let _ = writeln!(text, "{shown}  left: {why}");
+            out.push(Value::Object(o));
+        }
+        far_left = left.len();
+    }
+    if !far.checked {
+        let _ = writeln!(text, "{UNCHECKED}");
+    }
     if done == 0 && not > 0 {
-        let first = got.iter().find_map(|r| r.as_ref().err()).cloned();
+        let first = got
+            .iter()
+            .find_map(|r| r.as_ref().err())
+            .cloned()
+            .or(far_first);
         return Err(first.unwrap_or_else(|| Error::new(Code::Unknown, "nothing was done")));
     }
     head.extend([
         ("states_known".to_owned(), Value::Bool(known)),
         ("done".to_owned(), Value::Int(done as i64)),
         ("not".to_owned(), Value::Int(not as i64)),
-        ("left".to_owned(), Value::Int(left.len() as i64)),
+        (
+            "left".to_owned(),
+            Value::Int((left.len() + far_left) as i64),
+        ),
         ("tabs".to_owned(), Value::Array(out)),
     ]);
     Ok(Done {
@@ -611,3 +948,7 @@ fn each(
         data: Value::Object(head),
     })
 }
+
+#[cfg(test)]
+#[path = "door_tests.rs"]
+mod tests;
