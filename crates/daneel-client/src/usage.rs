@@ -48,6 +48,8 @@ const AHEAD_MIN: i64 = 10;
 const CHUNK: usize = 1 << 20;
 /// A longer line is skipped (a tool's result of that size is a user line, never an answer).
 const MAX_LINE: usize = 64 << 20;
+/// The read buffer kept between reads: one line of tens of MB grew it to that for the service's life (audit of usage-local, LOW 5).
+const KEEP: usize = 4 << 20;
 
 /// USD per million tokens, in micro-dollars, ×10 so that `inference_geo: "us"` (×1.1) stays an integer: input, 5 minute cache write, 1 hour
 /// cache write, cache read, output. From https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-26. Relative weights only.
@@ -762,6 +764,15 @@ impl Tally {
                 break;
             }
             left -= n as u64;
+            // no newline in what came: the line is still growing, and feed would scan it whole again from its start for each chunk (audit)
+            if !skipping && !buf[old..].contains(&b'\n') {
+                if buf.len() > self.max_line {
+                    at += buf.len() as u64;
+                    buf.clear();
+                    skipping = true;
+                }
+                continue;
+            }
             let mut from = 0;
             if skipping {
                 match buf.iter().position(|&c| c == b'\n') {
@@ -784,6 +795,11 @@ impl Tally {
                 buf.clear();
                 skipping = true;
             }
+        }
+        // what is left is a line not yet whole, read again from `at` next time
+        buf.clear();
+        if buf.capacity() > KEEP {
+            buf.shrink_to(CHUNK);
         }
         self.buf = buf;
         self.files.insert(key, at);
@@ -1763,6 +1779,31 @@ mod tests {
             sum(&t, A),
             opus55(1, 10, 0, 0, 0) + opus55(1, 20, 0, 0, 0) + opus55(1, 30, 0, 0, 0)
         );
+    }
+
+    /// A line of 12 MB under the limit is read and counted, and the buffer it grew is not kept at that size; a line not yet whole stays to be
+    /// read again whole.
+    #[test]
+    fn a_long_line_is_read_and_its_buffer_not_kept() {
+        let root = lab("usage-keep");
+        let f = root.path().join("t.jsonl");
+        let big = format!(r#"{{"type":"user","x":"{}"}}"#, "y".repeat(12 << 20));
+        let one = answer(A, NOW, "m1", "claude-opus-5-5", &usage(1, 10, 0, 0, 0));
+        let two = answer(A, NOW, "m2", "claude-opus-5-5", &usage(2, 20, 0, 0, 0));
+        std::fs::write(&f, format!("{big}\n{one}\n{}", &two[..two.len() / 2])).unwrap();
+        let mut t = Tally::default();
+        t.read_file(&f, NOW).unwrap();
+        assert_eq!(sum(&t, A), opus55(1, 10, 0, 0, 0));
+        assert!(
+            t.buf.capacity() <= KEEP,
+            "a buffer of {} bytes kept",
+            t.buf.capacity()
+        );
+        let mut all = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+        std::io::Write::write_all(&mut all, format!("{}\n", &two[two.len() / 2..]).as_bytes())
+            .unwrap();
+        t.read_file(&f, NOW).unwrap();
+        assert_eq!(sum(&t, A), opus55(3, 30, 0, 0, 0));
     }
 
     #[test]
