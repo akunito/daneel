@@ -324,7 +324,7 @@ fn ink_of(colour: u32) -> u32 {
         .fg
 }
 
-/// A pane in doubt (DANEEL_DOUBT names it, as the service will once a quiet rule is measured) has its tab's mark in the dim ink. The
+/// A pane in doubt (DANEEL_DOUBT names it, as the service does an ended agent's) has its tab's mark in the dim ink. The
 /// negatives: the same tab before it is named and after the list is empty again, and a tab in the same state that the list does not name,
 /// keep the state's colour.
 #[test]

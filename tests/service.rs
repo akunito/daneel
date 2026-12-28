@@ -1243,7 +1243,6 @@ fn an_ended_agents_pane_is_doubted() {
         let e = env("DANEEL_STATUS");
         if e.contains("!1") { Ok(()) } else { Err(e) }
     });
-    assert_eq!(env("DANEEL_DOUBT"), "DANEEL_DOUBT=", "a live ask");
     l.h.tmux("here", &["set-option", "-g", "remain-on-exit", "on"]);
     let pane = l.h.tmux(
         "here",

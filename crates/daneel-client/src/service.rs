@@ -1402,8 +1402,8 @@ fn keep_bar(
             lock(&toasting.queue).1 = c;
             pulsed = Some(p);
         }
-        let d = doubted_now(hosts, states, config);
         if shown.is_some()
+            && let d = doubted_now(hosts, states, config)
             && doubted.as_deref() != Some(d.as_str())
             && let Some(c) = bar::doubt(config, &d)
         {
@@ -3253,28 +3253,70 @@ fn doubted_now(hosts: &[&Host], states: &[Mutex<State>], config: &Config) -> Str
     out
 }
 
-/// `doubted_now`'s entries of one answer, each ` %PANE` (this machine's) or ` HOST/PID-START/PANE`; each pane once (a session group lists it
-/// in each session).
+/// `doubted_now`'s entries of one answer, each ` %PANE` (this machine's) or ` HOST/PID-START/PANE`; each once (a session group lists a pane
+/// in each session). Another machine's tab is a view of one pane, so its pane is named. A tab of this machine is tested by its ACTIVE pane
+/// (`#{pane_id}` in a window's format) and says the most urgent word of its panes (bar.nix urgentText: ask > error > done > busy), else
+/// the active pane's own: so its active pane is named when the word it draws is an ended pane's: the most urgent word is only ended
+/// panes', or none is urgent and the active pane is ended. A live ask beside an ended active pane is never dimmed (audit, 28 Dec).
 fn ended_panes(out: &mut String, host: Option<&str>, r: &Reply) {
     let Some(server) = r.server.as_ref() else {
         return;
     };
-    for (i, p) in r.panes.iter().enumerate() {
+    let ended = |p: &daneel_proto::Pane| {
         let b = daneel_core::state::believe(p);
-        if b.degree != daneel_core::state::Degree::Ended
-            || b.last.is_none()
-            || r.panes[..i].iter().any(|q| q.pane_id == p.pane_id)
-        {
+        b.degree == daneel_core::state::Degree::Ended && b.last.is_some()
+    };
+    for (i, p) in r.panes.iter().enumerate() {
+        if !ended(p) {
             continue;
         }
-        let _ = match host {
-            None => write!(out, " %{}", p.pane_id),
-            Some(h) => write!(
-                out,
-                " {h}/{}-{}/{}",
-                server.pid, server.start_time, p.pane_id
-            ),
+        let Some(h) = host else {
+            // this machine: once a window, at its first ended pane
+            if r.panes[..i]
+                .iter()
+                .any(|q| q.window_id == p.window_id && ended(q))
+            {
+                continue;
+            }
+            let (mut live, mut gone, mut active) = (0, 0, None);
+            for q in r.panes.iter().filter(|q| q.window_id == p.window_id) {
+                let (rank, e) = (urgency(&q.state), ended(q));
+                if e {
+                    gone = gone.max(rank);
+                } else {
+                    live = live.max(rank);
+                }
+                if q.pane_active {
+                    active = Some((q.pane_id, e));
+                }
+            }
+            if let Some((id, active_ended)) = active
+                && (gone > live || (gone == 0 && live == 0 && active_ended))
+            {
+                let _ = write!(out, " %{id}");
+            }
+            continue;
         };
+        if r.panes[..i].iter().any(|q| q.pane_id == p.pane_id) {
+            continue;
+        }
+        let _ = write!(
+            out,
+            " {h}/{}-{}/{}",
+            server.pid, server.start_time, p.pane_id
+        );
+    }
+}
+
+/// How urgent a hook's word is in a tab of several panes, as bar.nix paneLetter and urgentText rank it: ask (blocked*, ask) 4, error 3,
+/// done 2, busy (working, busy) 1; any other word 0, which draws no window word.
+fn urgency(word: &str) -> u8 {
+    match word {
+        w if w.starts_with("blocked") || w == "ask" => 4,
+        "error" => 3,
+        "done" => 2,
+        "working" | "busy" => 1,
+        _ => 0,
     }
 }
 
@@ -5413,6 +5455,60 @@ mod tests {
         let mut none = String::new();
         ended_panes(&mut none, None, &r);
         assert_eq!(none, "", "no server");
+    }
+
+    /// A tab of this machine with two panes is tested by its active pane and draws its panes' most urgent word: the active pane is named
+    /// only when that word is an ended pane's. The negative the audit found: an ended active pane beside a live ask is not named.
+    #[test]
+    fn a_tab_of_two_panes_is_doubted_by_the_word_it_draws() {
+        // pane 5 active, pane 6 beside it in the same window; each (word, ended)
+        let two = |five: (&str, bool), six: (&str, bool)| {
+            let mut r = reply(42, 99, five.0);
+            r.panes.truncate(1);
+            let mut other = r.panes[0].clone();
+            other.pane_id = 6;
+            other.pane_active = false;
+            other.state = six.0.to_owned();
+            r.panes.push(other);
+            for (p, gone) in r.panes.iter_mut().zip([five.1, six.1]) {
+                p.command = if gone { "zsh" } else { "claude" }.to_owned();
+                p.agent_start = Some(false);
+            }
+            let mut out = String::new();
+            ended_panes(&mut out, None, &r);
+            out
+        };
+        assert_eq!(two(("done", true), ("ask", false)), "", "a live ask beside");
+        assert_eq!(
+            two(("ask", true), ("ask", false)),
+            "",
+            "a live ask of the same rank"
+        );
+        assert_eq!(
+            two(("idle", false), ("ask", true)),
+            " %5",
+            "an ended ask beside: the active pane"
+        );
+        assert_eq!(
+            two(("ask", true), ("busy", false)),
+            " %5",
+            "the ended ask leads"
+        );
+        assert_eq!(
+            two(("idle", true), ("idle", false)),
+            " %5",
+            "nothing urgent: the active pane's own"
+        );
+        assert_eq!(
+            two(("idle", false), ("idle", true)),
+            "",
+            "nothing urgent, the active pane live"
+        );
+        assert_eq!(
+            two(("blocked:permission", false), ("error", true)),
+            "",
+            "a live blocked leads"
+        );
     }
 
     /// The inbox thread's view of the local host: nothing before an answer; one miss changes nothing; down or too old, no session; a
