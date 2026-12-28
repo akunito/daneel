@@ -355,15 +355,38 @@ fn tools(path: &std::ffi::OsStr) -> std::ffi::OsString {
     // these folders, so nothing the lab needs is in them)
     let own = |d: &Path| {
         ["daneel", "daneel-agent", "claude", "opencode", "codex"]
-            .iter()
-            .any(|p| d.join(p).exists())
+            .into_iter()
+            .find(|p| d.join(p).exists())
     };
-    let kept: Vec<_> = std::env::split_paths(path).filter(|d| !own(d)).collect();
-    // a folder left out may also hold what the lab needs (audit): say so here, not as a test that fails for no reason it gives
+    let (mut kept, mut dropped) = (Vec::new(), Vec::new());
+    for d in std::env::split_paths(path) {
+        match own(&d) {
+            Some(why) => dropped.push((d, why)),
+            None => kept.push(d),
+        }
+    }
+    // a folder left out may also hold what the lab needs (audit): say so here, not as a test that fails for no reason it gives. What
+    // was dropped and why, and the whole PATH: once on a builder ssh was "lost" and the same check alone passed (28 Dec), so the message
+    // must tell a folder dropped from a tool that no folder had at that moment
     for tool in ["tmux", "ssh", "sh"] {
-        assert!(
-            kept.iter().any(|d| d.join(tool).exists()),
-            "the lab's PATH lost {tool}: it was in a folder with daneel, daneel-agent, claude, opencode or codex"
+        if kept.iter().any(|d| d.join(tool).exists()) {
+            continue;
+        }
+        let with: Vec<String> = dropped
+            .iter()
+            .filter(|(d, _)| d.join(tool).exists())
+            .map(|(d, why)| format!("{} (it has {why})", d.display()))
+            .collect();
+        if with.is_empty() {
+            panic!(
+                "the lab's PATH has no {tool}: in no folder of it at this moment; dropped as an agent's: {dropped:?}; PATH: {}",
+                path.to_string_lossy()
+            );
+        }
+        panic!(
+            "the lab's PATH lost {tool}: it is only in {}, left out for an agent's program there; PATH: {}",
+            with.join(", "),
+            path.to_string_lossy()
         );
     }
     std::env::join_paths(kept).expect("PATH")
@@ -385,6 +408,43 @@ fn keygen(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The PATH check says which: a tool only in a folder dropped as an agent's (that folder and what it has), or a tool in no folder at
+    /// all (a transient to look for), each with the PATH.
+    #[test]
+    fn a_lost_tool_says_where_it_was_and_the_path() {
+        let base = std::env::temp_dir().join(format!("dt-tools-{}", std::process::id()));
+        let (agent, plain) = (base.join("agent"), base.join("plain"));
+        for d in [&agent, &plain] {
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        for f in [
+            agent.join("claude"),
+            agent.join("ssh"),
+            plain.join("tmux"),
+            plain.join("sh"),
+        ] {
+            std::fs::write(f, "").expect("write");
+        }
+        let said = |dirs: &[&Path]| {
+            let path = std::env::join_paths(dirs).expect("PATH");
+            let p = std::panic::catch_unwind(|| tools(&path)).expect_err("a panic");
+            p.downcast_ref::<String>().cloned().unwrap_or_default()
+        };
+        let lost = said(&[&agent, &plain]);
+        assert!(
+            lost.contains("lost ssh")
+                && lost.contains("it has claude")
+                && lost.contains(&*plain.to_string_lossy()),
+            "{lost}"
+        );
+        let none = said(&[&plain]);
+        assert!(
+            none.contains("has no ssh") && none.contains("in no folder"),
+            "{none}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn a_lab_host_does_not_see_what_this_machine_has_installed() {
