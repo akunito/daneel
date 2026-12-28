@@ -4,6 +4,12 @@
 //! tabs: another machine's chosen rows stay chosen, and the menu says that only Put in group… and Take out reach them, there through
 //! far_group over the person's own login (plans' B4, L4: daneel-client bar_menu/far.rs, the bar's same function). Esc ends the selection
 //! before it closes the panel.
+//!
+//! The bar's items that hold only for some (bar_menu.rs `menu_with`), by the same verbs: Swap the two (two tabs of this machine, group.rs
+//! `swap`), Show side by side in one tab (side.rs `rule`, then the door's `side`), Join the groups into one… and Fold the groups (two whole
+//! groups or more: Put in group…'s way, `group::fold` each). A group's folder has its own menu (`.` or a right click on its line): Select its
+//! tabs, Fold or Unfold, Rename…, Colour ▸, then the selection's items over the group's rows; where the group is wholly chosen with others it
+//! is the selection's (groups.md).
 
 use crate::model::{Line, Named, Panel, Tabs, Then};
 use daneel_client::bar_menu::door::Act;
@@ -25,11 +31,22 @@ pub(crate) enum Item {
     Group,
     TakeOut,
     End,
+    /// A group's own, on its folder's menu (the bar's `group_items`).
+    SelectTabs,
+    Fold,
+    Rename,
+    Colour,
+    /// Only where they hold, as on the bar: two tabs; two to four of this machine; two whole groups or more.
+    Swap,
+    Side,
+    Join,
+    FoldGroups,
 }
 
 /// In the menu's order; `None` is a line between groups. As many rows as before Take out came (one line fewer): in the panel's golden
 /// groups-selection-100x30 a taller box moved up a row and its side showed the remote preview's "not shown: …", whose words differ between
-/// machines (measured: "…known_hosts" here, "…name resolution" in the sandbox).
+/// machines (measured: "…known_hosts" here, "…name resolution" in the sandbox). The items that hold only for some selections (`sel_items`)
+/// add rows only where they hold.
 pub(crate) const ITEMS: [Option<Item>; 9] = [
     Some(Item::Seen),
     Some(Item::Snooze),
@@ -42,18 +59,43 @@ pub(crate) const ITEMS: [Option<Item>; 9] = [
     Some(Item::End),
 ];
 
+/// Rows as (host, pane), indexes into `hosts`.
+type Rows = Vec<(usize, usize)>;
+/// Show side by side's tabs that it joins, all the tabs it is over, and the sessions of the joined.
+type Joins = (Vec<u32>, usize, usize);
+
+/// Those that hold only for some selections, in the bar's order; between Export as ▸ and Close…, with a line of their own.
+const SOME: [Item; 4] = [Item::Swap, Item::Side, Item::Join, Item::FoldGroups];
+
 /// Export as ▸'s formats, by their keys (the bar's Export as ▸ has the same three).
 pub(crate) const FORMATS: [(&str, Format); 3] =
     [("t", Format::Txt), ("a", Format::Ansi), ("m", Format::Md)];
 
-/// The selection's menu: its chosen item, and Export as ▸'s submenu with its chosen format when it is open.
+/// Colour ▸'s slots in the bar's order (`colour_menu`), automatic last; each one's key is its number.
+pub(crate) const SLOTS: [(&str, u8); 9] = [
+    ("1", 1),
+    ("2", 2),
+    ("3", 3),
+    ("4", 4),
+    ("5", 5),
+    ("6", 6),
+    ("7", 7),
+    ("8", 8),
+    ("0", 0),
+];
+
+/// The selection's menu, or a group's (its folder's line): its chosen item, and Export as ▸'s or Colour ▸'s submenu with its chosen line when
+/// it is open.
 pub(crate) struct Menu {
-    pub(crate) at: usize,
+    pub(crate) at: Item,
     pub(crate) export: Option<usize>,
+    pub(crate) colour: Option<usize>,
+    /// A group's own menu: its folder's key. It acts on the group's rows, and the selection stays.
+    pub(crate) group: Option<String>,
 }
 
 /// An item's key in the menu (the letter table's: x seen, z snooze, e export, X close, R restart, as on the list and the tab menu; g group,
-/// free here, the menu holds the keys while it is open).
+/// free here, the menu holds the keys while it is open; the others the bar's menu's).
 pub(crate) fn key(i: Item) -> &'static str {
     match i {
         Item::Seen => "x",
@@ -64,10 +106,19 @@ pub(crate) fn key(i: Item) -> &'static str {
         Item::Group => "g",
         Item::TakeOut => "o",
         Item::End => "esc",
+        Item::SelectTabs => "s",
+        // Fold the groups is never in a group's own menu, whose one group is all it holds
+        Item::Fold | Item::FoldGroups => "f",
+        Item::Rename => "r",
+        Item::Colour => "c",
+        Item::Swap => "w",
+        Item::Side => "v",
+        Item::Join => "i",
     }
 }
 
 pub(crate) fn label(i: Item, minutes: i64) -> Cow<'static, str> {
+    use daneel_i18n::menus as m;
     match i {
         Item::Seen => Cow::Borrowed(t::MARK_SEEN.get()),
         Item::Snooze => Cow::Owned(t::SNOOZE.fill(&[&minutes]).to_string()),
@@ -77,6 +128,14 @@ pub(crate) fn label(i: Item, minutes: i64) -> Cow<'static, str> {
         Item::Group => Cow::Borrowed(t::SEL_PUT_IN_GROUP.get()),
         Item::TakeOut => Cow::Borrowed(t::SEL_TAKE_OUT.get()),
         Item::End => Cow::Borrowed(t::SEL_END.get()),
+        Item::SelectTabs => Cow::Borrowed(m::SELECT_TABS.get()),
+        Item::Fold => Cow::Borrowed(m::FOLD.get()),
+        Item::Rename => Cow::Borrowed(m::RENAME_GROUP.get()),
+        Item::Colour => Cow::Borrowed(m::GROUP_COLOUR.get()),
+        Item::Swap => Cow::Borrowed(m::SWAP_TWO.get()),
+        Item::Side => Cow::Borrowed(m::SIDE_BY_SIDE.get()),
+        Item::Join => Cow::Borrowed(m::JOIN_GROUPS.get()),
+        Item::FoldGroups => Cow::Borrowed(m::FOLD_GROUPS.get()),
     }
 }
 
@@ -128,10 +187,46 @@ impl Panel {
         out
     }
 
-    /// The tabs of this machine's chosen rows, each once, and how many chosen rows the door does not reach.
+    /// The rows the open menu acts on: a group's menu every pane of its group the service sent (none once the folder is gone), not only its
+    /// folder's rows on screen, which leave out a filter's, hidden shells and the group's rows in NEED YOU (as `whole`); else the chosen ones.
+    pub(crate) fn targets(&self) -> Vec<(usize, usize)> {
+        let Some(key) = self.sel_menu.as_ref().and_then(|m| m.group.as_deref()) else {
+            return self.chosen_rows();
+        };
+        let Some(f) = self
+            .folders
+            .iter()
+            .find(|f| f.machine.is_none() && f.key == key)
+        else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (h, host) in self.hosts.iter().enumerate() {
+            for (p, pane) in host.panes.iter().enumerate() {
+                if pane.group.as_deref() == Some(f.name.as_str()) {
+                    out.push((h, p));
+                }
+            }
+        }
+        out
+    }
+
+    /// The folder of the open group's menu.
+    pub(crate) fn menu_folder(&self) -> Option<usize> {
+        let key = self.sel_menu.as_ref()?.group.as_deref()?;
+        self.folders
+            .iter()
+            .position(|f| f.machine.is_none() && f.key == key)
+    }
+
+    /// The tabs of this machine's rows the menu acts on, each once, and how many of its rows the door does not reach.
     pub(crate) fn chosen_tabs(&self) -> (Tabs, usize) {
+        self.tabs_of(&self.targets())
+    }
+
+    fn tabs_of(&self, rows: &[(usize, usize)]) -> (Tabs, usize) {
         let (mut tabs, mut out) = (Tabs::default(), 0);
-        for (h, p) in self.chosen_rows() {
+        for &(h, p) in rows {
             let (host, pane) = (&self.hosts[h], &self.hosts[h].panes[p]);
             match u32::try_from(pane.tab)
                 .ok()
@@ -149,11 +244,15 @@ impl Panel {
         (tabs, out)
     }
 
-    /// The chosen rows of other machines by their keys (`HOST/PID-START/PANE`, daneel-client remote.rs `key`), each once; `grouped`: only
-    /// those in a group there. What Put in group… and Take out reach there.
+    /// Other machines' rows the menu acts on, by their keys (`HOST/PID-START/PANE`, daneel-client remote.rs `key`), each once; `grouped`:
+    /// only those in a group there. What Put in group… and Take out reach there.
     pub(crate) fn chosen_far(&self, grouped: bool) -> Vec<String> {
+        self.far_of(&self.targets(), grouped)
+    }
+
+    fn far_of(&self, rows: &[(usize, usize)], grouped: bool) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for (h, p) in self.chosen_rows() {
+        for &(h, p) in rows {
             let (host, pane) = (&self.hosts[h], &self.hosts[h].panes[p]);
             if self.own.name.as_deref() == Some(host.name.as_str())
                 || (grouped && pane.group.is_none())
@@ -171,10 +270,10 @@ impl Panel {
         out
     }
 
-    /// The tabs of this machine's chosen rows that are in a group: what Take out takes here.
+    /// The tabs of this machine's rows the menu acts on that are in a group: what Take out takes here.
     pub(crate) fn chosen_grouped(&self) -> Tabs {
         let mut tabs = Tabs::default();
-        for (h, p) in self.chosen_rows() {
+        for (h, p) in self.targets() {
             let (host, pane) = (&self.hosts[h], &self.hosts[h].panes[p]);
             if let Some(t) = u32::try_from(pane.tab)
                 .ok()
@@ -186,6 +285,284 @@ impl Panel {
             }
         }
         tabs
+    }
+
+    /// The groups that have every one of their tabs among `rows`, by name, in the folders' order (the bar's `whole`, by tab): a tab is in
+    /// where any pane of it is (its other panes may be hidden shells), and every tab of every pane the service sent for the group counts, not
+    /// only the rows on screen (a filter, a host's panel, shell tabs hidden by panel.show_shells).
+    fn whole(&self, rows: &[(usize, usize)]) -> Vec<&str> {
+        let chosen: Vec<(usize, i64, i64)> =
+            rows.iter().map(|&(h, p)| self.tab_key(h, p)).collect();
+        self.folders
+            .iter()
+            .filter(|f| f.machine.is_none() && !f.rows.is_empty())
+            .map(|f| f.name.as_str())
+            .filter(|&g| {
+                self.hosts.iter().enumerate().all(|(h, host)| {
+                    host.panes.iter().enumerate().all(|(p, pane)| {
+                        pane.group.as_deref() != Some(g) || chosen.contains(&self.tab_key(h, p))
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// A pane's tab as the bar counts tabs: its host and window (a service of before sends no tab: the pane stands for its own).
+    fn tab_key(&self, h: usize, p: usize) -> (usize, i64, i64) {
+        let pane = &self.hosts[h].panes[p];
+        if pane.tab >= 0 {
+            (h, pane.tab, -1)
+        } else {
+            (h, -1, pane.pane_id)
+        }
+    }
+
+    /// The whole groups among the targets and the targets in them, when there are two or more of them: what Join the groups into one… takes.
+    fn whole_rows(&self, rows: &[(usize, usize)]) -> Option<(Vec<&str>, Rows)> {
+        let whole = self.whole(rows);
+        if whole.len() < 2 {
+            return None;
+        }
+        let of: Rows = rows
+            .iter()
+            .copied()
+            .filter(|&(h, p)| {
+                self.hosts[h].panes[p]
+                    .group
+                    .as_deref()
+                    .is_some_and(|g| whole.contains(&g))
+            })
+            .collect();
+        Some((whole, of))
+    }
+
+    /// Whether the group of that name is folded here.
+    fn folded(&self, name: &str) -> bool {
+        self.folders
+            .iter()
+            .any(|f| f.machine.is_none() && f.name == name && f.folded)
+    }
+
+    /// How many tabs those rows are, as the bar counts them: a window once, whatever its panes (another machine's by its server and window).
+    fn tab_count(&self, rows: &[(usize, usize)]) -> usize {
+        let mut seen: Vec<(usize, i64, i64)> = Vec::with_capacity(rows.len());
+        for &(h, p) in rows {
+            let key = self.tab_key(h, p);
+            if !seen.contains(&key) {
+                seen.push(key);
+            }
+        }
+        seen.len()
+    }
+
+    /// Show side by side, by the bar's own rule (side.rs `rule`) over this machine's tabs as their rows have them (the panes of a tab that the
+    /// panel lists; a tab of rows in two sessions is linked; the door counts them all again, and the views), and the rows it does not reach as
+    /// other machines'. `None`: not offered (fewer than two); `Err`: dim, the bar's why; `Ok`: the tabs it joins, all the tabs, their sessions.
+    fn side_tabs(&self, rows: &[(usize, usize)]) -> Option<Result<Joins, String>> {
+        use daneel_client::bar_menu::{Tab, side};
+        let (tabs, out) = self.tabs_of(rows);
+        let made: Vec<Tab> = match self.own_host() {
+            Some(own) => {
+                let h = &self.hosts[own];
+                tabs.ids
+                    .iter()
+                    .map(|&id| {
+                        let of = || h.panes.iter().filter(|p| p.tab == i64::from(id));
+                        let first = of().next().map(|p| p.session.as_str());
+                        Tab {
+                            id,
+                            panes: of().count() as u32,
+                            linked: of().any(|p| Some(p.session.as_str()) != first),
+                            ..Tab::default()
+                        }
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        let refs: Vec<&Tab> = made.iter().collect();
+        match side::rule(&refs, out) {
+            side::Rule::Absent => None,
+            side::Rule::Dim(why) => Some(Err(why)),
+            side::Rule::Joins(joins) => {
+                let ids: Vec<u32> = joins.iter().map(|t| t.id).collect();
+                let h = &self.hosts[self.own_host()?];
+                let mut sessions: Vec<&str> = h
+                    .panes
+                    .iter()
+                    .filter(|p| u32::try_from(p.tab).is_ok_and(|t| ids.contains(&t)))
+                    .map(|p| p.session.as_str())
+                    .collect();
+                sessions.sort_unstable();
+                sessions.dedup();
+                Some(Ok((ids, tabs.ids.len() + out, sessions.len())))
+            }
+        }
+    }
+
+    /// This machine's host, as the door reaches it.
+    fn own_host(&self) -> Option<usize> {
+        self.hosts.iter().position(|h| {
+            self.own.name.as_deref() == Some(h.name.as_str())
+                && h.health == daneel_client::panel::Health::Ok
+                && h.server.is_some()
+        })
+    }
+
+    /// Swap the two's tabs: exactly two, both this machine's, and no other row.
+    fn swap_tabs(&self, rows: &[(usize, usize)]) -> Option<(i64, [u32; 2])> {
+        match self.tabs_of(rows) {
+            (Tabs { server, ids }, 0) if ids.len() == 2 => Some((server, [ids[0], ids[1]])),
+            _ => None,
+        }
+    }
+
+    /// Whether an item that holds only for some is in the menu now.
+    fn shows(&self, i: Item, rows: &[(usize, usize)]) -> bool {
+        match i {
+            Item::SelectTabs => rows
+                .iter()
+                .any(|&(h, p)| !self.is_chosen(&self.hosts[h], &self.hosts[h].panes[p])),
+            Item::Swap => self.swap_tabs(rows).is_some(),
+            Item::Side => self.side_tabs(rows).is_some(),
+            Item::Join => self.whole_rows(rows).is_some(),
+            Item::FoldGroups => self
+                .whole_rows(rows)
+                .is_some_and(|(w, _)| w.iter().any(|g| !self.folded(g))),
+            _ => true,
+        }
+    }
+
+    /// The menu's items now, `None` a line: a group's own first (on its folder's menu), then the selection's, and between Export as ▸ and
+    /// Close… those of `SOME` that hold, with a line of their own. Where none of those holds: `ITEMS` (End the selection only while there is
+    /// one: a group's menu may be open with none).
+    pub(crate) fn sel_items(&self) -> Vec<Option<Item>> {
+        let rows = self.targets();
+        let mut out = Vec::with_capacity(ITEMS.len() + 10);
+        if self.menu_folder().is_some() {
+            if self.shows(Item::SelectTabs, &rows) {
+                out.push(Some(Item::SelectTabs));
+            }
+            out.extend([
+                Some(Item::Fold),
+                Some(Item::Rename),
+                Some(Item::Colour),
+                None,
+            ]);
+        }
+        out.extend_from_slice(&ITEMS[..4]);
+        let before = out.len();
+        out.extend(
+            SOME.iter()
+                .filter(|&&i| self.shows(i, &rows))
+                .map(|&i| Some(i)),
+        );
+        if out.len() > before {
+            out.push(None);
+        }
+        out.extend_from_slice(&ITEMS[4..8]);
+        if !self.chosen.is_empty() {
+            out.push(Some(Item::End));
+        }
+        out
+    }
+
+    /// An item's label as the menu shows it: Fold or Unfold, and `2 of 5` where it holds for some of them only (the bar's `counted`).
+    pub(crate) fn sel_label(&self, i: Item) -> Cow<'static, str> {
+        use daneel_client::bar_menu::counted;
+        use daneel_i18n::menus as m;
+        let rows = || self.targets();
+        match i {
+            Item::Fold => match self.menu_folder() {
+                Some(f) if self.folders[f].folded => Cow::Borrowed(m::UNFOLD.get()),
+                _ => Cow::Borrowed(m::FOLD.get()),
+            },
+            // tabs, as the bar counts: a tab is in where every row of it is
+            Item::SelectTabs => {
+                let rows = rows();
+                let not: Rows = rows
+                    .iter()
+                    .copied()
+                    .filter(|&(h, p)| !self.is_chosen(&self.hosts[h], &self.hosts[h].panes[p]))
+                    .collect();
+                Cow::Owned(counted(
+                    m::SELECT_TABS.get(),
+                    self.tab_count(&not),
+                    self.tab_count(&rows),
+                ))
+            }
+            Item::Side => match self.side_tabs(&rows()) {
+                Some(Ok((ids, all, _))) => {
+                    Cow::Owned(counted(m::SIDE_BY_SIDE.get(), ids.len(), all))
+                }
+                _ => label(i, self.snooze_minutes),
+            },
+            Item::Join => {
+                let rows = rows();
+                match self.whole_rows(&rows) {
+                    Some((_, of)) => Cow::Owned(counted(
+                        m::JOIN_GROUPS.get(),
+                        self.tab_count(&of),
+                        self.tab_count(&rows),
+                    )),
+                    None => label(i, self.snooze_minutes),
+                }
+            }
+            Item::FoldGroups => match self.whole_rows(&rows()) {
+                Some((whole, _)) => {
+                    let open = whole.iter().filter(|g| !self.folded(g)).count();
+                    Cow::Owned(counted(m::FOLD_GROUPS.get(), open, whole.len()))
+                }
+                None => label(i, self.snooze_minutes),
+            },
+            _ => label(i, self.snooze_minutes),
+        }
+    }
+
+    /// The menu's title: a group's `web group · 5 tabs` (the bar's, its tabs counted as the bar counts them: this machine's each once, another
+    /// machine's row one), Colour ▸'s `colour of web`, else how many are chosen.
+    pub(crate) fn sel_title(&self) -> String {
+        use daneel_i18n::menus as m;
+        let Some(f) = self.menu_folder() else {
+            return t::SEL_TITLE.fill(&[&self.chosen.len()]).to_string();
+        };
+        let name = &self.folders[f].name;
+        if self.sel_menu.as_ref().is_some_and(|m| m.colour.is_some()) {
+            return format!(" {} ", m::COLOUR_TITLE.fill(&[name]));
+        }
+        let n = self.tab_count(&self.targets()) as u64;
+        let count = m::TABS_PIECE.fill(n, &[&n]).to_string();
+        format!(" {} ", m::GROUP_TITLE.fill(&[name, &count]))
+    }
+
+    /// Colour ▸'s lines: each slot's key, and the groups that show it, this one's first (the bar's `colour_menu` and `styled`).
+    pub(crate) fn colour_lines(&self) -> Vec<(&'static str, u8, String)> {
+        let own = self.menu_folder().map(|f| self.folders[f].name.as_str());
+        SLOTS
+            .iter()
+            .map(|&(k, slot)| {
+                if slot == 0 {
+                    return (k, 0, daneel_i18n::menus::COLOUR_AUTOMATIC.get().to_owned());
+                }
+                let mut line = String::from("■■■■");
+                let showing = |f: &&crate::model::Folder| f.machine.is_none() && f.slot == slot;
+                let mine = self
+                    .folders
+                    .iter()
+                    .filter(showing)
+                    .filter(|f| Some(f.name.as_str()) == own);
+                let others = self
+                    .folders
+                    .iter()
+                    .filter(showing)
+                    .filter(|f| Some(f.name.as_str()) != own);
+                for f in mine.chain(others) {
+                    line.push(' ');
+                    line.push_str(&f.name);
+                }
+                (k, slot, line)
+            })
+            .collect()
     }
 
     /// The rows a list line stands for: a pane's own, or a folder's (folded or not, NEED YOU's of its group too).
@@ -280,29 +657,77 @@ impl Panel {
         self.sel_menu = None;
     }
 
+    /// After an item: the selection's menu ends the selection with it; a group's closes, and the selection stays (groups.md: on a group's
+    /// name, that group).
+    fn sel_done(&mut self) {
+        if self.sel_menu.as_ref().is_some_and(|m| m.group.is_some()) {
+            self.sel_menu = None;
+        } else {
+            self.end_selection();
+        }
+    }
+
     /// Why an item cannot be done now; `None`: it can.
     pub(crate) fn sel_why(&self, i: Item) -> Option<Cow<'static, str>> {
-        if i == Item::End {
-            return None;
-        }
         match i {
+            // by the group's name: this desktop's look (Fold, Colour ▸); Join and Select reach other machines' rows as Put in group… does
+            Item::End
+            | Item::SelectTabs
+            | Item::Fold
+            | Item::Colour
+            | Item::Join
+            | Item::FoldGroups => return None,
             Item::Group if !self.chosen_far(false).is_empty() => return None,
             Item::TakeOut => {
                 return (self.chosen_grouped().ids.is_empty() && self.chosen_far(true).is_empty())
                     .then(|| Cow::Borrowed(t::NONE_IN_A_GROUP.get()));
             }
+            // the bar's why first (side.rs rule), then door.rs side's: one session's tabs
+            Item::Side => {
+                return match self.side_tabs(&self.targets()) {
+                    Some(Err(why)) => Some(Cow::Owned(why)),
+                    Some(Ok((_, _, n))) if n > 1 => {
+                        Some(Cow::Owned(t::SIDE_SESSIONS.fill(&[&n]).to_string()))
+                    }
+                    _ => None,
+                };
+            }
+            // group.rs rename renames this machine's tabs: a group with tabs on another machine too would split (the bar has no group items
+            // where other machines' sessions are in it)
+            Item::Rename => {
+                let name = self.menu_folder().map(|f| self.folders[f].name.as_str());
+                let far = self.hosts.iter().any(|h| {
+                    self.own.name.as_deref() != Some(h.name.as_str())
+                        && h.panes
+                            .iter()
+                            .any(|p| p.group.is_some() && p.group.as_deref() == name)
+                });
+                if far {
+                    return Some(Cow::Borrowed(t::RENAME_FAR.get()));
+                }
+            }
             _ => {}
         }
-        let here: Vec<&PaneRow> = self
-            .chosen_rows()
-            .into_iter()
-            .map(|(h, p)| (&self.hosts[h], &self.hosts[h].panes[p]))
+        let rows = self.targets();
+        let here: Vec<&PaneRow> = rows
+            .iter()
+            .map(|&(h, p)| (&self.hosts[h], &self.hosts[h].panes[p]))
             .filter(|(h, p)| self.door_reaches(h, p))
             .map(|(_, p)| p)
             .collect();
         if here.is_empty() {
             return Some(Cow::Borrowed(t::NONE_OF_THIS_MACHINE.get()));
         }
+        let sessions = |of: &dyn Fn(&PaneRow) -> bool| {
+            let mut sessions: Vec<&str> = here
+                .iter()
+                .filter(|p| of(p))
+                .map(|p| p.session.as_str())
+                .collect();
+            sessions.sort_unstable();
+            sessions.dedup();
+            sessions.len()
+        };
         match i {
             Item::Seen if !here.iter().any(|p| p.state == Some(AgentState::Done)) => {
                 Some(Cow::Borrowed(t::NONE_OF_THEM_DONE.get()))
@@ -311,11 +736,21 @@ impl Panel {
                 Some(Cow::Borrowed(t::NONE_OF_THEM_ASKS.get()))
             }
             Item::Close | Item::Restart => {
-                let mut sessions: Vec<&str> = here.iter().map(|p| p.session.as_str()).collect();
-                sessions.sort_unstable();
-                sessions.dedup();
-                (sessions.len() > 1)
-                    .then(|| Cow::Owned(t::IN_SESSIONS.fill(&[&sessions.len()]).to_string()))
+                let n = sessions(&|_| true);
+                (n > 1).then(|| Cow::Owned(t::IN_SESSIONS.fill(&[&n]).to_string()))
+            }
+            // group.rs swap: two windows of one session, of one group or of none (the bar orders by group first)
+            Item::Swap => {
+                let n = sessions(&|_| true);
+                let mut groups = here.iter().map(|p| p.group.as_deref());
+                let first = groups.next().flatten();
+                if n > 1 {
+                    Some(Cow::Owned(t::SWAP_SESSIONS.fill(&[&n]).to_string()))
+                } else if groups.any(|g| g != first) {
+                    Some(Cow::Borrowed(t::NOT_IN_ONE_GROUP.get()))
+                } else {
+                    None
+                }
             }
             _ => None,
         }
@@ -323,27 +758,77 @@ impl Panel {
 
     /// `.` with a selection: its menu, on its first item that can be done.
     pub(crate) fn sel_open(&mut self) {
-        let at = ITEMS
+        self.menu_on(None);
+    }
+
+    /// `.` or a right click on a group's folder: the group's own menu, or the selection's where the group is wholly chosen with others
+    /// (groups.md: "On a group's name: that group, unless it is wholly chosen with others: then the selection").
+    pub(crate) fn folder_menu(&mut self, f: usize) {
+        let rows = &self.folders[f].rows;
+        let whole = !rows.is_empty()
+            && rows
+                .iter()
+                .all(|&(h, p)| self.is_chosen(&self.hosts[h], &self.hosts[h].panes[p]));
+        if whole && self.chosen_rows().len() > rows.len() {
+            self.sel_open();
+        } else {
+            self.menu_on(Some(self.folders[f].key.clone()));
+        }
+    }
+
+    fn menu_on(&mut self, group: Option<String>) {
+        self.sel_menu = Some(Menu {
+            at: Item::End,
+            export: None,
+            colour: None,
+            group,
+        });
+        let items = self.sel_items();
+        let at = items
             .iter()
-            .position(|i| i.is_some_and(|i| self.sel_why(i).is_none()))
-            .unwrap_or(ITEMS.len() - 1);
-        self.sel_menu = Some(Menu { at, export: None });
+            .flatten()
+            .find(|&&i| self.sel_why(i).is_none())
+            .or_else(|| items.iter().flatten().last())
+            .copied()
+            .unwrap_or(Item::End);
+        if let Some(m) = &mut self.sel_menu {
+            m.at = at;
+        }
+    }
+
+    /// A group's menu whose folder has gone goes with it.
+    pub(crate) fn sel_menu_still_holds(&mut self) {
+        if self.sel_menu.as_ref().is_some_and(|m| m.group.is_some()) && self.menu_folder().is_none()
+        {
+            self.sel_menu = None;
+            self.brief(daneel_i18n::common::SLID.get().to_owned());
+        }
     }
 
     fn sel_step(&mut self, by: isize) {
+        let items = self.sel_items();
         let Some(m) = &mut self.sel_menu else { return };
         if let Some(f) = &mut m.export {
             *f = f.saturating_add_signed(by).min(FORMATS.len() - 1);
             return;
         }
-        let mut at = m.at;
+        if let Some(c) = &mut m.colour {
+            *c = c.saturating_add_signed(by).min(SLOTS.len() - 1);
+            return;
+        }
+        let Some(mut at) = items.iter().position(|i| *i == Some(m.at)) else {
+            if let Some(&first) = items.iter().flatten().next() {
+                m.at = first;
+            }
+            return;
+        };
         loop {
-            match at.checked_add_signed(by).filter(|&n| n < ITEMS.len()) {
+            match at.checked_add_signed(by).filter(|&n| n < items.len()) {
                 Some(n) => at = n,
                 None => return,
             }
-            if ITEMS[at].is_some() {
-                m.at = at;
+            if let Some(i) = items[at] {
+                m.at = i;
                 return;
             }
         }
@@ -377,6 +862,30 @@ impl Panel {
                 _ => Then::Stay,
             };
         }
+        if let Some(c) = m.colour {
+            return match k {
+                Key::Esc => {
+                    if let Some(m) = &mut self.sel_menu {
+                        m.colour = None;
+                    }
+                    Then::Stay
+                }
+                Key::Up => {
+                    self.sel_step(-1);
+                    Then::Stay
+                }
+                Key::Down => {
+                    self.sel_step(1);
+                    Then::Stay
+                }
+                Key::Enter => self.sel_colour(SLOTS[c].1),
+                Key::Char(c) => match SLOTS.iter().find(|(k, _)| k.starts_with(c)) {
+                    Some(&(_, slot)) => self.sel_colour(slot),
+                    None => Then::Stay,
+                },
+                _ => Then::Stay,
+            };
+        }
         let at = m.at;
         match k {
             Key::Esc => {
@@ -391,14 +900,22 @@ impl Panel {
                 self.sel_step(1);
                 Then::Stay
             }
-            Key::Enter => match ITEMS[at] {
-                Some(i) => self.sel_do(i),
-                None => Then::Stay,
-            },
+            // the chosen item, unless news took it out of the menu (a selection that is two tabs no more): then the first one, said
+            Key::Enter if self.sel_items().contains(&Some(at)) => self.sel_do(at),
+            Key::Enter => {
+                self.sel_step(1);
+                self.brief(daneel_i18n::common::SLID.get().to_owned());
+                Then::Stay
+            }
             Key::Char(c) => {
                 let mut buf = [0; 4];
                 let typed: &str = c.encode_utf8(&mut buf);
-                match ITEMS.iter().flatten().find(|&&i| key(i) == typed) {
+                match self
+                    .sel_items()
+                    .iter()
+                    .flatten()
+                    .find(|&&i| key(i) == typed)
+                {
                     Some(&i) => self.sel_do(i),
                     None => Then::Stay,
                 }
@@ -409,25 +926,35 @@ impl Panel {
 
     fn sel_export(&mut self, format: Format) -> Then {
         let (windows, _) = self.chosen_tabs();
-        self.end_selection();
+        self.sel_done();
         Then::Door {
             act: Act::Export(format),
             windows,
         }
     }
 
+    /// Colour ▸'s slot, for the group by its name, as the bar's (`daneel group colour`).
+    fn sel_colour(&mut self, slot: u8) -> Then {
+        let Some(f) = self.menu_folder() else {
+            self.sel_menu = None;
+            return Then::Stay;
+        };
+        let name = self.folders[f].name.clone();
+        self.sel_menu = None;
+        Then::Colour { name, slot }
+    }
+
     fn sel_do(&mut self, i: Item) -> Then {
         if let Some(m) = &mut self.sel_menu {
-            m.at = ITEMS.iter().position(|x| *x == Some(i)).unwrap_or(m.at);
+            m.at = i;
         }
         if let Some(why) = self.sel_why(i) {
-            let said = t::ITEM_WHY
-                .fill(&[&label(i, self.snooze_minutes), &why])
-                .to_string();
+            let said = t::ITEM_WHY.fill(&[&self.sel_label(i), &why]).to_string();
             self.brief(said);
             return Then::Stay;
         }
-        let (windows, _) = self.chosen_tabs();
+        let rows = self.targets();
+        let (windows, _) = self.tabs_of(&rows);
         let act = match i {
             Item::End => {
                 self.end_selection();
@@ -439,13 +966,26 @@ impl Panel {
                 }
                 return Then::Stay;
             }
+            // on the slot set by hand, else on Automatic: ⏎ at once changes nothing
+            Item::Colour => {
+                let name = self.menu_folder().map(|f| self.folders[f].name.as_str());
+                let slot = self
+                    .looks
+                    .iter()
+                    .find(|l| Some(l.name.as_str()) == name && l.pinned)
+                    .map_or(0, |l| l.slot);
+                let at_slot = SLOTS.iter().position(|s| s.1 == slot).unwrap_or(0);
+                if let Some(m) = &mut self.sel_menu {
+                    m.colour = Some(at_slot);
+                }
+                return Then::Stay;
+            }
             Item::Group => {
                 // the group of the first chosen row, of any machine, to be kept or typed over
-                let first = self
-                    .chosen_rows()
-                    .into_iter()
-                    .find_map(|(h, p)| self.hosts[h].panes[p].group.clone());
-                let far = self.chosen_far(false);
+                let first = rows
+                    .iter()
+                    .find_map(|&(h, p)| self.hosts[h].panes[p].group.clone());
+                let far = self.far_of(&rows, false);
                 let line = t::PUT_IN_GROUP_LINE
                     .fill(&[&(windows.ids.len() + far.len())])
                     .to_string();
@@ -456,9 +996,87 @@ impl Panel {
                 ));
                 return Then::Stay;
             }
+            // the whole groups' rows into one group, as Put in group… puts them (the bar's `named`: group::set, and far_group there); the
+            // first one's name to be kept or typed over
+            Item::Join => {
+                let Some((whole, of)) = self.whole_rows(&rows) else {
+                    return Then::Stay;
+                };
+                let first = whole[0].to_owned();
+                let (windows, _) = self.tabs_of(&of);
+                let far = self.far_of(&of, false);
+                let line = t::JOIN_LINE.fill(&[&whole.len()]).to_string();
+                self.sel_menu = None;
+                self.renaming = Some((
+                    Named::Group { windows, far },
+                    crate::rename::Rename::new(&line, &first),
+                ));
+                return Then::Stay;
+            }
+            Item::Rename => {
+                let Some(f) = self.menu_folder() else {
+                    return Then::Stay;
+                };
+                let old = self.folders[f].name.clone();
+                let line = daneel_i18n::menus::RENAME_GROUP_WHAT
+                    .fill(&[&old])
+                    .to_string();
+                self.sel_menu = None;
+                self.renaming = Some((
+                    Named::GroupName { old: old.clone() },
+                    crate::rename::Rename::new(&line, &old),
+                ));
+                return Then::Stay;
+            }
+            Item::SelectTabs => {
+                self.sel_menu = None;
+                self.take_in(&rows, true);
+                return Then::Stay;
+            }
+            Item::Fold => {
+                let Some(f) = self.menu_folder() else {
+                    return Then::Stay;
+                };
+                let name = self.folders[f].name.clone();
+                self.sel_menu = None;
+                return self.fold_named(name);
+            }
+            // one window of each that is open, as the bar's `fold-each`: by name here
+            Item::FoldGroups => {
+                let Some((whole, _)) = self.whole_rows(&rows) else {
+                    return Then::Stay;
+                };
+                let names: Vec<String> = whole
+                    .iter()
+                    .filter(|g| !self.folded(g))
+                    .map(|&g| g.to_owned())
+                    .collect();
+                self.sel_done();
+                return self.fold_each(names);
+            }
+            Item::Swap => {
+                let Some((server, [one, other])) = self.swap_tabs(&rows) else {
+                    return Then::Stay;
+                };
+                self.sel_done();
+                return Then::Swap { server, one, other };
+            }
+            Item::Side => {
+                let Some(Ok((ids, _, _))) = self.side_tabs(&rows) else {
+                    return Then::Stay;
+                };
+                self.sel_done();
+                return Then::Door {
+                    act: Act::Side,
+                    windows: Tabs {
+                        server: windows.server,
+                        ids,
+                    },
+                };
+            }
             Item::TakeOut => {
                 let (windows, far) = (self.chosen_grouped(), self.chosen_far(true));
-                self.end_selection();
+                self.sel_done();
                 return Then::TakeOut { windows, far };
             }
             Item::Seen => Act::Seen,
@@ -466,7 +1084,7 @@ impl Panel {
             Item::Close => Act::Close,
             Item::Restart => Act::Restart,
         };
-        self.end_selection();
+        self.sel_done();
         match act {
             Act::Close | Act::Restart => Then::DoorAsk { act, windows },
             _ => Then::Door { act, windows },

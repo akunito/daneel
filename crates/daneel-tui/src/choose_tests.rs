@@ -113,7 +113,7 @@ fn the_menu_acts_on_this_machines_chosen_tabs() {
     let t = text(&mut p, 100, 24);
     assert!(t.contains(" 3 selected "), "{t}");
     assert!(
-        t.contains("1 of another machine left out but for Put in group… and Take out"),
+        t.contains("1 of another machine left out but for the group items"),
         "{t}"
     );
     assert!(
@@ -268,7 +268,7 @@ fn another_machines_rows_go_into_a_group_and_out_of_it_there() {
     p.key(Key::Char('.'));
     let t = text(&mut p, 100, 24);
     assert!(
-        t.contains("2 of another machine left out but for Put in group… and Take out"),
+        t.contains("2 of another machine left out but for the group items"),
         "{t}"
     );
     p.key(Key::Char('g'));

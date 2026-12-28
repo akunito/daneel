@@ -35,6 +35,10 @@ pub(crate) enum Named {
         windows: Tabs,
         far: Vec<String>,
     },
+    /// A group's new name (its menu's Rename…), by its name now.
+    GroupName {
+        old: String,
+    },
 }
 
 /// What comes after a key.
@@ -201,6 +205,24 @@ pub enum Then {
     TakeOut {
         windows: Tabs,
         far: Vec<String>,
+    },
+    /// Swap the two: these two tabs of the tmux server of that pid trade places (`daneel group swap`, the bar's).
+    Swap {
+        server: i64,
+        one: u32,
+        other: u32,
+    },
+    /// Fold the groups: each by its name, this desktop's look, as the bar's `fold-each`.
+    FoldGroups(Vec<String>),
+    /// A group's Rename…: the group of that name here takes the new one (`daneel group rename`).
+    RenameGroup {
+        old: String,
+        new: String,
+    },
+    /// A group's Colour ▸: its slot on this desktop, 0 automatic (`daneel group colour`).
+    Colour {
+        name: String,
+        slot: u8,
     },
 }
 
@@ -803,6 +825,13 @@ impl Panel {
             | Do::Host
             | Do::Wake
             | Do::CloseView) => {
+                // a group's folder: its own menu (groups.md, "On a group's name: that group")
+                if d == Do::Menu
+                    && let Some(f) = self.group_folder_here()
+                {
+                    self.folder_menu(f);
+                    return Then::Stay;
+                }
                 // with a selection, the menu is the selection's, whatever the cursor is on
                 if d == Do::Menu && !self.chosen.is_empty() {
                     self.sel_open();
@@ -909,6 +938,11 @@ impl Panel {
                 return Then::Stay;
             }
         };
+        self.fold_named(name)
+    }
+
+    /// That group folds or unfolds, here at once and on the bar by `Then::Fold`.
+    pub(crate) fn fold_named(&mut self, name: String) -> Then {
         let folded = !self
             .folders
             .iter()
@@ -918,6 +952,25 @@ impl Panel {
         self.arrange();
         self.cur.meant();
         Then::Fold { name, folded }
+    }
+
+    /// Those groups fold, here at once and on the bar by `Then::FoldGroups`.
+    pub(crate) fn fold_each(&mut self, names: Vec<String>) -> Then {
+        let now = Instant::now();
+        self.fold_wish.retain(|w| !names.contains(&w.0));
+        self.fold_wish
+            .extend(names.iter().map(|n| (n.clone(), true, now)));
+        self.arrange();
+        self.cur.meant();
+        Then::FoldGroups(names)
+    }
+
+    /// The group's folder under the cursor (not a machine's), while folders are on.
+    pub(crate) fn group_folder_here(&self) -> Option<usize> {
+        match self.lines.get(self.cur.at()) {
+            Some(Line::Folder(i)) if self.folders[*i].machine.is_none() => Some(*i),
+            _ => None,
+        }
     }
 
     /// A machine's folder folds or unfolds here only: the bar has no look of a machine to keep it in.
@@ -1009,6 +1062,10 @@ impl Panel {
         if m.button == 2 {
             if self.order_selected().is_some() {
                 self.order_only();
+                return Then::Stay;
+            }
+            if let Some(f) = self.group_folder_here() {
+                self.folder_menu(f);
                 return Then::Stay;
             }
             // on a chosen row: the selection's menu (groups.md, "On a chosen tab: the selection")
@@ -1528,6 +1585,7 @@ impl Panel {
         self.lines = lines;
         self.folders = folders;
         self.menu_still_holds();
+        self.sel_menu_still_holds();
     }
 }
 

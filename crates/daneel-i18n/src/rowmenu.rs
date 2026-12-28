@@ -168,7 +168,7 @@ crate::texts! {
     /// why Take out is dim
     NONE_IN_A_GROUP = "none of them is in a group";
     /// the selection's menu, over its items: {0} chosen rows of other machines, which only the group items reach
-    OTHERS_GROUP_ONLY = "{0} of another machine left out but for Put in group… and Take out";
+    OTHERS_GROUP_ONLY = "{0} of another machine left out but for the group items";
     /// the selection's Export as ▸
     AS_PLAIN_TEXT = "Plain text", "Texto plano", "Zwykły tekst";
     AS_ITS_COLOURS = "With its colours", "Con sus colores", "Z kolorami";
@@ -178,6 +178,16 @@ crate::texts! {
     NONE_OF_THEM_ASKS = "none of them asks", "ninguna pregunta", "żaden nie pyta";
     /// why Close… and Restart… are dim: {0} how many sessions the chosen tabs are in
     IN_SESSIONS = "in {0} sessions: it asks about one", "en {0} sesiones: pregunta por una", "w {0} sesjach: pyta o jedną";
+    /// why Swap the two is dim: the two tabs are in different groups, and the bar orders by group first
+    NOT_IN_ONE_GROUP = "not in one group";
+    /// why Swap the two is dim; {0}: how many sessions the two tabs are in
+    SWAP_SESSIONS = "in {0} sessions: tabs trade places in one";
+    /// why Show side by side in one tab is dim; {0}: how many sessions the tabs are in
+    SIDE_SESSIONS = "in {0} sessions: it joins one session's tabs";
+    /// why a group's Rename… is dim: it has tabs on another machine, which the rename here would leave under the old name
+    RENAME_FAR = "it has tabs on another machine too";
+    /// the line where the joined group's name is typed; {0}: how many groups
+    JOIN_LINE = "join {0} groups into";
     /// the line where the group's name is typed; {0}: how many tabs
     PUT_IN_GROUP_LINE = "put {0} in group", "poner {0} en el grupo", "dodaj {0} do grupy";
     /// the selection's menu's title; {0}: how many are chosen

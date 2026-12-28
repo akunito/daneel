@@ -2808,6 +2808,98 @@ fn the_panels_selection_acts_through_the_door() {
     assert_eq!(names(&d), NAMES);
 }
 
+/// The panel's menus as the bar's (groups.md: "The same menus with the keyboard and in the panel"), by the bar's same verbs: Swap the two
+/// over a group's two chosen rows trades their tabs' places; the group's folder has its own menu, whose Colour ▸, Fold and Rename… change
+/// the group as the bar's do; Show side by side in one tab joins two chosen tabs into the first through the door, every process kept.
+#[test]
+fn the_panels_menus_act_as_the_bars() {
+    let Some(d) = tabs("panelmenus") else {
+        return;
+    };
+    named(&d);
+    for w in [":1", ":2", ":3", ":4", ":5", ":6"] {
+        d.here.ok(&["set-option", "-p", "-t", w, "@claude", "idle"]);
+    }
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    let popup = format!(
+        "display-popup -E -w 110 -h 36 -e DANEEL_CLIENT=#{{client_name}} '{} panel'",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    d.here
+        .ok(&["bind-key", "-n", "F12", "run-shell", "-C", &popup]);
+    d.out.press_when("lab:0", READY, &["F12"]);
+    let log = std::fs::File::create(d.here.root().join("service.log")).expect("create");
+    let _service = Service(
+        daneel_in(&d, &["client", "run"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(log)
+            .spawn()
+            .expect("spawn"),
+    );
+    let order = || {
+        let all = d.here.ok(&["list-windows", "-F", "#{window_name}"]);
+        all.lines().collect::<Vec<_>>().join(" ")
+    };
+    // web's section by the filter, its two rows chosen: the selection's menu has Swap the two
+    d.out.press_when(
+        "lab:0",
+        "host-a 4 delta",
+        &["/", "g", "r", "o", "u", "p", ":", "w", "e", "b", "Enter"],
+    );
+    // the folder's `a` takes its rows; `.` on a chosen row is the selection's menu, whose items end the selection
+    d.out.press_when("lab:0", "group:web", &["Home", "a"]);
+    d.out
+        .press_when("lab:0", "2 selected · esc ends it", &["Down", "."]);
+    d.out.press_when("lab:0", "Swap the two", &["w"]);
+    daneel_lab::until(
+        "charlie and delta swapped",
+        Duration::from_secs(10),
+        Duration::from_millis(30),
+        || match order() {
+            got if got == "zulu alpha bravo delta charlie echo foxtrot" => Ok(()),
+            got => Err(got),
+        },
+    );
+    // web's folder line, its own menu: Colour ▸ 5, then Fold, by its name
+    d.out.wait(&SEE, |t| !t.contains("selected ·"));
+    d.out.press_when("lab:0", "▾ web", &["Home"]);
+    d.out.press_when("lab:0", "▾ web", &["."]);
+    d.out.press_when("lab:0", "web group · 2 tabs", &["c"]);
+    d.out.press_when("lab:0", "colour of web", &["5"]);
+    wait_listed(&d, "web  colour 5");
+    d.out.press_when("lab:0", "group:web", &["Home", "."]);
+    d.out.press_when("lab:0", "web group · 2 tabs", &["f"]);
+    wait_listed(&d, "web  colour 5  folded");
+    // Rename…: the line holds its name, all of it chosen: what is typed takes its place
+    d.out.press_when("lab:0", "▸ web", &["Home", "."]);
+    d.out.press_when("lab:0", "web group · 2 tabs", &["r"]);
+    d.out
+        .press_when("lab:0", "rename web group ›", &["-l", "ui"]);
+    d.out.press_when("lab:0", "› ui", &["Enter"]);
+    wait_groups(
+        &d,
+        "zulu= alpha=api bravo=api delta=ui charlie=ui echo= foxtrot=",
+    );
+    // echo and foxtrot, in no group: Show side by side joins foxtrot's pane into echo's tab
+    let mut clear = vec!["/"];
+    clear.extend(["BSpace"; 9]);
+    clear.push("Enter");
+    d.out.press_when("lab:0", "No session matches", &clear);
+    d.out.press_when("lab:0", "foxtrot", &["End", "a"]);
+    d.out
+        .press_when("lab:0", "1 selected · esc ends it", &["Up", "a"]);
+    d.out
+        .press_when("lab:0", "2 selected · esc ends it", &["."]);
+    d.out
+        .press_when("lab:0", "Show side by side in one tab", &["v"]);
+    wait_names(&d, "zulu alpha bravo delta charlie echo");
+    let panes = d
+        .here
+        .ok(&["display-message", "-p", "-t", ":echo", "#{window_panes}"]);
+    assert_eq!(panes.trim(), "2");
+}
+
 /// A door's refusal: its exit code, and the JSON's code and message.
 fn refused(d: &Desk, args: &[&str]) -> (Option<i32>, String, String) {
     let o = daneel_in(d, &["--json"])

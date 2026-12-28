@@ -1051,6 +1051,41 @@ pub fn run(
                                 panel.say(e.said_bare().to_string());
                             }
                         }
+                        // the menus' items over groups, by the bar's same verbs (`daneel group fold|swap|rename|colour`)
+                        // each, past one that fails, as the bar's fold-each: how many and the first why
+                        Then::FoldGroups(names) => {
+                            let got: Vec<Result<String, Error>> = names
+                                .iter()
+                                .map(|n| {
+                                    daneel_client::group::fold(&mine, n, true)
+                                        .map(|()| String::new())
+                                })
+                                .collect();
+                            let counted = &daneel_i18n::menus::FOLD_SOME;
+                            if let Err(e) = daneel_client::bar_menu::summed(&got, counted) {
+                                panel.say(e.said_bare().to_string());
+                            }
+                        }
+                        Then::Swap { server, one, other } => {
+                            let (one, other) = (format!("@{one}"), format!("@{other}"));
+                            if let Err(e) =
+                                daneel_client::group::swap_on(&mine, server, &one, &other)
+                            {
+                                panel.say(e.said_bare().to_string());
+                            }
+                        }
+                        Then::RenameGroup { old, new } => {
+                            if let Err(e) = daneel_client::group::rename_named(&mine, &old, &new) {
+                                panel.say(e.said_bare().to_string());
+                            }
+                        }
+                        Then::Colour { name, slot } => {
+                            if let Err(e) =
+                                daneel_client::group::colour(&mine, &name, &slot.to_string())
+                            {
+                                panel.say(e.said_bare().to_string());
+                            }
+                        }
                         Then::Doctor => match own::doctor_later(&mine) {
                             Ok(()) => return Ok(()),
                             Err(why) => panel.say(why),
@@ -1202,23 +1237,33 @@ fn door_said(
     let item = match act {
         Act::Seen => crate::choose::Item::Seen,
         Act::Snooze => crate::choose::Item::Snooze,
+        Act::Side => crate::choose::Item::Side,
         _ => crate::choose::Item::Export,
     };
     let what = crate::choose::label(item, minutes);
     let what = what.trim_end_matches(" ▸");
     let int = |k: &str| data.get(k).and_then(Value::as_i64).unwrap_or(0);
-    let (done, not, left) = (int("done"), int("not"), int("left"));
+    let list = |k: &str| data.get(k).and_then(Value::as_array).unwrap_or_default();
+    // side's answer is its lists (door.rs `side`): the joined, those a failing list missed, those left out, each with its why
+    let (done, not, left) = if act == Act::Side {
+        let n = |k: &str| list(k).len() as i64;
+        (n("joined"), n("missed"), n("left"))
+    } else {
+        (int("done"), int("not"), int("left"))
+    };
     let all = done + not + left;
-    let why = data
-        .get("tabs")
-        .and_then(Value::as_array)
-        .and_then(|t| {
-            t.iter()
-                .find(|t| t.get("done").and_then(Value::as_bool) == Some(false))
-        })
-        .and_then(|t| t.get("why"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    fn first_why(l: &[Value]) -> Option<&str> {
+        l.iter()
+            .find(|t| t.get("done").and_then(Value::as_bool) != Some(true))
+            .and_then(|t| t.get("why"))
+            .and_then(Value::as_str)
+    }
+    let why = if act == Act::Side {
+        first_why(list("missed")).or_else(|| first_why(list("left")))
+    } else {
+        first_why(list("tabs"))
+    }
+    .unwrap_or_default();
     if done == all {
         daneel_i18n::panel::DOOR_RESULT
             .fill(&[&what, &done, &all])

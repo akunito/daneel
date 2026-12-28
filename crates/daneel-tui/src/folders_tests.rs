@@ -6,7 +6,7 @@ use daneel_client::panel::from_wire;
 use daneel_core::keymap::Keymap;
 use daneel_term::Key;
 
-fn pane(id: u32, name: &str, state: &str, group: Option<&str>) -> String {
+pub(crate) fn pane(id: u32, name: &str, state: &str, group: Option<&str>) -> String {
     let group = group.map_or(String::new(), |g| format!(r#","group":"{g}""#));
     format!(
         r#"{{"session":"s","window":{id},"window_id":{id},"pane_id":{id},"window_name":"{name}","command":"claude","state":{state},"path":"/srv/example/{name}","title":"","activity":5{group}}}"#
@@ -52,7 +52,7 @@ pub(crate) fn remote_answer() -> String {
     )
 }
 
-fn host(name: &str, panes: &[String]) -> String {
+pub(crate) fn host(name: &str, panes: &[String]) -> String {
     format!(
         r#"{{"host":"{name}","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{}]}}"#,
         panes.join(",")
@@ -227,6 +227,7 @@ fn o_and_enter_fold_and_unfold() {
         name: "infra".to_owned(),
         slot: 3,
         folded: true,
+        pinned: false,
     }]);
     p.news(
         from_wire(&daneel_json::parse(&answer()).expect("JSON")).expect("an answer"),
@@ -265,6 +266,7 @@ fn a_folded_look_folds_the_folder() {
         name: "web".to_owned(),
         slot: 5,
         folded: true,
+        pinned: false,
     }]);
     p.news(
         from_wire(&daneel_json::parse(&answer()).expect("JSON")).expect("an answer"),

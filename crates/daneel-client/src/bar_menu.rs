@@ -359,8 +359,8 @@ pub fn holds(verb: Verb, t: &Tab) -> bool {
     }
 }
 
-/// `label  2 of 7` where it holds for `some` of `all` only.
-fn counted(label: &str, some: usize, all: usize) -> String {
+/// `label  2 of 7` where it holds for `some` of `all` only (the panel's menus too).
+pub fn counted(label: &str, some: usize, all: usize) -> String {
     if some == all {
         label.to_owned()
     } else {

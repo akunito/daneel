@@ -1190,6 +1190,16 @@ pub fn rename_named(config: &Config, old: &str, new: &str) -> Result<(), Error> 
 /// Two windows of one session, each `$S:@N` or `@N`, take each other's place; the current tab stays the one it was. Of one group, or both of
 /// none: the groups' tabs stand together.
 pub fn swap(config: &Config, one: &str, other: &str) -> Result<(), Error> {
+    swapped(config, one, other, None)
+}
+
+/// `swap` on tabs read from the tmux server of pid `server` (the panel's selection): another server, started since, has other tabs under the
+/// same numbers. Checked in the same command list as the swap, so that no server can start between the check and the act.
+pub fn swap_on(config: &Config, server: i64, one: &str, other: &str) -> Result<(), Error> {
+    swapped(config, one, other, Some(server))
+}
+
+fn swapped(config: &Config, one: &str, other: &str, server: Option<i64>) -> Result<(), Error> {
     let at = |w: &str| {
         let (id, session) = window_of(config, Some(w))?;
         let session = match session {
@@ -1218,20 +1228,51 @@ pub fn swap(config: &Config, one: &str, other: &str) -> Result<(), Error> {
         &["display-message", "-p", "-t", &target, "#{window_id}"],
     )?;
     let current = format!("{session}:{}", current.trim());
-    let mut args = vec![
-        "swap-window",
-        "-d",
-        "-s",
-        &one,
-        "-t",
-        &other,
-        ";",
-        "select-window",
-        "-t",
-        &current,
-    ];
+    let Some(server) = server else {
+        let mut args = vec![
+            "swap-window",
+            "-d",
+            "-s",
+            &one,
+            "-t",
+            &other,
+            ";",
+            "select-window",
+            "-t",
+            &current,
+        ];
+        args.extend(AFTER);
+        return tmux(config, &args).map(drop);
+    };
+    // Measured on tmux 3.8a (a lab server): `if-shell -F '#{==:#{pid},N}' "display-message -p ran ; swap-window -d -s '$0:@1' -t '$0:@2' ;
+    // select-window -t '$0:@0'"`, then AFTER, swaps and selects only on the server of pid N, and on another swaps nothing and prints no
+    // `ran`; exit 0 both ways, so the word is what is read (close.rs `guarded` reads it the same way). The command is line.rs's (R3), of ids.
+    let number = |w: &str, mark: char| w.strip_prefix(mark).and_then(|n| n.parse::<u32>().ok());
+    let window = |w: &str| w.split_once(':').and_then(|(_, id)| number(id, '@'));
+    let (Some(s), Some(one), Some(other), Some(current)) = (
+        number(&session, '$'),
+        window(&one),
+        window(&other),
+        window(&current),
+    ) else {
+        return Err(gone());
+    };
+    let run = crate::line::TmuxLine::checked(crate::line::Checked::Swap {
+        session: s,
+        one,
+        other,
+        current,
+    });
+    let cond = format!("#{{==:#{{pid}},{server}}}");
+    let mut args = vec!["if-shell", "-F", &cond, run.as_str()];
     args.extend(AFTER);
-    tmux(config, &args).map(drop)
+    if !tmux(config, &args)?.starts_with("ran") {
+        return Err(Error::new(
+            Code::PaneGone,
+            "the tmux server started again since those tabs were read: nothing was done",
+        ));
+    }
+    Ok(())
 }
 
 /// `daneel group ls`.
@@ -1553,8 +1594,11 @@ pub fn tag_panes(config: &Config, json: &mut Value) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupLook {
     pub name: String,
+    /// The slot drawn: the pinned one, or the automatic one it is given.
     pub slot: u8,
     pub folded: bool,
+    /// Its slot is set by hand (Colour ▸), not automatic.
+    pub pinned: bool,
 }
 
 /// The tags for the panel's rows as they are now (`Tags::try_read`, with `KEPT`): two calls of tmux, at each answer of the service, never one a
@@ -1614,8 +1658,13 @@ pub fn tag_rows(
         .into_iter()
         .zip(slots)
         .map(|(name, slot)| {
-            let folded = looks.of(&name).folded;
-            GroupLook { name, slot, folded }
+            let look = looks.of(&name);
+            GroupLook {
+                name,
+                slot,
+                folded: look.folded,
+                pinned: look.slot != 0,
+            }
         })
         .collect()
 }
@@ -2109,5 +2158,42 @@ mod tests {
             got(Some(None), 0),
             Some((Gather::Before("@a"), "@x @z @a @b @c".to_owned()))
         );
+    }
+
+    /// The panel's Swap the two (`swap_on`) on the server its tabs were read from swaps them; on a server of another pid (one started since,
+    /// with other tabs under the same numbers) it swaps nothing and says so. Negative of the guard in the same command list.
+    #[test]
+    fn a_swap_on_a_stale_server_changes_nothing() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("swapon");
+        for name in ["b", "c"] {
+            t.ok(&["new-window", "-d", "-n", name, "exec sleep 100"]);
+        }
+        let json = format!(r#"{{"tmux":{{"socket":"{}"}}}}"#, t.sock());
+        let config = daneel_core::config::from_value(daneel_json::parse(&json).expect("JSON"))
+            .expect("valid");
+        let order = || {
+            t.ok(&["list-windows", "-F", "#{window_name}"])
+                .replace('\n', " ")
+        };
+        let ids: Vec<String> = t
+            .ok(&["list-windows", "-F", "#{window_id}"])
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let pid: i64 = t
+            .ok(&["display-message", "-p", "#{pid}"])
+            .trim()
+            .parse()
+            .expect("pid");
+        let before = order();
+        let e = swap_on(&config, pid + 1, &ids[1], &ids[2]).expect_err("refused");
+        assert_eq!(e.code, Code::PaneGone, "{}", e.message);
+        assert_eq!(order(), before);
+        swap_on(&config, pid, &ids[1], &ids[2]).expect("swapped");
+        assert_ne!(order(), before);
+        assert!(order().ends_with("c b"), "{}", order());
     }
 }

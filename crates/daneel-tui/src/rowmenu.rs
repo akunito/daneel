@@ -1049,6 +1049,7 @@ impl Panel {
                     name,
                 },
                 Some(Named::Group { windows, far }) => Then::PutInGroup { name, windows, far },
+                Some(Named::GroupName { old }) => Then::RenameGroup { old, new: name },
                 None => Then::Stay,
             },
         }

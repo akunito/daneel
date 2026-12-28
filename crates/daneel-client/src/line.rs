@@ -143,11 +143,24 @@ pub(crate) enum Value<'a> {
     Format(&'static str),
 }
 
-/// What a Close or a Restart does to a tab once it is checked (bar_menu/close.rs): ids only, nothing of anybody's text.
+/// What a Close or a Restart does to a tab once it is checked (bar_menu/close.rs), and the panel's Swap the two (group.rs `swap_on`): ids
+/// only, nothing of anybody's text.
 #[derive(Clone, Copy)]
 pub(crate) enum Checked {
-    Close { session: u32, window: u32 },
-    Restart { pane: u32 },
+    Close {
+        session: u32,
+        window: u32,
+    },
+    Restart {
+        pane: u32,
+    },
+    /// Swap two windows of a session, then select the one that was current.
+    Swap {
+        session: u32,
+        one: u32,
+        other: u32,
+        current: u32,
+    },
 }
 
 /// A command that tmux parses, escaped for the way it goes there: a menu's item, or the argument of `run-shell -C` in an argv.
@@ -183,6 +196,15 @@ impl TmuxLine {
             Checked::Restart { pane } => write!(
                 s,
                 "kill-pane -a -t '%{pane}' ; respawn-pane -k -t '%{pane}' ; set-option -w -t '%{pane}' pane-border-status off"
+            ),
+            Checked::Swap {
+                session,
+                one,
+                other,
+                current,
+            } => write!(
+                s,
+                "swap-window -d -s '${session}:@{one}' -t '${session}:@{other}' ; select-window -t '${session}:@{current}'"
             ),
         };
         TmuxLine(s)

@@ -22,6 +22,8 @@ mod fix;
 #[cfg(test)]
 mod folders_tests;
 mod fuzzy;
+#[cfg(test)]
+mod group_menu_tests;
 mod help;
 mod model;
 mod move_ask;

@@ -536,11 +536,18 @@ impl Panel {
     /// The selection's menu: a box over the list, its bottom on the footer's row above, at the left; its items the door's, a dim one with
     /// why; the chosen rows of other machines said over them.
     fn sel_menu_box(&mut self, f: &mut Frame) {
-        use crate::choose::{FORMATS, ITEMS, format_label, key, label};
+        use crate::choose::{FORMATS, format_label, key};
         let Some(m) = &self.sel_menu else { return };
         let (_, others) = self.chosen_tabs();
         let mut rows: Vec<Option<SelRow>> = Vec::new();
-        if let Some(fi) = m.export {
+        // Colour ▸: each line's slot, for its swatch
+        let mut swatches: Vec<u8> = Vec::new();
+        if let Some(ci) = m.colour {
+            for (n, (k, slot, line)) in self.colour_lines().into_iter().enumerate() {
+                swatches.push(slot);
+                rows.push(Some((Cow::Borrowed(k), Cow::Owned(line), None, n == ci)));
+            }
+        } else if let Some(fi) = m.export {
             for (n, (k, format)) in FORMATS.iter().enumerate() {
                 rows.push(Some((
                     Cow::Borrowed(*k),
@@ -562,20 +569,18 @@ impl Panel {
                 )));
                 rows.push(None);
             }
-            for (n, it) in ITEMS.iter().enumerate() {
+            for it in self.sel_items() {
                 rows.push(it.map(|i| {
                     (
                         Cow::Borrowed(key(i)),
-                        label(i, self.snooze_minutes),
+                        self.sel_label(i),
                         self.sel_why(i),
-                        n == m.at,
+                        i == m.at,
                     )
                 }));
             }
         }
-        let title = daneel_i18n::rowmenu::SEL_TITLE
-            .fill(&[&self.chosen.len()])
-            .to_string();
+        let title = self.sel_title();
         let w = f.width();
         let kw = rows
             .iter()
@@ -641,6 +646,13 @@ impl Panel {
             f.put(x0 + 2, y, k, ks, end.saturating_sub(x0 + 2));
             let lx = x0 + 2 + kw + 1;
             f.put(lx, y, l, ls, end.saturating_sub(lx));
+            if let Some(&slot) = swatches.get(n).filter(|&&s| s > 0) {
+                let swatch = Style {
+                    fg: ink(daneel_client::bar_menu::slot_colour(slot)).fg,
+                    ..paper
+                };
+                f.put(lx, y, "■■■■", swatch, end.saturating_sub(lx).min(4));
+            }
             if let Some(why) = why.as_deref().filter(|w| !w.is_empty()) {
                 let rx = lx + lw + 2;
                 let style = if *chosen {
@@ -2243,7 +2255,7 @@ impl Panel {
         }
         if let Some(m) = &self.sel_menu {
             use daneel_i18n::rowmenu as t;
-            let back = if m.export.is_some() {
+            let back = if m.export.is_some() || m.colour.is_some() {
                 t::BACK_TO_MENU.get()
             } else {
                 t::BACK_TO_LIST.get()
