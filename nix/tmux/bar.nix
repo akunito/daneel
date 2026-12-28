@@ -266,7 +266,7 @@ let
 
   pane = import ./pane.nix {
     inherit lib pressMenus undoKeys;
-    bar = { inherit ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet stockMenuBody; };
+    bar = { inherit ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet stockMenuBody safeMark; };
   };
 
   select = import ./select.nix { inherit lib program pushed dim bright undoKeys; };
@@ -807,7 +807,10 @@ let
   # the rest of the list, so a global one stayed with what was typed (measured on 3.8a); and two tabs share no slot.
   stockRename = ''Rename n { set -gF -t "#{window_id}" @rename_from "##{window_name}" ; command-prompt -b -p "(rename-window)" -I "##{@rename_from}" { set -w -t "#{window_id}" -- @rename_to "%1" ; rename-window -t "#{window_id}" -- "##{@rename_to}" ; set -wu -t "#{window_id}" @rename_to } ; set -gu @rename_from }'';
   # tmux's own menu, with Respawn and Rename made safe (bar-check.sh knows the differences)
-  stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { kill-pane -a -t "${firstPane}" ; respawn-pane -k -t "${firstPane}" } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } ${stockRename} "" "New After" w { new-window -a } "New At End" W { new-window }'';
+  # The safe menus carry Daneel's mark (safeMark, which draws nothing: unset), so that what an undo bound is never taken for a person's by a
+  # later keep, whatever generation's text it is (audit: N+1's keep kept N's copy, and the off gave back an older menu).
+  safeMark = "#{@daneel_safe}";
+  stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}${safeMark}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { kill-pane -a -t "${firstPane}" ; respawn-pane -k -t "${firstPane}" } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } ${stockRename} "" "New After" w { new-window -a } "New At End" W { new-window }'';
 
   # What the service and the bar leave in the server's hidden environment, and the options of this layout alone and of the away line on each session: nothing reads
   # them with Daneel off. DANEEL_NEXT_, _BACK_ and _ALIAS_IN_ are one a client, by its pid: those of the clients that are there (one that has
@@ -894,32 +897,8 @@ let
   # part of the undo (undo-names.nix): it runs at every change of generation, and the next load records the key again.
   # By if-shell, as prefixKeys' line, for the load's exit code.
   keysUndo = ''if-shell "sh ${./keys-undo.sh} ${tmux}/bin/tmux" ""'';
-  whole = {
-  inherit rows line;
-  # board 21: a title row on each pane of a window of two or more, its click and its menu; and what takes them back out
-  paneLines = pane.lines ++ drag.paneLines;
-  unpane = pane.undo ++ drag.paneUndo ++ [ undoKeys.asked ];
-  # keys.prefix.*: the bar gives each action's command and `daneel keys apply --load` binds it in the prefix table on the key the
-  # configuration says, keeping what was there to give back (crates/daneel-client/src/prefix_keys.rs); keys-undo.sh gives it back. Its call
-  # is bounded at 1 s: it holds the configuration's load until it ends. By if-shell, not run-shell: measured on 3.8a, `source-file A B` with
-  # a `run-shell "true"` in A and a broken line in B exits 0 (the error is printed all the same), with `if-shell "true" ""` 1, as without
-  # either; a deploy goes by that exit code.
-  # Measured on 3.8a, the release build, at a cold start of a server with the bar's lines (6 starts, half a core, load 2.5, 2026-12-25):
-  # the apply 24 to 75 ms, the whole start 297 to 309 ms against 225 to 298 without the line.
-  # It runs the configuration's tmux, as keysUndo does, not whatever the server's PATH has: with none there it bound no key and said nothing
-  # (audit). `\$PATH`: tmux would put its own environment's in a double-quoted string as it parses.
-  prefixKeys = map (a: "set -g @daneel_key_${a}_cmd { ${keyCommands.${a}} }") actions
-    ++ [ ''if-shell "PATH=${tmux}/bin:\$PATH ${pkgs.coreutils}/bin/timeout 1 ${program} keys apply --load >/dev/null 2>&1 || :" ""'' ];
-  # a double click on a tab renames it (board Rename)
-  # mouse.double_click: rename, or off (tmux binds nothing there). A key binding expands no format and command-prompt's command neither:
-  # the tab by DANEEL_TAB, as the tab menu has it, and -F expands the prompt's command once as it opens, before what is typed goes in
-  # (audit of rename-narrow: below 24 columns it renamed nothing, its target an unexpanded #{window_id}). tmux takes the tab under the
-  # pointer as the double click fires, 300 ms after the second press, on the bar as it is then (docs/tmux-versions.md, 80). Below 24 columns
-  # the bar moves a tab that becomes current to another line, so there it is the tab clicked as a rule and another one where the bar moved
-  # in between (measured on 3.8a, tabs not current: 24 of 26 the one clicked, 1 another, 1 none; on other layouts 0 of 10).
-  # The prompt says which: `rename N ›` and the name to change (coordinator: the 1 in 26 is acceptable so).
-  doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#" "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "${ofTab "#{window_name}"}"'')} } }'';
-  lines = [
+  # the bar's lines in two, its keep between them (lines, below)
+  barHead = [
     # @daneel_status_style and _message_style: what these two are when Daneel has set them, for the undo to know its own by
     ''set -g status-style "bg=${picPaper status},fg=${text}"''
     ''set -gF @daneel_status_style "#{status-style}"''
@@ -1002,7 +981,71 @@ let
     ''set -g @daneel_tab_rest "${restingEither}"''
     ''setw -g window-status-format "#{?#{E:@daneel_chosen},#{E:@daneel_tab_picked},#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},#{E:@daneel_tab_rest}},#{E:@daneel_tab_rest}}}"''
     ''setw -g window-status-current-format "#{?#{&&:#{E:@daneel_chosen},#{!:${pic}}},#{E:@daneel_tab_picked_current},${tab current}}"''
-  ] ++ select.lines ++ [ renameGone ] ++ wheel ++ hover.lines (enabled "HOVER" "bar.hover") ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
+  ];
+  barTail = select.lines ++ [ renameGone ] ++ wheel ++ hover.lines (enabled "HOVER" "bar.hover") ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
+  # What a person had on the bar's root keys before Daneel's lines bound them: kept by a line before the first that binds one (mouse-keep.sh,
+  # flake.nix's assert), for every key of every attribute a configuration puts together, and given back by each part's undo after that part's own lines
+  # that bind its keys back to tmux's (mouse-back.sh): unpane runs after undrag's backs (ownUndo), and a configuration may run it alone. A
+  # key that the lines or the hover (at run time) only unbind is KEY:u. By if-shell, not run-shell, for the load's exit code (prefixKeys); the
+  # give-back in the defined part of the undo (undo-names.nix), so a change of generation gives the person's back before the next load keeps
+  # them again: kept out of it, the older generation's undo left tmux's own on the keys, and the person's were lost.
+  # Measured on 3.8a, a lab server with three tabs, a load average of 4 to 6, a change of generation of the live lines (30 changes each,
+  # interleaved with the same lines without the keep and the give-backs, 2026-12-28): 622 ms on average against 541 (lowest 519 against
+  # 433); with one binding of a person's, kept and given back at each change, 567 against 503 (398 against 353). The keep alone (10 runs):
+  # 21 ms over tmux's own bindings, 28 ms over Daneel's, 41 ms after an off, whose safe menus it has tmux print again (mouse-keep.sh).
+  # It is not in the gap of a change (docs/tmux-versions.md, 88): see lines.
+  rootKeys = ls: map (lib.removePrefix "root:") (lib.filter (lib.hasPrefix "root:") (undoKeys.keysOf ls));
+  onlyUnbound = bound: map (k: "${k}:u") (lib.subtractLists bound (hover.moveKeys ++ [ "MouseDrag1Status" "MouseDown3StatusDefault" ]));
+  barBound = rootKeys (barHead ++ barTail ++ whole.prefixKeys ++ [ whole.menu whole.doubleClick whole.scrollHook ] ++ whole.drag ++ whole.awayLines);
+  paneBound = rootKeys whole.paneLines;
+  barKept = assert lib.assertMsg (lib.intersectLists barBound paneBound == [ ]) "bar.nix: a root key in both parts: ${toString (lib.intersectLists barBound paneBound)}"; barBound ++ onlyUnbound barBound;
+  paneKept = paneBound;
+  squeeze = l: lib.concatStringsSep " " (lib.filter (w: builtins.isString w && w != "") (builtins.split " +" l));
+  # tmux's own root table as list-keys prints it on a fresh server (root-stock.conf, which checks.tmux-bar compares with one), and what the
+  # undo binds on these keys (backStock) without the safe menus' mark, as the copies of generations before it were, which list-keys prints
+  # otherwise
+  ownLines = pkgs.writeText "daneel-mouse-own" (lib.concatMapStrings (l: squeeze l + "\n") (lib.filter (lib.hasPrefix "bind-key ") (lib.splitString "\n" (builtins.readFile ./root-stock.conf))));
+  backStock = stockKeys // drag.stock // select.stock // pane.stock;
+  allKept = barKept ++ paneKept;
+  backLines = pkgs.writeText "daneel-mouse-backs" (lib.concatMapStrings (k: lib.optionalString (backStock ? "root:${k}") "bind -T daneel-was ${k} { ${lib.replaceStrings [ safeMark ] [ "" ] backStock."root:${k}"} }\n") (map (lib.removeSuffix ":u") allKept));
+  failedSaid = what: ''{ display-message -p "daneel: ${what} (#{@daneel_was_failed})" ; set -gu @daneel_was_failed }'';
+  # Bounded at 2 s, as prefixKeys at 1 s: it holds the load. Cut off, it says so; before its writes it changes nothing, and part way the
+  # list names every record it wrote, so the off takes them out (mouse-keep.sh). The give-back too, as it holds the off's load.
+  # The shell by its path: a server whose PATH has no sh ran neither (checks.tmux-bar, a server with an empty PATH).
+  keepLine = ''if-shell "${pkgs.coreutils}/bin/timeout 2 ${pkgs.runtimeShell} ${./mouse-keep.sh} ${tmux}/bin/tmux '${undoKeys.marker}' ${ownLines} ${backLines} ${toString allKept}" "" ${failedSaid "a binding of yours was not kept, and Daneel off will not give it back"}'';
+  backOf = keys: ''if -F "#{@daneel_kept}" { if-shell "${pkgs.coreutils}/bin/timeout 2 ${pkgs.runtimeShell} ${./mouse-back.sh} ${tmux}/bin/tmux ${toString keys}" "" ${failedSaid "a binding of yours was not given back"} }'';
+  whole = {
+  inherit rows line;
+  # board 21: a title row on each pane of a window of two or more, its click and its menu; and what takes them back out
+  paneLines = pane.lines ++ drag.paneLines;
+  unpane = pane.undo ++ drag.paneUndo ++ [ (backOf paneKept) undoKeys.asked ];
+  # keys.prefix.*: the bar gives each action's command and `daneel keys apply --load` binds it in the prefix table on the key the
+  # configuration says, keeping what was there to give back (crates/daneel-client/src/prefix_keys.rs); keys-undo.sh gives it back. Its call
+  # is bounded at 1 s: it holds the configuration's load until it ends. By if-shell, not run-shell: measured on 3.8a, `source-file A B` with
+  # a `run-shell "true"` in A and a broken line in B exits 0 (the error is printed all the same), with `if-shell "true" ""` 1, as without
+  # either; a deploy goes by that exit code.
+  # Measured on 3.8a, the release build, at a cold start of a server with the bar's lines (6 starts, half a core, load 2.5, 2026-12-25):
+  # the apply 24 to 75 ms, the whole start 297 to 309 ms against 225 to 298 without the line.
+  # It runs the configuration's tmux, as keysUndo does, not whatever the server's PATH has: with none there it bound no key and said nothing
+  # (audit). `\$PATH`: tmux would put its own environment's in a double-quoted string as it parses.
+  prefixKeys = map (a: "set -g @daneel_key_${a}_cmd { ${keyCommands.${a}} }") actions
+    ++ [ ''if-shell "PATH=${tmux}/bin:\$PATH ${pkgs.coreutils}/bin/timeout 1 ${program} keys apply --load >/dev/null 2>&1 || :" ""'' ];
+  # a double click on a tab renames it (board Rename)
+  # mouse.double_click: rename, or off (tmux binds nothing there). A key binding expands no format and command-prompt's command neither:
+  # the tab by DANEEL_TAB, as the tab menu has it, and -F expands the prompt's command once as it opens, before what is typed goes in
+  # (audit of rename-narrow: below 24 columns it renamed nothing, its target an unexpanded #{window_id}). tmux takes the tab under the
+  # pointer as the double click fires, 300 ms after the second press, on the bar as it is then (docs/tmux-versions.md, 80). Below 24 columns
+  # the bar moves a tab that becomes current to another line, so there it is the tab clicked as a rule and another one where the bar moved
+  # in between (measured on 3.8a, tabs not current: 24 of 26 the one clicked, 1 another, 1 none; on other layouts 0 of 10).
+  # The prompt says which: `rename N ›` and the name to change (coordinator: the 1 in 26 is acceptable so).
+  doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#" "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "${ofTab "#{window_name}"}"'')} } }'';
+  # The keep after the options the tabs are drawn by and before the first line that binds a key (flake.nix asserts it): at a change of
+  # generation the undo took those options out, and the tabs are drawn again once they are back, not after the keep as well.
+  # Measured on 3.8a (a client of the lab server shown in an outer one, its screen read in a loop, 3 tabs, 10 changes each, interleaved
+  # with the same lines without keep and give-backs, 2026-12-28): with the keep first of the lines no tab name for 252 ms on average (157
+  # to 328) against 219 (138 to 311), load average up to 8; with it here 268 (159 to 605) against 305 (162 to 738), and 236 (144 to 475)
+  # against 251 (166 to 475), load average 12 to 24: no longer told apart from the noise.
+  lines = barHead ++ [ keepLine ] ++ barTail;
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
   # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
@@ -1043,7 +1086,7 @@ let
     ++ undoKeys.undoOf stockKeys (wheel ++ [ whole.menu whole.doubleClick ])
     ++ map (k: undoKeys.back { } "root:${k}") hover.moveKeys ++ hover.undo
     # an older Daneel's press there (menu, above)
-    ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") undoKeys.asked ]
+    ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") (backOf barKept) undoKeys.asked ]
     ++ traces ++ unseen ++ unwclaude ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "gpill_r" "gpill_c" "gpill_dr" "gpill_dc" "tab_rest" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
@@ -1095,6 +1138,9 @@ whole // {
   # the whole undo, an off generation's; and its two parts
   inherit ownUndo;
   inherit undoDefined;
+  # the keep of the person's own bindings and its keys (flake.nix: in the lines, before any that binds one of them)
+  kept = { line = keepLine; keys = allKept; };
+  inherit safeMark;
   undoKept = names.of names.kept ownUndo;
   # the selection's lines and their undo, for checks.tmux-bar's generation without them
   selectLines = select.lines;

@@ -133,6 +133,8 @@ for which in cur next; do
 	# a HOME of its own and /bin/sh from the first pane on: never the developer's shell, history or configuration
 	env -i PATH="$PATH" HOME="$dir/home" SHELL=/bin/sh TERM=xterm-256color "$bin" -S "$sock/$which" -f /dev/null new-session -d /bin/sh
 	"$bin" -S "$sock/$which" list-keys >"$dir/keys-$which.txt"
+	# tmux's own root table as the keep of a person's bindings reads it (nix/tmux/root-stock.conf)
+	"$bin" -S "$sock/$which" list-keys -T root >"$dir/root-stock-$which.conf"
 	"$bin" -S "$sock/$which" kill-server
 	rm -f "$sock/$which"
 done
@@ -190,7 +192,7 @@ cat >>"$rep" <<EOT
 
 ## Still to do by a person
 
-1. Read the stock-keys diff above (keys.diff): a binding that moved or went away may need nix/tmux/pane-stock.conf updated (the undo's copy of tmux's own pane keys; tmux-bar-next stops where they differ): commit the new keys on the bump's branch and run this again there.
+1. Read the stock-keys diff above (keys.diff): a binding that moved or went away may need nix/tmux/pane-stock.conf updated (the undo's copy of tmux's own pane keys; tmux-bar-next stops where they differ), and nix/tmux/root-stock.conf is replaced by $dir/root-stock-next.conf (tmux's own root table, which the keep of a person's own bindings takes for no one's; tmux-bar-next compares it with a fresh server): commit the new keys on the bump's branch and run this again there.
 2. Run the test suites of the configuration that uses Daneel's bar with this tmux: what it adds to the bar is not in the two builds above.
 3. For each item of docs/tmux-versions.md that this run changed, re-measure on $ver and edit the item the same day.
 4. Move the supported tmux (nix/tmux/supported.nix: version and hash), the tmux line of nix/versions.txt and the consuming configuration's own pin together in ONE bump: that configuration refuses a pair that disagrees. In the same bump tmux-next becomes another version than the supported one (flake.nix refuses the same): the version just left, until there is a new candidate.

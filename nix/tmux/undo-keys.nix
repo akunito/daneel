@@ -2,7 +2,8 @@
 # key it knows took those too. No format reads a key table and list-keys has no filter (3.8a), so one shell asks tmux once an undo (`ask`,
 # measured on 3.8a: 12 to 13 ms alone, 37 ms a load with the lines around it, docs/tmux-versions.md item 89) and leaves the names
 # in a hidden variable, `table:KEY` between blanks; the lines after it are tmux's alone. What a
-# person had on a key BEFORE Daneel's lines bound it is not kept: tmux cannot keep a binding aside.
+# person had on a key BEFORE Daneel's lines bound it is given back after these: the root keys' by bar.nix backOf (mouse-back.sh), the
+# prefix keys' by keys-undo.sh.
 # Daneel's are told by a variable or an option of its own in the command: each has one (undoOf refuses a line without).
 # tmux's own binding comes back as tmux prints it, but the right presses' menus: those paste names and words of the screen into commands
 # (pane.nix, menuPresses), so their safe copies stay, and Daneel off brings none of the holes back (checks.tmux-bar).
@@ -11,6 +12,7 @@ let
   marker = "DANEEL_|@daneel_|DND_|DPD_";
 in
 rec {
+  inherit marker;
   # (tables of Daneel's own go whole, unbind -a; not listed)
   ask = ''run-shell "{ ${tmux}/bin/tmux set-environment -gh DANEEL_MINE \"\$(${tmux}/bin/tmux list-keys -F '##{?##{&&:##{m/r:^(root|prefix)$,##{key_table}},##{m/r:${marker},##{key_command}}}, ##{key_table}:##{key_string} ,}')\" ; } >/dev/null 2>&1 || :"'';
   asked = "set-environment -gu DANEEL_MINE";

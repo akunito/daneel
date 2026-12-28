@@ -25,7 +25,8 @@ rec {
     ++ lib.optional (lib.hasInfix "set-environment -gh DANEEL_MINE " line) "DANEEL_MINE"
     ++ lib.optional (grab "(refresh-client -t [^ ]+ -P '')" 0 line != [ ]) "picture"
     # a script of the undo's own, by its name
-    ++ map (f: "script:" + f) (grab "if-shell \"sh /[^ ]*/[a-z0-9]+-([a-z-]+[.]sh) " 0 line);
+    # (with a timeout before it, coreutils', and the shell by its path)
+    ++ map (f: "script:" + f) (grab "if-shell \"(/[^ ]*/timeout [0-9]+ )?(/[^ ]*/)?(ba)?sh /[^ ]*/[a-z0-9]+-([a-z-]+[.]sh) " 3 line);
   defined =
     words "key:* table:* hook:* window-style window-active-style DND_* DPD_* @daneel_drag_* @daneel_hv*"
     # The prefix keys (keys-undo.sh): the bindings and @daneel_key_*_cmd are a generation's, and so are _at, _ours and _was, which say only
@@ -34,6 +35,10 @@ rec {
     # give-back would describe bindings no longer there (a rollback to a bar that binds g by hand, and the next load would keep Daneel's
     # binding as the person's).
     ++ [ "script:keys-undo.sh" ]
+    # The bar's root keys (mouse-back.sh) the same way: what a person had on each before Daneel's lines, given back where the key is still
+    # Daneel's, its records dropped; the next load keeps it again. In the recorded undo, else a change of generation left tmux's own (or
+    # nothing) on the key, and the next load kept that.
+    ++ [ "script:mouse-back.sh" "@daneel_was_failed" ]
     ++ each "DANEEL_" "PRESSED RENAMES RENAMING RENAMER SEL ESC TAB SWAP RDOWN MINE HV_*"
     ++ each "@daneel_" "rows away panes arrow_l arrow_r gname gshown_r gshown_c gslow_r gslow_c dpaper tab_filled tab_grouped tab_tinted tab_picked tab_picked_current gcolour gbg gpre gpill_r gpill_c gpill_dr gpill_dc tab_rest ghead gmarks gtight gleft gasked gpbg group_cmd barmenu_cmd rpaint open_cmd menu_cmd khint kstrip kstrip_cols theme save tab_state tab_other tab_one tab_word tab_urgent tab_hidden state panel_cmd palette_cmd paper rpaper rpaper_tinted tab_pulsed tab pic lcap rcap esc_on chosen sel_marks select_cmd m_* dm_* s_*";
   kept =

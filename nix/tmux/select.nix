@@ -53,6 +53,7 @@ let
   # by a full match: the range's name goes into act's shell words (bar.nix foldClick)
   onTab = "#{||:#{==:#{mouse_status_range},window},#{||:#{m/r:^g[0-9]+$,#{mouse_status_range}},#{m/r:^o[0-9]+$,#{mouse_status_range}}}}";
   dragOn = "#{!=:${pushed "DRAG_ON" "mouse.drag.enabled"},0}";
+  stock = { "root:C-MouseDown1Status" = "swap-window -t @"; };
 in
 {
   inherit chosen chosenOf;
@@ -79,6 +80,7 @@ in
   first = "set -gu @daneel_esc_on";
   # tmux's own Ctrl+click swaps windows (list-keys of a fresh 3.8a); the other keys it binds to nothing. Escape goes where the binding is the
   # selection's, not where DANEEL_ESC says so: a person may have bound theirs over it since.
-  undo = map (undoKeys.back { "root:C-MouseDown1Status" = "swap-window -t @"; }) (each (_: key: "root:${key}") ++ [ "root:Escape" ])
+  inherit stock;
+  undo = map (undoKeys.back stock) (each (_: key: "root:${key}") ++ [ "root:Escape" ])
     ++ [ "set-hook -gu 'client-detached[15]'" "set-hook -gu 'client-session-changed[15]'" "set -gu @daneel_chosen" "set -gu @daneel_sel_marks" "set -gu @daneel_select_cmd" ];
 }

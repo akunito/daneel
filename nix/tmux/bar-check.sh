@@ -13,7 +13,7 @@
 #   BAR_NO_SAVE         the drag's lines without a command to save with
 #   PANES_ON, PANES_OFF   the pane titles' lines alone, without the bar's, and what takes them out
 #   SAFE_MENUS          the right presses that an undo binds to safe copies of tmux's menus, as lines
-#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, MENU_STOCK, STATUS_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix); STRIP_COLS is a format
+#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, MENU_STOCK, ROOT_STOCK, STATUS_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix); STRIP_COLS is a format
 #   PREFIX_STOCK        tmux's own prefix table (nix/tmux/prefix-stock.conf)
 #   DARK_COLOURS, LIGHT_COLOURS         each theme's, as an SGR writes them
 # Only from the flake: it needs TMPDIR to be its own and ends its servers with it. Every tmux command has -S (CLAUDE.md).
@@ -170,8 +170,13 @@ for t in $TMUXES; do
   # none and said nothing). Its negative: the same line without the PATH it is given binds nothing there.
   np=$TMPDIR/np nobin=$TMPDIR/nobin
   env PATH="$nobin" "$t" -S "$np" -f /dev/null new-session -d /bin/sh
-  "$t" -S "$np" source-file "$BAR_ON"
+  said=$("$t" -S "$np" source-file "$BAR_ON" 2>&1)
   [ "$("$t" -S "$np" show -gqv @daneel_key_panel_at)" = g ] || { echo "$t: with no tmux on the server's PATH the apply bound no key" >&2; exit 1; }
+  # and the keep of a person's own bindings runs there (its shell by its path); its negative, a bare sh, says it kept nothing
+  case $said in *"was not kept"*) echo "$t: with no sh on the server's PATH the keep did not run: $said" >&2; exit 1 ;; esac
+  sed -E 's|/nix/store/[a-z0-9]+-bash-[^/ ]*/bin/bash (/nix/store/[a-z0-9]+-mouse-keep.sh)|sh \1|' "$BAR_ON" >"$TMPDIR/bare-keep.conf"
+  ! cmp -s "$BAR_ON" "$TMPDIR/bare-keep.conf" || { echo "$t: no keep's shell to take away for the negative" >&2; exit 1; }
+  case $("$t" -S "$np" source-file "$TMPDIR/bare-keep.conf" 2>&1) in *"was not kept"*) ;; *) echo "$t: a keep by a bare sh on a server with no sh said nothing: the check above sees nothing" >&2; exit 1 ;; esac
   # a socket of its own: a client of the one just killed can still reach the server while it exits ("server exited unexpectedly", once
   # in a gate run at load)
   "$t" -S "$np" kill-server; np2=$TMPDIR/np2
@@ -584,9 +589,12 @@ for t in $TMUXES; do
   if tm list-keys -T root | grep -E "$holes"; then echo "$t: the undo brought back a menu that runs a name, a word or a whole tab's respawn" >&2; exit 1; fi
   "$t" -S "$TMPDIR/p" -f /dev/null new-session -d /bin/sh
   menus "$TMPDIR/p" >"$TMPDIR/own-menus"
+  "$t" -S "$TMPDIR/p" list-keys -T root >"$TMPDIR/own-root"
   "$t" -S "$TMPDIR/p" show -g status-format >"$TMPDIR/own-status"
   "$t" -S "$TMPDIR/p" kill-server
   cmp -s "$TMPDIR/own-menus" "$MENU_STOCK" || { echo "$t: $MENU_STOCK is not tmux's own menus" >&2; diff "$TMPDIR/own-menus" "$MENU_STOCK" >&2; exit 1; }
+  # and the whole root table, which the keep of a person's own bindings takes for no one's (bar.nix ownLines)
+  cmp -s "$TMPDIR/own-root" "$ROOT_STOCK" || { echo "$t: $ROOT_STOCK is not tmux's own root table" >&2; diff "$TMPDIR/own-root" "$ROOT_STOCK" >&2; exit 1; }
   # the off gives a status line still Daneel's tmux's own text (bar.nix): that text is this tmux's
   cmp -s "$TMPDIR/own-status" "$STATUS_STOCK" || { echo "$t: $STATUS_STOCK is not tmux's own status lines" >&2; diff "$TMPDIR/own-status" "$STATUS_STOCK" >&2; exit 1; }
   # negative: a pane key that is not tmux's own is seen
@@ -632,8 +640,8 @@ for t in $TMUXES; do
   [ -z "$(escapeKey)" ] || { echo "$t: the undo left the selection's Escape: $(escapeKey)" >&2; exit 1; }
   [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
   # tmux's own menu but its Respawn and Rename, which are ours made safe (bar.nix firstPane: respawn-window -k ends a 3.8a server on a tab of
-  # two panes; stockRename: a tab's name ran as a command)
-  noOurs() { sed -E 's/Respawn R \{.*\} "#\{\?pane_marked/Respawn R {} "#{?pane_marked/; s/Rename n \{.*\} ("")?(\x27\x27)? "New After"/Rename n {} "New After"/'; }
+  # two panes; stockRename: a tab's name ran as a command), and the safe menus' mark (bar.nix safeMark)
+  noOurs() { sed -E 's/#\{@daneel_safe\}//; s/Respawn R \{.*\} "#\{\?pane_marked/Respawn R {} "#{?pane_marked/; s/Rename n \{.*\} ("")?(\x27\x27)? "New After"/Rename n {} "New After"/'; }
   back=$(rootKey MouseDown3Status)
   [ "$(noOurs <<<"$back")" = "$(noOurs <<<"$stock")" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
   grep -qF 'Respawn R { respawn-window -k }' <<<"$stock" || { echo "$t: tmux's own Respawn is not what the copy replaced: $stock" >&2; exit 1; }
@@ -929,6 +937,153 @@ for t in $TMUXES; do
     # bar's options, and were the bar)
     # (the whole array but the person's line: lines 0 and 2 tmux's own, no line 3 to 12 left)
     [ "$(ws wa show -g status-format | grep -v '^status-format\[1\] ')" = "$(ws wb show -g status-format | grep -v '^status-format\[1\] ')" ] || { echo "$t: off ($w undo) left Daneel's status lines beside a person's line 1: $(ws wa show -g status-format | cut -c1-60 | tr '\n' ' ')" >&2; exit 1; }
+  done
+  # What a person bound on the bar's keys BEFORE Daneel's lines is theirs again after an off (bar.nix keepLine and backOf): through a load
+  # again, a change of generation and either undo, in both parts (the bar's, the pane titles'), a key Daneel's lines only unbind among them,
+  # and a -r with quotes in its command; one bound after Daneel's lines stays. tmux's own is no one's: on a fresh server, and after an off
+  # (the safe menus on its keys), nothing is kept, so its menus come back as the safe copies (differs, above).
+  wd=$TMPDIR/wd
+  ownKeys='MouseDown3Status WheelUpStatus DoubleClick1Status MouseDrag1Status MouseDown3StatusDefault MouseDown1Pane M-MouseDown3Pane MouseDown1Control3'
+  mine_() {
+    local k
+    for k in $ownKeys; do ws wd bind -n "$k" display-message "mine $k"; done
+    ws wd bind -r -n MouseDown3Empty display-message 'mine "q" ;x'
+  }
+  # shellcheck disable=SC2046
+  keptKeys() { printf '%s\n' $(ws wd show -gqv @daneel_kept) | sort | tr '\n' ' '; }
+  # shellcheck disable=SC2086
+  ownSorted() { printf '%s\n' $ownKeys MouseDown3Empty "$@" | sort | tr '\n' ' '; }
+  notBack() {
+    local k
+    for k in $ownKeys; do [ "$(ws wd list-keys -T root "$k" 2>/dev/null | tr -s ' ')" = "bind-key -T root $k display-message \"mine $k\"" ] || echo "$k"; done
+    [ "$(ws wd list-keys -T root MouseDown3Empty | tr -s ' ')" = 'bind-key -r -T root MouseDown3Empty display-message "mine \"q\" ;x"' ] || echo MouseDown3Empty
+    [ "$(ws wd list-keys -T root WheelDownStatus | tr -s ' ')" = 'bind-key -T root WheelDownStatus display-message late' ] || echo 'WheelDownStatus (bound after the lines)'
+    ws wd show -g | grep -E '^@daneel_(was|kept)' | cut -c1-80
+  }
+  # OFF ON...: the person's bindings, each ON loaded, one bound after them, the recorded undo of the last ON gone where OFF is `own:`, then OFF
+  cycle() {
+    local off=$1 on
+    shift
+    upServer wd; mine_
+    for on in "$@"; do ws wd source-file "$on"; done
+    ws wd bind -n WheelDownStatus display-message late
+    case $off in own:*) off=${off#own:}; ws wd set -g @daneel_undo "$gone" ;; esac
+    ws wd source-file "$off"
+  }
+  for w in "$LIVE_OFF" "own:$LIVE_OFF"; do
+    upServer wd; mine_; ws wd source-file "$LIVE_ON"
+    [ "$(keptKeys)" = "$(ownSorted)" ] || { echo "$t: the keep kept $(keptKeys), not the person's $(ownSorted)" >&2; exit 1; }
+    ws wd kill-server; rm -f "$wd"
+    cycle "$w" "$LIVE_ON" "$LIVE_ON" "$LIVE_NEXT"
+    [ -z "$(notBack)" ] || { echo "$t: off (${w%%:*}) after on, on again, a change of generation did not give back the person's own: $(notBack | tr '\n' ' ')" >&2; exit 1; }
+    # and on again over the safe menus and the person's bindings that the off gave back: theirs are kept, the safe menus are not
+    ws wd source-file "$LIVE_ON"
+    [ "$(keptKeys)" = "$(ownSorted WheelDownStatus)" ] || { echo "$t: on after an off kept $(keptKeys), not the person's $(ownSorted WheelDownStatus)" >&2; exit 1; }
+    ws wd kill-server; rm -f "$wd"
+  done
+  upServer wd; ws wd source-file "$LIVE_ON"
+  [ -z "$(keptKeys | tr -d ' ')" ] || { echo "$t: on a fresh server the keep kept tmux's own: $(keptKeys)" >&2; exit 1; }
+  ws wd source-file "$LIVE_OFF"; ws wd source-file "$LIVE_ON"
+  [ -z "$(keptKeys | tr -d ' ')" ] || { echo "$t: after an off the keep kept the safe menus: $(keptKeys)" >&2; exit 1; }
+  ws wd kill-server; rm -f "$wd"
+  # its negatives: an off without the give-back, one with it before the undo's own backs (they bind tmux's own over it), a generation whose
+  # recorded undo has none (the next one's own undo then finds tmux's own there and drops the records), and a keep that does not know tmux's own
+  grep -v 'mouse-back[.]sh' "$LIVE_OFF" >"$TMPDIR/off-no-back.conf"
+  [ "$(($(wc -l <"$LIVE_OFF") - $(wc -l <"$TMPDIR/off-no-back.conf")))" = 2 ] || { echo "$t: the off has not two give-backs" >&2; exit 1; }
+  awk 'FNR == NR { if ($0 ~ /mouse-back[.]sh/) b = b $0 "\n"; next } /mouse-back[.]sh/ { next } { print } /set-environment -gh DANEEL_MINE / && !done { printf "%s", b; done = 1 }' "$LIVE_OFF" "$LIVE_OFF" >"$TMPDIR/off-back-first.conf"
+  if [ "$(wc -l <"$TMPDIR/off-back-first.conf")" != "$(wc -l <"$LIVE_OFF")" ] || cmp -s "$TMPDIR/off-back-first.conf" "$LIVE_OFF"; then echo "$t: the negative with the give-back first is not one" >&2; exit 1; fi
+  for w in "own:$TMPDIR/off-no-back.conf|$LIVE_ON" "own:$TMPDIR/off-back-first.conf|$LIVE_ON" "$LIVE_OFF|$LIVE_NO_BACK $LIVE_NEXT"; do
+    # shellcheck disable=SC2086
+    cycle "${w%%|*}" ${w#*|}
+    # (not grep -q: under pipefail its early exit broke notBack's pipe, and the negative read as green)
+    # shellcheck disable=SC2143
+    [ -n "$(notBack | grep -v '^@daneel_')" ] || { echo "$t: the person's own came back without the give-back where it belongs (${w%%|*}, ${w#*|}): the check sees nothing" >&2; exit 1; }
+    ws wd kill-server; rm -f "$wd"
+  done
+  # (a keep that knows neither tmux's own table nor the undo's bindings, which are tmux's own text where they are not a safe menu: its backs
+  # a table of one key no one presses)
+  printf '%s\n' 'bind -T daneel-was F12 display-message x' >"$TMPDIR/backs-none.conf"
+  sed -E "s|/nix/store/[a-z0-9]+-daneel-mouse-own|/dev/null|; s|/nix/store/[a-z0-9]+-daneel-mouse-backs|$TMPDIR/backs-none.conf|" "$LIVE_ON" >"$TMPDIR/on-keeps-own.conf"
+  upServer wd; ws wd source-file "$TMPDIR/on-keeps-own.conf"
+  [ -n "$(keptKeys | tr -d ' ')" ] || { echo "$t: a keep that does not know tmux's own kept none of it: the check sees nothing" >&2; exit 1; }
+  ws wd kill-server; rm -f "$wd"
+  # withScript CONF NAME SED OUT: CONF with its copy of the script NAME (mouse-keep.sh, mouse-back.sh) changed by SED, for a negative
+  withScript() {
+    local s
+    s=$(grep -o "/nix/store/[a-z0-9]*-$2" "$1" | head -1)
+    [ -n "$s" ] || { echo "$t: $1 names no $2" >&2; exit 1; }
+    sed -e "$3" "$s" >"$TMPDIR/$2"
+    ! cmp -s "$s" "$TMPDIR/$2" || { echo "$t: the change of $2 for a negative changed nothing" >&2; exit 1; }
+    sed "s|$s|$TMPDIR/$2|g" "$1" >"$4"
+  }
+  # On a server of another tmux than root-stock.conf's (here: a keep that knows none of tmux's own), tmux's own menus with holes are still
+  # no one's; its negative, without that rule, keeps them.
+  holed='MouseDown3Status M-MouseDown3Status MouseDown3StatusLeft M-MouseDown3StatusLeft MouseDown3Pane M-MouseDown3Pane'
+  keptHoled() { local k; for k in $holed; do case " $(keptKeys) " in *" $k "*) echo "$k" ;; esac; done; }
+  withScript "$TMPDIR/on-keeps-own.conf" mouse-keep.sh '/[*]respawn-window[*] |/d' "$TMPDIR/on-keeps-holes.conf"
+  for w in "$TMPDIR/on-keeps-own.conf|" "$TMPDIR/on-keeps-holes.conf|no rule"; do
+    upServer wd; ws wd source-file "${w%|*}"
+    if [ -z "${w#*|}" ]; then [ -z "$(keptHoled)" ] || { echo "$t: a keep that knows none of tmux's own kept its menus with holes: $(keptHoled | tr '\n' ' ')" >&2; exit 1; }
+    else [ "$(keptHoled | wc -l)" = 6 ] || { echo "$t: a keep without the holes' rule kept $(keptHoled | tr '\n' ' '): the check sees nothing" >&2; exit 1; }; fi
+    ws wd kill-server; rm -f "$wd"
+  done
+  # A change of generation whose safe menus differ (as a fix of one would): what the older one's undo bound is Daneel's (safeMark), never
+  # kept, so the off gives back no older menu; its negative, copies without the mark, are kept.
+  for w in "$LIVE_ALT_MARKED|" "$LIVE_ALT_UNMARKED|unmarked"; do
+    upServer wd; ws wd source-file "${w%|*}"; ws wd source-file "$LIVE_ON"
+    if [ -z "${w#*|}" ]; then [ -z "$(keptKeys | tr -d ' ')" ] || { echo "$t: after a generation with other safe menus the keep kept $(keptKeys)" >&2; exit 1; }
+    else [ -n "$(keptKeys | tr -d ' ')" ] || { echo "$t: unmarked safe menus of another generation were not kept: the check sees nothing" >&2; exit 1; }; fi
+    ws wd kill-server; rm -f "$wd"
+  done
+  # From a generation as main's was before the mark (the same safe menus without it): its recorded undo binds them, this one's own undo
+  # leaves them as not Daneel's, and only the keep's comparison with the undo's own bindings (as tmux prints them) takes them for no one's;
+  # its negative, a keep whose undo's own is one key no one presses, keeps the pane menus (the tab and session menus name @rename_to).
+  sed -E "s|/nix/store/[a-z0-9]+-daneel-mouse-backs|$TMPDIR/backs-none.conf|" "$LIVE_ON" >"$TMPDIR/on-no-backs.conf"
+  for w in "$LIVE_ON|" "$TMPDIR/on-no-backs.conf|no backs"; do
+    upServer wd; ws wd source-file "$LIVE_MAIN_LIKE"; ws wd source-file "${w%|*}"
+    if [ -z "${w#*|}" ]; then [ -z "$(keptKeys | tr -d ' ')" ] || { echo "$t: after a generation with the safe menus unmarked the keep kept $(keptKeys)" >&2; exit 1; }
+    else [ "$(keptKeys)" = "M-MouseDown3Pane MouseDown3Pane " ] || { echo "$t: a keep without the undo's own kept $(keptKeys), not the two pane menus: the check sees nothing" >&2; exit 1; }; fi
+    ws wd kill-server; rm -f "$wd"
+  done
+  # Unmarked tab and session menus of a generation whose text this one does not know (those between 25 Dec's two bar changes) are no one's
+  # by their @rename_to; its negative, a keep without that rule, keeps them.
+  renamed='MouseDown3Status M-MouseDown3Status MouseDown3StatusLeft M-MouseDown3StatusLeft'
+  keptRenamed() { local k; for k in $renamed; do case " $(keptKeys) " in *" $k "*) echo "$k" ;; esac; done; }
+  withScript "$LIVE_ON" mouse-keep.sh '/[*]@rename_to[*]) continue/d' "$TMPDIR/on-keeps-renamed.conf"
+  for w in "$LIVE_ON|" "$TMPDIR/on-keeps-renamed.conf|no rule"; do
+    upServer wd; ws wd source-file "$LIVE_ALT_UNMARKED"; ws wd source-file "${w%|*}"
+    if [ -z "${w#*|}" ]; then [ -z "$(keptRenamed)" ] || { echo "$t: unmarked tab or session menus of another generation were kept: $(keptRenamed | tr '\n' ' ')" >&2; exit 1; }
+    else [ "$(keptRenamed | wc -l)" = 4 ] || { echo "$t: a keep without the @rename_to rule kept $(keptRenamed | tr '\n' ' '): the check sees nothing" >&2; exit 1; }; fi
+    ws wd kill-server; rm -f "$wd"
+  done
+  # A key that Daneel's lines only unbind and the person bound again since stays theirs (the give-back's "still unbound"); its negative, a
+  # give-back without that gate, takes it.
+  # shellcheck disable=SC2016
+  withScript "$LIVE_OFF" mouse-back.sh 's/"$t" list-keys -T root "$k" >\/dev\/null 2>&1 ||/false ||/' "$TMPDIR/off-no-gate.conf"
+  for w in "$LIVE_OFF|" "$TMPDIR/off-no-gate.conf|no gate"; do
+    upServer wd; ws wd bind -n MouseDrag1Status display-message before; ws wd source-file "$LIVE_ON"
+    # (the own undo: the recorded one would run the script as built)
+    ws wd bind -n MouseDrag1Status display-message since; ws wd set -g @daneel_undo "$gone"; ws wd source-file "${w%|*}"
+    got=$(ws wd list-keys -T root MouseDrag1Status | tr -s ' ')
+    if [ -z "${w#*|}" ]; then [ "$got" = 'bind-key -T root MouseDrag1Status display-message since' ] || { echo "$t: the off took a binding made since on a key Daneel only unbinds: $got" >&2; exit 1; }
+    else [ "$got" = 'bind-key -T root MouseDrag1Status display-message before' ] || { echo "$t: a give-back without the gate left $got: the check sees nothing" >&2; exit 1; }; fi
+    ws wd kill-server; rm -f "$wd"
+  done
+  # A binding too long for one argument (17000 bytes; 16300 pass, 16340 fail, docs/tmux-versions.md 91) is not kept, and the load says so
+  # with its key; the others are kept. Its negative: one of 1000 bytes is kept and nothing is said.
+  for n in 17000 1000; do
+    upServer wd
+    printf 'bind -n MouseDown3Status display-message "%s"\n' "$(head -c "$n" /dev/zero | tr '\0' x)" >"$TMPDIR/long.conf"
+    ws wd source-file "$TMPDIR/long.conf"; ws wd bind -n WheelUpStatus display-message mine
+    said=$(ws wd source-file "$LIVE_ON" 2>&1)
+    if [ "$n" = 17000 ]; then
+      case $said in *"daneel: a binding of yours was not kept"*"(MouseDown3Status)"*) ;; *) echo "$t: a binding too long to keep was not said: $said" >&2; exit 1 ;; esac
+      [ "$(keptKeys)" = "WheelUpStatus " ] || { echo "$t: with one binding too long the keep kept $(keptKeys)" >&2; exit 1; }
+      [ -z "$(ws wd show -gqv @daneel_was_failed)" ] || { echo "$t: @daneel_was_failed stayed" >&2; exit 1; }
+    else
+      [ -z "$said" ] && [ "$(keptKeys)" = "MouseDown3Status WheelUpStatus " ] || { echo "$t: a binding of 1000 bytes: said '$said', kept $(keptKeys)" >&2; exit 1; }
+    fi
+    ws wd kill-server; rm -f "$wd"
   done
   # and so does an upgrade with their Escape, bound over the selection's while a tab was chosen
   for k in $theirKeys; do ws wa unbind -T "${k%:*}" "${k#*:}"; done

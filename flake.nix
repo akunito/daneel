@@ -100,6 +100,9 @@
           ./nix/tmux/prefix-stock.conf
           # the prefix keys' undo, which tests/prefix_keys.rs runs
           ./nix/tmux/keys-undo.sh
+          # the keep and the give-back of a person's own bindings on the bar's root keys, for scripts/check-fast's shellcheck
+          ./nix/tmux/mouse-keep.sh
+          ./nix/tmux/mouse-back.sh
           # The supported tmux, by name (tmux), for daneel doctor and daneel-lab doctor (which wants tmux-next too).
           ./nix/versions.txt
           # The .#measure outputs, by name, for tests/guards.rs (each has a runner in tests/runners.txt).
@@ -165,7 +168,25 @@
               ++ own;
             }).config;
           bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
-          linesOf = b: b.lines ++ b.prefixKeys ++ [ b.menu b.doubleClick b.scrollHook ] ++ b.drag ++ b.awayLines ++ b.paneLines;
+          linesOf = b: let all = b.lines ++ b.prefixKeys ++ [ b.menu b.doubleClick b.scrollHook ] ++ b.drag ++ b.awayLines ++ b.paneLines; in
+            assert keptFirst b all;
+            # and its negatives: a bind, an unbind and a run-shell that binds a kept key before the keep, and lines without the keep
+            assert builtins.all (l: !(builtins.tryEval (keptFirst b ([ l ] ++ all))).success) [ "bind -n MouseDown3Status { set -gu @daneel_qq }" "unbind -q -n MouseDrag1Status" ''run-shell -C "bind -n WheelUpStatus { previous-window }"'' ];
+            assert !(builtins.tryEval (keptFirst (b // { lines = lib.remove b.kept.line b.lines; }) all)).success;
+            all;
+          # The keep of the person's own bindings (bar.nix kept) is in the bar's lines, and no line before it binds one of its keys: a binding
+          # made before the keep is not the person's that it keeps.
+          undoKeys = import ./nix/tmux/undo-keys.nix { inherit lib; tmux = "tmux"; };
+          keptFirst = b: all:
+            let
+              at = lib.lists.findFirstIndex (l: l == b.kept.line) (builtins.length all) all;
+              # any line that binds or unbinds and names the key as a word, not only `bind -n KEY`: an unbind, a run-shell that binds
+              before = lib.take at all;
+              names = k: l: lib.hasInfix "bind" l && builtins.any (c: lib.hasInfix " ${k}${c}" l) [ " " "\n" "}" ";" "\"" "'" ] || lib.hasSuffix " ${k}" l;
+              early = builtins.filter (k: builtins.any (names k) before) (map (lib.removeSuffix ":u") b.kept.keys);
+            in
+            lib.assertMsg (builtins.elem b.kept.line b.lines) "flake.nix: the keep of the person's bindings is not in the bar's lines"
+            && lib.assertMsg (early == [ ]) "flake.nix: bound before the keep of the person's bindings: ${toString early}";
           textOf = b: lib.concatLines (linesOf b);
           # What a deploy sources into a running server (nix/tmux/live.nix): this generation, one from before the selection (its lines and
           # its undo without it, with the record as any generation has it), and what takes Daneel out, with the record run first or, from
@@ -181,6 +202,13 @@
             next = bar.live { lines = linesOf bar ++ [ "set -g @daneel_qq 1" ]; };
             whole = generation.live { lines = linesOf bar; undo = bar.ownUndo; };
             noPanes = bar.live { lines = lib.subtractLists bar.paneLines (linesOf bar); };
+            # the negative of the give-back's place in the recorded undo: a generation whose recorded undo gives nothing back
+            noBack = generation.live { lines = linesOf bar; undo = lib.filter (l: !(lib.hasInfix "mouse-back.sh" l)) bar.undoDefined; };
+            # a generation whose safe menus differ (as a fix of one would), with the mark and, for the negative, without it
+            altMarked = let alt = lib.replaceStrings [ "Swap Marked" "Renumber" ] [ "Swap marked" "renumber" ]; in generation.live { lines = map alt (linesOf bar); undo = map alt bar.undoDefined; };
+            # one as main's was before the mark: the same safe menus without it, which only the keep's comparison with the undo's own knows
+            mainLike = let alt = lib.replaceStrings [ bar.safeMark ] [ "" ]; in generation.live { lines = map alt (linesOf bar); undo = map alt bar.undoDefined; };
+            altUnmarked = let alt = lib.replaceStrings [ "Swap Marked" "Renumber" bar.safeMark ] [ "Swap marked" "renumber" "" ]; in generation.live { lines = map alt (linesOf bar); undo = map alt bar.undoDefined; };
             off = bar.offPrologue ++ bar.ownUndo ++ bar.offEpilogue;
             offOld = bar.offPrologue ++ older.undo ++ bar.offEpilogue;
           };
@@ -415,10 +443,10 @@
               ICOUNT="$TMPDIR/icount" TMUXES="${lib.concatMapStringsSep " " lib.getExe tmuxes}" SUPPORTED_TMUX=${lib.getExe tools.tmux} SUPPORTED_VERSION=${tools.tmux.version} \
                 STOCK_TMUX=${lib.getExe (tmuxAt pkgs tmuxSupported.version tmuxSupported.hash [ ])} \
                 STATUS_LINES=${lib.escapeShellArg bar.statusLines} \
-                LIVE_ON=${liveFiles.on} LIVE_NEXT=${liveFiles.next} LIVE_WHOLE=${liveFiles.whole} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} LIVE_OFF_OLD=${liveFiles.offOld} LIVE_NOPANES=${liveFiles.noPanes} OFF_BEFORE=${liveFiles.offBefore} \
+                LIVE_ON=${liveFiles.on} LIVE_NEXT=${liveFiles.next} LIVE_WHOLE=${liveFiles.whole} LIVE_OLD=${liveFiles.old} LIVE_OFF=${liveFiles.off} LIVE_OFF_OLD=${liveFiles.offOld} LIVE_NOPANES=${liveFiles.noPanes} LIVE_NO_BACK=${liveFiles.noBack} LIVE_ALT_MARKED=${liveFiles.altMarked} LIVE_ALT_UNMARKED=${liveFiles.altUnmarked} LIVE_MAIN_LIKE=${liveFiles.mainLike} OFF_BEFORE=${liveFiles.offBefore} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${lib.escapeShellArg bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
-                PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} PREFIX_STOCK=${./nix/tmux/prefix-stock.conf} STATUS_STOCK=${./nix/tmux/status-stock.conf} SAFE_MENUS=${pkgs.writeText "safe-menus.conf" (lib.concatLines bar.safeMenus)} AWAY_SCRIPT=${awayScript} \
+                PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} ROOT_STOCK=${./nix/tmux/root-stock.conf} PREFIX_STOCK=${./nix/tmux/prefix-stock.conf} STATUS_STOCK=${./nix/tmux/status-stock.conf} SAFE_MENUS=${pkgs.writeText "safe-menus.conf" (lib.concatLines bar.safeMenus)} AWAY_SCRIPT=${awayScript} \
                 DARK_COLOURS="${ownColours "dark"}" LIGHT_COLOURS="${ownColours "light"}" \
                 bash ${./nix/tmux/bar-check.sh}
             '');

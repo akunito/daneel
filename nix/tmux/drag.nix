@@ -558,9 +558,10 @@ let
     ++ map (p: pbind "MouseDragEnd1${p}" pCancelOwn) (pEnds ++ lib.remove "Control3" controls)
     ++ map (p: pbind "MouseUp1${p}" pCancelOwn) (places ++ controls)
     ++ map (k: pbind k pCancelOwn) (lib.concatMap (n: map (p: "MouseDown${n}${p}") (places ++ controls)) [ "1" "2" "3" ]);
+  stock = { "root:MouseDown1Status" = "switch-client -t ="; };
 in
 {
-  inherit on tabs hint hintFits hintLeft says cancelledHere;
+  inherit on tabs hint hintFits hintLeft says cancelledHere stock;
   # no hint after the release; a settling move has no ghost (it landed), a cancel's goes back
   hinting = "#{||:#{&&:${on},${not (var "SE")}},${pOn}}";
   line = "#{?${settling},#[align=left] ${bar.hosts},#{E:@daneel_drag_ghost}}";
@@ -578,7 +579,7 @@ in
          (bind "MouseDown1Pane" "${finishNow} ; ${reset} ; set-environment -gu DPD_A ; select-pane -t = ; send-keys -M ; set-environment -ghF DANEEL_PRESSED '#{pane_id}'") detached ]
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" (remoteOr release)) (bind "MouseDragEnd1${p}" (remoteOr release)) ]) places;
   # tmux's own press on a tab shows it
-  undo = map (undoKeys.back { "root:MouseDown1Status" = "switch-client -t ="; }) (map (k: "root:${k}") presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
+  undo = map (undoKeys.back stock) (map (k: "root:${k}") presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
     ++ map (v: "set-environment -gu DND_${v}") all ++ [ "set-hook -gu 'client-detached[11]'" ] ++ [ "set-environment -gu DANEEL_PRESSED" "set-environment -gu DANEEL_RENAMES" ]
     # the one mark of the whole server of before the marks were a client's (bar.nix renames): a server that had it loses it at an off too
     ++ [ "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
