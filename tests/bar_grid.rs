@@ -3690,6 +3690,28 @@ impl Far {
         self.lab.h.tmux("here", args)
     }
 
+    /// `at`, once two reads 250 ms apart agree: right before a press on a pill that the bar may still be laying out. After the machines
+    /// setting took a pill away the bar drew a passing layout first (the pill's neighbour still on the upper line) and moved it a line down
+    /// after; a click on the first place reached no binding (an experiment of 30 rounds on two busy CPUs, 28 Dec: 7 such misses, `daneel menu`
+    /// never ran; every click that reached it drew its menu, worst 420 ms).
+    fn steady_at(&self, text: &str) -> (usize, usize) {
+        daneel_lab::until(
+            "two reads of the same place",
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(0),
+            || {
+                let one = self.at(text);
+                std::thread::sleep(std::time::Duration::from_millis(250)); // sleep: a second read after a layout's time, to see it stand
+                let two = self.at(text);
+                if one == two {
+                    Ok(one)
+                } else {
+                    Err(format!("{one:?} then {two:?}"))
+                }
+            },
+        )
+    }
+
     /// Where `text` starts on the screen, 1-based, once it is there.
     fn at(&self, text: &str) -> (usize, usize) {
         let seen = screen_once(&self.out, |t| t.contains(text));
@@ -4273,7 +4295,7 @@ fn the_machines_setting_from_a_remote_pill() {
     };
     d.remote_id();
     screen_once(&d.out, |t| t.contains("dbx") && t.contains("logs"));
-    d.right_at(d.at("dbx"), "dbx");
+    d.right_at(d.steady_at("dbx"), "dbx");
     d.out
         .press_when("lab:0", "Remote sessions on the bar ▸", &["b"]);
     d.out.press_when("lab:0", "Without host-b", &["w"]);
@@ -4292,7 +4314,7 @@ fn the_machines_setting_from_a_remote_pill() {
         "{file}"
     );
     screen_once(&d.out, |t| !t.contains("dbx") && t.contains("logs"));
-    d.right_at(d.at("logs"), "logs");
+    d.right_at(d.steady_at("logs"), "logs");
     d.out
         .press_when("lab:0", "Remote sessions on the bar ▸", &["b"]);
     d.out.press_when("lab:0", "All machines", &["a"]);
