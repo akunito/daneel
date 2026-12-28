@@ -2935,6 +2935,7 @@ fn review_in(
     match refused {
         Some("unset") => return "ERR not_reviewer unset\n",
         Some("other") => return "ERR not_reviewer other\n",
+        Some("twice") => return "ERR not_reviewer twice\n",
         Some(_) => return "ERR not_reviewer unknown\n",
         None => {}
     }
@@ -4321,6 +4322,10 @@ pub fn review_now(
         b"ERR not_reviewer self\n" => Err(Error::new(
             Code::NotReviewer,
             "a pane never reviews its own ask",
+        )),
+        b"ERR not_reviewer twice\n" => Err(Error::new(
+            Code::NotReviewer,
+            "another pane carries the reviewer's conversation id too: no review is kept until one of them is gone (a copy of the id could be anyone's)",
         )),
         b"ERR not_reviewer outside\n" => Err(Error::new(
             Code::NotReviewer,

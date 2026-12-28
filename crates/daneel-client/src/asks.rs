@@ -11,7 +11,7 @@
 
 use daneel_core::state::{AgentState, Block, believe};
 use daneel_json::Value;
-use daneel_proto::Reply;
+use daneel_proto::{Pane, Reply};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -212,7 +212,9 @@ pub fn caller_from(server_var: Option<&str>, pane_var: Option<&str>) -> Option<(
 }
 
 /// Why the caller may not review, as the socket's word: `unset` (no `asks.reviewer`), `unknown` (no caller, no answer of this machine yet,
-/// another terminal server, or no such pane in it), `other` (the pane carries another conversation, or none); `None`: it is the reviewer's
+/// another terminal server, or no such pane in it), `other` (the pane carries another conversation, or none), `twice` (another pane carries
+/// the reviewer's conversation too: a process that drives the terminal server could have copied the id, so none of them reviews until one is
+/// gone; the audit of the peer check); `None`: it is the reviewer's
 /// pane. Checked against `here`, the service's latest answer of this machine. By itself a label: it trusts `$TMUX` and `$TMUX_PANE`; the
 /// service then requires the pane to be an ancestor of the asking process, by the socket's peer pid (service.rs `asked_from_pane`). A process
 /// of this user can still set a pane's conversation option, and one that runs in the reviewer's pane is the reviewer's. The hard limit does not
@@ -234,11 +236,15 @@ pub(crate) fn not_reviewer(
     let Some(p) = r.panes.iter().find(|p| p.pane_id == pane) else {
         return Some("unknown");
     };
-    if p.claude_session == reviewer || p.opencode_session == reviewer {
-        None
-    } else {
-        Some("other")
+    let carries = |q: &Pane| q.claude_session == reviewer || q.opencode_session == reviewer;
+    if !carries(p) {
+        return Some("other");
     }
+    // by pane id: a window linked into a second session (a view's `_dnl_N`) lists its panes twice
+    if r.panes.iter().any(|q| q.pane_id != pane && carries(q)) {
+        return Some("twice");
+    }
+    None
 }
 
 /// Whether the caller reviews its own pane: `target` is the reviewed pane when it is this machine's.
@@ -1721,6 +1727,29 @@ mod tests {
         assert_eq!(
             not_reviewer(Some(R), Some(&here), Some((7, 4))),
             Some("other")
+        );
+        // another pane carries the reviewer's conversation too (a copy of its id): none reviews; the same pane listed twice (a linked
+        // window) is one
+        let mut copy = pane(6, "idle");
+        copy.claude_session = R.into();
+        let mut linked = pane(3, "idle");
+        linked.claude_session = R.into();
+        linked.session = "_dnl_1".into();
+        let mut two = here.clone();
+        two.panes.push(linked);
+        assert_eq!(
+            not_reviewer(Some(R), Some(&two), Some((7, 3))),
+            None,
+            "a linked window's pane is the same pane"
+        );
+        two.panes.push(copy);
+        assert_eq!(
+            not_reviewer(Some(R), Some(&two), Some((7, 3))),
+            Some("twice")
+        );
+        assert_eq!(
+            not_reviewer(Some(R), Some(&two), Some((7, 6))),
+            Some("twice")
         );
         // the caller not known: no $TMUX_PANE, another terminal server, no such pane, no answer of this machine yet
         for (here, caller) in [
