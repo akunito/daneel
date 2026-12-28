@@ -602,3 +602,40 @@ fn a_key_that_only_brings_the_pane_back_says_so() {
         );
     }
 }
+
+/// New and Enter on a folder's row, out of sight, only bring it back and say so, as Open and the menu do; the next key acts (audit of the
+/// row-menu repair, LOW: both acted on a row not in sight). Negative: without the check, n opens New at once.
+#[test]
+fn new_and_a_folders_enter_out_of_sight_only_bring_it_back() {
+    let back = Some(daneel_i18n::help::PANE_BACK_IN_SIGHT.get());
+    let mut p = panel(&answer());
+    p.key(Key::End);
+    p.key(Key::Down);
+    assert!(p.beyond);
+    assert_eq!(p.key(Key::Char('n')), Then::Stay);
+    assert_eq!(p.message.as_ref().map(|m| m.as_ref()), back);
+    assert!(!p.beyond);
+    assert!(
+        matches!(p.key(Key::Char('n')), Then::NewAt(..)),
+        "the next n acts"
+    );
+    let mut p = panel(&answer());
+    for _ in 0..p.lines.len() {
+        if matches!(p.lines[p.cur.at()], Line::Folder(_)) {
+            break;
+        }
+        p.key(Key::Down);
+    }
+    assert!(
+        matches!(p.lines[p.cur.at()], Line::Folder(_)),
+        "{:?}",
+        shape(&p)
+    );
+    let was = shape(&p);
+    p.beyond = true;
+    assert_eq!(p.key(Key::Enter), Then::Stay);
+    assert_eq!(p.message.as_ref().map(|m| m.as_ref()), back);
+    assert_eq!(shape(&p), was, "nothing folded or unfolded");
+    p.key(Key::Enter);
+    assert_ne!(shape(&p), was, "the next Enter folds or unfolds it");
+}

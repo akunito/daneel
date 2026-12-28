@@ -812,6 +812,13 @@ impl Panel {
                     self.brief(daneel_i18n::common::SLID.get().to_owned());
                     return Then::Stay;
                 }
+                // a row out of sight: the key brings it back and does nothing else, for New and a folder's Enter too (only act and
+                // open_menu had it, audit of the row-menu repair); the selection's menu above is of the chosen rows, not of this one
+                if self.beyond {
+                    self.beyond = false;
+                    self.brief(daneel_i18n::help::PANE_BACK_IN_SIGHT.get().to_owned());
+                    return Then::Stay;
+                }
                 if self.order_selected().is_some() {
                     self.order_only();
                     return Then::Stay;
