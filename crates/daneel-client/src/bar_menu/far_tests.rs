@@ -5,7 +5,8 @@ use std::sync::Mutex;
 static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// host-b answers each pane `ok` (its window 100 more) but 9, gone; host-c's server started again; host-d answers nothing; host-e timed out.
-/// host-f, host-g and host-h answer as host-b, host-c and host-e, for the tests that read their calls while others run.
+/// host-f, host-g and host-h answer as host-b, host-c and host-e, for the tests that read their calls while others run; host-i says each tab
+/// moved when the call checks the old group (the check-and-set's test reads its calls).
 fn scripted(
     _: &Config,
     host: &str,
@@ -25,7 +26,7 @@ fn scripted(
     ));
     let one = |p: u32| match host {
         // a tab that left the group there since the listing: told only by the check-and-set
-        "host-e" if only_from.is_some() => Outcome::Changed,
+        "host-i" if only_from.is_some() => Outcome::Changed,
         "host-b" | "host-f" if p == 9 => Outcome::Gone,
         "host-b" | "host-f" => Outcome::Ok { window: p + 100 },
         "host-c" | "host-g" => Outcome::ServerChanged,
@@ -53,7 +54,7 @@ fn installed() {
 fn config() -> Config {
     daneel_core::config::from_value(
         daneel_json::parse(
-            r#"{"hosts":{"host-a":{},"host-b":{"alias":"bee"},"host-c":{},"host-d":{},"host-e":{},"host-f":{},"host-g":{},"host-h":{},"host-old":{},"host-oldif":{},"host-s":{"deliver":"streamed"}},"self":{"name":"host-a"}}"#,
+            r#"{"hosts":{"host-a":{},"host-b":{"alias":"bee"},"host-c":{},"host-d":{},"host-e":{},"host-f":{},"host-g":{},"host-h":{},"host-i":{},"host-old":{},"host-oldif":{},"host-s":{"deliver":"streamed"}},"self":{"name":"host-a"}}"#,
         )
         .expect("JSON"),
     )
@@ -439,19 +440,19 @@ fn a_rename_everywhere_checks_the_old_group_there() {
         keys: keys.iter().map(|k| (*k).to_owned()).collect(),
     };
     let there = [
-        of("host-e", &["host-e/1-2/6"]),
+        of("host-i", &["host-i/1-2/6"]),
         of("host-oldif", &["host-oldif/1-2/7"]),
     ];
     let before = calls_of("host-oldif").len();
     let done = over_there(&c, &[], &there, "web", Some("api"), here());
     assert_eq!(
         done.said().1,
-        "Renamed web to api: 1 of 3 · on host-e: that tab is in another group now, left as it is · host-oldif's agent is older: update it there"
+        "Renamed web to api: 1 of 3 · on host-i: that tab is in another group now, left as it is · host-oldif's agent is older: update it there"
     );
     assert_eq!(done.again, None);
     assert_eq!(
-        calls_of("host-e").last().map(String::as_str),
-        Some("host-e 1-2 set 6 api from web")
+        calls_of("host-i").last().map(String::as_str),
+        Some("host-i 1-2 set 6 api from web")
     );
     assert_eq!(
         calls_of("host-oldif").len(),
