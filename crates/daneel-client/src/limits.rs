@@ -1,5 +1,5 @@
-//! The plan's limits: what Claude Code's status line says of the account's 5-hour and 7-day windows, for this machine's chip on the
-//! hosts line. The status line command writes `$XDG_STATE_HOME/daneel/limits`, one line of up to two windows, each `NAME PCT RESET`
+//! The plan's limits: what Claude Code's status line says of the account's 5-hour and 7-day windows, for a machine's chip on the hosts
+//! line: this machine's from its file, another's from the same line its agent sends (`usage2`, service.rs far_limits). The status line command writes `$XDG_STATE_HOME/daneel/limits`, one line of up to two windows, each `NAME PCT RESET`
 //! (`5h 62 1767000000 7d 81.5 1767400000`; NAME `5h` or `7d`, PCT 0 to 100, RESET epoch seconds); its mtime is when it was written. Measured
 //! on Claude Code 2.1.354 (28 Dec, one account): no `rate_limits` before the session's first answer, then only `seven_day`; so each window
 //! stands alone, and one that is not there is not drawn (never as 0 %). No tokens are spent and no credential is read: the numbers come with
@@ -129,7 +129,7 @@ pub(crate) fn chip(l: &Limits, warn: u8) -> String {
     out
 }
 
-/// For `ls --json`'s `limits`, this machine's plan as the chip reads it (whether or not this machine is a polled host): each window `{"used_percentage", "resets_at"}` (the status line's
+/// For `ls --json`'s `limits` (data's, and each host object's), a plan as the chip reads it: each window `{"used_percentage", "resets_at"}` (the status line's
 /// names; the percent floored as drawn) or null when not known; the whole null when nothing is (no file, stale, malformed, all reset).
 pub(crate) fn json(l: Option<&Limits>) -> daneel_json::Value {
     use daneel_json::Value;

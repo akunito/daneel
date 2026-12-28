@@ -2363,7 +2363,10 @@ fn the_shares_are_over_every_machine_with_numbers() {
     // the negative: an agent that lists usage but refuses it: no numbers, the refusal logged, asked once
     drop(svc);
     state_saved(now / 60 - 1);
-    l.h.install_agent("host-b", &AGENT.replacen("\tusage) usage_verb ;;\n", "", 1));
+    l.h.install_agent(
+        "host-b",
+        &AGENT.replacen("\tusage | usage2) usage_verb ;;\n", "", 1),
+    );
     let before = l.usage_calls("host-b");
     let svc = l.service();
     daneel_lab::until(
@@ -2392,7 +2395,7 @@ fn the_shares_are_over_every_machine_with_numbers() {
 
     // the negative: an agent of before, which does not list usage: never asked
     drop(svc);
-    l.h.install_agent("host-b", &AGENT.replacen(",usage,", ",", 1));
+    l.h.install_agent("host-b", &AGENT.replacen(",usage,usage2,", ",", 1));
     let before = (l.usage_calls("host-b"), l.calls("host-b"));
     let _svc = l.service();
     screen("host-b without the verb", &|t| {

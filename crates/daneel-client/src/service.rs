@@ -213,6 +213,8 @@ struct State {
     /// Another machine's plan's limits as its agent last sent them (`usage2`, limits.rs's line) and when they came (unix seconds, this
     /// clock): a value counts 30 minutes from then, as this machine's file does from its writing.
     limits: Option<(String, i64)>,
+    /// The version of this host's agent that refused `usage2`: it is asked `usage` instead.
+    usage2_refused: Option<String>,
 }
 
 /// A poll the host answered (`State::heard`).
@@ -321,7 +323,7 @@ fn keep_answer(
     let since = std::mem::take(&mut held.since);
     let alias = held.alias.take();
     // the usage thread's, which a poll's answer does not say
-    let limits = held.limits.take();
+    let (limits, usage2_refused) = (held.limits.take(), held.usage2_refused.take());
     let (polls, heard) = (held.polls, held.heard);
     *held = State {
         error: None,
@@ -341,6 +343,7 @@ fn keep_answer(
         polls,
         heard,
         limits,
+        usage2_refused,
     };
 }
 
@@ -1108,16 +1111,31 @@ pub fn serve(
                     |h| {
                         let i = hosts.iter().position(|x| std::ptr::eq(*x, h));
                         let state = i.map(|i| &states[i]);
+                        // usage2 where the agent lists it and that agent has not refused it (a wrapper of the person's that lets only
+                        // the verbs it knows through): a refusal is remembered by the agent's version, and the next ask is usage
+                        let version =
+                            |s: &State| s.last.as_ref().map(|(r, _)| r.agent.version.clone());
                         let two = state.is_some_and(|s| {
-                            lock(s)
-                                .last
-                                .as_ref()
-                                .is_some_and(|(r, _)| r.agent.can("usage2"))
+                            let s = lock(s);
+                            s.last.as_ref().is_some_and(|(r, _)| r.agent.can("usage2"))
+                                && s.usage2_refused.as_deref().is_none_or(|v| {
+                                    Some(v)
+                                        != s.last.as_ref().map(|(r, _)| r.agent.version.as_str())
+                                })
                         });
                         let a = agents.ask(h, if two { "usage2" } else { "usage" });
-                        // an answer says the limits or that there are none fresh; a failed ask leaves what came last to age out
-                        if let (Ok(r), Some(s)) = (&a, state) {
-                            lock(s).limits = r.limits.clone().map(|l| (l, unix_now()));
+                        if let Some(s) = state {
+                            let mut s = lock(s);
+                            match &a {
+                                // an answer says the limits, or that there are none fresh
+                                Ok(r) => s.limits = r.limits.clone().map(|l| (l, unix_now())),
+                                Err(e) if two && e.code == Code::AgentError => {
+                                    s.usage2_refused = version(&s);
+                                    s.limits = None;
+                                }
+                                // any other failure leaves what came last to age out (FAR_KEEP)
+                                Err(_) => {}
+                            }
                         }
                         a
                     },
@@ -3182,7 +3200,8 @@ fn status_now(
         .iter()
         .zip(&held)
         .map(|(h, s)| {
-            (!h.local)
+            // only beside an answer in date and no error: a host lost or down says that, not its plan
+            (!h.local && s.error.is_none() && s.is_current(now, limit))
                 .then(|| far_limits(s))
                 .flatten()
                 .map(|l| crate::limits::chip(&l, config.bar.limits_warn))
@@ -3223,8 +3242,7 @@ fn status_now(
                 limits: if h.local {
                     limits.as_deref()
                 } else {
-                    // only beside an answer in date: a host that is down says that, not its plan
-                    last.and(far[i].as_deref())
+                    far[i].as_deref()
                 },
             }
         })
@@ -4283,8 +4301,14 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
 /// Another machine's limits as its agent last sent them, while they count (`State::limits`).
 fn far_limits(state: &State) -> Option<crate::limits::Limits> {
     let (line, came) = state.limits.as_ref()?;
-    crate::limits::parse(line, *came, unix_now())
+    let now = unix_now();
+    // the agent sends only a line written within 30 minutes; asked once a minute, so one not asked again for FAR_KEEP is not known: at most
+    // about 33 minutes old, as this machine's (audit, 28 Dec)
+    (now.saturating_sub(*came) <= FAR_KEEP).then(|| crate::limits::parse(line, *came, now))?
 }
+
+/// How long another machine's limits count after they came (`far_limits`): three of the usage thread's asks.
+const FAR_KEEP: i64 = 180;
 
 /// `ask_text`: the panel asked with panel.ask_text on (ASK_TEXT), and each asking pane gets its question, but a private one's. Anything else
 /// that reads this answer (a notification's button) asks without.

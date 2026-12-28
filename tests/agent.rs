@@ -684,7 +684,7 @@ fn the_forced_key_never_exports() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage | usage2) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -1197,7 +1197,7 @@ fn the_forced_key_never_makes_a_window() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage | usage2) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -2307,7 +2307,7 @@ fn the_forced_key_never_marks_or_renames() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage | usage2) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -3822,6 +3822,45 @@ fn usage2_sends_a_fresh_limits_line_and_nothing_else() {
         std::fs::remove_file(&file).expect("rm");
         std::os::unix::fs::symlink(&real, &file).expect("link");
         assert_eq!(run("usage2", false), None, "{shell}: a link");
+        std::fs::remove_file(&file).expect("rm");
+        // a large one (no newline): not read
+        aged(&"1".repeat(4000), 0);
+        assert_eq!(run("usage2", false), None, "{shell}: 4000 bytes");
+        // the folder from neither HOME nor XDG_STATE_HOME: none, though the lab's file is good
+        aged(&format!("{line}\n"), 0);
+        let o = Command::new(shell)
+            .args([AGENT, "usage2", "n1"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .current_dir(&home)
+            .output()
+            .expect("spawn agent");
+        let r = daneel_proto::parse(&o.stdout, "n1").expect("parses");
+        assert_eq!(r.limits, None, "{shell}: no folder");
+        // a FIFO in its place is never opened: the answer comes, at once
+        std::fs::remove_file(&file).expect("rm");
+        let mk = Command::new("mkfifo").arg(&file).status().expect("mkfifo");
+        assert!(mk.success(), "{shell}: mkfifo");
+        let mut c = Command::new(shell)
+            .args([AGENT, "usage2", "n1"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .env("XDG_STATE_HOME", home.join("st"))
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn agent");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while c.try_wait().expect("wait").is_none() {
+            if std::time::Instant::now() > until {
+                let _ = c.kill();
+                let _ = c.wait();
+                panic!("{shell}: a FIFO held the agent");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20)); // sleep: a bounded wait for the child's end
+        }
+        let o = c.wait_with_output().expect("output");
+        let r = daneel_proto::parse(&o.stdout, "n1").expect("parses");
+        assert_eq!(r.limits, None, "{shell}: a FIFO");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

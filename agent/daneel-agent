@@ -250,12 +250,15 @@ usage_verb() {
 # usage2 is usage and, before END, the plan's limits as this machine's Claude Code status line wrote them (daneel-client limits.rs, the
 # same folder as the usage file): `M<nonce> US LINE`, the file's first line, only while it was written within the last 30 minutes and not
 # ahead of this clock (GNU find measured 28 Dec: `-mmin -0` holds for a file an hour ahead and not for one just written, `-mmin -30` for
-# one of 28 minutes and not of 31), at most 80 bytes of the line's own alphabet (digits, `h`, `d`, `.`, blank); the client parses it. A
-# verb of its own: a client of before would count the line rejected. Not a link; a plain file (-f), so that a FIFO in its place is not read.
+# one of 28 minutes and not of 31; BSD find rounds the minutes up, by its source: 29 minutes at most there, and a file up to two minutes
+# ahead passes, which the client's own 60 s allows), at most 80 bytes of the line's own alphabet (digits, `h`, `d`, `.`, blank); the
+# client parses it. A verb of its own: a client of before would count the line rejected. Not a link; a plain file (-f), so that a FIFO in
+# its place is not read; under 1024 bytes (-size -3, blocks of 512), so that `read` never takes a huge line byte by byte. A find without
+# -mmin gives no line.
 limits_line() {
 	lim=$1/daneel/limits
 	[ -n "$1" ] && [ -f "$lim" ] && [ ! -L "$lim" ] || return 0
-	case $(find "$lim" \( -mmin -0 -exec printf a \; \) -o \( -mmin -30 -exec printf y \; \) 2>/dev/null) in y) ;; *) return 0 ;; esac
+	case $(find "$lim" \( -mmin -0 -exec printf a \; \) -o \( -mmin -30 -size -3 -exec printf y \; \) 2>/dev/null) in y) ;; *) return 0 ;; esac
 	line=
 	IFS= read -r line <"$lim" || [ -n "$line" ] || return 0
 	case $line in '' | *[!0123456789hd.\ ]*) return 0 ;; esac
