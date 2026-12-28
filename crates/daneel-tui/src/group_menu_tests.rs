@@ -232,9 +232,18 @@ fn a_groups_folder_has_its_own_menu() {
     assert!(p.renaming.is_some());
     p.key(Key::Esc);
     assert!(p.renaming.is_none());
-    // Take out on its own menu: the group by its name, on every machine, not the rows on screen
+    // Take out on its own menu: the group by its name, on every machine, not the rows on screen; refused while another item is done (its
+    // negative: without refused_busy in that arm, this was GroupOut)
     cursor_on(&mut p, "infra");
     p.key(Key::Char('.'));
+    p.acting = true;
+    assert_eq!(p.key(Key::Char('o')), Then::Stay);
+    assert!(text(&mut p, 100, 30).contains("one action at a time"));
+    p.acting = false;
+    if p.menu.is_none() && p.sel_menu.is_none() {
+        cursor_on(&mut p, "infra");
+        p.key(Key::Char('.'));
+    }
     assert_eq!(
         p.key(Key::Char('o')),
         Then::GroupOut {

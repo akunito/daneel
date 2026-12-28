@@ -1154,6 +1154,10 @@ impl Panel {
             }
             // a group's own menu: the group on every machine that has it, as its Rename… (bar_menu/far.rs `everywhere`)
             Item::TakeOut if let Some(f) = self.menu_folder() => {
+                // refused while another item is done, as every item that changes something (audit of the two branches together)
+                if self.refused_busy() {
+                    return Then::Stay;
+                }
                 let name = self.folders[f].name.clone();
                 self.sel_done();
                 return Then::GroupOut { name };
