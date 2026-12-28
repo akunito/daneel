@@ -51,10 +51,41 @@ dtl_verify() (
 	fi
 )
 
+# dtl_sweep: ends the servers of this root whose starter is gone, an hour after their start (DTL_SWEEP_MIN minutes; 0 for a test). A starter is
+# the shell that called dtl_start (or DTL_OWNER: daneel_lab's LabRoot names its test process), written down with its start time in SOCK.owner,
+# so a number taken again by another process is no starter. A server without an .owner file (of a lab before this one) is never the sweep's.
+# Why: a script killed outright never reaches its dtl_stop, and its servers lived on for days (27 Dec: 16 in /tmp/dt-<uid>). The hour: a probe
+# whose shell ends while the next command still uses its server.
+dtl_sweep() (
+	root=$(dtl_root) || exit 1
+	min=${DTL_SWEEP_MIN:-60}
+	for o in "$root"/s.*.owner; do
+		[ -f "$o" ] || continue
+		sock=${o%.owner}
+		read -r pid since <"$o" 2>/dev/null || pid=
+		case $pid in '' | *[!0-9]*) continue ;; esac
+		if kill -0 "$pid" 2>/dev/null; then
+			now=$(dtl_started "$pid")
+			# alive, and the same process (or no start time to tell): its server stays
+			[ -n "$since" ] && [ -n "$now" ] && [ "$now" != "$since" ] || continue
+		fi
+		[ "$min" -eq 0 ] || [ -n "$(find "$o" -prune -mmin +"$min" 2>/dev/null)" ] || continue
+		if [ ! -e "$sock" ] || dtl_stop "$sock" 2>/dev/null; then rm -f "$o"; fi
+	done
+)
+
+# dtl_started PID: its start time as ps says it (Linux and macOS), leading blanks off; empty without ps.
+dtl_started() (
+	t=$(ps -o lstart= -p "$1" 2>/dev/null) || t=
+	printf '%s\n' "${t#"${t%%[! ]*}"}"
+)
+
 # dtl_start [CONF]: starts a private 80x24 server and prints its socket path.
 dtl_start() (
 	conf=${1:-/dev/null}
 	root=$(dtl_root) || exit 1
+	dtl_sweep || :
+	owner=${DTL_OWNER:-$$}
 	sock=$(mktemp -u "$root/s.XXXXXX") || exit 1
 	[ "${#sock}" -le 100 ] || dtl_die "socket path is ${#sock} bytes (> 100): $sock" || exit 1
 	[ ! -e "$sock" ] || dtl_die "socket exists, refusing to reuse a server: $sock" || exit 1
@@ -72,6 +103,7 @@ dtl_start() (
 		dtl_stop "$sock"
 		exit 1
 	fi
+	printf '%s %s\n' "$owner" "$(dtl_started "$owner")" >"$sock.owner" || :
 	printf '%s\n' "$sock"
 )
 
@@ -113,7 +145,7 @@ dtl_stop() (
 			sleep 0.01
 		done
 	fi
-	rm -f "$sock"
+	rm -f "$sock" "$sock.owner"
 )
 
 # dtl_fnv1a STRING: FNV-1a 64 of its bytes in 16 hex digits, as bar_layout.rs `lock_name` names a server's lock pair. Signed 64-bit arithmetic

@@ -379,6 +379,8 @@ impl LabRoot {
             .arg(format!(". \"$DTL_LIB\"\n{script}"))
             .env("DTL_LIB", LIB)
             .env("DANEEL_LAB_ROOT", &self.0)
+            // the starter of its servers is this test process, not the `sh -c` that ends at once (tmux-lab.sh dtl_sweep)
+            .env("DTL_OWNER", std::process::id().to_string())
             .output()
             .expect("spawn sh")
     }

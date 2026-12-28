@@ -32,6 +32,37 @@ dtl_stop "$s"
 dtl_leak_check"#));
 }
 
+/// A shell lab's server whose starter was killed outright is ended by the next dtl_start's sweep, once old enough; one whose starter lives, one
+/// still young, and one without an .owner file (a lab of before) stay.
+#[test]
+fn a_shell_labs_server_outlives_its_starter_only_until_the_next_sweep() {
+    if !tmux_present() {
+        return;
+    }
+    let lab = LabRoot::new("shsweep");
+    assert_ok(&lab.sh(r#"set -e
+sleep 60 & a=$!
+sleep 60 & b=$!
+sa=$(DTL_OWNER=$a dtl_start)
+sb=$(DTL_OWNER=$b dtl_start)
+sn=$(DTL_OWNER=$b dtl_start)
+rm "$sn.owner"
+grep -q "^$a " "$sa.owner"
+alive() { tmux -S "$1" display-message -p x >/dev/null 2>&1; }
+kill -9 "$b"; wait "$b" || :
+# young: nothing goes at the hour's sweep
+dtl_sweep
+alive "$sa" && alive "$sb" && alive "$sn"
+# past the hour (here 0): only the killed starter's server goes, and its .owner file
+DTL_SWEEP_MIN=0 dtl_sweep
+alive "$sa" && alive "$sn"
+if alive "$sb" || [ -e "$sb" ] || [ -e "$sb.owner" ]; then echo "the dead starter's server stayed" >&2; exit 1; fi
+kill -9 "$a"; wait "$a" || :
+dtl_stop "$sa"; dtl_stop "$sn"
+[ ! -e "$sa.owner" ]
+dtl_leak_check"#));
+}
+
 #[test]
 fn hundred_servers_start_and_stop() {
     if !tmux_present() {
