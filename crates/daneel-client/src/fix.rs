@@ -194,7 +194,7 @@ pub fn explain(
                         format!("install the agent on {name} (deliver = \"installed\"): a streamed host takes only a key that may run anything, and {path} is used with nobody watching"),
                     ));
                 } else if let Some(line) = forced_line(&host.agent, public) {
-                    lines.push((Tone::Do, format!("add this line to {name}'s authorized_keys: the key may only read the list of panes (their titles, folders and conversation ids with it) and this machine's use per session")));
+                    lines.push((Tone::Do, format!("add this line to {name}'s authorized_keys: the key can only read: the list of panes (names, titles, folders, commands, conversation ids), each asking pane's question (a private pane's too) and {name}'s use per session")));
                     lines.push((Tone::Code, line.clone()));
                     lines.push((
                         Tone::Do,
