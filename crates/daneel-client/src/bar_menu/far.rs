@@ -164,6 +164,8 @@ fn seen_why(e: &Error) -> (Why, bool) {
             (Why::Was(Outcome::NotReached), true)
         }
         Code::HostUnreachable => (Why::Was(Outcome::Unknown), true),
+        // an answer too large: the agent ran, and may have done it
+        Code::TooLarge => (Why::Was(Outcome::Unknown), true),
         // transport's text for exit 20 (ssh.rs `changed`)
         Code::AgentError if e.message.contains("started again") => {
             (Why::Was(Outcome::ServerChanged), true)

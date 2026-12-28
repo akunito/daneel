@@ -1058,7 +1058,8 @@ fn change_run(
             ));
         }
         Err(RunError::TooLarge) => {
-            return Err(Error::new(Code::AgentError, "its agent said too much"));
+            // TooLarge, not AgentError: the agent ran, so what it was asked may be done there (audit of 30cfe47c)
+            return Err(Error::new(Code::TooLarge, "its agent said too much"));
         }
         Err(e @ (RunError::Spawn(_) | RunError::Io(_))) => {
             return Err(spawn_or_lost(e, &config.ssh_program));

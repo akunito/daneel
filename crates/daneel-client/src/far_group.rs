@@ -125,7 +125,8 @@ fn failed(e: &daneel_core::Error) -> Outcome {
             Outcome::NotReached
         }
         Code::HostUnreachable if before_the_command(&e.message) => Outcome::NotReached,
-        Code::HostUnreachable | Code::HostTimeout => Outcome::Unknown,
+        // an answer too large: the agent ran, and may have done it
+        Code::HostUnreachable | Code::HostTimeout | Code::TooLarge => Outcome::Unknown,
         Code::AgentMissing => Outcome::Refused(TOO_OLD),
         Code::Usage => Outcome::Refused(BAD_NAME),
         Code::TmuxDown => Outcome::Refused(NO_TMUX),
@@ -137,7 +138,9 @@ fn failed(e: &daneel_core::Error) -> Outcome {
 /// command may have gone (not ssh's own words of one never made).
 pub fn maybe_done(e: &daneel_core::Error) -> bool {
     use daneel_core::Code;
-    matches!(e.code, Code::HostTimeout | Code::HostUnreachable) && !before_the_command(&e.message)
+    e.code == Code::TooLarge
+        || matches!(e.code, Code::HostTimeout | Code::HostUnreachable)
+            && !before_the_command(&e.message)
 }
 
 /// ssh's own words for a connection that never was (OpenSSH 10's messages, as ssh.rs `failure` passes its last stderr line on).
@@ -217,6 +220,8 @@ mod tests {
         ));
         assert!(!e(Code::AgentError, "its agent said something else"));
         assert!(!e(Code::Spawn, "cannot run ssh: not found"));
+        // the agent ran and said too much: it may have done it
+        assert!(e(Code::TooLarge, "its agent said too much"));
     }
 
     /// A failed call said per pane: only ssh's own words of a connection that never was are NotReached; a 255 after the command went (the
@@ -258,6 +263,7 @@ mod tests {
             ),
             (Code::HostKeyUnknown, "x", Outcome::NotReached),
             (Code::Spawn, "cannot run ssh", Outcome::NotReached),
+            (Code::TooLarge, "its agent said too much", Outcome::Unknown),
             (Code::AgentMissing, "too old", Outcome::Refused(TOO_OLD)),
             (
                 Code::Usage,
