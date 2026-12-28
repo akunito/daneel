@@ -2399,7 +2399,9 @@ fn group_sets_and_clears_the_windows_of_shown_panes_only_on_that_server() {
         (Some(20), String::new())
     );
     assert_eq!(group("lab:0"), "");
-    // without @daneel_rows and @daneel_save nothing runs after the set (their negative, R4 of the design's audit)
+    // without @daneel_rows and @daneel_save no file comes: the negative of the check below that they run once set (R4 of the design's
+    // audit). Not a test of the agent's if-shell guard around them: on 3.8a an unguarded run-shell -b of an unset option answers the same
+    // and exits 0 (measured, 28 Dec), so that guard has no behaviour a test could see.
     assert_eq!(
         mark_in("sh", s.sock(), &["group", id, "set", &a], b"infra\n"),
         (
@@ -5178,4 +5180,176 @@ fn close_moved_says_closed_of_the_servers_last_window() {
         mark(s.sock(), &["close-moved", id, p, SID, "nonce0021"]),
         (Some(0), "OK closed\n".into())
     );
+}
+
+/// The agent with `dir` first on its PATH: wrappers there stand in for a program the agent runs.
+fn mark_with(sock: &str, dir: &std::path::Path, args: &[&str]) -> (Option<i32>, String) {
+    let path = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
+    ))
+    .expect("PATH");
+    let o = Command::new("sh")
+        .arg(AGENT)
+        .args(args)
+        .env_clear()
+        .env("PATH", path)
+        .env("LC_ALL", "C.UTF-8")
+        .env("DANEEL_TMUX_SOCKET", sock)
+        .output()
+        .expect("spawn agent");
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+    )
+}
+
+fn real(program: &str) -> String {
+    std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|d| d.join(program))
+        .find(|f| f.is_file())
+        .unwrap_or_else(|| panic!("{program} on PATH"))
+        .display()
+        .to_string()
+}
+
+fn wrapper(dir: &std::path::Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).expect("mkdir");
+    let f = dir.join(name);
+    std::fs::write(&f, body).expect("write");
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// end-agent's two guards between its checks and the TERM (audit of Move's build, LOW 2): a pid whose start time is not the one read (a pid
+/// used again by another program) gets no signal, and a pane whose state changed between the reading call and the marking call is not
+/// marked. Each time Claude's stand-in still runs, no mark is left and remain-on-exit is as it was.
+#[test]
+fn end_agent_signals_no_pid_used_again_and_marks_no_pane_that_changed() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-sgd");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let dir = std::path::Path::new(s.sock()).with_extension("sgd");
+    let ends = fake_claude(&dir.join("ends"), true);
+    s.ok(&["new-window", "-t", "lab:1", &ends]);
+    let p = s.ok(&["display-message", "-p", "-t", "lab:1", "#{pane_id}"]);
+    let p = p.trim().trim_start_matches('%').to_owned();
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p}"),
+        "@claude_session",
+        SID,
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p}"),
+        "@claude",
+        "idle",
+    ]);
+    let alive = || {
+        s.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "#{pane_dead}",
+        ])
+        .trim()
+            == "0"
+    };
+    let mark_of = || {
+        s.ok(&[
+            "show-options",
+            "-pqv",
+            "-t",
+            &format!("%{p}"),
+            "@daneel_moving",
+        ])
+        .trim()
+        .to_owned()
+    };
+    // a pid used again: ps answers the first start time as it is and every later one changed
+    let reused = dir.join("reused");
+    let count = dir.join("ps-count");
+    // a count left by a run that failed would make both reads changed (audit)
+    let _ = std::fs::remove_file(&count);
+    wrapper(
+        &reused,
+        "ps",
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *comm=,lstart=*) n=$(cat '{c}' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '{c}'; [ $n -lt 2 ] || {{ '{ps}' \"$@\" | sed 's/[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/00:00:61/'; exit 0; }} ;; esac\nexec '{ps}' \"$@\"\n",
+            c = count.display(),
+            ps = real("ps")
+        ),
+    );
+    assert_eq!(
+        mark_with(
+            s.sock(),
+            &reused,
+            &["end-agent", id, &p, SID, "nonce0031", "2"]
+        ),
+        (Some(0), "NO no_agent\n".into()),
+        "a pid used again"
+    );
+    assert!(alive(), "no TERM to a pid used again");
+    assert_eq!(mark_of(), "", "the mark given back");
+    let roe = || {
+        s.ok(&[
+            "show-options",
+            "-pqv",
+            "-t",
+            &format!("%{p}"),
+            "remain-on-exit",
+        ])
+        .trim()
+        .to_owned()
+    };
+    assert_eq!(
+        roe(),
+        "",
+        "remain-on-exit as it was (the pane had none of its own)"
+    );
+    // the state changed between the two calls: tmux marks the pane busy just before the marking call
+    let changed = dir.join("changed");
+    wrapper(
+        &changed,
+        "tmux",
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *if-shell*@daneel_moving*) '{t}' -S '{sock}' set-option -p -t '%{p}' @claude busy ;; esac\nexec '{t}' \"$@\"\n",
+            t = real("tmux"),
+            sock = s.sock()
+        ),
+    );
+    assert_eq!(
+        mark_with(
+            s.sock(),
+            &changed,
+            &["end-agent", id, &p, SID, "nonce0032", "2"]
+        ),
+        (Some(0), "NO changed\n".into()),
+        "the state changed between the calls"
+    );
+    assert!(alive(), "no TERM to a pane that changed");
+    assert_eq!(mark_of(), "", "no mark on a pane that changed");
+    assert_eq!(roe(), "", "remain-on-exit untouched");
+    // the control: as it is, the same call ends it
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p}"),
+        "@claude",
+        "idle",
+    ]);
+    assert_eq!(
+        mark(s.sock(), &["end-agent", id, &p, SID, "nonce0033", "2"]),
+        (Some(0), "OK ended\n".into())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
