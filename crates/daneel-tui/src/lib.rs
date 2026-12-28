@@ -10,6 +10,8 @@
     )
 )]
 
+#[cfg(test)]
+mod batch_tests;
 mod choose;
 #[cfg(test)]
 mod choose_tests;
