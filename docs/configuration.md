@@ -393,7 +393,7 @@ f=${XDG_STATE_HOME:-$HOME/.local/state}/daneel/limits
 
 The service and the status line must agree on the folder: a service started by systemd or launchd may have another `XDG_STATE_HOME` than the shell, or none (then `~/.local/state`).
 
-`daneel ls --json` says the same in `data.limits`: `{"five_hour": W, "seven_day": W}`, each W `{"used_percentage": 81, "resets_at": 1767400000}` (the percent floored, as drawn) or null for a window not known; `limits` is null when nothing is (no file, stale, malformed, every window reset). It is this machine's file, read when asked (by the service when it answers, else by `ls`); another machine's plan is not known yet.
+`daneel ls --json` says the same in `data.limits`: `{"five_hour": W, "seven_day": W}`, each W `{"used_percentage": 81, "resets_at": 1767400000}` (the percent floored, as drawn) or null for a window not known; `limits` is null when nothing is (no file, stale, malformed, every window reset). It is this machine's file, read when asked: by the service when it answers, so from the service's folder (above), else by `ls` from its own; a service of before this answers with no `limits` key at all. Unlike the chip, which a service draws only while this machine is one of its hosts, `ls` says it in any case. Another machine's plan is not known yet.
 
 ## The panel
 

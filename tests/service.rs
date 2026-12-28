@@ -1319,11 +1319,16 @@ fn ls_says_the_plans_limits() {
             }
         },
     );
-    assert_eq!(ls().1, both);
+    // each answer said by the service itself: `ls` alone would give the same values
+    let service = r#""service""#.to_owned();
+    assert_eq!(ls(), (service.clone(), both));
     std::fs::write(&file, format!("5h 12 {} 7d 81 {b}\n", now - 1)).expect("write");
     assert_eq!(
-        ls().1,
-        format!(r#"{{"five_hour":null,"seven_day":{{"used_percentage":81,"resets_at":{b}}}}}"#)
+        ls(),
+        (
+            service,
+            format!(r#"{{"five_hour":null,"seven_day":{{"used_percentage":81,"resets_at":{b}}}}}"#)
+        )
     );
     std::fs::remove_file(&file).expect("rm");
     assert_eq!(ls(), (r#""service""#.to_owned(), "null".to_owned()));

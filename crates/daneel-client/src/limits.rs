@@ -129,7 +129,7 @@ pub(crate) fn chip(l: &Limits, warn: u8) -> String {
     out
 }
 
-/// For `ls --json`'s `limits`, this machine's plan as the chip has it: each window `{"used_percentage", "resets_at"}` (the status line's
+/// For `ls --json`'s `limits`, this machine's plan as the chip reads it (whether or not this machine is a polled host): each window `{"used_percentage", "resets_at"}` (the status line's
 /// names; the percent floored as drawn) or null when not known; the whole null when nothing is (no file, stale, malformed, all reset).
 pub(crate) fn json(l: Option<&Limits>) -> daneel_json::Value {
     use daneel_json::Value;
@@ -151,12 +151,11 @@ pub(crate) fn json(l: Option<&Limits>) -> daneel_json::Value {
 
 /// This machine's, read now (`json`).
 pub(crate) fn now_json() -> daneel_json::Value {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_secs()).ok())
-        .unwrap_or(0);
-    json(path().and_then(|f| read(&f, now)).as_ref())
+    json(
+        path()
+            .and_then(|f| read(&f, crate::service::unix_now()))
+            .as_ref(),
+    )
 }
 
 #[cfg(test)]
