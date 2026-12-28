@@ -726,7 +726,9 @@ impl Tally {
         if known == Some(meta.len()) {
             return Ok(0);
         }
-        let mut f = std::fs::File::open(path)?;
+        let Some(mut f) = open_plain(path)? else {
+            return Ok(0);
+        };
         // what was opened, which may be another file than the one just looked at
         let meta = f.metadata()?;
         let key = (meta.dev(), meta.ino());
@@ -1311,8 +1313,57 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// `path` opened for reading only if it is a plain file when opened: non-blocking, so a FIFO swapped in after the look (same user) cannot
+/// hold the usage thread in open() for good (audit of usage-local, LOW 3); its kind is read again from the open file. A link is followed, as
+/// before: the history of a person who links a file of theirs is still theirs. A plain file reads as without O_NONBLOCK.
+fn open_plain(path: &Path) -> std::io::Result<Option<std::fs::File>> {
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(daneel_sys::OPEN_NONBLOCK)
+        .open(path)?;
+    Ok(f.metadata()?.is_file().then_some(f))
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// A FIFO where a history file was is no file to read: open_plain returns at once with none (before: open() waited for a writer for
+    /// good, on the usage thread); a plain file is opened.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a thread with a bound: the open that hung must fail the test, not hang it"
+    )]
+    fn a_fifo_in_place_of_a_history_never_holds_the_reader() {
+        let dir = std::env::temp_dir().join(format!("dt-usagefifo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let fifo = dir.join("a.jsonl");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let at = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(super::open_plain(&at).map(|f| f.is_some()));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(3));
+        let plain = dir.join("b.jsonl");
+        std::fs::write(&plain, "{}\n").expect("write");
+        let opened = super::open_plain(&plain).map(|f| f.is_some());
+        // a writer of the FIFO ends the old open, if it hung, so that no thread stays
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(daneel_sys::OPEN_NONBLOCK)
+            .open(&fifo);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            matches!(got, Ok(Ok(false))),
+            "a FIFO held the open or was taken for a file: {got:?}"
+        );
+        assert!(matches!(opened, Ok(true)), "{opened:?}");
+    }
     use super::*;
 
     const A: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
