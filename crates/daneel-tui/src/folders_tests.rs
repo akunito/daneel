@@ -563,3 +563,42 @@ fn a_rows_group_is_never_a_machines_folder_of_its_name() {
     assert_eq!(crate::model::folder_of(&folders, 1, None), Some(0));
     assert_eq!(crate::model::folder_of(&folders, 2, None), None);
 }
+
+/// Home on the first pane, End on the last, then a key, as the panel's loop has them in one batch: a render between them (run.rs) ends the
+/// `beyond` of a move past the edge whose row is still in sight, so the key does what it says (the row menu's '.' was used up silently, 1 in
+/// 240 presses under load). Its negatives: panel.rs every_machine_can_be_seen (Home and End past the edge still show the machines beyond),
+/// and a_key_that_only_brings_the_pane_back_says_so (no render between: the key says so).
+#[test]
+fn home_on_the_first_pane_and_end_on_the_last_leave_the_next_key_its_own() {
+    for edge in [Key::Home, Key::End] {
+        let mut p = panel(&answer());
+        p.key(edge);
+        p.key(edge);
+        drop(p.render(80, 40));
+        assert!(!p.beyond, "{edge:?} twice, then a render");
+        p.key(Key::Char('.'));
+        assert!(
+            p.menu.is_some(),
+            "the row menu after {edge:?} twice and a render"
+        );
+    }
+}
+
+/// A key that brings an out-of-sight pane back, and so does nothing else, says so: Down past the last pane, then '.' in the same batch (no
+/// draw between), and then Enter (audit of the row-menu repair: both returned without a word).
+#[test]
+fn a_key_that_only_brings_the_pane_back_says_so() {
+    for k in [Key::Char('.'), Key::Enter] {
+        let mut p = panel(&answer());
+        p.key(Key::End);
+        p.key(Key::Down);
+        assert!(p.beyond);
+        assert_eq!(p.key(k), Then::Stay);
+        assert!(p.menu.is_none(), "{k:?}");
+        assert_eq!(
+            p.message.as_ref().map(|m| m.as_ref()),
+            Some(daneel_i18n::help::PANE_BACK_IN_SIGHT.get()),
+            "{k:?}"
+        );
+    }
+}

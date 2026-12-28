@@ -2413,3 +2413,27 @@ fn the_shares_are_over_every_machine_with_numbers() {
     );
     assert_eq!(l.usage_calls("host-b"), before.0);
 }
+
+/// Home on a cursor already on the first pane, and '.' in the same write, so in one batch of the panel's loop: the row menu opens (the '.'
+/// was used up without a word by `beyond`, the flag of a move past the edge, until the loop drew between the two: 1 in 240 presses under
+/// load). Its negative is every_machine_can_be_seen: Home past the edge still shows what is beyond.
+#[test]
+fn home_on_the_first_pane_and_a_key_in_one_batch_do_both() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("homedot", 80, 24, CONFIG);
+    let runtime = s.root().join("r");
+    let panes: Vec<String> = (0..3)
+        .map(|i| format!(r#"{{"session":"s","window":{i},"pane_id":{i},"window_name":"w{i}","command":"c{i}","state":"idle","path":"/","title":""}}"#))
+        .collect();
+    let all = format!(
+        r#"{{"hosts":[{{"host":"mid","ok":true,"current":true,"age_ms":1,"server":{{"pid":1,"start_time":1}},"panes":[{}]}}]}}"#,
+        panes.join(",")
+    );
+    let _fake = Fake::start(&runtime, &all);
+    run(&s, s.root(), &runtime);
+    s.press_when(PANE, "w2", &["Home"]);
+    s.press_when(PANE, "w2", &["Home", "."]);
+    wait_for(&s, |t| t.contains("Rename…"));
+}

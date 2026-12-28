@@ -569,9 +569,11 @@ impl Panel {
 
     /// `d` on the selected pane, from the list or from its menu. Never silent: what does nothing says why.
     pub(crate) fn act(&mut self, d: Do) -> Then {
-        // Not one that is out of sight: the first key brings it back, and that is what it does.
+        // Not one that is out of sight: the first key brings it back, and that is what it does, and it says so (it was silent: the next key
+        // came to nothing without a word, audit of the row-menu repair)
         if self.beyond {
             self.beyond = false;
+            self.brief(daneel_i18n::help::PANE_BACK_IN_SIGHT.get().to_owned());
             return Then::Stay;
         }
         let Some((h, p)) = self.selected() else {
@@ -624,6 +626,7 @@ impl Panel {
     pub(crate) fn open_menu(&mut self) {
         if self.beyond {
             self.beyond = false;
+            self.brief(daneel_i18n::help::PANE_BACK_IN_SIGHT.get().to_owned());
             return;
         }
         let Some((h, p)) = self.selected() else {

@@ -462,7 +462,18 @@ pub fn run(
                     wants.1.notify_one();
                 }
             }
-            for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
+            for (i, e) in terminal
+                .wait(Some(woken.as_fd()), Duration::from_secs(60))
+                .into_iter()
+                .enumerate()
+            {
+                // Between two events of one batch, the layout as a draw would leave it: `render` ends a `beyond` whose row is still in sight
+                // and makes the click map the rows' of now. Without it, Home on the first pane and then '.' in one batch lost the '.' (1 in
+                // 240 presses under load, 28 Dec), and a click after a new answer took the row of the last draw.
+                // (only before a key or a click: a burst of the wheel builds no frame per notch, audit)
+                if i > 0 && matches!(e, Event::Key(_) | Event::Mouse(_)) {
+                    drop(panel.render(w, h));
+                }
                 match e {
                     Event::Quit => {
                         end.why = terminal.quit_why();
