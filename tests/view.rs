@@ -2732,3 +2732,68 @@ fn a_save_that_cannot_be_checked_is_the_last_one_again() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+/// The filter's second look, after its awk: a save file that another save rewrote meanwhile is not this one's to keep, and becomes resurrect's
+/// `last` again, the filter's own temporary file gone (the audit of the check found this path untested). A tmux on PATH appends a line to the
+/// file at the filter's second `#{pid}-#{start_time}`, which comes after the awk.
+#[test]
+fn a_save_rewritten_while_it_is_filtered_is_the_last_one_again() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vsavemid", AGENT);
+    let dir = t.there.root().join("resurrect");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let before = "pane\twork\t0\t1\t:*\t0\tt\t:/\t1\tvim\t:vim x\nwindow\twork\t0\t:w\t1\t:*\tlayout\t:\nstate\twork\t\n";
+    std::fs::write(dir.join("tmux_resurrect_1.txt"), before).expect("write");
+    std::os::unix::fs::symlink("tmux_resurrect_1.txt", dir.join("last")).expect("symlink");
+    let file = dir.join("tmux_resurrect_2.txt");
+    std::fs::write(
+        &file,
+        "pane\twork\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:\nstate\twork\t\n",
+    )
+    .expect("write");
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|d| d.join("tmux"))
+        .find(|p| p.is_file())
+        .expect("tmux on PATH");
+    let bin = t.there.root().join("midtmux");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let count = t.there.root().join("count");
+    daneel_lab::write_program(
+        &bin.join("tmux"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *'#{{pid}}-#{{start_time}}'*) n=$(cat '{c}' 2>/dev/null || echo 0); n=$((n + 1)); echo $n >'{c}'; [ $n -eq 2 ] && echo 'pane\tother\t0' >>'{f}' ;; esac\nexec '{r}' \"$@\"\n",
+            c = count.display(),
+            f = file.display(),
+            r = real.display()
+        ),
+    );
+    let out = t.there.root().join("said");
+    let line = format!(
+        "PATH='{}':\"$PATH\" sh {} save-filter '{}' >'{}' 2>&1; true",
+        bin.display(),
+        t.agent.display(),
+        file.display(),
+        out.display()
+    );
+    t.there.ok(&["run-shell", &line]);
+    let said = std::fs::read_to_string(&out).unwrap_or_default();
+    assert!(
+        std::fs::read_to_string(&count)
+            .is_ok_and(|n| n.trim().parse::<u32>().is_ok_and(|n| n >= 2)),
+        "the second look never came: {said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("read"),
+        before,
+        "{said}"
+    );
+    assert!(said.contains("ERR save_unchecked"), "{said}");
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .expect("dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("tmux_resurrect_2.txt."))
+        .collect();
+    assert!(left.is_empty(), "the filter's own file stayed: {left:?}");
+}
