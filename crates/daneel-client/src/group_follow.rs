@@ -615,11 +615,14 @@ mod tests {
     /// each list stays well under it, the restore's marks come once, first, and the relayout once, last; every window is asked and set.
     #[test]
     fn many_windows_go_in_lists_tmux_takes() {
-        let windows: Vec<u32> = (1000..1450).collect();
-        let size = |l: &Vec<String>| l.iter().map(|a| a.len() + 3).sum::<usize>();
+        // measured on tmux 3.8a (audit, a lab server, 151 windows): a list of 15449 argv bytes was taken, one of 16449 "command too long"
+        const LIMIT: usize = 15449;
+        // ten-digit ids, the most a window id has; the longest group name the rule allows (config.rs valid_group: 24 characters, 96 bytes)
+        let windows: Vec<u32> = (4_000_000_000..4_000_000_450).collect();
+        let size = |l: &Vec<String>| l.iter().map(|a| a.len() + 1).sum::<usize>();
         let asked = ask_lists(&daneel_proto::nonce(), &windows);
         assert!(
-            asked.len() > 1 && asked.iter().all(|l| size(l) < 12 * 1024),
+            asked.len() > 1 && asked.iter().all(|l| size(l) < LIMIT),
             "{:?}",
             asked.iter().map(size).collect::<Vec<_>>()
         );
@@ -649,7 +652,7 @@ mod tests {
             text: String::new(),
             session: String::new(),
             index: 0,
-            group: "a-long-group-name-of-sixty-four-characters-for-the-measure-xxxx".into(),
+            group: "🟦".repeat(24),
             ids: Vec::new(),
         }];
         let acts: Vec<Act> = windows
@@ -664,7 +667,7 @@ mod tests {
             .collect();
         let lists = act_lists(&acts, &lines);
         assert!(
-            lists.len() > 1 && lists.iter().all(|l| size(l) < 12 * 1024),
+            lists.len() > 1 && lists.iter().all(|l| size(l) < LIMIT),
             "{:?}",
             lists.iter().map(size).collect::<Vec<_>>()
         );
