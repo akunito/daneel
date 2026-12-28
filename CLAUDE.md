@@ -13,7 +13,7 @@ The repository is public. Nothing private goes into code, comments, configs, tes
 
 ## Never the live tmux server
 - Every tmux command in tests and probes uses `-S <absolute short path>` under the lab root (outside `/run/user/$UID/tmux-$UID/`), `-f /dev/null` or a given config, and `default-shell /bin/sh`. Never `-L`, never the default socket.
-- Use `lab/tmux-lab.sh` (`dtl_start`, `dtl_stop`, `dtl_leak_check`); one-off probes follow the same rules and end with `kill-server` and removing the socket.
+- Use `lab/tmux-lab.sh` (`dtl_start`, `dtl_stop`, `dtl_leak_check`); one-off probes follow the same rules and end with `kill-server` and removing the socket. A shell lab's server is ended by any later `dtl_start` an hour after its starter (the shell that called `dtl_start`) is gone: a probe kept across tool calls for longer sets `DTL_OWNER` to a pid that lives as long.
 - Run `lab/check-live-tmux-dir` after every test run and every probe; it fails on a stray socket in the live tmux dirs or a stray tmux lock in the runtime dir.
 - The lab has its own HOME and XDG_* (`daneel_lab::lab_env`, `dtl_start`): whatever starts a tmux server or a shell for a test gets them, never the developer's. `scripts/check-lab-hermetic` runs the tests with empty canaries and fails when anything lands there (in `checks.test`, with a negative check).
 

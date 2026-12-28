@@ -66,18 +66,33 @@ dtl_sweep() (
 		case $pid in '' | *[!0-9]*) continue ;; esac
 		if kill -0 "$pid" 2>/dev/null; then
 			now=$(dtl_started "$pid")
-			# alive, and the same process (or no start time to tell): its server stays
-			[ -n "$since" ] && [ -n "$now" ] && [ "$now" != "$since" ] || continue
+			# alive, and the same process, or no start time of one kind to tell (t ticks, p ps): its server stays. In doubt it stays: a reuse
+			# missed is a leak, a mismatch wrongly seen stops a server someone uses
+			[ -n "$since" ] && [ -n "$now" ] && [ "${now%"${now#?}"}" = "${since%"${since#?}"}" ] && [ "$now" != "$since" ] || continue
 		fi
 		[ "$min" -eq 0 ] || [ -n "$(find "$o" -prune -mmin +"$min" 2>/dev/null)" ] || continue
 		if [ ! -e "$sock" ] || dtl_stop "$sock" 2>/dev/null; then rm -f "$o"; fi
 	done
 )
 
-# dtl_started PID: its start time as ps says it (Linux and macOS), leading blanks off; empty without ps.
+# dtl_started PID: when it started, in a form that is the same whoever asks: on Linux its start in clock ticks after boot (/proc/PID/stat field
+# 22, after the name in parentheses, which may hold blanks); elsewhere ps's lstart in C and UTC. Empty when neither says. Audit, measured: ps
+# prints lstart in the reader's TZ and LC_TIME (a sweep under another TZ stopped a server whose starter lived), and lstart is boot time plus
+# ticks, which moves with the clock.
 dtl_started() (
-	t=$(ps -o lstart= -p "$1" 2>/dev/null) || t=
-	printf '%s\n' "${t#"${t%%[! ]*}"}"
+	if [ -r "/proc/$1/stat" ]; then
+		t=$(cat "/proc/$1/stat" 2>/dev/null) || t=
+		t=${t##*) }
+		# shellcheck disable=SC2086 # split into its fields on purpose
+		set -- $t
+		[ "$#" -ge 20 ] || exit 0
+		shift 19
+		printf 't%s\n' "$1"
+		exit 0
+	fi
+	t=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null) || t=
+	t=${t#"${t%%[! ]*}"}
+	[ -z "$t" ] || printf 'p%s\n' "$t"
 )
 
 # dtl_start [CONF]: starts a private 80x24 server and prints its socket path.

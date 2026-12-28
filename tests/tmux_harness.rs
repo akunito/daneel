@@ -47,16 +47,22 @@ sa=$(DTL_OWNER=$a dtl_start)
 sb=$(DTL_OWNER=$b dtl_start)
 sn=$(DTL_OWNER=$b dtl_start)
 rm "$sn.owner"
+# on a failure midway too: nothing of the test stays (set -e holds inside the trap: each step || :)
+trap 'kill -9 $a $b 2>/dev/null || :; for s in $sa $sb $sn; do [ ! -e "$s" ] || dtl_stop "$s" 2>/dev/null || :; done' EXIT
 grep -q "^$a " "$sa.owner"
 alive() { tmux -S "$1" display-message -p x >/dev/null 2>&1; }
 kill -9 "$b"; wait "$b" || :
+# one check a line, each with its exit: under set -e only the last of an && list fails the script (audit)
 # young: nothing goes at the hour's sweep
 dtl_sweep
-alive "$sa" && alive "$sb" && alive "$sn"
-# past the hour (here 0): only the killed starter's server goes, and its .owner file
-DTL_SWEEP_MIN=0 dtl_sweep
-alive "$sa" && alive "$sn"
-if alive "$sb" || [ -e "$sb" ] || [ -e "$sb.owner" ]; then echo "the dead starter's server stayed" >&2; exit 1; fi
+alive "$sa" || exit 11
+alive "$sb" || exit 12
+alive "$sn" || exit 13
+# past the hour (here 0), from a shell of a TZ no machine has (XYZ+7: a CET of this desk would equal its local time): only the killed starter's server goes, and its .owner file
+TZ=XYZ+7 DTL_SWEEP_MIN=0 dtl_sweep
+alive "$sa" || exit 21
+alive "$sn" || exit 22
+if alive "$sb" || [ -e "$sb" ] || [ -e "$sb.owner" ]; then echo "the dead starter's server stayed" >&2; exit 23; fi
 kill -9 "$a"; wait "$a" || :
 dtl_stop "$sa"; dtl_stop "$sn"
 [ ! -e "$sa.owner" ]
