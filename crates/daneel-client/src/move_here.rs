@@ -402,6 +402,11 @@ fn back(w: &mut impl Ways, host: &str, what: &str) {
     let back = match w.unmark() {
         Ok(true) => format!("; {host}'s tab is given back"),
         Ok(false) => String::new(),
+        // no answer in time, a connection lost once it ran, an answer too large: it may be given back already
+        Err(e) if crate::far_group::maybe_done(&e) => format!(
+            "; {host}'s tab may or may not be given back ({}): if not, Move is refused there for 5 minutes",
+            e.said_bare()
+        ),
         Err(e) => format!(
             "; {host}'s tab could not be given back ({}): Move is refused there for 5 minutes",
             e.said_bare()
@@ -627,6 +632,16 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                 Kind::Result,
                 &format!(
                     "{moved}; {host}'s tab is left open: something still runs there, someone is at it, or it changed"
+                ),
+            );
+            Outcome::MovedLeft
+        }
+        Err(e) if crate::far_group::maybe_done(&e) => {
+            w.say(
+                Kind::Result,
+                &format!(
+                    "{moved}; {host}'s tab may or may not be closed: {}",
+                    e.said_bare()
                 ),
             );
             Outcome::MovedLeft
@@ -1434,8 +1449,22 @@ mod tests {
         };
         go(&plan(), &mut s);
         assert!(!last(&s).1.contains("given back"), "{}", last(&s).1);
+        // a timeout may have given it back already; a refusal did not (audit of the too-large mapping)
         let mut s = Script {
             unmark: Some(Err(Error::new(Code::HostTimeout, "late"))),
+            ..past()
+        };
+        go(&plan(), &mut s);
+        assert!(
+            last(&s).1.contains("may or may not be given back"),
+            "{}",
+            last(&s).1
+        );
+        let mut s = Script {
+            unmark: Some(Err(Error::new(
+                Code::AgentError,
+                "its agent said something else",
+            ))),
             ..past()
         };
         go(&plan(), &mut s);
@@ -1476,6 +1505,13 @@ mod tests {
             (Ok(false), "host-b's tab is left open"),
             (
                 Err(Error::new(Code::HostTimeout, "late")),
+                "may or may not be closed",
+            ),
+            (
+                Err(Error::new(
+                    Code::AgentError,
+                    "its agent said something else",
+                )),
                 "could not be closed",
             ),
         ] {
