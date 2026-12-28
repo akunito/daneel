@@ -12,21 +12,21 @@
        host-b · /srv/example/db · claude · last output now                                          |
  ▾ web · host-a · 2 in NEED YOU                                                               !1 ✓1 |
  host-a ● here · in no group                                                                     ⧗1 |
-  ⧗ 6 notes   /srv/example/notes  claude                                                        now |
- host-b ● · in no group                                                                             |
-  ╭─ 3 selected ─────────────────────────────────────────────────────────╮                          |
-  │     1 of another machine left out but for Put in group… and Take out │                          |
-  ├──────────────────────────────────────────────────────────────────────┤                          |
-  │ x   Mark seen                                                        │                          |
-  │ z   Snooze 15 m                                                      │                          |
-──│ e   Export as ▸                                                      │──────────────────────────|
- p├──────────────────────────────────────────────────────────────────────┤                          |
- l│ X   Close…                                                           │                          |
-  │ R   Restart…                                                         │                          |
-  │ g   Put in group…                                                    │                          |
-  │ o   Take out of the group                                            │                          |
-  │ esc End the selection                                                │                          |
-  ╰──────────────────────────────────────────────────────────────────────╯                          |
+  ╭─ 3 selected ──────────────────────────────────────────────╮                                 now |
+ h│     1 of another machine left out but for the group items │                                     |
+  ├───────────────────────────────────────────────────────────┤                                     |
+  │ x   Mark seen                                             │                                     |
+  │ z   Snooze 15 m                                           │                                     |
+  │ e   Export as ▸                                           │                                     |
+  ├───────────────────────────────────────────────────────────┤                                     |
+──│ v   Show side by side in one tab  2 of 3                  │─────────────────────────────────────|
+ p├───────────────────────────────────────────────────────────┤                                     |
+ l│ X   Close…                                                │                                     |
+  │ R   Restart…                                              │                                     |
+  │ g   Put in group…                                         │                                     |
+  │ o   Take out of the group                                 │                                     |
+  │ esc End the selection                                     │                                     |
+  ╰───────────────────────────────────────────────────────────╯                                     |
  ⏎ do it   ↑↓ choose   esc back to the list                                                         |
 
 abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccddddddeeaaaaaa|
@@ -43,21 +43,21 @@ vwxywwwwwwyyyyyyyyyyywwwwwwwwwwwwwwwyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 fffffffqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffff|
 fsfzzzqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffkffmmf|
 frrrrrrfmfqqqqfqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffnnf|
-ffnfffffffffffqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
-frrrrrrfmfqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
-ffAABBBBBBBBBBBBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAffffffffffffffffffffffffff|
-ffAhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihAffffffffffffffffffffffffff|
-ffAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAffffffffffffffffffffffffff|
-ffAjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjAffffffffffffffffffffffffff|
-ffAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhAffffffffffffffffffffffffff|
-ooAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhAoooooooooooooooooooooooooo|
-CDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACCCCCCCCCCCCCCCCCCCCCCCCCC|
-CDAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAhBBBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCC|
-CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACCCCCCCCCCCCCCCCCCCCCCCCCC|
+ffAABBBBBBBBBBBBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfffffffffffffffffffffffffffffffffqqqf|
+frAhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihAfffffffffffffffffffffffffffffffffffff|
+ffAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfffffffffffffffffffffffffffffffffffff|
+ffAjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjAfffffffffffffffffffffffffffffffffffff|
+ffAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhAfffffffffffffffffffffffffffffffffffff|
+ffAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhAfffffffffffffffffffffffffffffffffffff|
+ffAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfffffffffffffffffffffffffffffffffffff|
+ooAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhAooooooooooooooooooooooooooooooooooooo|
+CDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CDAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAhBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAhBBBhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
+CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC|
 hEhiiiiihhhEEhiiiiiihhhEEEhiiiiiiiiiiiiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
 
 a: fg=#c9d1dc bg=#211b30
