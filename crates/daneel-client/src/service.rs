@@ -1122,7 +1122,10 @@ pub fn serve(
                             (two, version)
                         });
                         let mut a = agents.ask(h, if two { "usage2" } else { "usage" });
-                        let refused = two && matches!(&a, Err(e) if e.code == Code::AgentError);
+                        // refused by the agent (ERR), or by a wrapper of the person's that answers otherwise (exit 1, 126, 127; third
+                        // audit): the verb was listed by this very agent, so any of those is the verb's, not the host's
+                        let refused = two
+                            && matches!(&a, Err(e) if matches!(e.code, Code::AgentError | Code::AgentProtocol | Code::AgentMissing));
                         if refused {
                             a = agents.ask(h, "usage");
                         }

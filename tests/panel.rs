@@ -2416,6 +2416,29 @@ fn the_shares_are_over_every_machine_with_numbers() {
     std::thread::sleep(Duration::from_secs(2)); // sleep: what is counted is that no third ask comes within these polls
     assert_eq!(l.usage_calls("host-b") - before, 2, "{seen}");
 
+    // the same where usage2 only exits 1 (a wrapper's refusal, no ERR line): usage at once, the numbers shown
+    drop(svc);
+    l.h.install_agent(
+        "host-b",
+        &AGENT.replacen(
+            "\tusage | usage2) usage_verb ;;\n",
+            "\tusage) usage_verb ;;\n\tusage2) exit 1 ;;\n",
+            1,
+        ),
+    );
+    let before = l.usage_calls("host-b");
+    let svc = l.service();
+    let seen = screen("host-b's numbers after usage2 exited 1", &|t| {
+        t.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("· use: 2 of 3 machines")
+    });
+    // three: an answer of nothing reads as an agent gone, and the transport renews the connection and asks a reading verb once more
+    // (ssh.rs `reads`); then usage, and the refusal is kept: no fourth within these polls
+    std::thread::sleep(Duration::from_secs(2)); // sleep: what is counted is that no fourth ask comes within these polls
+    assert_eq!(l.usage_calls("host-b") - before, 3, "{seen}");
+
     // the negative: an agent of before, which does not list usage: never asked
     drop(svc);
     l.h.install_agent("host-b", &AGENT.replacen(",usage,usage2,", ",", 1));
