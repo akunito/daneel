@@ -8,19 +8,73 @@ trap 'rm -rf "$t"' EXIT
 mkdir "$t/bin"
 cat >"$t/bin/cargo" <<'FAKE'
 #!/bin/sh
+[ "$1" = locate-project ] && { echo "$FAKE_ROOT/Cargo.toml"; exit 0; }
+echo "argv: $*; tmux=$DANEEL_REQUIRE_TMUX sshd=$DANEEL_REQUIRE_SSHD conf=$DANEEL_REQUIRE_TMUX_CONF at=$DANEEL_TMUX_CONF stub=${DANEEL_TMUX_CONF_STUB-}" >"$FAKE_SEEN"
+echo "also: $DANEEL_REQUIRE_SHELLS $DANEEL_REQUIRE_TOML_TEST $DANEEL_REQUIRE_TMUX_SRC" >>"$FAKE_SEEN"
 case "$FAKE_RUN" in
 green) echo "test a ... ok"; echo "test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s" ;;
 none) echo "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s" ;;
 red) echo "test b ... FAILED"; echo "thread 'b' panicked at src/lib.rs:1:1"; echo "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"; exit 101 ;;
 esac
 FAKE
-chmod +x "$t/bin/cargo"
+cat >"$t/bin/nix" <<'FAKE'
+#!/bin/sh
+echo "nix $*" >>"$FAKE_NIX"
+[ "$FAKE_NIX_FAIL" = 1 ] && { echo "error: it did not evaluate" >&2; exit 1; }
+[ "$FAKE_NIX_FAIL" = empty ] && exit 0
+echo "nix said this" >&2
+echo "$FAKE_CONF"
+FAKE
+chmod +x "$t/bin/cargo" "$t/bin/nix"
+: >"$t/on.conf"
 fail() { echo "check-test-wrapper: FAIL $*" >&2; exit 1; }
-run() { FAKE_RUN=$1 PATH="$t/bin:$PATH" TMPDIR="$t" sh scripts/test >"$t/$1.out" 2>&1; }
-run green || fail "a green run failed: $(cat "$t/green.out")"
+# shellcheck disable=SC2329 # run's callers pass the cargo arguments
+run() {
+	name=$1
+	shift
+	(unset DANEEL_TMUX_CONF DANEEL_TMUX_CONF_STUB DANEEL_TMUX_PATCHES DANEEL_REQUIRE_TMUX DANEEL_REQUIRE_SSHD DANEEL_REQUIRE_TMUX_CONF DANEEL_REQUIRE_SHELLS DANEEL_REQUIRE_TOML_TEST DANEEL_REQUIRE_TMUX_SRC
+		[ -n "${NO_DEVELOP-}" ] || export DANEEL_TMUX_PATCHES=0001-x
+		export FAKE_ROOT="$t/tree"
+		export FAKE_RUN=${FAKE_RUN:-$name} FAKE_SEEN="$t/$name.seen" FAKE_NIX="$t/$name.nix" FAKE_CONF="$t/on.conf" FAKE_NIX_FAIL="${FAKE_NIX_FAIL:-0}"
+		[ -z "${GIVEN_CONF-}" ] || export DANEEL_TMUX_CONF="$GIVEN_CONF"
+		PATH="$t/bin:$PATH" TMPDIR="$t" sh scripts/test "$@") >"$t/$name.out" 2>&1
+}
+FAKE_RUN=green run green || fail "a green run failed: $(cat "$t/green.out")"
 grep -q '^test: 1 binaries, 2 passed, 0 failed, 1 ignored; cargo exit code 0$' "$t/green.out" || fail "a green run's verdict: $(cat "$t/green.out")"
-if run none; then fail "a run with no test passed"; fi
+if FAKE_RUN=none run none; then fail "a run with no test passed"; fi
 grep -q 'no test ran' "$t/none.out" || fail "a run with no test did not say so"
-if run red; then fail "a red run passed"; fi
+if FAKE_RUN=red run red; then fail "a red run passed"; fi
 grep -q '^test b \.\.\. FAILED$' "$t/red.out" || fail "a red run does not name its failing test"
+# a skip must fail, as in the gate: the require variables set, the bar configuration built and given (stub), every feature on
+grep -qx "argv: test --all-features; tmux=1 sshd=1 conf=1 at=$t/on.conf stub=1" "$t/green.seen" || fail "what cargo was given: $(cat "$t/green.seen")"
+grep -q '#tmux-conf-test$' "$t/green.nix" || fail "the configuration built: $(cat "$t/green.nix")"
+# a configuration the caller gives is used, not built again; features the caller names are kept as they are
+FAKE_RUN=green GIVEN_CONF=$t/on.conf run given -p x --features client -- --exact y || fail "a run with a given configuration failed: $(cat "$t/given.out")"
+grep -qx "argv: test -p x --features client -- --exact y; tmux=1 sshd=1 conf=1 at=$t/on.conf stub=" "$t/given.seen" || fail "with a given configuration: $(cat "$t/given.seen")"
+[ ! -e "$t/given.nix" ] || fail "a given configuration was built again"
+# negatives: a configuration that does not build stops the run before cargo; a `--features` after `--` is the test's, not cargo's
+if FAKE_RUN=green FAKE_NIX_FAIL=1 run nobuild; then fail "a run whose configuration did not build passed"; fi
+grep -q 'did not build' "$t/nobuild.out" || fail "a configuration that did not build is not said: $(cat "$t/nobuild.out")"
+[ ! -e "$t/nobuild.seen" ] || fail "cargo ran without a configuration"
+FAKE_RUN=green run after -- --features || fail "a run with --features after -- failed: $(cat "$t/after.out")"
+grep -qx "argv: test --all-features -- --features; tmux=1 sshd=1 conf=1 at=$t/on.conf stub=1" "$t/after.seen" || fail "a --features after --: $(cat "$t/after.seen")"
+# the configuration is the tested workspace's (cargo's), not the tree this script lies in; the other skips are required too
+grep -q "^nix build --no-link --print-out-paths $t/tree#tmux-conf-test$" "$t/green.nix" || fail "the configuration of the wrong tree: $(cat "$t/green.nix")"
+grep -qx 'also: 1 1 1' "$t/green.seen" || fail "the other skips are not required: $(cat "$t/green.seen")"
+# the log holds cargo's output and nix's words
+log=$(sed -n 's/^test: log //p' "$t/green.out")
+grep -q '^test a \.\.\. ok$' "$log" || fail "cargo's output is not in the log"
+grep -q '^nix said this$' "$log" || fail "nix's words are not in the log"
+# every way of naming features keeps them as they are
+for f in --features=client -Fclient '-F client' --all-features --no-default-features; do
+	# shellcheck disable=SC2086 # '-F client' is two words
+	FAKE_RUN=green run feat -p x $f || fail "a run with $f failed: $(cat "$t/feat.out")"
+	grep -qx "argv: test -p x $f; .*" "$t/feat.seen" || fail "with $f: $(head -n 1 "$t/feat.seen")"
+done
+# negatives: nix answering nothing; outside nix develop (DANEEL_TMUX_PATCHES unset) it refuses to run
+if FAKE_RUN=green FAKE_NIX_FAIL=empty run empty; then fail "a run whose configuration build answered nothing passed"; fi
+[ ! -e "$t/empty.seen" ] || fail "cargo ran with no configuration"
+if FAKE_RUN=green NO_DEVELOP=1 run outside; then fail "a run outside nix develop passed"; fi
+grep -q 'inside nix develop' "$t/outside.out" || fail "a run outside nix develop does not say why: $(cat "$t/outside.out")"
+[ ! -e "$t/outside.seen" ] || fail "cargo ran outside nix develop"
 echo "check-test-wrapper: ok"

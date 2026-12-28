@@ -11,8 +11,37 @@ log=$(mktemp "$dir/test-XXXXXX")
 mv "$log" "$log.log"
 log="$log.log"
 echo "test: log $log"
+# A driven test that finds no tmux, sshd or bar configuration skips itself and passes; cargo shows its "skipped:" line only for a failing
+# test, so the counts below would call it green (28 Dec: "3 passed" for three bar tests that had returned at once). So, as the gate does:
+# the require variables set (a missing tool fails the test), the stub's bar configuration built when none is given, and every feature on
+# (the far stand-in is testkit's: without it those bar tests fail for a reason that is not theirs) unless the caller names features.
+# The other skips (a shell, the TOML corpus, tmux's input.c) need what nix develop gives, so they are required too; outside it two bar tests
+# skip with no require variable at all (DANEEL_TMUX_PATCHES unset), so the wrapper refuses to run there. Any value of a require variable,
+# 0 or empty too, requires (the tests check that it is set): there is no opt-out.
+if [ -z "${DANEEL_TMUX_PATCHES+x}" ]; then
+	echo "test: DANEEL_TMUX_PATCHES is not set: run it inside nix develop (outside it, tests skip themselves and would pass)" >&2
+	exit 1
+fi
+for v in TMUX SSHD TMUX_CONF SHELLS TOML_TEST TMUX_SRC; do
+	eval "export DANEEL_REQUIRE_$v=\"\${DANEEL_REQUIRE_$v-1}\""
+done
+if [ -z "${DANEEL_TMUX_CONF-}" ]; then
+	# the workspace cargo tests (the current directory's), not the one this script lies in
+	root=$(cargo locate-project --workspace --message-format plain 2>>"$log") || { echo "test: no cargo workspace here" >&2; exit 1; }
+	root=${root%/Cargo.toml}
+	if ! DANEEL_TMUX_CONF=$(nix build --no-link --print-out-paths "$root#tmux-conf-test" 2>>"$log") || [ ! -f "$DANEEL_TMUX_CONF" ]; then
+		echo "test: the bar configuration (.#tmux-conf-test) did not build: see the log; give one in DANEEL_TMUX_CONF" >&2
+		exit 1
+	fi
+	export DANEEL_TMUX_CONF DANEEL_TMUX_CONF_STUB=1
+fi
+features=--all-features
+for a; do
+	case $a in --) break ;; --features | --features=* | -F | -F?* | --all-features | --no-default-features) features= ;; esac
+done
+echo "test: DANEEL_TMUX_CONF=$DANEEL_TMUX_CONF${features:+, $features}"
 rc=0
-cargo test "$@" >"$log" 2>&1 || rc=$?
+cargo test ${features:+"$features"} "$@" >>"$log" 2>&1 || rc=$?
 # test result: ok. 3 passed; 0 failed; 1 ignored; ... (one line per binary)
 counts=$(grep -a '^test result:' "$log" | awk '{p += $4; f += $6; i += $8} END {printf "%d %d %d %d", NR, p, f, i}')
 read -r binaries passed failed ignored <<EOF
