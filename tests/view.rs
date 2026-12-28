@@ -221,6 +221,9 @@ fn it_shows_the_window_and_passes_the_keys() {
     title("ask|second");
     claude("");
     title("|second");
+    // a state of the other host's choosing shifts no field and sends no escape: `|` and control characters become `_`
+    claude("busy|spoof\u{1b}]0;x\u{7}");
+    title("busy_spoof_]0;x_|second");
     claude("busy");
     t.there.ok(&[
         "rename-window",
@@ -229,10 +232,10 @@ fn it_shows_the_window_and_passes_the_keys() {
         // That expands it once, and makes #( harmless.
         "a|b ##{pid} ##(x) name that is much longer than forty columns",
     ]);
-    title("busy|a|b #{pid} _(x) name that is much longer");
+    title("busy|a_b #{pid} _(x) name that is much longer");
     t.there
         .ok(&["respawn-pane", "-k", "-t", "lab:1", "exec sh"]);
-    title("|a|b #{pid} _(x) name that is much longer");
+    title("|a_b #{pid} _(x) name that is much longer");
     // Its window goes, and the view with it.
     t.there.ok(&["kill-window", "-t", "lab:1"]);
     t.sees("rc 0");

@@ -340,6 +340,64 @@ fn unknown_verbs_and_missing_tmux_are_errors() {
     assert_eq!(read(&o.stdout), Err(WireError::Agent("no_tmux".into())));
 }
 
+/// What the environment cannot choose (ssh-security LOW 4: an sshd with AcceptEnv DANEEL_* passes the client's): DANEEL_TMUX_TIMEOUT is a
+/// number or the default, never words that timeout would run; under the forced key the server is the one its line names (here a socket
+/// that is not there: DOWN), never DANEEL_TMUX_SOCKET's, and a line's socket that is not absolute is refused.
+#[test]
+fn the_environment_neither_runs_a_program_nor_names_the_forced_keys_server() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("aenv");
+    let canary = s.root().join("ran");
+    let script = s.root().join("run.sh");
+    std::fs::write(&script, format!("touch '{}'\n", canary.display())).expect("script");
+    for shell in shells() {
+        let o = Command::new(shell)
+            .args([AGENT, "hello", NONCE])
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .env("DANEEL_TMUX_TIMEOUT", format!("4 sh {}", script.display()))
+            .output()
+            .expect("spawn agent");
+        assert!(
+            !canary.exists(),
+            "{shell}: the timeout's words ran a program"
+        );
+        assert!(
+            read(&o.stdout).expect("parses").server.is_some(),
+            "{shell}: {o:?}"
+        );
+        let gone = s.root().join("none");
+        let o = Command::new(shell)
+            .args([AGENT, "forced", gone.to_str().expect("utf-8")])
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .env(
+                "SSH_ORIGINAL_COMMAND",
+                format!("daneel-agent hello {NONCE}"),
+            )
+            .output()
+            .expect("spawn agent");
+        let r = read(&o.stdout).expect("parses");
+        assert!(
+            r.server.is_none(),
+            "{shell}: the forced key read the server its environment named: {o:?}"
+        );
+        let o = Command::new(shell)
+            .args([AGENT, "forced", "rel/sock"])
+            .env(
+                "SSH_ORIGINAL_COMMAND",
+                format!("daneel-agent hello {NONCE}"),
+            )
+            .output()
+            .expect("spawn agent");
+        assert_eq!(
+            read(&o.stdout),
+            Err(WireError::Agent("bad_socket".into())),
+            "{shell}"
+        );
+    }
+}
+
 /// What a restricted key can run: these verbs, whatever else is asked for.
 #[test]
 fn forced_command_allows_only_the_verbs() {
@@ -351,8 +409,7 @@ fn forced_command_allows_only_the_verbs() {
     let touch = format!("touch {}", canary.display());
     let forced = |shell: &str, original: &str| {
         let o = Command::new(shell)
-            .args([AGENT, "forced"])
-            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .args([AGENT, "forced", s.sock()])
             .env("SSH_ORIGINAL_COMMAND", original)
             .output()
             .expect("spawn agent");
@@ -367,8 +424,7 @@ fn forced_command_allows_only_the_verbs() {
             "daneel-agent put 1",
         ] {
             let o = Command::new(shell)
-                .args([AGENT, "forced"])
-                .env("DANEEL_TMUX_SOCKET", s.sock())
+                .args([AGENT, "forced", s.sock()])
                 .env("SSH_ORIGINAL_COMMAND", verb)
                 .output()
                 .expect("spawn agent");
@@ -653,7 +709,7 @@ fn the_forced_key_never_exports() {
             .arg("forced")
             .env("HOME", &dir)
             .env("SSH_ORIGINAL_COMMAND", asked)
-            .env("DANEEL_TMUX_SOCKET", dir.join("none"))
+            .arg(dir.join("none"))
             .output()
             .expect("spawn agent");
         (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
@@ -1166,7 +1222,7 @@ fn the_forced_key_never_makes_a_window() {
             .arg("forced")
             .env("HOME", &dir)
             .env("SSH_ORIGINAL_COMMAND", asked)
-            .env("DANEEL_TMUX_SOCKET", dir.join("none"))
+            .arg(dir.join("none"))
             .output()
             .expect("spawn agent");
         (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
@@ -2295,7 +2351,7 @@ fn the_forced_key_never_marks_or_renames() {
             .arg("forced")
             .env("HOME", &dir)
             .env("SSH_ORIGINAL_COMMAND", asked)
-            .env("DANEEL_TMUX_SOCKET", dir.join("none"))
+            .arg(dir.join("none"))
             .output()
             .expect("spawn agent");
         (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
@@ -3545,8 +3601,7 @@ fn snapshot3_tells_whether_what_is_in_front_is_alone() {
     }
     // the polling key may ask for it, and is told the same
     let forced = Command::new("sh")
-        .args([AGENT, "forced"])
-        .env("DANEEL_TMUX_SOCKET", s.sock())
+        .args([AGENT, "forced", s.sock()])
         .env(
             "SSH_ORIGINAL_COMMAND",
             format!("daneel-agent snapshot3 {NONCE}"),
@@ -3658,8 +3713,7 @@ fn snapshot2_tells_dead_panes_and_agents_in_the_start_command() {
             );
         }
         let forced = Command::new(shell)
-            .args([AGENT, "forced"])
-            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .args([AGENT, "forced", s.sock()])
             .env(
                 "SSH_ORIGINAL_COMMAND",
                 format!("daneel-agent snapshot2 {NONCE}"),

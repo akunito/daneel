@@ -107,8 +107,10 @@
 #                                     the login's home or under a ROOT. Over the user's own login only
 #   daneel-agent find NONCE COUNT     the Claude Code conversations here that hold COUNT words, given on stdin (see find_verb). Over the user's own
 #                                     login only: never on the forced key's list
-#   daneel-agent forced               for authorized_keys: `restrict,command="daneel-agent forced"` gives that key these verbs and nothing else
-# DANEEL_TMUX_SOCKET: the server's socket; default, the `default` socket of this user. DANEEL_TMUX_TIMEOUT: seconds to wait for it, default 4.
+#   daneel-agent forced [SOCKET]      for authorized_keys: `restrict,command="daneel-agent forced"` gives that key these verbs and nothing else;
+#                                     SOCKET (absolute) names its server, as the line's owner wrote it: under that key the environment names none
+# DANEEL_TMUX_SOCKET: the server's socket; default, the `default` socket of this user. DANEEL_TMUX_TIMEOUT: seconds to wait for it, a number
+# of at most 4 characters (0.3, 2, 30), default 4. Neither under the forced key: an sshd with AcceptEnv DANEEL_* would let its client choose them (ssh-security LOW 4).
 # One group, read whole before anything in it runs: streamed, a script cut on its way ran the word it was cut in (tests/agent.rs half_a_script).
 {
 DANEEL_AGENT_VERSION=0.0.0
@@ -677,7 +679,11 @@ on_server() {
 limits() {
 	command -v tmux >/dev/null 2>&1 || fail no_tmux
 	limit=
-	if command -v timeout >/dev/null 2>&1; then limit="timeout -s KILL ${DANEEL_TMUX_TIMEOUT:-4}"; fi
+	# a number only (whole, or with one decimal point, as the tests' 0.3; at most 4 characters): the value is split as words where $limit
+	# runs, so any other word would be a program timeout starts; 0 would be no limit at all
+	t=${DANEEL_TMUX_TIMEOUT:-4}
+	case $t in '' | *[!0-9.]* | .* | *. | *.*.* | ?????* | 0 | 0.0 | 0.00 | 00*) t=4 ;; esac
+	if command -v timeout >/dev/null 2>&1; then limit="timeout -s KILL $t"; fi
 }
 
 ask() {
@@ -759,7 +765,11 @@ answer3() {
 
 # What the terminal's title says, for the tab that shows it: the state of the pane's agent, and its window's name. Not that of other programs: with no
 # status line the title is only looked at again when something is drawn, which the end of a program need not do.
-VIEW_TITLE='#{?#{m/r:^(claude|opencode|bwrap)$,#{pane_current_command}},#{@claude},}|#{=40:window_name}'
+# The state and the name without a `|` or a control character (real bytes, by printf): a program of the other host sets @claude and the
+# name as it likes, and a `|` there shifted the title's fields, an escape went out to this terminal as it was (ssh-security LOW 3; 3.8a
+# refuses a control character in a window name, not a `|`). Not `[^a-z:]`: a `:` inside the brackets ends the modifier (measured on 3.8a:
+# the value came back empty), and a state has one (blocked:permission).
+VIEW_TITLE=$(printf '#{?#{m/r:^(claude|opencode|bwrap)$,#{pane_current_command}},#{s/[|\001-\037\177]/_/:@claude},}|#{=40;s/[|\001-\037\177]/_/:window_name}')
 # For a client that asks for it (one of before would show it as part of the name), after a `|`: the window's index, a blank and its folder, without
 # a `|` or a control character, which tmux writes as they are in a title. Real bytes, by printf, as the generated formats.
 VIEW_FOLDER=$(printf '#{=20;s/[|\001-\037\177]/_/;b:pane_current_path}')
@@ -2912,6 +2922,10 @@ main() {
 	exec 3>&1
 	nonce=${2-0}
 	if [ "$verb" = forced ]; then
+		# The key's own line names the server (its second word), never the client's environment; the time limit is the default.
+		DANEEL_TMUX_SOCKET=${2-}
+		unset DANEEL_TMUX_TIMEOUT
+		case $DANEEL_TMUX_SOCKET in '' | /*) ;; *) fail bad_socket 2 ;; esac
 		# The client sends `<program> <verb> <nonce>`; which program is not its choice here. Splitting on blanks with globbing off runs nothing.
 		set -f
 		# shellcheck disable=SC2086
