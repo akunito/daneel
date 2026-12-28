@@ -706,6 +706,7 @@ mod tests {
             snoozed: Vec::new(),
             asleep_since: Some(5),
             unanswered_since: Some(7),
+            limits: None,
             since: &[],
         };
         let wire = to_wire(
@@ -764,6 +765,7 @@ mod tests {
             since: &[],
             asleep_since: None,
             unanswered_since: None,
+            limits: None,
         };
         // The first host's pane 5 is snoozed until then; in its session group it is the same pane twice.
         let rows = [
@@ -958,6 +960,7 @@ mod tests {
             since: &kept,
             asleep_since: None,
             unanswered_since: None,
+            limits: None,
         };
         let wire = to_wire(
             [(sent, true, vec![], None)].into_iter(),
@@ -1145,6 +1148,7 @@ mod tests {
             since: &[],
             asleep_since: None,
             unanswered_since: None,
+            limits: None,
         };
         let mut wire = to_wire(
             [(row, true, vec![], None)].into_iter(),
@@ -1204,6 +1208,7 @@ mod tests {
                         since: &[],
                         asleep_since: None,
                         unanswered_since: None,
+                        limits: None,
                     },
                     true,
                     vec![],

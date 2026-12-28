@@ -149,13 +149,9 @@ pub(crate) fn json(l: Option<&Limits>) -> daneel_json::Value {
     })
 }
 
-/// This machine's, read now (`json`).
-pub(crate) fn now_json() -> daneel_json::Value {
-    json(
-        path()
-            .and_then(|f| read(&f, crate::service::unix_now()))
-            .as_ref(),
-    )
+/// This machine's file, read now.
+pub(crate) fn here() -> Option<Limits> {
+    path().and_then(|f| read(&f, crate::service::unix_now()))
 }
 
 #[cfg(test)]

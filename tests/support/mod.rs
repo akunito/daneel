@@ -10,8 +10,10 @@ pub struct Lab {
     pub h: Hosts,
 }
 
-/// The wrappers' `$u`: ` usage` when the remote command is the agent's `usage` verb (`daneel-agent usage NONCE`, one argument).
-pub const USAGE_MARK: &str = "u=; for a; do case $a in *' usage '*) u=' usage' ;; esac; done\n";
+/// The wrappers' `$u`: ` usage` when the remote command is the agent's `usage` or `usage2` verb (`daneel-agent usage2 NONCE`, one
+/// argument): the usage thread asks `usage2` of an agent that can.
+pub const USAGE_MARK: &str =
+    "u=; for a; do case $a in *' usage '* | *' usage2 '*) u=' usage' ;; esac; done\n";
 
 impl Lab {
     pub fn new(test: &str, poll: &str) -> Option<Self> {

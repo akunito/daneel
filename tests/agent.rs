@@ -3730,6 +3730,102 @@ fn snapshot2_tells_dead_panes_and_agents_in_the_start_command() {
     }
 }
 
+/// `usage2` is `usage` and the plan's limits line from the same folder, in every shell, over the forced key too: sent only while written
+/// within the last 30 minutes and not ahead, of its own alphabet and at most 80 bytes, from a plain file; `usage` never sends it.
+#[test]
+fn usage2_sends_a_fresh_limits_line_and_nothing_else() {
+    let line = "5h 12 1767000000 7d 81.5 1767400000";
+    for shell in shells() {
+        let home = std::env::temp_dir().join(format!("dt-lim-{shell}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let folder = home.join("st/daneel");
+        std::fs::create_dir_all(&folder).expect("mkdir");
+        let file = folder.join("limits");
+        let run = |verb: &str, forced: bool| {
+            let mut c = Command::new(shell);
+            c.arg(AGENT)
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").expect("PATH"))
+                .env("HOME", &home)
+                .env("XDG_STATE_HOME", home.join("st"));
+            if forced {
+                c.arg("forced")
+                    .env("SSH_ORIGINAL_COMMAND", format!("daneel-agent {verb} n1"));
+            } else {
+                c.args([verb, "n1"]);
+            }
+            let o = c.output().expect("spawn agent");
+            assert_eq!(o.status.code(), Some(0), "{shell} {verb}: {o:?}");
+            let r = daneel_proto::parse(&o.stdout, "n1").expect("parses");
+            assert_eq!(r.rejected, 0, "{shell} {verb}");
+            r.limits
+        };
+        let aged = |text: &str, secs_ago: i64| {
+            std::fs::write(&file, text).expect("write");
+            let at = std::time::SystemTime::now()
+                .checked_sub(std::time::Duration::from_secs(secs_ago.max(0) as u64))
+                .and_then(|t| {
+                    t.checked_add(std::time::Duration::from_secs((-secs_ago).max(0) as u64))
+                })
+                .expect("time");
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .and_then(|f| f.set_modified(at))
+                .expect("mtime");
+        };
+        assert_eq!(run("usage2", false), None, "{shell}: no file");
+        aged(&format!("{line}\n"), 0);
+        assert_eq!(run("usage2", false), Some(line.to_owned()), "{shell}");
+        assert_eq!(
+            run("usage2", true),
+            Some(line.to_owned()),
+            "{shell}: over the forced key"
+        );
+        assert_eq!(run("usage", false), None, "{shell}: usage never sends it");
+        aged(&format!("{line}\n"), 28 * 60);
+        assert_eq!(
+            run("usage2", false),
+            Some(line.to_owned()),
+            "{shell}: 28 minutes"
+        );
+        aged(&format!("{line}\n"), 31 * 60);
+        assert_eq!(run("usage2", false), None, "{shell}: 31 minutes");
+        aged(&format!("{line}\n"), -3600);
+        assert_eq!(run("usage2", false), None, "{shell}: an hour ahead");
+        aged(line, 0);
+        assert_eq!(
+            run("usage2", false),
+            Some(line.to_owned()),
+            "{shell}: no newline at the end"
+        );
+        for bad in [
+            "5h 12 x 7d 1 2\n",
+            "5H 12 1\n",
+            "5h 12 1767000000\u{1b}[31m\n",
+            "\n",
+        ] {
+            aged(bad, 0);
+            assert_eq!(run("usage2", false), None, "{shell}: {bad:?}");
+        }
+        aged(&format!("{}\n", "1".repeat(81)), 0);
+        assert_eq!(run("usage2", false), None, "{shell}: 81 bytes");
+        aged(&format!("{}\n", "1".repeat(80)), 0);
+        assert_eq!(
+            run("usage2", false),
+            Some("1".repeat(80)),
+            "{shell}: 80 bytes"
+        );
+        // a link to a good file is not read
+        let real = home.join("real");
+        std::fs::write(&real, format!("{line}\n")).expect("write");
+        std::fs::remove_file(&file).expect("rm");
+        std::os::unix::fs::symlink(&real, &file).expect("link");
+        assert_eq!(run("usage2", false), None, "{shell}: a link");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
 /// `usage` says this machine's use per Claude session from its Daneel service's state file, in every shell, over the forced key too: the
 /// minutes of the last 3 and 24 hours to now (an old one, one ahead of now left out), a session that is no lowercase UUID and a pair that is
 /// no two numbers left out; the edges as the client counts them, the newest 512, an idle machine's old file read, HOME alone as sshd gives it;

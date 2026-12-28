@@ -1334,6 +1334,96 @@ fn ls_says_the_plans_limits() {
     assert_eq!(ls(), (r#""service""#.to_owned(), "null".to_owned()));
 }
 
+/// Another machine's plan: its agent sends its limits file's line (`usage2`, asked with the usage of others), which stands after that host's
+/// chip on the hosts line and in its `ls --json` object. The negative: host-b has a file too, but its agent is one of before (no `usage2`
+/// in its CAPABILITIES): it is asked `usage` and nothing of its plan is drawn or said; this machine has no file: null.
+#[test]
+fn another_machines_limits_come_with_its_usage() {
+    let Some(l) = Lab::with(
+        "lrem",
+        r#"{"interval_ms":500,"timeout_ms":3000}"#,
+        &["here"],
+        |h| {
+            format!(
+                r#","self":{{"name":"here"}},"tmux":{{"socket":"{}","push":true}}"#,
+                h.path("here/tmux").display()
+            )
+        },
+    ) else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let (a, b) = (now + 3600, now + 7200);
+    for name in ["host-a", "host-b"] {
+        let f = l.h.path(name).join("homedir/.local/state/daneel/limits");
+        std::fs::create_dir_all(f.parent().expect("dir")).expect("mkdir");
+        std::fs::write(&f, format!("5h 12 {a} 7d 81 {b}\n")).expect("write");
+    }
+    let d = l.h.path("host-b");
+    std::fs::create_dir(d.join("bin2")).expect("mkdir bin2");
+    let agent = std::fs::read_to_string(d.join("bin/daneel-agent")).expect("agent");
+    let older = agent.replacen(",usage,usage2,", ",usage,", 1);
+    assert_ne!(older, agent, "the agent's CAPABILITIES line moved");
+    daneel_lab::write_program(&d.join("bin2/daneel-agent"), &older);
+    force_command(
+        &l,
+        "host-b",
+        &format!("PATH={}/bin:", d.display()),
+        &format!("PATH={}/bin2:", d.display()),
+    );
+    // show-environment fails on a variable not there yet
+    l.h.tmux("here", &["set-environment", "-gh", "DANEEL_HOSTS", "-"]);
+    let _service = l.service();
+    let hosts_line = || {
+        l.h.tmux("here", &["show-environment", "-gh", "DANEEL_HOSTS"])
+    };
+    daneel_lab::until(
+        "host-a's plan",
+        Duration::from_secs(20),
+        Duration::from_millis(50),
+        || {
+            let h = hosts_line();
+            if h.contains("7d ") { Ok(()) } else { Err(h) }
+        },
+    );
+    // each host's part of the line (its chip's wide and narrower variants): host-a's says its plan after its own chip, host-b's nothing
+    let h = hosts_line();
+    let (before_b, b_part) = h.split_once(" host-b").expect("host-b's chip");
+    let a_part = before_b.split_once(" host-a").expect("host-a's chip").1;
+    assert!(
+        a_part.contains("5h #[fg=#") && a_part.contains("7d #[fg=#"),
+        "{h}"
+    );
+    assert!(
+        !b_part.contains("5h ") && !b_part.contains("7d "),
+        "an agent of before: {h}"
+    );
+    let o = l.daneel(&["--json", "ls"]).output().expect("spawn");
+    let v = parse(String::from_utf8_lossy(&o.stdout).trim()).expect("JSON");
+    let data = v.get("data").expect("data");
+    let lim = |name: &str| {
+        host(data, name)
+            .and_then(|h| h.get("limits"))
+            .map(ToString::to_string)
+    };
+    assert_eq!(
+        lim("host-a"),
+        Some(format!(
+            r#"{{"five_hour":{{"used_percentage":12,"resets_at":{a}}},"seven_day":{{"used_percentage":81,"resets_at":{b}}}}}"#
+        )),
+        "{v}"
+    );
+    assert_eq!(
+        lim("host-b"),
+        Some("null".to_owned()),
+        "an agent of before: {v}"
+    );
+    assert_eq!(lim("here"), Some("null".to_owned()), "no file here: {v}");
+}
+
 /// `config diff` (board 41): what the files say against what the running service runs; keys a popup reads when it opens are not the service's.
 #[test]
 fn diff_says_what_the_service_does_not_run_yet() {
@@ -2033,7 +2123,7 @@ fn a_failed_call_beside_a_poll_leaves_the_poll_alone() {
     // the mark: says it is held, held 3 s, then answered. So a poll is surely on the connection when the usage call fails (audit: under load
     // the held poll could start after the flood, and the test pass without testing anything).
     let wrapper = format!(
-        "#!/bin/sh\ncase \" $SSH_ORIGINAL_COMMAND \" in\n*' usage '*) : >'{m}'; i=0; while [ ! -e '{h}' ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; sleep 0.3; head -c 5000000 /dev/zero | tr '\\0' x; exit 0 ;;\n*' snapshot'*) [ -e '{m}' ] && : >'{h}' && sleep 3 ;;\nesac\nexec '{real}' \"$@\"\n",
+        "#!/bin/sh\ncase \" $SSH_ORIGINAL_COMMAND \" in\n*' usage '* | *' usage2 '*) : >'{m}'; i=0; while [ ! -e '{h}' ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; sleep 0.3; head -c 5000000 /dev/zero | tr '\\0' x; exit 0 ;;\n*' snapshot'*) [ -e '{m}' ] && : >'{h}' && sleep 3 ;;\nesac\nexec '{real}' \"$@\"\n",
         m = mark.display(),
         h = held.display(),
         real = d.join("bin/daneel-agent").display()
@@ -2091,7 +2181,7 @@ fn a_stopped_connection_whose_call_never_ends_is_ended() {
     std::fs::create_dir(d.join("bin2")).expect("mkdir bin2");
     // usage: says so, then nothing for 30 s (its sshd session stays: the remote command is still there)
     let wrapper = format!(
-        "#!/bin/sh\ncase \" $SSH_ORIGINAL_COMMAND \" in\n*' usage '*) : >'{m}'; exec sleep 30 ;;\nesac\nexec '{real}' \"$@\"\n",
+        "#!/bin/sh\ncase \" $SSH_ORIGINAL_COMMAND \" in\n*' usage '* | *' usage2 '*) : >'{m}'; exec sleep 30 ;;\nesac\nexec '{real}' \"$@\"\n",
         m = mark.display(),
         real = d.join("bin/daneel-agent").display()
     );

@@ -24,11 +24,16 @@ pub(crate) struct Row<'a> {
     /// Unix seconds: asleep or off since then, or not answered since the service started then. None without the service.
     pub asleep_since: Option<i64>,
     pub unanswered_since: Option<i64>,
+    /// Its plan's limits while they count: this machine's file for a host here, another's as its agent last sent them (`usage2`); None
+    /// not known.
+    pub limits: Option<crate::limits::Limits>,
 }
 
 /// Every pane of every enabled host. A host without a tmux server is not a failure here: it has no panes.
 pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
     let answers = ask_all(config, daneel_transport::Role::Ctl, runtime, "snapshot")?;
+    // this machine's plan, as its status line wrote it (limits.rs); another machine's is asked by the service only (usage2)
+    let here = crate::limits::here();
     let rows: Vec<Row> = answers
         .iter()
         .map(|(h, a)| Row {
@@ -40,6 +45,7 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
             since: &[],
             asleep_since: None,
             unanswered_since: None,
+            limits: if h.local { here } else { None },
         })
         .collect();
     // without the service no marks are known: the key with the setting, and no question
@@ -52,8 +58,7 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
     // what a running service last cut of the bar: it knows that, whoever was asked for the panes
     let budget = runtime.and_then(|rt| crate::service::budget(config, rt));
     r.push_data("bar_budget", crate::status::Cut::json(budget));
-    // this machine's plan, as its status line wrote it (limits.rs); another machine's is not known here yet
-    r.push_data("limits", crate::limits::now_json());
+    r.push_data("limits", crate::limits::json(here.as_ref()));
     Ok(r)
 }
 
@@ -124,6 +129,10 @@ pub(crate) fn host_json(
             o.push((key.to_owned(), Value::Int(t)));
         }
     }
+    o.push((
+        "limits".to_owned(),
+        crate::limits::json(row.limits.as_ref()),
+    ));
     if let Some(r) = row.reply {
         let age = row
             .age
@@ -376,6 +385,7 @@ mod tests {
                 since: &[],
                 asleep_since: None,
                 unanswered_since: None,
+                limits: None,
             };
             let v = render(&[row], Source::Hosts, None).json;
             let data = v.get("data").expect("data").clone();
@@ -458,6 +468,7 @@ mod tests {
             since: &[],
             asleep_since: None,
             unanswered_since: None,
+            limits: None,
         };
         let counts = |rows: &[Row]| {
             let v = render(rows, Source::Service, None).json;
@@ -542,6 +553,7 @@ mod tests {
             since: &[],
             asleep_since: None,
             unanswered_since: None,
+            limits: None,
         };
         let panes = |on: bool| {
             let nothing = crate::private::Privacy::default();

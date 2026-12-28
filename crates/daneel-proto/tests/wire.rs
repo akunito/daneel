@@ -522,6 +522,49 @@ fn usage_lines_say_each_sessions_use() {
     assert_eq!((got.len(), rejected), (daneel_proto::MAX_USES, 3));
 }
 
+/// `usage2`'s `M` line: the plan's limits line as it is, of its own alphabet and at most LIMITS_MOST bytes, once, only in a DOWN answer;
+/// anything else rejected and counted, never read in part.
+#[test]
+fn the_limits_line_is_kept_as_it_is_or_rejected() {
+    const DOWN: &str = "DANEEL 1 0.0.0 hello,usage,usage2 DOWN\n";
+    let read_lim = |head: &str, lines: &str| {
+        let r = read(format!("{head}{lines}END {N}\n").as_bytes()).expect("parses");
+        (r.limits, r.rejected)
+    };
+    let good = "5h 12 1767000000 7d 81.5 1767400000";
+    assert_eq!(
+        read_lim(DOWN, &format!("M{N}\u{1f}{good}\n")),
+        (Some(good.to_owned()), 0)
+    );
+    assert_eq!(read_lim(DOWN, ""), (None, 0), "none sent");
+    for bad in [
+        format!("M{N}\u{1f}\n"),
+        format!("M{N}\u{1f}5h 12 x\n"),
+        format!("M{N}\u{1f}5h 12 1767000000\u{1b}[31m\n"),
+        format!("M{N}\u{1f}{}\n", "1".repeat(daneel_proto::LIMITS_MOST + 1)),
+        format!("M{N}{good}\n"),
+        format!("Mother\u{1f}{good}\n"),
+    ] {
+        assert_eq!(read_lim(DOWN, &bad), (None, 1), "{bad:?}");
+    }
+    assert_eq!(
+        read_lim(
+            DOWN,
+            &format!("M{N}\u{1f}{}\n", "1".repeat(daneel_proto::LIMITS_MOST))
+        )
+        .1,
+        0,
+        "at the edge"
+    );
+    // twice: the first kept, the second counted
+    assert_eq!(
+        read_lim(DOWN, &format!("M{N}\u{1f}{good}\nM{N}\u{1f}7d 1 2\n")),
+        (Some(good.to_owned()), 1)
+    );
+    // in an answer of a running server: rejected
+    assert_eq!(read_lim(HEAD, &format!("M{N}\u{1f}{good}\n")), (None, 1));
+}
+
 /// `find`'s lines: a lowercase UUID, a timestamp of its own characters or none, a folder, the window's flags and its two halves, cleaned; `L`
 /// says what was not read. Only in a DOWN answer (that verb runs no tmux), as `usage`'s; any other shape is rejected and counted, never read
 /// in part.

@@ -1196,6 +1196,7 @@ mod tests {
             usage: Vec::new(),
             found: Vec::new(),
             unread: None,
+            limits: None,
         }
     }
 

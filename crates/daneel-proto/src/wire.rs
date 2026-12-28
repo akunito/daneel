@@ -72,7 +72,14 @@ pub struct Reply {
     pub found: Vec<Found>,
     /// `find`: what it did not read (`L` line): none found is not "nothing" then.
     pub unread: Option<Unread>,
+    /// `usage2`: the plan's limits as that machine's status line wrote them within the last 30 minutes (`M` line), the line as it is, of
+    /// its own alphabet only (digits, `h`, `d`, `.`, blank; at most LIMITS_MOST bytes): daneel-client's limits.rs parses it. Only from a
+    /// DOWN answer, once.
+    pub limits: Option<String>,
 }
+
+/// The longest `M` line's text the agent sends (limits_line).
+pub const LIMITS_MOST: usize = 80;
 
 /// One conversation `find` found: its id (a lowercase UUID), the message's timestamp and folder as the transcript says them, and the text round
 /// the first word. That is conversation text that may hold secrets, far more of it than is shown so that they can be told: it goes through
@@ -185,6 +192,7 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
         usage: Vec::new(),
         found: Vec::new(),
         unread: None,
+        limits: None,
     };
     loop {
         // The last piece, after the final newline, is empty; running out of pieces is a missing END.
@@ -214,6 +222,20 @@ pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
             match f.strip_prefix(US).and_then(unread_line) {
                 Some(u) if reply.server.is_none() && reply.unread.is_none() => {
                     reply.unread = Some(u)
+                }
+                _ => reply.rejected += 1,
+            }
+            continue;
+        }
+        if let Some(m) = l.strip_prefix('M').and_then(|l| l.strip_prefix(nonce)) {
+            match m.strip_prefix(US).filter(|m| {
+                !m.is_empty()
+                    && m.len() <= LIMITS_MOST
+                    && m.bytes()
+                        .all(|b| b.is_ascii_digit() || b"hd. ".contains(&b))
+            }) {
+                Some(m) if reply.server.is_none() && reply.limits.is_none() => {
+                    reply.limits = Some(m.to_owned())
                 }
                 _ => reply.rejected += 1,
             }

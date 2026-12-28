@@ -210,6 +210,9 @@ struct State {
     /// The latest poll the host answered, with a running server's answer or that none runs. Set under this lock with `last` or `error`, so
     /// that `pane_in` never pairs an answer of before with a newer time; kept through other failures, which say nothing of the server.
     heard: Option<Heard>,
+    /// Another machine's plan's limits as its agent last sent them (`usage2`, limits.rs's line) and when they came (unix seconds, this
+    /// clock): a value counts 30 minutes from then, as this machine's file does from its writing.
+    limits: Option<(String, i64)>,
 }
 
 /// A poll the host answered (`State::heard`).
@@ -317,6 +320,8 @@ fn keep_answer(
     since_after(held, &r, came_back, resumed, now);
     let since = std::mem::take(&mut held.since);
     let alias = held.alias.take();
+    // the usage thread's, which a poll's answer does not say
+    let limits = held.limits.take();
     let (polls, heard) = (held.polls, held.heard);
     *held = State {
         error: None,
@@ -335,6 +340,7 @@ fn keep_answer(
         unanswered: None,
         polls,
         heard,
+        limits,
     };
 }
 
@@ -1099,7 +1105,22 @@ pub fn serve(
                 crate::usage::ask_others(
                     &hosts,
                     |i| offers_usage(&lock(&states[i]), since_boot(), age_limit(config)),
-                    |h| agents.ask(h, "usage"),
+                    |h| {
+                        let i = hosts.iter().position(|x| std::ptr::eq(*x, h));
+                        let state = i.map(|i| &states[i]);
+                        let two = state.is_some_and(|s| {
+                            lock(s)
+                                .last
+                                .as_ref()
+                                .is_some_and(|(r, _)| r.agent.can("usage2"))
+                        });
+                        let a = agents.ask(h, if two { "usage2" } else { "usage" });
+                        // an answer says the limits or that there are none fresh; a failed ask leaves what came last to age out
+                        if let (Ok(r), Some(s)) = (&a, state) {
+                            lock(s).limits = r.limits.clone().map(|l| (l, unix_now()));
+                        }
+                        a
+                    },
                     &toasting.usage,
                     &log,
                 )
@@ -3156,6 +3177,17 @@ fn status_now(
         .and_then(|f| crate::limits::read(&f, unix_now()))
         .map(|l| crate::limits::chip(&l, config.bar.limits_warn));
     let held: Vec<_> = states.iter().map(lock).collect();
+    // another machine's chip from what its agent last sent (usage2), while it counts
+    let far: Vec<Option<String>> = hosts
+        .iter()
+        .zip(&held)
+        .map(|(h, s)| {
+            (!h.local)
+                .then(|| far_limits(s))
+                .flatten()
+                .map(|l| crate::limits::chip(&l, config.bar.limits_warn))
+        })
+        .collect();
     // `date +%z` only while a host is down, which is when a time is shown
     let utc = if held.iter().any(|s| s.down.is_some() || s.asleep.is_some()) {
         crate::clock::utc_offset_cached()
@@ -3165,7 +3197,8 @@ fn status_now(
     let rows: Vec<HostStatus> = hosts
         .iter()
         .zip(&held)
-        .map(|(h, s)| {
+        .enumerate()
+        .map(|(i, (h, s))| {
             let last = s.last.as_ref().filter(|_| s.is_current(now, limit));
             HostStatus {
                 host: &h.name,
@@ -3187,7 +3220,12 @@ fn status_now(
                 back: config.bar.motion == daneel_core::config::Motion::Full
                     && s.back.is_some_and(|b| b.elapsed() < BACK_TINT),
                 asleep: s.asleep,
-                limits: if h.local { limits.as_deref() } else { None },
+                limits: if h.local {
+                    limits.as_deref()
+                } else {
+                    // only beside an answer in date: a host that is down says that, not its plan
+                    last.and(far[i].as_deref())
+                },
             }
         })
         .collect();
@@ -3605,6 +3643,8 @@ fn answer(
     let (now, limit) = (since_boot(), age_limit(config));
     // before the hosts' states, let go first: the order is a state, then the inbox (the poll loop's see_asks), never the other way
     let privacy = ask_text.then(|| lock(&toasting.asks).privacy());
+    // a file read, before the hosts' locks
+    let here = crate::limits::here();
     let mut report = {
         let held: Vec<_> = states.iter().map(lock).collect();
         if !held.iter().all(|s| s.is_current(now, limit)) {
@@ -3613,14 +3653,19 @@ fn answer(
         let rows: Vec<Row> = hosts
             .iter()
             .zip(&held)
-            .map(|(h, s)| row(h, s, now))
+            .map(|(h, s)| {
+                let mut r = row(h, s, now);
+                if h.local {
+                    r.limits = here;
+                }
+                r
+            })
             .collect();
         let mut r = render(&rows, Source::Service, privacy.as_ref());
         r.push_data("bar_budget", status::Cut::json(Some(*lock(&toasting.cut))));
         r
     };
-    // a file read, after the hosts' locks
-    report.push_data("limits", crate::limits::now_json());
+    report.push_data("limits", crate::limits::json(here.as_ref()));
     peer.write_all(report.to_wire().as_bytes())
 }
 
@@ -4231,7 +4276,14 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
         since: &state.since,
         asleep_since: state.asleep,
         unanswered_since: state.unanswered,
+        limits: (!host.local).then(|| far_limits(state)).flatten(),
     }
+}
+
+/// Another machine's limits as its agent last sent them, while they count (`State::limits`).
+fn far_limits(state: &State) -> Option<crate::limits::Limits> {
+    let (line, came) = state.limits.as_ref()?;
+    crate::limits::parse(line, *came, unix_now())
 }
 
 /// `ask_text`: the panel asked with panel.ask_text on (ASK_TEXT), and each asking pane gets its question, but a private one's. Anything else
