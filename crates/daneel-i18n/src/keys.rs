@@ -46,7 +46,7 @@ crate::texts! {
     PANEL_SHOW_SHELLS = "the panel lists panes with no agent in them too; off, it lists agents only", "el tablero lista también paneles sin agente; off, lista solo agentes", "tablica pokazuje też panele bez agenta; off, pokazuje tylko agentów";
     /// settings, panel: the rows of a group stand under its folder
     PANEL_GROUPS = "the rows of a group stand under its folder, which folds; off, every row is under its host", "las filas de un grupo van bajo su carpeta, que se pliega; off, cada fila va bajo su equipo", "wiersze grupy stoją pod jej folderem, który się zwija; off, każdy wiersz jest pod swoim komputerem";
-    PANEL_BY_PROJECT_DEFAULT = "the panel opens with its rows by project (the folder's name, over every machine) rather than by machine, until p chooses; what p chose is kept and wins";
+    PANEL_BY_PROJECT_DEFAULT = "the panel opens with its rows by project (the folder's name, over every machine) rather than by machine; what p chose last wins at the start, and this setting changed wins over p";
     /// settings, panel: an asking row shows its agent's question; daneel asks and ls --json give it
     PANEL_ASK_TEXT = "an asking row shows the question its agent wrote, dim after its words; daneel asks and ls --json give it too; off, the question is shown nowhere";
     /// settings, panel: a key of the panel, or a list of them
