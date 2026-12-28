@@ -65,7 +65,7 @@ let
   # A tab of several panes says the state that needs the person most, ask > error > done > busy, not only its active pane's: in a window's
   # context #{@claude} is the active pane's option alone (measured on 3.8a: an inactive pane's blocked read empty there). The per-window
   # @daneel_wclaude holds that word, written by tmux hooks where a pane's state or the window's panes change (wclaudeLines), and only when it
-  # changes; a tab of one pane never has it (and reads its own state where the window has a stale one: multiState), so it draws as before.
+  # changes; a tab of one pane never has it (and reads its own state where the window has a stale one: @daneel_tab_one), so it draws as before.
   # Without a word of those four the tab says its active pane's, as before.
   # A tab of this machine with one pane asks one || and reads its own branch; a view's and a tab of several panes are read from an option
   # (@daneel_tab_other), so that no tab scans the other branches' bytes. Measured on 3.8a, 2026-12-27 (instructions a frame, best of 3, the
@@ -143,7 +143,7 @@ let
   askSnoozed = mark: plate: "#{?${snoozed},#[fg=${mark dim}]◷,#[fg=${ground}]#[bg=${plate}]#[bold]!}";
   # A pane in doubt (DANEEL_DOUBT, pushed by the service in DANEEL_SNOOZED's form: this machine's by pane id, another machine's as its tab's
   # @daneel_target): its state's mark in the look's dim ink, an ask without its plate. The service names the ended agents' panes there
-  # (service.rs ended_panes: a tab of this machine by its active pane, when the word it draws is an ended pane's); a quiet rule waits
+  # (service.rs ended_panes: by the word each tab draws, its window's, not one pane's); a quiet rule waits
   # until it is measured (docs/configuration.md). Only while Daneel's line is in date, as the snoozes.
   doubted = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},#{||:#{m:* #{pane_id} *,#{DANEEL_DOUBT}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_DOUBT}}}}}";
   # the marks without colours, after the look's dim ink
