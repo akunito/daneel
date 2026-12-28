@@ -29,7 +29,7 @@ const WINDOWS: &str =
 /// Not a view's session (`_dnl_N`, agent/daneel-agent): it links a viewed tab in, and by name it sorts before the tab's own.
 const NOT_A_VIEW: &str = "#{!:#{@dnl_agent}}";
 /// Windows asked for in one command list: tmux refuses a list past its 16 KiB message ("command too long"), about 200 of these.
-const AT_ONCE: usize = 100;
+pub(crate) const AT_ONCE: usize = 100;
 
 /// The one rule for a group's name: daneel-core's, which the configuration's asks.private_groups takes too.
 pub fn name_ok(name: &str) -> bool {

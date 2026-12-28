@@ -485,68 +485,218 @@ fn record_path(config: &Config) -> Option<PathBuf> {
 /// What `ask` read: `@daneel_groups_restored`, `@daneel_restore_from` as a number, each window's own group.
 type Asked = (String, Option<u32>, Vec<(u32, String)>);
 
-/// One command list: the restore's marks, then each window's own `@daneel_group` after a line of a nonce and its id (`#{@daneel_group}`
-/// would fall back to the session's and the global value; group.rs `own_groups`, which keeps only names by the rule: here any value is a group).
+/// The restore's marks, then each window's own `@daneel_group` after a line of a nonce and its id (`#{@daneel_group}` would fall back to the
+/// session's and the global value; group.rs `own_groups`, which keeps only names by the rule: here any value is a group). In command lists of
+/// group.rs AT_ONCE windows: tmux refuses one past its 16 KiB message ("command too long"), and past ~200 windows the follow never recovered.
 fn ask(config: &Config, windows: &[u32]) -> Option<Asked> {
     let nonce = daneel_proto::nonce();
-    let ids: Vec<String> = windows.iter().map(|w| format!("@{w}")).collect();
-    let marks: Vec<String> = ids.iter().map(|id| format!("{nonce}{id}")).collect();
-    let mut args = vec![
-        "display-message",
-        "-p",
-        "#{@daneel_groups_restored}\t#{@daneel_restore_from}",
-    ];
-    for (id, mark) in ids.iter().zip(&marks) {
-        args.extend([";", "display-message", "-p", mark]);
-        args.extend([";", "show-options", "-wqv", "-t", id, crate::group::OPTION]);
-    }
-    let out = daneel_transport::local_tmux(config, &args, DEADLINE)?;
-    let mut blocks = out.split(nonce.as_str());
-    let head = blocks.next()?.strip_suffix('\n')?;
-    let (restored, from) = head.split_once('\t')?;
-    let from = from.parse::<u32>().ok();
+    let mut head = None;
     let mut groups = Vec::with_capacity(windows.len());
-    for block in blocks {
-        let (id, value) = block.split_once('\n').unwrap_or((block, ""));
-        let w = id.strip_prefix('@')?.parse::<u32>().ok()?;
-        groups.push((w, value.strip_suffix('\n').unwrap_or(value).to_owned()));
+    for (k, list) in ask_lists(&nonce, windows).iter().enumerate() {
+        let args: Vec<&str> = list.iter().map(String::as_str).collect();
+        let out = daneel_transport::local_tmux(config, &args, DEADLINE)?;
+        let mut blocks = out.split(nonce.as_str());
+        let first = blocks.next()?;
+        if k == 0 {
+            let (restored, from) = first.strip_suffix('\n')?.split_once('\t')?;
+            head = Some((restored.to_owned(), from.parse::<u32>().ok()));
+        }
+        for block in blocks {
+            let (id, value) = block.split_once('\n').unwrap_or((block, ""));
+            let w = id.strip_prefix('@')?.parse::<u32>().ok()?;
+            groups.push((w, value.strip_suffix('\n').unwrap_or(value).to_owned()));
+        }
     }
-    Some((restored.to_owned(), from, groups))
+    let (restored, from) = head?;
+    Some((restored, from, groups))
 }
 
-/// The corrections in one command list, in `decide`'s order (the sets first); then the bar laid out again where there is one (not the saver: a save now would
-/// make the record this server's, and end the corrections still waiting for a conversation).
-fn act(config: &Config, acts: &[Act], lines: &[Line]) -> bool {
-    let ids: Vec<String> = acts
-        .iter()
-        .map(|a| match a {
-            Act::Set(w, _) | Act::Clear(w) => format!("@{w}"),
-        })
-        .collect();
-    let names: Vec<std::borrow::Cow<'_, str>> = acts
-        .iter()
-        .map(|a| match a {
-            Act::Set(_, i) => daneel_transport::last_arg(&lines[*i].group),
-            Act::Clear(_) => std::borrow::Cow::Borrowed(""),
-        })
-        .collect();
-    let mut args: Vec<&str> = Vec::with_capacity(acts.len() * 8 + 5);
-    for ((a, id), name) in acts.iter().zip(&ids).zip(&names) {
-        match a {
-            Act::Set(..) => args.extend(["set-option", "-w", "-t", id, crate::group::OPTION, name]),
-            Act::Clear(_) => {
-                args.extend(["set-option", "-w", "-u", "-t", id, crate::group::OPTION])
-            }
+/// `ask`'s command lists: the first begins with the restore's marks.
+fn ask_lists(nonce: &str, windows: &[u32]) -> Vec<Vec<String>> {
+    let chunks: Vec<&[u32]> = if windows.is_empty() {
+        vec![&[]]
+    } else {
+        windows.chunks(crate::group::AT_ONCE).collect()
+    };
+    let mut lists = Vec::with_capacity(chunks.len());
+    for (k, some) in chunks.into_iter().enumerate() {
+        let mut args: Vec<String> = Vec::with_capacity(some.len() * 10 + 3);
+        if k == 0 {
+            args.extend([
+                "display-message".into(),
+                "-p".into(),
+                "#{@daneel_groups_restored}\t#{@daneel_restore_from}".into(),
+            ]);
         }
-        args.push(";");
+        for w in some {
+            if !args.is_empty() {
+                args.push(";".into());
+            }
+            let id = format!("@{w}");
+            args.extend([
+                "display-message".into(),
+                "-p".into(),
+                format!("{nonce}{id}"),
+                ";".into(),
+            ]);
+            args.extend([
+                "show-options".into(),
+                "-wqv".into(),
+                "-t".into(),
+                id,
+                crate::group::OPTION.into(),
+            ]);
+        }
+        lists.push(args);
     }
-    args.extend(crate::group::RELAYOUT);
-    daneel_transport::local_tmux(config, &args, DEADLINE).is_some()
+    lists
+}
+
+/// The corrections in command lists of AT_ONCE (as `ask`), in `decide`'s order (the sets first); then, after the last, the bar laid out again
+/// where there is one (not the saver: a save now would make the record this server's, and end the corrections still waiting for a conversation).
+/// A list refused stops there: what is not done is decided again at the next look.
+fn act(config: &Config, acts: &[Act], lines: &[Line]) -> bool {
+    for list in act_lists(acts, lines) {
+        let args: Vec<&str> = list.iter().map(String::as_str).collect();
+        if daneel_transport::local_tmux(config, &args, DEADLINE).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+/// `act`'s command lists, the relayout at the end of the last.
+fn act_lists(acts: &[Act], lines: &[Line]) -> Vec<Vec<String>> {
+    let chunks: Vec<&[Act]> = if acts.is_empty() {
+        vec![&[]]
+    } else {
+        acts.chunks(crate::group::AT_ONCE).collect()
+    };
+    let last = chunks.len() - 1;
+    let mut lists = Vec::with_capacity(chunks.len());
+    for (k, some) in chunks.into_iter().enumerate() {
+        let mut args: Vec<String> = Vec::with_capacity(some.len() * 8 + 5);
+        for a in some {
+            match a {
+                Act::Set(w, i) => args.extend([
+                    "set-option".into(),
+                    "-w".into(),
+                    "-t".into(),
+                    format!("@{w}"),
+                    crate::group::OPTION.into(),
+                    daneel_transport::last_arg(&lines[*i].group).into_owned(),
+                ]),
+                Act::Clear(w) => args.extend([
+                    "set-option".into(),
+                    "-w".into(),
+                    "-u".into(),
+                    "-t".into(),
+                    format!("@{w}"),
+                    crate::group::OPTION.into(),
+                ]),
+            }
+            args.push(";".into());
+        }
+        if k == last {
+            args.extend(crate::group::RELAYOUT.iter().map(|&a| a.to_owned()));
+        } else {
+            args.pop();
+        }
+        lists.push(args);
+    }
+    lists
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Past ~200 windows one command list passed tmux's 16 KiB message ("command too long") and the follow never recovered: at 450 windows
+    /// each list stays well under it, the restore's marks come once, first, and the relayout once, last; every window is asked and set.
+    #[test]
+    fn many_windows_go_in_lists_tmux_takes() {
+        let windows: Vec<u32> = (1000..1450).collect();
+        let size = |l: &Vec<String>| l.iter().map(|a| a.len() + 3).sum::<usize>();
+        let asked = ask_lists(&daneel_proto::nonce(), &windows);
+        assert!(
+            asked.len() > 1 && asked.iter().all(|l| size(l) < 12 * 1024),
+            "{:?}",
+            asked.iter().map(size).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            asked
+                .iter()
+                .flatten()
+                .filter(|a| a.contains("@daneel_groups_restored"))
+                .count(),
+            1
+        );
+        assert!(asked[0][2].contains("@daneel_groups_restored"));
+        assert_eq!(
+            asked
+                .iter()
+                .flatten()
+                .filter(|a| *a == "show-options")
+                .count(),
+            windows.len()
+        );
+        assert!(
+            asked
+                .iter()
+                .all(|l| l.first().is_some_and(|a| a != ";") && l.last().is_some_and(|a| a != ";"))
+        );
+        let lines = vec![Line {
+            text: String::new(),
+            session: String::new(),
+            index: 0,
+            group: "a-long-group-name-of-sixty-four-characters-for-the-measure-xxxx".into(),
+            ids: Vec::new(),
+        }];
+        let acts: Vec<Act> = windows
+            .iter()
+            .map(|&w| {
+                if w % 2 == 0 {
+                    Act::Set(w, 0)
+                } else {
+                    Act::Clear(w)
+                }
+            })
+            .collect();
+        let lists = act_lists(&acts, &lines);
+        assert!(
+            lists.len() > 1 && lists.iter().all(|l| size(l) < 12 * 1024),
+            "{:?}",
+            lists.iter().map(size).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            lists
+                .iter()
+                .flatten()
+                .filter(|a| *a == "set-option")
+                .count(),
+            windows.len()
+        );
+        assert_eq!(
+            lists.iter().flatten().filter(|a| *a == "if-shell").count(),
+            1
+        );
+        assert_eq!(
+            lists
+                .last()
+                .and_then(|l| l.get(l.len() - 4))
+                .map(String::as_str),
+            Some("if-shell")
+        );
+        assert!(
+            lists
+                .iter()
+                .all(|l| l.first().is_some_and(|a| a != ";") && l.last().is_some_and(|a| a != ";"))
+        );
+        assert_eq!(
+            act_lists(&[], &lines),
+            vec![crate::group::RELAYOUT.map(str::to_owned).to_vec()]
+        );
+    }
 
     fn pane(session: &str, index: u32, window: u32, id: u32, claude: &str) -> Pane {
         Pane {
