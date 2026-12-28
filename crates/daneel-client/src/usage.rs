@@ -969,22 +969,24 @@ pub(crate) fn projects() -> Option<PathBuf> {
         .map(|d| d.join("projects"))
 }
 
-/// The transcripts changed within the kept window: `<project>/*.jsonl` and `<project>/<session>/subagents/agent-*.jsonl`. Only these files
-/// are looked at (a stat each); folders by their entry type alone.
+/// The transcripts changed within the kept window: `<project>/*.jsonl` and `<project>/<session>/subagents/agent-*.jsonl`, the least lately
+/// changed first. Only these files are looked at (a stat each); folders by their entry type alone. The order: a fork's file begins with its
+/// parent's lines (the same message ids), and the file read first takes an id: in read_dir's order a first read with no state could give
+/// the parent's answers to the fork (audit of usage-local, LOW 8); the parent's file was there first.
 fn walk(root: &Path, now: SystemTime) -> Vec<(PathBuf, (u64, u64))> {
     let keep = Duration::from_secs(KEEP_MIN as u64 * 60);
-    let mut found = Vec::new();
+    let mut found: Vec<(SystemTime, PathBuf, (u64, u64))> = Vec::new();
     let recent = |p: PathBuf, found: &mut Vec<_>| {
         if let Ok(m) = std::fs::metadata(&p)
             && m.is_file()
-            && m.modified()
-                .is_ok_and(|t| !now.duration_since(t).is_ok_and(|d| d > keep))
+            && let Ok(t) = m.modified()
+            && !now.duration_since(t).is_ok_and(|d| d > keep)
         {
-            found.push((p, (m.dev(), m.ino())));
+            found.push((t, p, (m.dev(), m.ino())));
         }
     };
     let Ok(projects) = std::fs::read_dir(root) else {
-        return found;
+        return Vec::new();
     };
     for p in projects.flatten() {
         if !p.file_type().is_ok_and(|t| t.is_dir()) {
@@ -1018,7 +1020,8 @@ fn walk(root: &Path, now: SystemTime) -> Vec<(PathBuf, (u64, u64))> {
             }
         }
     }
-    found
+    found.sort_unstable_by_key(|f| f.0);
+    found.into_iter().map(|(_, p, k)| (p, k)).collect()
 }
 
 fn unix(t: SystemTime) -> i64 {
@@ -1941,6 +1944,47 @@ mod tests {
         // the negative: from a day and a half later none is recent
         let later = SystemTime::now() + Duration::from_secs(36 * 3600);
         assert!(walk(&p, later).is_empty());
+        // the least lately changed first, whatever the names and read_dir say: a fork (written later) after its parent
+        let now = SystemTime::now();
+        for (name, ago) in [
+            ("zz-parent.jsonl", 600),
+            ("aa-fork.jsonl", 60),
+            ("mm-other.jsonl", 300),
+        ] {
+            let f = p.join("proj-a").join(name);
+            std::fs::write(&f, "").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&f)
+                .unwrap()
+                .set_modified(now - Duration::from_secs(ago))
+                .unwrap();
+        }
+        std::fs::File::options()
+            .write(true)
+            .open(p.join("proj-a").join(format!("{A}.jsonl")))
+            .unwrap()
+            .set_modified(now - Duration::from_secs(900))
+            .unwrap();
+        let order: Vec<String> = walk(&p, now)
+            .into_iter()
+            .filter_map(|(f, _)| f.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .filter(|n| {
+                n.ends_with("-parent.jsonl")
+                    || n.ends_with("-fork.jsonl")
+                    || n.ends_with("-other.jsonl")
+                    || n.starts_with(A)
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                format!("{A}.jsonl"),
+                "zz-parent.jsonl".into(),
+                "mm-other.jsonl".into(),
+                "aa-fork.jsonl".into()
+            ]
+        );
     }
 
     #[test]
