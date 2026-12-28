@@ -16,6 +16,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 /// One call's deadline: past it the client waits no more on that machine, and says it may or may not have been done (`Unknown`).
+/// Measured 28 Dec, host-a to host-b over a tailnet on one local network (ping 0.8 ms), host-b at load 20, a new connection each time
+/// (ControlMaster=no, as the first call of a shared one): `true` 335 to 372 ms (8 of 8), with daneel-agent's start 367 to 453 ms (5 of 5),
+/// so 5 s is over ten times the first call. Not measured: a relayed or mobile link, a host waking up; there a timeout says "may or may not",
+/// the right answer for a slow link.
 pub const DEADLINE: Duration = Duration::from_secs(5);
 /// The panes of one call, as the agent takes them.
 pub const PANES_MAX: usize = 64;
