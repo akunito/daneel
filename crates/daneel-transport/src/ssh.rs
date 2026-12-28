@@ -752,11 +752,8 @@ pub fn history(
                 format!("more than {} MiB", max >> 20),
             ));
         }
-        Err(RunError::Spawn(e) | RunError::Io(e)) => {
-            return Err(Error::new(
-                Code::Spawn,
-                format!("cannot run {}: {e}", config.ssh_program),
-            ));
+        Err(e @ (RunError::Spawn(_) | RunError::Io(_))) => {
+            return Err(spawn_or_lost(e, &config.ssh_program));
         }
     };
     let error = |code, m: &str| Err(Error::new(code, m));
@@ -1020,6 +1017,20 @@ fn change_with(
     changed(&change_run(config, host, args, input, deadline)?)
 }
 
+/// ssh that could not be started, or whose pipes failed once it ran: the second is a connection lost after the command may have gone, so
+/// it is said as such (HostUnreachable in words that are not ssh's own of a connection never made), never as "not reached" (audit of B4's
+/// build, NIT 3; the poll already says it so).
+fn spawn_or_lost(e: RunError, ssh: &str) -> Error {
+    match e {
+        RunError::Io(e) => Error::new(
+            Code::HostUnreachable,
+            format!("lost {ssh} once it ran: {e}"),
+        ),
+        RunError::Spawn(e) => Error::new(Code::Spawn, format!("cannot run {ssh}: {e}")),
+        _ => Error::new(Code::Spawn, format!("cannot run {ssh}")),
+    }
+}
+
 /// The call of [`change_with`], its answer whole (group's has a line a pane).
 fn change_run(
     config: &Config,
@@ -1049,11 +1060,8 @@ fn change_run(
         Err(RunError::TooLarge) => {
             return Err(Error::new(Code::AgentError, "its agent said too much"));
         }
-        Err(RunError::Spawn(e) | RunError::Io(e)) => {
-            return Err(Error::new(
-                Code::Spawn,
-                format!("cannot run {}: {e}", config.ssh_program),
-            ));
+        Err(e @ (RunError::Spawn(_) | RunError::Io(_))) => {
+            return Err(spawn_or_lost(e, &config.ssh_program));
         }
     };
     Ok(f)
@@ -2149,6 +2157,19 @@ mod tests {
                 String::from_utf8_lossy(bad)
             );
         }
+    }
+
+    /// ssh's pipes failing once it ran is a lost connection, not an ssh that never started (audit of B4's build, NIT 3).
+    #[test]
+    fn a_failure_once_ssh_ran_is_a_lost_connection() {
+        let io = || std::io::Error::other("broken pipe");
+        let lost = spawn_or_lost(RunError::Io(io()), "ssh");
+        assert_eq!(lost.code, Code::HostUnreachable);
+        assert!(!lost.message.contains("cannot run"), "{}", lost.message);
+        assert_eq!(
+            spawn_or_lost(RunError::Spawn(io()), "ssh").code,
+            Code::Spawn
+        );
     }
 
     /// A move's words are checked as the agent checks them, before ssh: each refused shape is one the agent refuses too.
