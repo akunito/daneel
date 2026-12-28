@@ -66,9 +66,9 @@ dtl_sweep() (
 		case $pid in '' | *[!0-9]*) continue ;; esac
 		if kill -0 "$pid" 2>/dev/null; then
 			now=$(dtl_started "$pid")
-			# alive, and the same process, or no start time of one kind to tell (t ticks, p ps): its server stays. In doubt it stays: a reuse
+			# alive, and the same process, or no start time of one kind to tell (t: ticks, p: ps; an .owner of before has neither): its server stays. In doubt it stays: a reuse
 			# missed is a leak, a mismatch wrongly seen stops a server someone uses
-			[ -n "$since" ] && [ -n "$now" ] && [ "${now%"${now#?}"}" = "${since%"${since#?}"}" ] && [ "$now" != "$since" ] || continue
+			[ -n "$since" ] && [ -n "$now" ] && [ "${now%%:*}" = "${since%%:*}" ] && [ "$now" != "$since" ] || continue
 		fi
 		[ "$min" -eq 0 ] || [ -n "$(find "$o" -prune -mmin +"$min" 2>/dev/null)" ] || continue
 		if [ ! -e "$sock" ] || dtl_stop "$sock" 2>/dev/null; then rm -f "$o"; fi
@@ -87,12 +87,12 @@ dtl_started() (
 		set -- $t
 		[ "$#" -ge 20 ] || exit 0
 		shift 19
-		printf 't%s\n' "$1"
+		printf 't:%s\n' "$1"
 		exit 0
 	fi
 	t=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null) || t=
 	t=${t#"${t%%[! ]*}"}
-	[ -z "$t" ] || printf 'p%s\n' "$t"
+	[ -z "$t" ] || printf 'p:%s\n' "$t"
 )
 
 # dtl_start [CONF]: starts a private 80x24 server and prints its socket path.
