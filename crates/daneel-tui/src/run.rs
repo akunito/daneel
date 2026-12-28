@@ -741,6 +741,11 @@ pub fn run(
                                         "it is not done any more"
                                     })
                                 }
+                                Err(e) if daneel_client::far_group::maybe_done(&e) => Cow::Owned(
+                                    errors::MAYBE_MARKED_SEEN
+                                        .fill(&[&e.said_bare()])
+                                        .to_string(),
+                                ),
                                 Err(e) => Cow::Owned(
                                     errors::NOT_MARKED_SEEN.fill(&[&e.said_bare()]).to_string(),
                                 ),
@@ -786,6 +791,9 @@ pub fn run(
                                     }));
                                     Cow::Borrowed("renamed")
                                 }
+                                Err(e) if daneel_client::far_group::maybe_done(&e) => Cow::Owned(
+                                    errors::MAYBE_RENAMED.fill(&[&e.said_bare()]).to_string(),
+                                ),
                                 Err(e) => Cow::Owned(
                                     errors::NOT_RENAMED.fill(&[&e.said_bare()]).to_string(),
                                 ),

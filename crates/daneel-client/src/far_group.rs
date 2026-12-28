@@ -133,6 +133,13 @@ fn failed(e: &daneel_core::Error) -> Outcome {
     }
 }
 
+/// Whether a failed call over the person's own login may have done its work there: no answer in time, or a connection that went once the
+/// command may have gone (not ssh's own words of one never made).
+pub fn maybe_done(e: &daneel_core::Error) -> bool {
+    use daneel_core::Code;
+    matches!(e.code, Code::HostTimeout | Code::HostUnreachable) && !before_the_command(&e.message)
+}
+
 /// ssh's own words for a connection that never was (OpenSSH 10's messages, as ssh.rs `failure` passes its last stderr line on).
 pub(crate) fn before_the_command(said: &str) -> bool {
     const BEFORE: [&str; 5] = [
@@ -185,6 +192,32 @@ pub fn capable(host: &str, known: Option<bool>) -> Option<bool> {
 mod tests {
     use super::*;
     use daneel_core::{Code, Error};
+
+    /// The panel's seen and rename say "may or may not" for what may have been done there: a timeout and a connection that went once the
+    /// command may have gone; never for ssh's own words of a connection never made, nor for an agent's refusal.
+    #[test]
+    fn maybe_done_is_a_timeout_or_a_connection_lost_once_it_ran() {
+        let e = |c: Code, m: &str| maybe_done(&Error::new(c, m));
+        assert!(e(Code::HostTimeout, "the host did not answer in time"));
+        assert!(e(
+            Code::HostUnreachable,
+            "lost ssh once it ran: broken pipe"
+        ));
+        assert!(e(
+            Code::HostUnreachable,
+            "Connection to host-b closed by remote host."
+        ));
+        assert!(!e(
+            Code::HostUnreachable,
+            "ssh: connect to host host-b port 22: Connection refused"
+        ));
+        assert!(!e(
+            Code::HostUnreachable,
+            "ssh: Could not resolve hostname host-b: Name or service not known"
+        ));
+        assert!(!e(Code::AgentError, "its agent said something else"));
+        assert!(!e(Code::Spawn, "cannot run ssh: not found"));
+    }
 
     /// A failed call said per pane: only ssh's own words of a connection that never was are NotReached; a 255 after the command went (the
     /// connection closed), a timeout, are Unknown (audit of B4, R3). Negative: with every HostUnreachable as NotReached, the closed
