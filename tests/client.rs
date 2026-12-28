@@ -853,7 +853,12 @@ fn a_restricted_key_can_only_read() {
         let good = std::fs::read_to_string(&f).expect("read");
         let any = r#"exec /bin/sh -c "$SSH_ORIGINAL_COMMAND""#;
         assert!(good.contains(any), "{good}");
-        std::fs::write(&f, good.replace(any, "exec daneel-agent forced")).expect("write");
+        // the server named in the key's own line: under the forced key the agent reads no socket from the environment
+        let line = format!(
+            "exec daneel-agent forced {}",
+            h.path(&format!("{name}/tmux")).display()
+        );
+        std::fs::write(&f, good.replace(any, &line)).expect("write");
     }
     assert_eq!(json(&h, &["doctor"]).0, 0);
     let (rc, v) = json(&h, &["ls"]);
@@ -945,7 +950,11 @@ fn a_host_without_an_agent_is_sent_one() {
     h.install_agent("host-a", include_str!("../agent/daneel-agent"));
     let any = r#"exec /bin/sh -c "$SSH_ORIGINAL_COMMAND""#;
     assert!(good.contains(any), "{good}");
-    std::fs::write(&f, good.replace(any, "exec daneel-agent forced")).expect("write");
+    let line = format!(
+        "exec daneel-agent forced {}",
+        h.path("host-a/tmux").display()
+    );
+    std::fs::write(&f, good.replace(any, &line)).expect("write");
     let (rc, v) = json(&h, &["doctor"]);
     assert_eq!(rc, 0, "{v}");
     let o = h.ssh("host-a", "sh -c 'echo run' daneel-agent attach 1");
