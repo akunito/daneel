@@ -3234,8 +3234,8 @@ fn status_now(
 }
 
 /// The panes whose state is in doubt, for DANEEL_DOUBT in DANEEL_SNOOZED's form (` %5 host-b/PID-START/7 `, `status_now`), or empty: the
-/// ended agents (`believe`'s Ended) that still have a word, which the bar's tab mark reads from @claude or the view's title and would draw
-/// as live; dim, as the panel's faint row of an ended one. The quiet rule (an ask or a working pane that has printed nothing for a while)
+/// tabs whose word is an ended agent's (`ended_panes`, by window), which the bar's tab mark reads from @claude or the view's title and
+/// would draw as live; dim, as the panel's faint row of an ended one. The quiet rule (an ask or a working pane that has printed nothing for a while)
 /// waits for a measured day, and its tests for daneel-lab's printing fakes (`redraws_then_quiet`, `spins_then_stops`). Empty, not a
 /// blank: the bar tests the variable before it looks for a pane. Only answers in date, as the snoozes.
 fn doubted_now(hosts: &[&Host], states: &[Mutex<State>], config: &Config) -> String {
@@ -3261,7 +3261,10 @@ fn doubted_now(hosts: &[&Host], states: &[Mutex<State>], config: &Config) -> Str
 /// - another machine's tab is a view of its whole window (agent link-window) tested by the pane it was opened for (@daneel_target), and its
 ///   title says the word of that window's active pane (agent VIEW_TITLE): every pane of the window is named when its active pane is ended.
 ///
-/// A pane counts as ended by what runs in it whatever its word (one the wire does not know, `blocked:foo`, still draws an ask).
+/// A pane counts as ended by what runs in it whatever its word (one the wire does not know, `blocked:foo`, still draws an ask). A word the
+/// wire refuses (a `-` or `_` in it, more than 64 bytes) reaches nobody here and ranks as none, though the bar may draw it: outside the
+/// documented words. A view follows the window it linked; a target pane moved since to another window (break-pane there) is judged in
+/// its new one.
 fn ended_panes(out: &mut String, host: Option<&str>, r: &Reply) {
     let Some(server) = r.server.as_ref() else {
         return;
@@ -5557,6 +5560,21 @@ mod tests {
             two(("blocked:foo", true), ("busy", false)).0,
             " %5",
             "a word the wire does not know, ended"
+        );
+        // the same with a shell in front, where only what runs says ended: `believe` gives no word for it, `judge`'s stand-in does
+        let mut r = reply(42, 99, "blocked:foo");
+        r.panes.truncate(1);
+        let mut live = r.panes[0].clone();
+        (live.pane_id, live.pane_active, live.state) = (6, false, "busy".to_owned());
+        r.panes[0].command = "zsh".to_owned();
+        r.panes[0].agent_start = Some(false);
+        r.panes.push(live);
+        assert_eq!(daneel_core::state::believe(&r.panes[0]).last, None);
+        let mut out = String::new();
+        ended_panes(&mut out, None, &r);
+        assert_eq!(
+            out, " %5",
+            "a word the wire does not know, a shell in front"
         );
         assert_eq!(
             panes(("ask", true), ("ask", false), true),
