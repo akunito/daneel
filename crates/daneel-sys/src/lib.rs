@@ -408,7 +408,7 @@ struct Ucred {
     gid: c_uint,
 }
 
-/// The pid of the process at the other end of a connected Unix socket, as the kernel took it at the connect (Linux) or as it is (macOS): not
+/// The pid of the process at the other end of a connected Unix socket, as the kernel took it at the connect (Linux), or the last process that used the peer's end (macOS, XNU's LOCAL_PEERPID): not
 /// a word of the peer's own, as an environment variable is. Linux on other arches than x86_64 and aarch64: Unsupported.
 pub fn peer_pid(fd: BorrowedFd<'_>) -> io::Result<u32> {
     #[cfg(all(
@@ -470,7 +470,7 @@ pub fn peer_pid(fd: BorrowedFd<'_>) -> io::Result<u32> {
 }
 
 /// The parent of process `pid`, or None (gone, or not to be read). Linux: field 4 of /proc/PID/stat, after the name in parentheses (which may
-/// hold blanks and parentheses: the last ") " ends it); macOS: `ps -o ppid= -p PID` (no /proc there).
+/// hold blanks and parentheses: the last ") " ends it); macOS: `/bin/ps -o ppid= -p PID` (no /proc there; by its path, not PATH's).
 pub fn parent_pid(pid: u32) -> Option<u32> {
     #[cfg(target_os = "linux")]
     {
@@ -484,7 +484,7 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
             clippy::disallowed_methods,
             reason = "ps prints one number and ends; no stdin, no tty"
         )]
-        let o = Command::new("ps")
+        let o = Command::new("/bin/ps")
             .args(["-o", "ppid=", "-p"])
             .arg(pid.to_string())
             .stdin(std::process::Stdio::null())
