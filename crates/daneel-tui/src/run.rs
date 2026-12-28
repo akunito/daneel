@@ -9,13 +9,24 @@ use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::os::fd::AsFd;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How often the service is asked. It only says what it knows.
 const EVERY: Duration = Duration::from_millis(500);
-/// How long another machine's pane stays chosen before it is asked for over ssh: a row stepped over is not.
-const SETTLE: Duration = Duration::from_millis(250);
+/// How long, in ms, another machine's pane stays chosen before it is asked for over ssh: a row stepped over is not. 250; only a lab build
+/// sets another (daneel-cli's testkit, DANEEL_LAB_SETTLE_MS), so that a driven test's two keys need not come within 250 ms of each other on a
+/// loaded machine (28 Dec: tests/open.rs stepping_over_rows_asks_for_none_of_them red in 1 of 19 gates, the row between held past 250 ms).
+static SETTLE_MS: AtomicU64 = AtomicU64::new(250);
+
+/// The settle time of `SETTLE_MS`, for a lab build.
+pub fn set_settle(d: Duration) {
+    SETTLE_MS.store(
+        u64::try_from(d.as_millis()).unwrap_or(u64::MAX),
+        Ordering::Relaxed,
+    );
+}
 
 /// What has come in since the last look.
 #[derive(Default)]
@@ -327,7 +338,11 @@ pub fn run(
             if let Some(Peek::There(host, server, pane)) = now.as_ref().filter(|_| looked != now) {
                 let (held, t) = want
                     .1
-                    .wait_timeout_while(lock(&want.0), SETTLE, |w| *w == now)
+                    .wait_timeout_while(
+                        lock(&want.0),
+                        Duration::from_millis(SETTLE_MS.load(Ordering::Relaxed)),
+                        |w| *w == now,
+                    )
                     .unwrap_or_else(PoisonError::into_inner);
                 let settled = t.timed_out() && *held == now;
                 drop(held);

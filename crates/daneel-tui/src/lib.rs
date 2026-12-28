@@ -56,6 +56,7 @@ pub use palette::{Kind, Palette, Run, Then as PaletteThen};
 pub use peek::peek;
 pub use recent::{Uses, load as load_uses, path as uses_path, save as save_uses};
 pub use rename::{Done, Rename, rename, rename_group};
+pub use run::set_settle;
 pub use run::{palette, run};
 pub use sendfile::popup as send_popup;
 pub use setup::{Checked, Offered, Plan, Setup, popup as setup_popup};

@@ -215,6 +215,14 @@ struct Args {
 fn main() -> ExitCode {
     #[cfg(all(feature = "testkit", feature = "client"))]
     far_stand_in::install();
+    // the panel's settle time, for a driven test that steps over rows on a loaded machine (daneel-tui run.rs SETTLE_MS)
+    #[cfg(all(feature = "testkit", feature = "client"))]
+    if let Some(ms) = std::env::var("DANEEL_LAB_SETTLE_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        daneel_tui::set_settle(std::time::Duration::from_millis(ms));
+    }
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     // Known before the arguments are checked: the caller gets its error in the form it asked for.
     let json = raw.iter().take_while(|a| *a != "--").any(|a| a == "--json");

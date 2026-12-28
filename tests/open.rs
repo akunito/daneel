@@ -1693,22 +1693,45 @@ fn stepping_over_rows_asks_for_none_of_them() {
             == Some(3)
     });
     let asked = verbs(&d, "host-b");
+    // a settle of 3 s, not 250 ms (a testkit build reads it): the two steps below are two tmux calls, and on a loaded machine the second came
+    // more than 250 ms after the first, so the row between was held long enough to be asked for, as it should (red in 1 of 19 gates)
     d.here(&[
         "new-window",
         "-t",
         "main:5",
+        "-e",
+        "DANEEL_LAB_SETTLE_MS=3000",
         env!("CARGO_BIN_EXE_daneel"),
         "panel",
     ]);
     // three choices within a few milliseconds: the last one stays
     // the first row, answered; then two steps a moment apart (two tmux calls, each its own read: re-audit, one call's keys came as one batch,
     // and no row was stepped over): the row between is never asked for, the last one is
+    // each answer comes 3 s after its choice, then an ssh: more than the lab's 5 s waits on a loaded machine
+    let after_settle = |what: &str, pred: &dyn Fn(&str) -> bool| {
+        daneel_lab::until(
+            what,
+            std::time::Duration::from_secs(15),
+            std::time::Duration::from_millis(50),
+            || {
+                let t = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+                if pred(&t) { Ok(t) } else { Err(t) }
+            },
+        )
+    };
+    let chosen = std::time::Instant::now();
     d.out.press_when("lab:0", "NEED YOU", &["Home"]);
-    d.sees(0, "ROW ONE");
+    after_settle("the first row's answer", &|t| t.contains("ROW ONE"));
+    // the settle above was taken (a build that ignored it would be back at 250 ms, and this test at its old odds)
+    assert!(
+        chosen.elapsed() >= std::time::Duration::from_millis(2900),
+        "the first answer came {:?} after its choice: the lab's settle time was not taken",
+        chosen.elapsed()
+    );
     assert_eq!(asked("history"), 1);
     d.out.press_when("lab:0", "ROW ONE", &["Down"]);
     d.out.press_when("lab:0", "NEED YOU", &["Down"]);
-    d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+    after_settle("the last row's answer", &|t| {
         t.contains("ROW THREE") && !t.contains("ROW ONE")
     });
     std::thread::sleep(std::time::Duration::from_secs(1)); // sleep: a third ask would follow the last one's answer
