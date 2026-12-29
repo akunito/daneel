@@ -684,7 +684,7 @@ fn the_forced_key_never_exports() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage | usage2) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | snapshot6 | snapshot7 | usage | usage2) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -1197,7 +1197,7 @@ fn the_forced_key_never_makes_a_window() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage | usage2) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | snapshot6 | snapshot7 | usage | usage2) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -2063,6 +2063,76 @@ fn seen_and_rename_tell_a_tmux_error_from_another_server() {
     }
 }
 
+/// Roles: `role` sets a pane's `@daneel_roles` only on that server and only where the pane holds that conversation (OpenCode's id wins, as an
+/// ask names it), the value kept as it is (format text, quotes, a blank); `-` unsets it; another conversation is `OK changed` and nothing
+/// moves; another server 20, no such pane 21, no server 22. The value never rides in a command tmux parses again: no option of its own is left.
+#[test]
+fn role_sets_a_panes_roles_only_where_it_holds_that_conversation() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-role");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let pane = s.ok(&["display-message", "-p", "-t", "lab:0", "#{pane_id}"]);
+    let pane = pane.trim().trim_start_matches('%').to_owned();
+    let t = format!("%{pane}");
+    s.ok(&["set-option", "-p", "-t", &t, "@claude_session", "abc-1"]);
+    let shown = || {
+        s.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            &t,
+            "#{@daneel_roles}|#{@daneel_roles_new}",
+        ])
+        .trim_end()
+        .to_owned()
+    };
+    let v = "c:abc-1%17+lead%18-my role";
+    assert_eq!(
+        mark(s.sock(), &["role", id, &pane, "c:abc-1", v]),
+        (Some(0), "OK set\n".into())
+    );
+    assert_eq!(shown(), format!("{v}|"));
+    // what a format or a shell would act on is only text
+    let odd = "c:abc-1%1+#{pid} \"q' $HOME";
+    assert_eq!(
+        mark(s.sock(), &["role", id, &pane, "c:abc-1", odd]),
+        (Some(0), "OK set\n".into())
+    );
+    assert_eq!(shown(), format!("{odd}|"));
+    // another conversation: nothing moves
+    assert_eq!(
+        mark(s.sock(), &["role", id, &pane, "c:zzz", "c:zzz%2+lead"]),
+        (Some(0), "OK changed\n".into())
+    );
+    assert_eq!(shown(), format!("{odd}|"));
+    // OpenCode's id wins
+    s.ok(&["set-option", "-p", "-t", &t, "@opencode_session", "ses_x"]);
+    assert_eq!(
+        mark(s.sock(), &["role", id, &pane, "c:abc-1", "c:abc-1%3+lead"]),
+        (Some(0), "OK changed\n".into())
+    );
+    assert_eq!(
+        mark(s.sock(), &["role", id, &pane, "o:ses_x", "-"]),
+        (Some(0), "OK set\n".into())
+    );
+    assert_eq!(shown(), "|");
+    assert_eq!(
+        mark(s.sock(), &["role", "1-1", &pane, "o:ses_x", "-"]),
+        (Some(20), String::new())
+    );
+    assert_eq!(
+        mark(s.sock(), &["role", id, "999", "o:ses_x", "-"]),
+        (Some(21), String::new())
+    );
+    assert_eq!(
+        mark("/nonexistent/sock", &["role", id, &pane, "o:ses_x", "-"]),
+        (Some(22), String::new())
+    );
+}
+
 /// What `seen` and `rename` are given is checked before anything runs.
 #[test]
 fn seen_and_rename_take_only_their_shapes() {
@@ -2098,6 +2168,46 @@ fn seen_and_rename_take_only_their_shapes() {
         (
             &["unrename", "1-1", "0", "@1", "a", "b\u{7f}", "-"],
             "bad_name",
+        ),
+        // roles: names, on or off and times only, shaped as the client writes them
+        (&["role", "1-1", "0", "c:abc"], "bad_value"),
+        (
+            &["role", "1-1", "0", "c:abc", "c:abc%1+a", "x"],
+            "bad_value",
+        ),
+        (&["role", "x", "0", "c:abc", "-"], "bad_server"),
+        (&["role", "1-1", "%0", "c:abc", "-"], "bad_pane"),
+        (&["role", "1-1", "0", "abc", "-"], "bad_conversation"),
+        (&["role", "1-1", "0", "c:", "-"], "bad_conversation"),
+        (&["role", "1-1", "0", "c:-abc", "-"], "bad_conversation"),
+        (&["role", "1-1", "0", "c:a b", "-"], "bad_conversation"),
+        (
+            &["role", "1-1", "0", &format!("c:{}", "a".repeat(65)), "-"],
+            "bad_conversation",
+        ),
+        (
+            &["role", "1-1", "0", "c:abc", "c:other%1+lead"],
+            "bad_value",
+        ),
+        (&["role", "1-1", "0", "c:abc", "o:abc%1+lead"], "bad_value"),
+        (&["role", "1-1", "0", "c:abc", "c:abc%1+lead;"], "bad_value"),
+        (
+            &["role", "1-1", "0", "c:abc", "c:abc%1+le\nad"],
+            "bad_value",
+        ),
+        (
+            &["role", "1-1", "0", "c:abc", "c:abc%1+le\u{7f}ad"],
+            "bad_value",
+        ),
+        (
+            &[
+                "role",
+                "1-1",
+                "0",
+                "c:abc",
+                &format!("c:abc%1+{}", "x".repeat(2048)),
+            ],
+            "bad_value",
         ),
     ] {
         assert_eq!(
@@ -2307,7 +2417,7 @@ fn the_forced_key_never_marks_or_renames() {
     let copy = dir.join("agent");
     let text = std::fs::read_to_string(AGENT).expect("read");
     let (list, last) = (
-        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | usage | usage2) ;;",
+        "case $verb in hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | snapshot6 | snapshot7 | usage | usage2) ;;",
         "hello) ask ;;",
     );
     assert_eq!(
@@ -2388,6 +2498,9 @@ fn the_forced_key_never_marks_or_renames() {
         "x move-works abc",
         "daneel-agent group 1-1 set 0 abc",
         "daneel-agent group 1-1 clear 0 abc",
+        // roles: a pane's roles are written over the person's own login only; the key reads them in its snapshots
+        "x role abc",
+        "daneel-agent role 1-1 0 c:abc c:abc%1+lead abc",
     ];
     let mut real = Vec::new();
     for shell in shells() {

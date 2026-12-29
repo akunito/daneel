@@ -103,6 +103,7 @@ fn wait_shown(l: &Lab, pane: &str, want: &str) {
     );
 }
 
+/// The holders of `role` as `daneel role --json` lists them: conversation and pane.
 fn holders(l: &Lab, role: &str) -> Vec<(String, Value)> {
     let (rc, v) = role_from(l, None, &[]);
     assert_eq!(rc, Some(0), "{v}");
@@ -229,5 +230,104 @@ fn a_role_goes_on_its_pane_from_a_person_only() {
     assert_eq!(rc, Some(0), "{v}");
     wait_shown(&l, &two, "c:c-role-two%-lead");
     assert_eq!(holders(&l, "lead"), []);
+    drop(service);
+}
+
+/// Another machine's pane's `@daneel_roles`, empty when unset.
+fn far_shown(l: &Lab, host: &str) -> String {
+    l.h.tmux(
+        host,
+        &["display-message", "-p", "-t", "main:0", "#{@daneel_roles}"],
+    )
+}
+
+/// Until `host`'s main:0 shows `want` once its stamps are taken out.
+#[track_caller]
+fn wait_far(l: &Lab, host: &str, want: &str) {
+    daneel_lab::until(
+        &format!("{host} shows {want}"),
+        Duration::from_secs(20),
+        Duration::from_millis(50),
+        || {
+            let v = far_shown(l, host);
+            let (conv, rest) = v.split_once('%').unwrap_or((&v, ""));
+            let bare: String = rest.chars().filter(|c| !c.is_ascii_digit()).collect();
+            let (want_conv, want_rest) = want.split_once('%').unwrap_or((want, ""));
+            if conv == want_conv && bare == want_rest {
+                Ok(())
+            } else {
+                Err(format!("{v:?}"))
+            }
+        },
+    );
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Another machine's pane: a role given to it from here goes onto that pane through its agent (`role`, over the person's own login), at
+/// that machine's next poll; a pane of a third machine that still says an older holder (its machine was off when the role moved) loses
+/// and is written off; one that says a newer holder (given on another machine) wins here too, and the first pane is written off. The holder
+/// is confirmed once every machine was asked after it.
+#[test]
+fn a_role_goes_onto_another_machines_pane_and_the_newest_holder_wins() {
+    let Some(l) = lab("rolefar") else {
+        return;
+    };
+    for (host, conv) in [("host-a", "c-far-a"), ("host-b", "c-far-b")] {
+        l.h.tmux(
+            host,
+            &["set-option", "-p", "-t", "main:0", "@claude_session", conv],
+        );
+    }
+    let a_server =
+        l.h.tmux("host-a", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let a_pane = l.h.tmux(
+        "host-a",
+        &["display-message", "-p", "-t", "main:0", "#{pane_id}"],
+    );
+    let a_pane = a_pane.trim_start_matches('%').to_owned();
+    let service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    let given = now_ms();
+    let (rc, v) = role_from(&l, None, &["host-a", &a_server, &a_pane, "lead", "on"]);
+    assert_eq!(rc, Some(0), "{v}");
+    wait_far(&l, "host-a", "c:c-far-a%+lead");
+    assert_eq!(holders(&l, "lead").len(), 1);
+    // host-b's pane says an older holder: it loses, and its pane is told so
+    let older = format!("c:c-far-b%{}+lead", given - 60_000);
+    l.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:0", "@daneel_roles", &older],
+    );
+    wait_far(&l, "host-b", "c:c-far-b%-lead");
+    assert_eq!(holders(&l, "lead")[0].0, "c:c-far-a");
+    assert!(far_shown(&l, "host-a").ends_with("+lead"));
+    // a newer holder given elsewhere: it wins here, and host-a's pane loses it
+    let newer = format!("c:c-far-b%{}+lead", now_ms() + 5_000);
+    l.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:0", "@daneel_roles", &newer],
+    );
+    wait_far(&l, "host-a", "c:c-far-a%-lead");
+    assert_eq!(holders(&l, "lead")[0].0, "c:c-far-b");
+    // confirmed once every machine was asked after it: within a few polls of its time
+    daneel_lab::until(
+        "the holder confirmed",
+        Duration::from_secs(20),
+        Duration::from_millis(100),
+        || {
+            let (_, v) = role_from(&l, None, &[]);
+            let s = v.to_string();
+            if s.contains("\"confirmed\":true") {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
     drop(service);
 }

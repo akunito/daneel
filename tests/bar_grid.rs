@@ -4605,7 +4605,7 @@ fn a_mixed_selection_dropped_on_a_groups_name_takes_both_parts() {
 fn older_agent() -> String {
     let agent = include_str!("../agent/daneel-agent");
     let older = agent.replacen(
-        ",paste,put,group,group-if,end-agent,close-moved,unmark-moved,move-works\n",
+        ",paste,put,group,group-if,end-agent,close-moved,unmark-moved,move-works,snapshot6,snapshot7,role\n",
         ",paste,put\n",
         1,
     );

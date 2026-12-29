@@ -95,7 +95,8 @@ usage: daneel [--json] [--config FILE] COMMAND
                           (none: toggle). on from anyone; off and toggle only from a shell's pane of this machine, else exit 7.
                           private list: every mark, as private off MARK takes it (a shell's pane only; a conversation's mark ends
                           after 90 days unseen). asks.private_groups: by group
-  role [list]             who holds each role of roles.<name> (--json too), from the running service; from anyone
+  role [list]             who holds each role of roles.<name> (--json too; a holder of a one-holder role is not confirmed until every
+                          machine was asked after it), from the running service; from anyone
   role HOST SERVER PANE ROLE on|off  that pane's conversation gets the role, or loses it; kept by conversation (a restart of
                           Daneel, tmux or the session keeps it) and put on the pane (@daneel_roles: names, on or off, stamps). A role
                           of one holder ends the older holder. role @WINDOW ROLE on|off: that tab's active pane (the tab menu). From a
