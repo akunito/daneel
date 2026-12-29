@@ -176,6 +176,10 @@ crate::texts! {
     ASKS_REVIEWER = "the conversation id (Claude Code or OpenCode) whose pane may store a review on an open ask with daneel review, or role:NAME, the holder of that role of one holder: a note shown beside the ask, never an answer to it";
     /// settings: what an unset asks.reviewer amounts to
     ASKS_REVIEWER_UNSET = "none: no review is kept";
+    /// settings: the role whose holder may restart another session in place (daneel restart)
+    RESTART_BY = "role:NAME of a role of one holder: its holder's pane may restart another idle session in place with daneel restart (the same conversation resumed in the same pane); a person's Restart in the menus is not this";
+    /// settings: what an unset restart.by amounts to
+    RESTART_BY_UNSET = "none: no session is restarted in place";
     /// settings: the groups whose panes' asks the reviewer does not see (daneel asks says only how many)
     ASKS_PRIVATE_GROUPS = "the groups (as daneel group names them) whose panes' asks the reviewer, and a caller outside tmux, does not see: daneel asks says only how many; a tab is made private by its menu too";
     /// settings, roles: the role's mark on the pill and the panel's row

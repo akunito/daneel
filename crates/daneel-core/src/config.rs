@@ -36,6 +36,9 @@ pub struct Config {
     pub inbox: Option<Inbox>,
     /// `asks.reviewer`: the one conversation (Claude Code or OpenCode) whose pane may store a review on an open ask; none: no review is kept
     pub asks_reviewer: Option<String>,
+    /// `restart.by`: `role:NAME` of a role of one holder, whose holder's pane may restart another session in place (`daneel restart`);
+    /// none: no session is restarted
+    pub restart_by: Option<String>,
     /// `asks.private_groups`: the groups (`@daneel_group`) whose panes' asks are withheld from the reviewer and from a caller that cannot say
     /// which pane it is; a pane can be private by a mark too (the service's state file). Each once, by `valid_group`.
     pub asks_private_groups: Vec<String>,
@@ -643,6 +646,22 @@ fn build(tree: &Value) -> Result<Config, Error> {
         ));
     }
 
+    // restart.by: only a role of one holder (a conversation id would outlive the session the person meant)
+    let r = t.table("restart")?;
+    r.only(&keys::under("restart"))?;
+    let restart_by = r.str("by")?.filter(|c| *c != "none").map(str::to_owned);
+    if let Some(by) = &restart_by {
+        let one = by
+            .strip_prefix("role:")
+            .is_some_and(|name| roles.iter().any(|d| d.name == name && d.one));
+        if !one {
+            return Err(invalid(
+                "restart.by",
+                "must be role:NAME of a role of one holder (roles.NAME.holders = \"one\"), or none",
+            ));
+        }
+    }
+
     let l = t.table("log")?;
     l.only(&keys::under("log"))?;
     let log_level = match l.str("level")? {
@@ -1026,6 +1045,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         inbox,
         asks_reviewer,
         asks_private_groups,
+        restart_by,
         roles,
         log_level,
         tmux_socket,

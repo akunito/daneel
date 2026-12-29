@@ -144,6 +144,39 @@ fn private_groups_are_a_setting() {
     assert!(!daneel_core::config::valid_group(&"a".repeat(25)));
 }
 
+/// restart.by = "role:NAME": a role of one holder of the configuration only; not a conversation id, not a role of many, not one that is not
+/// there; none and unset are no one.
+#[test]
+fn restart_by_is_a_role_of_one_holder() {
+    let roles = r#""roles":{"lead":{"holders":"one"},"crowd":{"holders":"many"}}"#;
+    let load = |by: &str| {
+        daneel_core::config::from_value(
+            daneel_json::parse(&format!(
+                r#"{{"self":{{"name":"host-a"}},{roles},"restart":{{"by":{by}}}}}"#
+            ))
+            .expect("json"),
+        )
+    };
+    assert_eq!(
+        load(r#""role:lead""#)
+            .expect("one holder")
+            .restart_by
+            .as_deref(),
+        Some("role:lead")
+    );
+    assert_eq!(load(r#""none""#).expect("none").restart_by, None);
+    for bad in [
+        r#""role:crowd""#,
+        r#""role:nobody""#,
+        r#""role:""#,
+        r#""0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3""#,
+        "true",
+    ] {
+        let e = load(bad).expect_err(bad);
+        assert!(format!("{e:?}").contains("restart.by"), "{bad}: {e:?}");
+    }
+}
+
 /// asks.reviewer = "role:NAME": a role of one holder of the configuration, and nothing else of that form.
 #[test]
 fn the_reviewer_may_be_a_role_of_one_holder() {
@@ -1553,6 +1586,17 @@ fn the_registry_ranges_are_what_validation_keeps() {
                     "\"a\\u001bb\"".into(),
                     "\"zażółć\"".into(),
                     format!("\"{}\"", "a".repeat(129)),
+                    "\"\"".into(),
+                    "1".into(),
+                ],
+            ),
+            // with no roles configured only none: a role of one holder is the next test's
+            Kind::Role => (
+                vec!["\"none\"".into()],
+                vec![
+                    "\"role:nobody\"".into(),
+                    "\"0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3\"".into(),
+                    "\"role:\"".into(),
                     "\"\"".into(),
                     "1".into(),
                 ],

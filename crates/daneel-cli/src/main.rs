@@ -2896,6 +2896,7 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::PrefixKey => "a key or none · ".to_owned(),
         Kind::Names => "a list of hosts.<name>, each once · ".to_owned(),
         Kind::Conversation => "a conversation id, role:NAME or none · ".to_owned(),
+        Kind::Role => "role:NAME of a role of one holder, or none · ".to_owned(),
         Kind::Groups => "a list of group names, each once · ".to_owned(),
         Kind::Mark => "one or two cells, printable, no blank, # or % · ".to_owned(),
         Kind::Text => "1 to 1000 characters, one line · ".to_owned(),

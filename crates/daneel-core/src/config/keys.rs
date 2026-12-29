@@ -40,6 +40,8 @@ pub enum Kind {
     Names,
     /// A conversation id of Claude Code or OpenCode (`config::valid_conversation`), `role:NAME` (asks.reviewer: a role of one holder), or `none`.
     Conversation,
+    /// `role:NAME` of a role of one holder (restart.by), or `none`.
+    Role,
     /// A list of group names (`config::valid_group`), each once.
     Groups,
     /// The sync program's word for a machine, as its lease line names the holder (`config::valid_holder`).
@@ -140,7 +142,7 @@ const fn key(
 use Apply::{Open, Reload, Restart, Tmux};
 use Kind::{
     Bool, Colour, Conversation, Enum, Groups, Holder, Hours, Int, Keys, Label, Mark, Milli, Name,
-    Names, Path, Paths, PrefixKey, Program, Size, Text, Url, Words,
+    Names, Path, Paths, PrefixKey, Program, Role, Size, Text, Url, Words,
 };
 use Scope::{Local, Machine, Shared};
 
@@ -803,6 +805,15 @@ pub const ALL: &[Key] = &[
         Local,
         Reload,
         &daneel_i18n::keys::ASKS_REVIEWER,
+    ),
+    key(
+        "restart.by",
+        Role,
+        None,
+        Some(&daneel_i18n::keys::RESTART_BY_UNSET),
+        Local,
+        Reload,
+        &daneel_i18n::keys::RESTART_BY,
     ),
     key(
         "asks.private_groups",
@@ -1785,6 +1796,7 @@ mod tests {
                 | Kind::Keys
                 | Kind::Url
                 | Kind::Conversation
+                | Kind::Role
                 | Kind::Holder
                 | Kind::Mark
                 | Kind::Text => d.starts_with('"') && d.ends_with('"') && d.len() > 2,
@@ -1812,6 +1824,7 @@ mod tests {
                 "tailscale",
                 "inbox",
                 "asks",
+                "restart",
                 "roles",
                 "log",
                 "stale",
