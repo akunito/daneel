@@ -254,6 +254,306 @@ fn cron_id(text: &str) -> Option<String> {
     (id.len() >= 6 && id.len() <= 32).then_some(id)
 }
 
+/// What one tmux call says of the pane, as `pane_format` asks it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PaneSaid {
+    pub dead: bool,
+    pub view: bool,
+    pub state: String,
+    pub session: String,
+    pub opencode: String,
+    pub moving: String,
+    pub stop: String,
+    pub prompt: String,
+}
+
+/// The fields of `PaneSaid`, in this order, tab between them; a control character in an option becomes `%` (it is all or nothing below).
+pub const PANE_FORMAT: &str = "#{pane_dead}\t#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,0}\t#{s/[\x01-\x1f]/%/:@claude}\t#{s/[\x01-\x1f]/%/:@claude_session}\t#{s/[\x01-\x1f]/%/:@opencode_session}\t#{s/[\x01-\x1f]/%/:@daneel_moving}\t#{s/[\x01-\x1f]/%/:@daneel_stop}\t#{s/[\x01-\x1f]/%/:@daneel_prompt}";
+
+/// `PANE_FORMAT`'s answer, or None where it is not one.
+pub fn pane_said(line: &str) -> Option<PaneSaid> {
+    let f: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+    let [dead, view, state, session, opencode, moving, stop, prompt] = f[..] else {
+        return None;
+    };
+    Some(PaneSaid {
+        dead: dead == "1",
+        view: view == "1",
+        state: state.to_owned(),
+        session: session.to_owned(),
+        opencode: opencode.to_owned(),
+        moving: moving.to_owned(),
+        stop: stop.to_owned(),
+        prompt: prompt.to_owned(),
+    })
+}
+
+/// The prompt box as a capture of the pane's screen shows it (measured on 2.1.354: typed text follows `❯` and a no-break space in the default
+/// colour; a dialog shows `enter to confirm` and `esc to …`; the free prompt's footer `? for shortcuts` or the mode line). No prompt
+/// suggestion appeared in the lab, so text there, whatever it is, is unsent text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Free,
+    Typed,
+    Dialog,
+    Unknown,
+}
+
+pub fn input_of(screen: &str) -> Input {
+    if screen.contains("enter to confirm")
+        || screen.contains("esc to cancel")
+        || screen.contains("esc to exit")
+    {
+        return Input::Dialog;
+    }
+    let footer = screen.lines().any(|l| {
+        l.contains("? for shortcuts") || l.contains("mode on") || l.contains("(shift+tab to cycle)")
+    });
+    let Some(prompt) = screen
+        .lines()
+        .rev()
+        .find_map(|l| l.trim_start().strip_prefix("❯\u{a0}"))
+    else {
+        return Input::Unknown;
+    };
+    if !prompt.trim().is_empty() {
+        return Input::Typed;
+    }
+    if footer { Input::Free } else { Input::Unknown }
+}
+
+/// A turn's record on the pane (`@daneel_stop`, the agent's prompt hook), taken only where it is this conversation's and of its last prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    pub model: String,
+    pub effort: String,
+    pub mode: String,
+    pub background: u32,
+    pub crons: u32,
+}
+
+/// The record if it is `1 EPOCH SESSION PROMPT MODEL EFFORT MODE BG CRONS WINDOW` of `session` and its prompt is `prompt`'s (`SESSION ID`).
+pub fn record_of(stop: &str, prompt: &str, session: &str) -> Result<Record, &'static str> {
+    if stop.is_empty() {
+        return Err("no_record");
+    }
+    let w: Vec<&str> = stop.split(' ').collect();
+    let [one, _at, s, pid, model, effort, mode, bg, crons, _window] = w[..] else {
+        return Err("bad_record");
+    };
+    if one != "1" {
+        return Err("bad_record");
+    }
+    if s != session || prompt != format!("{session} {pid}") {
+        return Err("stale_record");
+    }
+    let n = |x: &str| x.parse::<u32>().map_err(|_| "bad_record");
+    Ok(Record {
+        model: model.to_owned(),
+        effort: effort.to_owned(),
+        mode: mode.to_owned(),
+        background: n(bg)?,
+        crons: n(crons)?,
+    })
+}
+
+/// Everything a restart is decided by, read before anything is done.
+#[derive(Debug, Default)]
+pub struct Facts {
+    pub pane: Option<PaneSaid>,
+    pub held: bool,
+    pub stopped: bool,
+    pub transcript: Option<Result<Seen, Unreadable>>,
+    pub input: Option<Input>,
+    /// settings.json's `model` (the saved default: the only place a `[1m]` was kept, measured).
+    pub settings_model: Option<String>,
+}
+
+/// The decision: each check with its answer, what would be given back, and the first refusal.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Decision {
+    pub checks: Vec<(&'static str, String)>,
+    pub give: Vec<(&'static str, String)>,
+    pub refused: Option<&'static str>,
+}
+
+/// A model's word without a suffix in brackets.
+fn base(m: &str) -> &str {
+    m.find('[').map_or(m, |i| &m[..i])
+}
+
+/// The words a resume is given back by flag: a model, an effort. 1 to 64 of the record's word rule.
+fn word_ok(w: &str) -> bool {
+    !w.is_empty()
+        && w.len() <= 64
+        && w.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-[]".contains(&b))
+}
+
+pub fn decide(f: &Facts) -> Decision {
+    let mut d = Decision::default();
+    let check = |d: &mut Decision, name: &'static str, ok: bool, said: String| {
+        d.checks.push((name, said));
+        if !ok && d.refused.is_none() {
+            d.refused = Some(name);
+        }
+    };
+    let Some(p) = &f.pane else {
+        check(&mut d, "pane", false, "not on this machine".into());
+        return d;
+    };
+    check(
+        &mut d,
+        "pane",
+        !p.dead,
+        if p.dead { "dead".into() } else { "here".into() },
+    );
+    check(
+        &mut d,
+        "view",
+        !p.view,
+        if p.view {
+            "a view of another machine".into()
+        } else {
+            "no".into()
+        },
+    );
+    let claude = !p.session.is_empty() && p.opencode.is_empty();
+    check(
+        &mut d,
+        "agent",
+        claude,
+        if claude {
+            "Claude".into()
+        } else if p.opencode.is_empty() {
+            "none".into()
+        } else {
+            "OpenCode".into()
+        },
+    );
+    let idle = matches!(p.state.as_str(), "idle" | "done");
+    check(
+        &mut d,
+        "state",
+        idle,
+        if p.state.is_empty() {
+            "none said".into()
+        } else {
+            p.state.clone()
+        },
+    );
+    check(
+        &mut d,
+        "moving",
+        p.moving.is_empty(),
+        if p.moving.is_empty() {
+            "no".into()
+        } else {
+            "a move's mark".into()
+        },
+    );
+    check(
+        &mut d,
+        "held",
+        !f.held,
+        if f.held {
+            "held messages not yet told".into()
+        } else {
+            "none".into()
+        },
+    );
+    check(
+        &mut d,
+        "stopped",
+        !f.stopped,
+        if f.stopped {
+            "a restart failed: a person must look first (daneel restart --clear)".into()
+        } else {
+            "no".into()
+        },
+    );
+    let input = f.input.unwrap_or(Input::Unknown);
+    check(
+        &mut d,
+        "input",
+        input == Input::Free,
+        match input {
+            Input::Free => "free".into(),
+            Input::Typed => "unsent text".into(),
+            Input::Dialog => "a dialog".into(),
+            Input::Unknown => "not seen".into(),
+        },
+    );
+    let record = record_of(&p.stop, &p.prompt, &p.session);
+    let seen = match &f.transcript {
+        Some(Ok(s)) => Some(s),
+        _ => None,
+    };
+    check(
+        &mut d,
+        "transcript",
+        seen.is_some(),
+        match &f.transcript {
+            None => "none".into(),
+            Some(Err(Unreadable::TooBig)) => "too big".into(),
+            Some(Err(Unreadable::Io)) => "unreadable".into(),
+            Some(Ok(_)) => "read".into(),
+        },
+    );
+    check(
+        &mut d,
+        "record",
+        true,
+        match &record {
+            Ok(_) => "this turn's".into(),
+            Err(e) => (*e).into(),
+        },
+    );
+    let Some(seen) = seen else { return d };
+    check(&mut d, "unread", seen.unread == 0, seen.unread.to_string());
+    let crons = seen.crons + seen.wakeups + record.as_ref().map_or(0, |r| r.crons as usize);
+    check(&mut d, "crons", crons == 0, crons.to_string());
+    let bg = seen.background + record.as_ref().map_or(0, |r| r.background as usize);
+    check(&mut d, "background", bg == 0, bg.to_string());
+    // the model, the effort, the mode: the record where there is one, else the transcript; both there and differing: refused
+    let pick = |rec: Option<&str>, tr: Option<&str>| -> Result<String, ()> {
+        match (rec, tr) {
+            (Some(r), Some(t)) if base(r) != base(t) => Err(()),
+            (Some(r), _) => Ok(r.to_owned()),
+            (None, Some(t)) => Ok(t.to_owned()),
+            (None, None) => Err(()),
+        }
+    };
+    let r = record.as_ref().ok();
+    let model = pick(r.map(|r| r.model.as_str()), seen.requested_model.as_deref());
+    let effort = pick(r.map(|r| r.effort.as_str()), seen.effort.as_deref());
+    let mode = pick(r.map(|r| r.mode.as_str()), seen.mode.as_deref());
+    // a bracketed word of the same model kept in settings.json is that word whole: the transcript and Stop keep no suffix (measured)
+    let model = model.map(|m| match f.settings_model.as_deref() {
+        Some(s) if s.contains('[') && base(s) == base(&m) && !m.contains('[') => s.to_owned(),
+        _ => m,
+    });
+    for (name, v) in [("model", &model), ("effort", &effort), ("mode", &mode)] {
+        let ok = v.as_ref().is_ok_and(|w| word_ok(w));
+        check(
+            &mut d,
+            name,
+            ok,
+            v.clone()
+                .unwrap_or_else(|()| "not known, or two that differ".into()),
+        );
+    }
+    if d.refused.is_none() {
+        if let Ok(m) = model {
+            d.give.push(("--model", m));
+        }
+        if let Ok(e) = effort {
+            d.give.push(("--effort", e));
+        }
+    }
+    d
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,6 +665,205 @@ mod tests {
         }
         let r = std::io::BufReader::new(Endless);
         assert_eq!(read(r), Err(Unreadable::TooBig));
+    }
+
+    fn good() -> Facts {
+        Facts {
+            pane: Some(PaneSaid {
+                state: "idle".into(),
+                session: "s-1".into(),
+                stop: "1 1798560000 s-1 p-7 claude-opus-5-6 low acceptEdits 0 0 1000000".into(),
+                prompt: "s-1 p-7".into(),
+                ..PaneSaid::default()
+            }),
+            transcript: Some(Ok(Seen {
+                requested_model: Some("claude-opus-5-6".into()),
+                model: Some("claude-opus-5-6".into()),
+                effort: Some("low".into()),
+                per_turn_effort: Some("low".into()),
+                mode: Some("acceptEdits".into()),
+                ..Seen::default()
+            })),
+            input: Some(Input::Free),
+            ..Facts::default()
+        }
+    }
+
+    /// Everything as it must be: no refusal, the model and the effort given back by flag (the mode and the name a resume keeps: measured).
+    #[test]
+    fn an_idle_claude_with_nothing_running_would_be_restarted() {
+        let d = decide(&good());
+        assert_eq!(d.refused, None, "{:?}", d.checks);
+        assert_eq!(
+            d.give,
+            [
+                ("--model", "claude-opus-5-6".to_owned()),
+                ("--effort", "low".to_owned())
+            ]
+        );
+        // settings.json's bracketed word of the same model is that word whole; one of another model is not
+        let mut f = good();
+        f.settings_model = Some("claude-opus-5-6[1m]".into());
+        assert_eq!(
+            decide(&f).give[0],
+            ("--model", "claude-opus-5-6[1m]".to_owned())
+        );
+        f.settings_model = Some("claude-sonnet-5-6[1m]".into());
+        assert_eq!(
+            decide(&f).give[0],
+            ("--model", "claude-opus-5-6".to_owned())
+        );
+        // no record (an older session): the transcript alone
+        let mut f = good();
+        if let Some(p) = f.pane.as_mut() {
+            p.stop.clear();
+        }
+        let d = decide(&f);
+        assert_eq!((d.refused, d.give.len()), (None, 2), "{:?}", d.checks);
+    }
+
+    /// Each refusal on its own, its check named; a record and a transcript that differ refuse.
+    #[test]
+    fn each_thing_that_is_not_sure_refuses() {
+        let refused = |f: &Facts| decide(f).refused;
+        let with = |change: &dyn Fn(&mut Facts)| {
+            let mut f = good();
+            change(&mut f);
+            refused(&f)
+        };
+        let pane = |change: &dyn Fn(&mut PaneSaid)| {
+            with(&|f: &mut Facts| change(f.pane.as_mut().expect("pane")))
+        };
+        assert_eq!(with(&|f| f.pane = None), Some("pane"));
+        assert_eq!(pane(&|p| p.dead = true), Some("pane"));
+        assert_eq!(pane(&|p| p.view = true), Some("view"));
+        assert_eq!(pane(&|p| p.opencode = "ses_x".into()), Some("agent"));
+        assert_eq!(pane(&|p| p.session.clear()), Some("agent"));
+        for s in ["busy", "blocked:permission", ""] {
+            assert_eq!(pane(&|p| p.state = s.into()), Some("state"), "{s}");
+        }
+        assert_eq!(
+            pane(&|p| p.moving = "n0000001:1:off".into()),
+            Some("moving")
+        );
+        assert_eq!(with(&|f| f.held = true), Some("held"));
+        assert_eq!(with(&|f| f.stopped = true), Some("stopped"));
+        for i in [Input::Typed, Input::Dialog, Input::Unknown] {
+            assert_eq!(with(&|f| f.input = Some(i)), Some("input"), "{i:?}");
+        }
+        assert_eq!(with(&|f| f.input = None), Some("input"));
+        assert_eq!(with(&|f| f.transcript = None), Some("transcript"));
+        assert_eq!(
+            with(&|f| f.transcript = Some(Err(Unreadable::TooBig))),
+            Some("transcript")
+        );
+        let seen = |change: &dyn Fn(&mut Seen)| {
+            with(&|f: &mut Facts| {
+                if let Some(Ok(s)) = f.transcript.as_mut() {
+                    change(s);
+                }
+            })
+        };
+        assert_eq!(seen(&|s| s.unread = 1), Some("unread"));
+        assert_eq!(seen(&|s| s.crons = 1), Some("crons"));
+        assert_eq!(seen(&|s| s.wakeups = 1), Some("crons"));
+        assert_eq!(seen(&|s| s.background = 1), Some("background"));
+        assert_eq!(
+            pane(&|p| p.stop = p.stop.replace(" 0 0 ", " 0 1 ")),
+            Some("crons")
+        );
+        assert_eq!(
+            pane(&|p| p.stop = p.stop.replace(" 0 0 ", " 2 0 ")),
+            Some("background")
+        );
+        // the record and the transcript differ: refused; the transcript alone with a field missing: refused
+        assert_eq!(
+            pane(&|p| p.stop = p.stop.replace("claude-opus-5-6", "claude-sonnet-5-6")),
+            Some("model")
+        );
+        assert_eq!(
+            pane(&|p| p.stop = p.stop.replace(" low ", " high ")),
+            Some("effort")
+        );
+        assert_eq!(
+            pane(&|p| p.stop = p.stop.replace("acceptEdits", "plan")),
+            Some("mode")
+        );
+        let no_record = |change: &dyn Fn(&mut Seen)| {
+            with(&|f: &mut Facts| {
+                if let Some(p) = f.pane.as_mut() {
+                    p.stop.clear();
+                }
+                if let Some(Ok(s)) = f.transcript.as_mut() {
+                    change(s);
+                }
+            })
+        };
+        assert_eq!(no_record(&|s| s.requested_model = None), Some("model"));
+        assert_eq!(no_record(&|s| s.effort = None), Some("effort"));
+        assert_eq!(no_record(&|s| s.mode = None), Some("mode"));
+        assert_eq!(
+            no_record(&|s| s.requested_model = Some("a b".into())),
+            Some("model")
+        );
+        // a record of another conversation, or of a prompt before the last: not taken, so the transcript decides
+        let d = decide(&{
+            let mut f = good();
+            if let Some(p) = f.pane.as_mut() {
+                p.prompt = "s-1 p-8".into();
+            }
+            f
+        });
+        assert!(
+            d.checks.contains(&("record", "stale_record".to_owned())),
+            "{:?}",
+            d.checks
+        );
+        assert_eq!(d.refused, None);
+    }
+
+    #[test]
+    fn the_prompt_box_is_read_from_the_screen() {
+        let free = "● Reply 2.\n❯\u{a0}\n  ⏸ manual mode on · ? for shortcuts\n";
+        assert_eq!(input_of(free), Input::Free);
+        assert_eq!(
+            input_of(&free.replace("❯\u{a0}", "❯\u{a0}unsent words")),
+            Input::Typed
+        );
+        assert_eq!(
+            input_of("  Switch model?\n  ❯ 1. Yes\n  enter to confirm · esc to cancel\n"),
+            Input::Dialog
+        );
+        assert_eq!(input_of("❯\u{a0}\n"), Input::Unknown);
+        assert_eq!(input_of("nothing of Claude here\n"), Input::Unknown);
+    }
+
+    #[test]
+    fn a_record_is_taken_only_for_its_conversation_and_last_prompt() {
+        let r = "1 1798560000 s-1 p-7 claude-opus-5-6[1m] low acceptEdits 0 1 1000000";
+        let got = record_of(r, "s-1 p-7", "s-1").expect("record");
+        assert_eq!(
+            (got.model.as_str(), got.crons, got.background),
+            ("claude-opus-5-6[1m]", 1, 0)
+        );
+        assert_eq!(record_of(r, "s-1 p-8", "s-1"), Err("stale_record"));
+        assert_eq!(record_of(r, "s-2 p-7", "s-2"), Err("stale_record"));
+        assert_eq!(record_of("", "s-1 p-7", "s-1"), Err("no_record"));
+        assert_eq!(
+            record_of("2 1 s-1 p-7 m e d 0 0 1", "s-1 p-7", "s-1"),
+            Err("bad_record")
+        );
+        assert_eq!(
+            record_of("1 1 s-1 p-7 m e d x 0 1", "s-1 p-7", "s-1"),
+            Err("bad_record")
+        );
+        assert_eq!(
+            record_of("1 1 s-1 p-7 m e", "s-1 p-7", "s-1"),
+            Err("bad_record")
+        );
+        let p = pane_said("0\t1\tidle\ts-1\t\t\tR\ts-1 p-7\n").expect("pane");
+        assert!(!p.dead && p.view && p.state == "idle" && p.stop == "R" && p.prompt == "s-1 p-7");
+        assert_eq!(pane_said("0\t1\tidle"), None);
     }
 
     #[test]
