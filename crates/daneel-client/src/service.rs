@@ -3056,36 +3056,46 @@ fn roles_onto_panes(
     if writes.is_empty() {
         return;
     }
-    let targets: Vec<String> = writes
-        .iter()
-        .map(|&i| {
-            let p = panes[i].pane;
-            format!("%{p}")
-        })
-        .collect();
-    let mut args: Vec<&str> = Vec::with_capacity(writes.len() * 7);
-    for (&i, target) in writes.iter().zip(&targets) {
-        if !args.is_empty() {
-            args.push(";");
+    // one call a list, and only that list's panes counted as shown where the call was taken
+    let mut from = 0;
+    for list in role_lists(&writes, &values, panes) {
+        let args: Vec<&str> = list.iter().map(String::as_str).collect();
+        let n = args.iter().filter(|w| **w == ";").count() + 1;
+        let took = daneel_transport::local_tmux(config, &args, Duration::from_secs(1)).is_some();
+        if took {
+            let mut shown = lock(&toasting.roles_shown);
+            for &i in &writes[from..from + n] {
+                shown.insert(
+                    (at, server.0, server.1, panes[i].pane),
+                    Shown {
+                        conv: panes[i].conv.clone(),
+                        generation,
+                        value: values[i].clone(),
+                    },
+                );
+            }
         }
-        match &values[i] {
-            Some(v) => args.extend(["set-option", "-p", "-t", target, crate::roles::OPTION, v]),
-            None => args.extend(["set-option", "-pu", "-t", target, crate::roles::OPTION]),
-        }
+        from += n;
     }
-    if daneel_transport::local_tmux(config, &args, Duration::from_secs(1)).is_some() {
-        let mut shown = lock(&toasting.roles_shown);
-        for i in writes {
-            shown.insert(
-                (at, server.0, server.1, panes[i].pane),
-                Shown {
-                    conv: panes[i].conv.clone(),
-                    generation,
-                    value: values[i].clone(),
-                },
-            );
-        }
+}
+
+/// The writes as tmux lists, each under what one call takes (bar.rs ARGV_MAX bytes, ARGV_WORDS words): one list for every pane was refused
+/// whole from about 150 panes, and sent again at every poll (hunt 3-findings #2). The commands keep `writes`' order, one a pane.
+fn role_lists(writes: &[usize], values: &[Option<String>], panes: &[Look]) -> Vec<Vec<String>> {
+    let mut commands: Vec<Vec<String>> = Vec::with_capacity(writes.len());
+    for &i in writes {
+        let p = panes[i].pane;
+        let target = format!("%{p}");
+        commands.push(match &values[i] {
+            Some(v) => ["set-option", "-p", "-t", &target, crate::roles::OPTION, v]
+                .map(str::to_owned)
+                .to_vec(),
+            None => ["set-option", "-pu", "-t", &target, crate::roles::OPTION]
+                .map(str::to_owned)
+                .to_vec(),
+        });
     }
+    crate::remote::lists(&commands, crate::bar::ARGV_MAX)
 }
 
 /// How long another machine's pane whose write failed is left before it is tried again.
@@ -7833,6 +7843,50 @@ mod tests {
             "not ours\n"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Many panes' roles written in lists that tmux takes, each under ARGV_MAX bytes and ARGV_WORDS words, every pane once and in order (hunt:
+    /// one list for all was refused from about 150 panes and sent again at every poll).
+    #[test]
+    fn many_panes_roles_go_in_lists_tmux_takes() {
+        let conv = crate::roles::Conv::parse("c:abc").expect("conv");
+        let panes: Vec<Look> = (0..400)
+            .map(|p| Look {
+                pane: p,
+                conv: conv.clone(),
+                polled: None,
+            })
+            .collect();
+        let long = format!("c:abc{}", "%1+r".repeat(500));
+        let values: Vec<Option<String>> = (0..400)
+            .map(|p| match p % 3 {
+                0 => None,
+                1 => Some("c:abc%1+lead".to_owned()),
+                _ => Some(long.clone()),
+            })
+            .collect();
+        let writes: Vec<usize> = (0..400).collect();
+        let lists = role_lists(&writes, &values, &panes);
+        assert!(lists.len() > 1, "{}", lists.len());
+        let mut seen = Vec::new();
+        for l in &lists {
+            let words: Vec<&str> = l.iter().map(String::as_str).collect();
+            assert!(
+                words.len() < crate::bar::ARGV_WORDS,
+                "{} words",
+                words.len()
+            );
+            assert!(
+                crate::bar::cost(&words) <= crate::bar::ARGV_MAX,
+                "{} bytes",
+                crate::bar::cost(&words)
+            );
+            for c in words.split(|w| *w == ";") {
+                seen.push(c[3].to_owned());
+            }
+        }
+        let want: Vec<String> = (0..400).map(|p| format!("%{p}")).collect();
+        assert_eq!(seen, want);
     }
 
     /// Another machine's answer for the roles: its pane's value is merged (an older holder there loses to the newer one here, and is written

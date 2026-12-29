@@ -1669,20 +1669,27 @@ fn roles_never_type_into_a_pane() {
         }
         out
     };
-    assert_eq!(writer(onto), Vec::<String>::new());
+    // and its lists' words, which role_lists makes (one list for every pane was refused from about 150 panes)
+    let lists = fn_body(&service, "role_lists");
+    assert!(
+        lists.lines().count() > 5 && next_is_an_item(&service, lists),
+        "service.rs: fn role_lists: {lists:?}"
+    );
+    let both = format!("{onto}{lists}");
+    assert_eq!(writer(&both), Vec::<String>::new());
     // planted: another command's word, a second call, and a paste, are each found
     for planted in [
-        onto.replacen(
+        both.replacen(
             "\"set-option\", \"-p\"",
             &format!("\"{}\", \"-l\"", ["sen", "d-keys"].concat()),
             1,
         ),
-        onto.replacen(
+        both.replacen(
             "    if panes.is_empty()",
             &format!("    {call}&[], d);\n    if panes.is_empty()"),
             1,
         ),
-        onto.replacen(
+        both.replacen(
             "    if panes.is_empty()",
             &format!(
                 "    crate::own::{}to(config, p, v);\n    if panes.is_empty()",
@@ -1691,7 +1698,7 @@ fn roles_never_type_into_a_pane() {
             1,
         ),
     ] {
-        assert_ne!(planted, onto);
+        assert_ne!(planted, both);
         assert!(!writer(&planted).is_empty(), "{planted}");
     }
     // the other machines' writer: one call of the agent's role verb and nothing else that reaches a pane
