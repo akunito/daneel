@@ -551,6 +551,48 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
         "0|claude"
     );
     assert!(!l.h.path("state/daneel/restart-stopped").exists());
+    // again, the same pane: its Claude now runs under the login shell that outlives it (`SHELL -c '"$@"; exec "$0" -l'`)
+    std::fs::remove_file(l.h.path("args")).expect("args");
+    daneel_lab::until(
+        "the restarted pane passes the checks",
+        Duration::from_secs(20),
+        Duration::from_millis(200),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&target)]);
+            if r.0 == Some(0) {
+                Ok(())
+            } else {
+                Err(r.1.to_string())
+            }
+        },
+    );
+    let (rc, v, _) = restart_in_pane(&l, &lead, &["host-c", &number(&target)], "");
+    assert_eq!(rc, Some(0), "{v}");
+    assert_eq!(
+        v.get("data")
+            .and_then(|d| d.get("outcome"))
+            .and_then(Value::as_str),
+        Some("restarted"),
+        "{v}"
+    );
+    let args = std::fs::read_to_string(l.h.path("args")).expect("the wrap ran again");
+    assert_eq!(
+        args.trim(),
+        format!("wrap-strict --resume {SID} --model claude-opus-5-6 --effort low")
+    );
+    assert_eq!(
+        l.h.tmux(
+            "host-c",
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                &target,
+                "#{pane_dead}|#{pane_current_command}"
+            ]
+        ),
+        "0|claude"
+    );
     // one that ignores its TERM: left running, no second TERM, the stop file, and the next restart refused by it
     let (rc, v, _) = restart_in_pane(&l, &lead, &["host-c", &number(&stubborn)], "");
     assert_eq!(rc, Some(3), "{v}");
@@ -567,6 +609,14 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
             &["display-message", "-p", "-t", &stubborn, "#{pane_dead}"]
         ),
         "0"
+    );
+    // end-agent gave the pane back as it was
+    assert_eq!(
+        (
+            opt(&stubborn, "@daneel_moving").as_str(),
+            opt(&stubborn, "remain-on-exit").as_str()
+        ),
+        ("", "off")
     );
     assert_eq!(
         std::fs::read_to_string(l.h.path("terms"))

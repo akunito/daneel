@@ -5561,6 +5561,90 @@ fn restart_pane_respawns_only_its_own_dead_pane() {
         verb(&dead, "nonce0005", &words),
         (Some(0), "NO not_ours\n".into())
     );
+    // a pane whose shell outlives its Claude (a tab's `zsh -l -i -c 'claude; exec zsh -l'`, and what a restart leaves): its shell idle, with
+    // no child, is respawned all the same; one whose shell still runs a child is left
+    s.ok(&["new-window", "-t", "lab:3", "exec /bin/sh"]);
+    s.ok(&["new-window", "-t", "lab:4", "/bin/sh -c 'sleep 600; :'"]);
+    let (idle, busy) = (pane_of("lab:3.0"), pane_of("lab:4.0"));
+    for p in [&idle, &busy] {
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "@daneel_moving",
+            "nonce0007:1:-",
+        ]);
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "@claude_session",
+            SID,
+        ]);
+    }
+    // the busy shell's child is there (ps: a process whose parent is the pane's shell), and the idle shell is the pane's program
+    let pid = s.ok(&[
+        "display-message",
+        "-p",
+        "-t",
+        &format!("%{busy}"),
+        "#{pane_pid}",
+    ]);
+    let pid = pid.trim().to_owned();
+    daneel_lab::until(
+        "the busy shell runs its child",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let o = Command::new("ps")
+                .args(["-A", "-o", "ppid="])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.trim() == pid)
+            {
+                Ok(())
+            } else {
+                Err("no child yet".into())
+            }
+        },
+    );
+    daneel_lab::until(
+        "the idle shell is the pane's program",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let c = s.ok(&[
+                "display-message",
+                "-p",
+                "-t",
+                &format!("%{idle}"),
+                "#{pane_current_command}",
+            ]);
+            if c.trim() == "sh" { Ok(()) } else { Err(c) }
+        },
+    );
+    assert_eq!(
+        verb(&busy, "nonce0007", &words),
+        (Some(0), "NO running\n".into())
+    );
+    assert_eq!(opt(&busy, "@daneel_moving"), "");
+    std::fs::remove_file(&out).expect("unrun");
+    assert_eq!(
+        verb(&idle, "nonce0007", &words),
+        (Some(0), "OK respawned\n".into())
+    );
+    let said = daneel_lab::until(
+        "the shell's pane runs the words",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || std::fs::read_to_string(&out).map_err(|e| e.to_string()),
+    );
+    assert_eq!(said, "one two words\n");
+    assert_eq!(opt(&idle, "@daneel_moving"), "");
 }
 
 #[test]
