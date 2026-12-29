@@ -5063,14 +5063,16 @@ fn fake_claude(dir: &std::path::Path, ends: bool) -> String {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).expect("mkdir");
     let f = dir.join("claude");
+    // One sleep, forked once at its start and waited on: a loop of short sleeps forked ten times a second, and each fork is a second process
+    // named claude until its exec, which end-agent rightly takes for two agents (1 round of 20 on a builder: NO two_agents).
     let trap = if ends {
-        "trap 'exit 0' TERM"
+        "trap 'kill $z 2>/dev/null; exit 0' TERM"
     } else {
         "trap '' TERM"
     };
     std::fs::write(
         &f,
-        format!("#!/bin/sh\n{trap}\nwhile :; do sleep 0.1; done\n"),
+        format!("#!/bin/sh\n{trap}\nsleep 3600 &\nz=$!\nwhile :; do wait $z; done\n"),
     )
     .expect("write");
     std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).expect("chmod");
