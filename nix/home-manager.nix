@@ -75,16 +75,23 @@ in
           tmux
           pkgs.openssh
           pkgs.coreutils
-          # ps: who asks the service (its terminal), restart in place's look at the flags its Claude was given, the agent's count of an idle
-          # shell's children; without it each fails closed (a menu's Role refused, every restart "restarted, but")
+          # ps: who asks the service (its terminal), restart in place's look at the flags its Claude was given; with awk (gawk) the agent's
+          # local verbs count processes (move-works, close-moved, restart-pane's idle shell, the snapshot's groups): without either each fails
+          # closed (a menu's Role refused, every restart "works: cannot be counted", measured 30 Dec on the installed service)
           pkgs.procps
+          pkgs.gawk
+          # the agent's other local verbs: grep (find), find (put, dirs, the limits line), sed (a tmux word); curl the inbox's calls
+          pkgs.gnugrep
+          pkgs.findutils
+          pkgs.gnused
+          pkgs.curl
         ]
         # board 47's desktop notification: notify-send shows it, busctl closes it (from the same nixpkgs; Linux only)
         ++ lib.optionals pkgs.stdenv.isLinux [
           pkgs.libnotify
           pkgs.systemd
         ];
-        defaultText = lib.literalMD "tmux, OpenSSH, coreutils and procps; on Linux libnotify and systemd (notify-send, busctl)";
+        defaultText = lib.literalMD "tmux, OpenSSH, coreutils, procps, gawk, gnugrep, findutils, gnused and curl; on Linux libnotify and systemd (notify-send, busctl)";
         description = "Programs the service can run. A ProxyCommand of the ssh configuration may need more.";
       };
     };
