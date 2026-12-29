@@ -2057,6 +2057,11 @@ fn a_held_drag_leaves_the_resting_tabs_to_the_picture() {
 
 /// The frame the client was last sent.
 fn frame(d: &Desk) -> png::Frame {
+    try_frame(d).expect("the frame's file")
+}
+
+/// `frame`, or `None` where its file is not there (yet, or swept: picture.rs sweeps one no client names after 10 s), for a wait to retry.
+fn try_frame(d: &Desk) -> Option<png::Frame> {
     fn find(dir: &std::path::Path, end: &str) -> Option<std::path::PathBuf> {
         std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
             let path = e.path();
@@ -2069,8 +2074,8 @@ fn frame(d: &Desk) -> png::Frame {
     }
     let sent = d.here.ok(&["show-options", "-gv", "@daneel_pics"]);
     let key = sent.trim().rsplit('=').next().expect("a key");
-    let file = find(d.here.root(), &format!("-{key}.png")).expect("the frame's file");
-    png::Frame::read(&std::fs::read(file).expect("read"))
+    let file = find(d.here.root(), &format!("-{key}.png"))?;
+    Some(png::Frame::read(&std::fs::read(file).ok()?))
 }
 
 /// The cell `at` (counted from 1) of the grid is in the picture what `middle` says, with the contour of `tab`'s group whole above and below
@@ -3390,6 +3395,112 @@ fn a_remote_pill_is_in_the_picture_with_its_groups_contour() {
             }
         },
     );
+}
+
+/// In the lab's frame (measured 29 Dec: cells of 16 x 32 px, tmux's own pixel size for a pane no client of a terminal sizes; the rows
+/// asked for follow from bar.rs for any cell size), as daneel-picture's unit tests have it on their own sizes: two groups on lines
+/// one under the other stand 4 px apart, each contour 2 px in from its cells (api's last row of contour, 4 rows of the bar's paper, web's
+/// first); a group the scroll cut at the top is open there, its tint up to the picture's edge, and its side contour runs to the edge; with
+/// `bar.group.border` off neither group has a contour, the tints and the 4 px stay. Negatives: with GAP 2 the rows between were 2; with
+/// open_top taken as false the cut group's top rows were the bar's paper and its side had no contour at the edge; with the border drawn whatever the setting the contour stayed.
+#[test]
+fn groups_stand_four_pixels_apart_and_a_cut_one_is_open_at_its_edge_in_the_frame() {
+    if !draws_pictures() {
+        return;
+    }
+    // one column: shell, foxtrot, api's two, web's three; four lines shown, so the scroll's end leaves api's first line out
+    let tabs = [
+        ("alpha", "api"),
+        ("bravo", "api"),
+        ("charlie", "web"),
+        ("delta", "web"),
+        ("echo", "web"),
+        ("foxtrot", ""),
+    ];
+    let Some(d) = grid("gridgap", &tabs) else {
+        return;
+    };
+    d.size(50, 30);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "40"]);
+    picture(&d);
+    d.out.wait(&SEE, |t| t.contains("0 shell"));
+    let (x, y) = d.at("0 shell");
+    for _ in 0..3 {
+        d.wheel(x, y, false);
+    }
+    d.out.wait(&SEE, |t| {
+        t.contains("2 bravo") && !t.contains("alpha") && t.contains("5 echo")
+    });
+    let colours = d.here.ok(&["show-options", "-gv", "@daneel_pic"]);
+    let colours: Vec<&str> = colours.split_whitespace().collect();
+    let slot = |tab: &str| -> usize {
+        option(&d, tab, "@daneel_gslot")
+            .trim()
+            .parse()
+            .expect("a slot")
+    };
+    let (api, web) = (slot("alpha"), slot("charlie"));
+    // @daneel_pic: status, pill, ground, current, the eight groups' colours, their eight tints, …
+    let (paper, api_line, web_line) = (colours[0], colours[3 + api], colours[3 + web]);
+    let (api_tint, web_tint) = (colours[11 + api], colours[11 + web]);
+    let status: usize = d
+        .here
+        .ok(&["show-options", "-v", "status"])
+        .trim()
+        .parse()
+        .expect("lines");
+    let charlie = d.at("3 charlie").1;
+    // looked at until the frame sent is the one of this layout
+    let looks = |border: bool| {
+        daneel_lab::until(
+            if border {
+                "the frame has the groups' contours"
+            } else {
+                "the frame has the groups' tints and no contour"
+            },
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(50),
+            || {
+                let f = try_frame(&d).ok_or_else(|| "no frame's file yet".to_owned())?;
+                let (cw, ch) = (f.width / 50, f.height / status);
+                // where bravo's line ends and charlie's begins, in the picture
+                let edge = (charlie - 1 - (30 - status)) * ch;
+                // under the group's name, where no pill is: a pill's own inset changes with the border
+                let x = 3 * cw + cw / 2;
+                let (api_c, web_c) = if border {
+                    (api_line, web_line)
+                } else {
+                    (api_tint, web_tint)
+                };
+                let want = [
+                    api_tint, api_tint, api_c, paper, paper, paper, paper, web_c, web_tint, api_c,
+                ];
+                let got = [
+                    f.at(x, 0),
+                    f.at(x, 1),
+                    f.at(x, edge - 3),
+                    f.at(x, edge - 2),
+                    f.at(x, edge - 1),
+                    f.at(x, edge),
+                    f.at(x, edge + 1),
+                    f.at(x, edge + 2),
+                    f.at(x, edge + 3),
+                    f.at(2, 0),
+                ];
+                if got == want.map(str::to_owned) {
+                    Ok(())
+                } else {
+                    Err(format!("{got:?} for {want:?}"))
+                }
+            },
+        );
+    };
+    looks(true);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_GROUP_BORDER", "0"]);
+    lay_out(&d);
+    looks(false);
 }
 
 /// Resting on a cut remote name shows it whole over the pill after it, and the pill after that stays where it was; off the bar, as before;
