@@ -49,11 +49,22 @@ fn set(l: &Lab, pane: &str, option: &str, value: &str) {
     l.h.tmux("host-c", &["set-option", "-p", "-t", pane, option, value]);
 }
 
-/// What Claude Code's screen shows at a free prompt (2.1.354: `❯`, a no-break space, the footer), `typed` in its box; then it waits.
-fn screen(typed: &str) -> String {
-    format!(
-        "printf '%s\\n' '● Reply 2 to SECRETWORD.' '❯\u{a0}{typed}' '  ? for shortcuts'; exec sleep 600"
+/// A stand-in named claude that draws what Claude Code's screen shows at a free prompt (2.1.354: `❯`, a no-break space, the footer), `typed`
+/// in its box, then waits on a fifo, forking nothing. Named by argv[0], as tmux reads `pane_current_command` (measured on 3.8a: a shebang
+/// script's name is its interpreter's, `sh`; nix's coreutils is one program that picks its tool by argv[0], so `exec -a claude sleep` fails):
+/// so the shell itself, exec'd as claude.
+fn screen(l: &Lab, typed: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let f = l.h.path("bin/stand");
+    std::fs::create_dir_all(f.parent().expect("bin")).expect("mkdir");
+    std::fs::write(
+        &f,
+        "#!/bin/sh\nprintf '%s\\n' '● Reply 2 to SECRETWORD.' \"❯\u{a0}$1\" '  ? for shortcuts'\n[ -p \"$0.idle\" ] || mkfifo \"$0.idle\"\nexec -a claude /bin/sh -c 'exec 9<>\"$0\"; read -r _ <&9' \"$0.idle\"\n",
     )
+    .expect("write");
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    // exec: under `sh -c` the shell would stay the pane's foreground program
+    format!("exec {} {}", q(&f.to_string_lossy()), q(typed))
 }
 
 fn envelope(stdout: &[u8]) -> Value {
@@ -124,7 +135,7 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     };
     let lead = window(&l, "sleep 600");
     set(&l, &lead, "@claude_session", "c-lead");
-    let target = window(&l, &screen(""));
+    let target = window(&l, &screen(&l, ""));
     set(&l, &target, "@claude_session", "s-1");
     set(&l, &target, "@claude", "idle");
     set(&l, &target, "@daneel_prompt", "s-1 p-7");
@@ -227,6 +238,35 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &number(&lead)]);
     assert_eq!((rc, code(&v)), (Some(7), Some("not_restarter")), "{v}");
     assert!(v.to_string().contains("own session"), "{v}");
+    // a crashed Claude's pane: its options stay, a shell (here a sleep) runs: refused by the agent check
+    let crashed = window(&l, "sleep 600");
+    for (k, v) in [
+        ("@claude_session", "s-1"),
+        ("@claude", "idle"),
+        ("@daneel_prompt", "s-1 p-7"),
+    ] {
+        set(&l, &crashed, k, v);
+    }
+    set(
+        &l,
+        &crashed,
+        "@daneel_stop",
+        "1 1798560000 s-1 p-7 claude-opus-5-6 low acceptEdits 0 0 1000000",
+    );
+    let (rc, v, _) = daneel_lab::until(
+        "the poll shows the crashed pane",
+        Duration::from_secs(10),
+        Duration::from_millis(100),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&crashed)]);
+            if code(&r.1) == Some("no_pane") || code(&r.1) == Some("pane_gone") {
+                Err(r.1.to_string())
+            } else {
+                Ok(r)
+            }
+        },
+    );
+    assert_eq!((rc, refused(&v)), (Some(7), Some("agent")), "{v}");
     // without --dry-run, in this build: usage
     let o = l
         .daneel(&["--json", "restart", "host-c", &t])
@@ -240,7 +280,13 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     set(&l, &target, "@claude", "idle");
     l.h.tmux(
         "host-c",
-        &["respawn-pane", "-k", "-t", &target, &screen("unsent words")],
+        &[
+            "respawn-pane",
+            "-k",
+            "-t",
+            &target,
+            &screen(&l, "unsent words"),
+        ],
     );
     let (rc, v, out) = daneel_lab::until(
         "the typed screen is drawn",
@@ -259,7 +305,7 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     assert!(!out.contains("unsent words"), "{out}");
     l.h.tmux(
         "host-c",
-        &["respawn-pane", "-k", "-t", &target, &screen("")],
+        &["respawn-pane", "-k", "-t", &target, &screen(&l, "")],
     );
     let stop = l.h.path("state/daneel/restart-stopped");
     std::fs::create_dir_all(stop.parent().expect("parent")).expect("state");
@@ -281,9 +327,26 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     std::fs::remove_file(&stop).expect("unstop");
     let cron = r#"{"type":"assistant","isSidechain":false,"requestedModel":"claude-opus-5-6","effort":"low","perTurnEffort":"low","message":{"model":"claude-opus-5-6","content":[{"type":"tool_use","id":"t1","name":"CronCreate","input":{"cron":"1 1 * * *","prompt":"p"}}]}}"#;
     std::fs::write(&transcript, [lines[0], lines[1], cron].join("\n") + "\n").expect("cron");
+    // this turn's record says no cron: Claude's own list decides (one of an earlier process ended with it)
+    let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
+    assert_eq!(rc, Some(0), "{v}");
+    // a prompt after the record (a turn stopped with Esc writes no Stop): the transcript decides, and its cron refuses
+    set(&l, &target, "@daneel_prompt", "s-1 p-8");
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
     assert_eq!((rc, refused(&v)), (Some(7), Some("crons")), "{v}");
+    // and the sub-agents' files count too
     std::fs::write(&transcript, lines.join("\n") + "\n").expect("transcript");
+    let sub = project.join("s-1/subagents");
+    std::fs::create_dir_all(&sub).expect("subagents");
+    std::fs::write(
+        sub.join("agent-a1.jsonl"),
+        cron.replace(r#""isSidechain":false"#, r#""isSidechain":true"#) + "\n",
+    )
+    .expect("agent");
+    let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
+    assert_eq!((rc, refused(&v)), (Some(7), Some("crons")), "{v}");
+    std::fs::remove_file(sub.join("agent-a1.jsonl")).expect("unagent");
+    set(&l, &target, "@daneel_prompt", "s-1 p-7");
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
     assert_eq!(rc, Some(0), "{v}");
     // a private pane: refused before any check

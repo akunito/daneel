@@ -3673,8 +3673,8 @@ fn review_in(
 
 /// `daneel restart`'s request after its header: `HOST PANE CALLER_PID CALLER_PANE`. Only from the pane of the confirmed holder of the role
 /// restart.by names (the reviewer's rule: `not_reviewer_by` against this machine's latest answer, then the asking process in that pane),
-/// never over its own pane, only over a pane of this machine that is not private. Then the checks (`restart::decide`, on facts read now):
-/// `ok`, then `check NAME<TAB>SAID`, `give FLAG<TAB>WORD`, `refused NAME` lines. It changes nothing (the restart itself is the next step).
+/// never over its own pane, only over a pane of this machine that is not private: the pane and the conversation the poll shows there, or the
+/// answer to write. The checks run after it, on a thread (`restart_checks`).
 fn restart_in(
     config: &Config,
     hosts: &[&Host],
@@ -3682,13 +3682,13 @@ fn restart_in(
     toasting: &Toasting,
     args: &str,
     asker: Option<u32>,
-) -> String {
+) -> Result<(u32, String), String> {
     let f: Vec<&str> = args.split(' ').collect();
     let [host, pane, pid, at] = f[..] else {
-        return "ERR usage\n".into();
+        return Err("ERR usage\n".into());
     };
     let Ok(pane) = pane.parse::<u32>() else {
-        return "ERR usage\n".into();
+        return Err("ERR usage\n".into());
     };
     let caller = pid.parse::<u32>().ok().zip(at.parse::<u32>().ok());
     let Some(name) = config
@@ -3696,16 +3696,16 @@ fn restart_in(
         .as_deref()
         .and_then(|r| r.strip_prefix("role:"))
     else {
-        return "ERR not_restarter unset\n".into();
+        return Err("ERR not_restarter unset\n".into());
     };
     let Some(holder) = role_reviewer(toasting, name) else {
-        return "ERR not_restarter no_holder\n".into();
+        return Err("ERR not_restarter no_holder\n".into());
     };
     let Some(local) = hosts.iter().position(|h| h.local) else {
-        return "ERR not_here\n".into();
+        return Err("ERR not_here\n".into());
     };
     if hosts[local].name != host {
-        return "ERR not_here\n".into();
+        return Err("ERR not_here\n".into());
     }
     // the reviewer's rule, under this machine's state alone; the pane's privacy from the same answer, the inbox's lock after it is let go
     let (refused, seen) = {
@@ -3721,26 +3721,40 @@ fn restart_in(
         )
     };
     match refused {
-        Some("twice") => return "ERR not_restarter twice\n".into(),
-        Some("other") => return "ERR not_restarter other\n".into(),
-        Some(_) => return "ERR not_restarter unknown\n".into(),
+        Some("twice") => return Err("ERR not_restarter twice\n".into()),
+        Some("other") => return Err("ERR not_restarter other\n".into()),
+        Some(_) => return Err("ERR not_restarter unknown\n".into()),
         None => {}
     }
     if crate::asks::reviews_itself(Some(pane), caller) {
-        return "ERR not_restarter self\n".into();
+        return Err("ERR not_restarter self\n".into());
     }
     if !caller.is_some_and(|(_, at)| asked_from_pane(config, at, asker)) {
-        return "ERR not_restarter outside\n".into();
+        return Err("ERR not_restarter outside\n".into());
     }
     let Some((server, p)) = seen else {
-        return "ERR no_pane\n".into();
+        return Err("ERR no_pane\n".into());
     };
     let private = lock(&toasting.asks).marks.covers(host, server, &p)
         || crate::private::group_private(&config.asks_private_groups, p.group.as_deref());
     if private {
-        return "ERR private\n".into();
+        return Err("ERR private\n".into());
     }
-    let d = crate::restart::decide(&crate::restart::gather(config, pane));
+    Ok((pane, p.claude_session))
+}
+
+/// One restart's checks at a time: a transcript of days is read whole, and the socket's loop answers one peer at a time, so they run on a
+/// thread of their own and another request meanwhile is told so.
+static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `ok`, then `check NAME<TAB>SAID`, `give FLAG<TAB>WORD`, `refused NAME` lines, on facts read now; `ERR changed` where the pane's
+/// conversation is not the one whose privacy was judged on the poll. It changes nothing (the restart itself is the next step).
+fn restart_checks(config: &Config, pane: u32, polled: &str) -> String {
+    let facts = crate::restart::gather(config, pane);
+    if facts.pane.as_ref().is_some_and(|p| p.session != polled) {
+        return "ERR changed\n".into();
+    }
+    let d = crate::restart::decide(&facts);
     let mut out = String::from("ok\n");
     for (name, said) in &d.checks {
         out.push_str(&format!("check {name}\t{said}\n"));
@@ -3824,6 +3838,20 @@ pub fn restart_now(
             return Err(Error::new(
                 Code::PaneGone,
                 format!("the last poll of {host} shows no pane {pane}"),
+            ));
+        }
+        "ERR busy" => {
+            return Err(Error::new(
+                Code::Refused,
+                "another restart's checks are running: try again in a moment",
+            ));
+        }
+        "ERR changed" => {
+            return Err(Error::new(
+                Code::Refused,
+                format!(
+                    "pane {pane}'s conversation changed since the last poll: try again after the next one"
+                ),
             ));
         }
         "ERR private" => {
@@ -4417,8 +4445,30 @@ fn answer(
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
             let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
-            let said = restart_in(config, hosts, states, toasting, rest, asker);
-            return peer.write_all(said.as_bytes());
+            let (pane, polled) = match restart_in(config, hosts, states, toasting, rest, asker) {
+                Ok(go) => go,
+                Err(said) => return peer.write_all(said.as_bytes()),
+            };
+            if RESTARTING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                return peer.write_all(b"ERR busy\n");
+            }
+            let config = config.clone();
+            // the client waits 30 s for it; a peer gone meanwhile is its own problem
+            peer.set_write_timeout(Some(Duration::from_secs(30)))?;
+            let mut told = peer.try_clone()?;
+            let spawned = std::thread::Builder::new()
+                .name("restart".into())
+                .spawn(move || {
+                    let said = restart_checks(&config, pane, &polled);
+                    RESTARTING.store(false, std::sync::atomic::Ordering::Release);
+                    drop(peer.write_all(said.as_bytes()));
+                });
+            if spawned.is_err() {
+                // no thread left: the caller is told, and the next one may try
+                RESTARTING.store(false, std::sync::atomic::Ordering::Release);
+                return told.write_all(b"ERR busy\n");
+            }
+            return Ok(());
         }
         // `daneel review`: kept in the ask inbox only (review_in)
         g if g.ends_with('\n')

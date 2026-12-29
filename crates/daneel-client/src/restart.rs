@@ -1,32 +1,39 @@
 //! Restart in place (plans' restart-in-place.md): what a Claude conversation's transcript says that a resume does not give back by itself, and
-//! what ends with that Claude. Read whole, as a stream; only the lines that hold one of the markers are parsed. Measured on 2.1.354 (lab, fake
-//! API): every assistant line has `requestedModel`, `message.model`, `effort`, `perTurnEffort`, `isSidechain`; a `permission-mode` line comes at
-//! each start and change; a CronCreate's result says "Scheduled … task ID … Session-only (… dies when Claude exits)", a ScheduleWakeup is a
-//! session cron too; a background Agent or Bash (`run_in_background`) ends with a user line `<task-notification>…<tool-use-id>ID…`. Nothing of a
-//! line's text is kept but those fields, and nothing of it is ever said.
+//! what ends with that Claude. Read whole, as a stream: `<session>.jsonl` and its sub-agents' `<session>/subagents/agent-*.jsonl` (a
+//! sub-agent's tool calls are only there: measured on 2.1.358 by the audit); only the lines that hold one of the markers are parsed.
+//! Measured on 2.1.354 (lab, fake API): every assistant line has `requestedModel`, `message.model`, `effort`, `isSidechain`; a
+//! `permission-mode` line comes at each start and change; a CronCreate's result says "Scheduled … task ID … Session-only (… dies when Claude
+//! exits)", a ScheduleWakeup is a session cron too; a background Agent or Bash says "Async agent launched" or "Command running in background
+//! with ID" in its result and ends with a notice `<task-notification>…<tool-use-id>ID</tool-use-id>…`, as a user line's whole text, or a
+//! queued one's (`queue-operation`), or in an attachment (2.1.358, the audit). This route is the weaker one: it counts what was ever started
+//! in the conversation, before a resume too, so a session that ever set a wakeup is refused by it; the turn record (`record_of`) decides
+//! where it is this turn's. Nothing of a line's text is kept but those fields, and nothing of it is ever said.
 
 use std::io::{BufRead, Read};
 
-/// Past this the transcript is not read (and the restart refused): days of a busy session are tens of MiB.
-pub const MOST_BYTES: u64 = 512 << 20;
-/// A line longer than this is not parsed (a tool's large output); one that holds a marker refuses, since what it says cannot be read.
+/// Past this the transcript and its sub-agents' are not read (and the restart refused): days of a busy session are tens of MiB, read in
+/// about a second.
+pub const MOST_BYTES: u64 = 256 << 20;
+/// A line longer than this is not parsed, and counted as unread: its markers may stand past any prefix (an assistant line's `"type"` comes
+/// after its content: the audit, 2.1.358).
 pub const LINE_MOST: usize = 4 << 20;
+/// Sub-agents' transcripts read at most; more refuses.
+pub const SUBAGENTS_MOST: usize = 256;
 
 /// What the transcript says, as far as a restart needs it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Seen {
-    /// Of the last assistant line of the main chain (`isSidechain` false).
+    /// Of the last assistant line of the main chain (`isSidechain` false) of the session's own file.
     pub requested_model: Option<String>,
-    pub model: Option<String>,
     pub effort: Option<String>,
-    pub per_turn_effort: Option<String>,
     /// Of the last `permission-mode` line.
     pub mode: Option<String>,
-    /// CronCreate calls with no CronDelete of their id, ScheduleWakeup calls (no delete names one), and background starts with no end notice.
+    /// CronCreate calls with no CronDelete of their id that worked, ScheduleWakeup calls (no delete names one), and background starts with no
+    /// end notice.
     pub crons: usize,
     pub wakeups: usize,
     pub background: usize,
-    /// A line that holds a marker could not be read (too long, not JSON): what it said is not known.
+    /// A line too long or not JSON among those that may hold a marker: what it said is not known.
     pub unread: usize,
 }
 
@@ -54,97 +61,121 @@ fn has(hay: &[u8], needle: &[u8]) -> bool {
     find(hay, needle).is_some()
 }
 
-const ASSISTANT: &[u8] = br#""type":"assistant""#;
-const MODE: &[u8] = br#""type":"permission-mode""#;
-const NOTICE: &[u8] = b"<task-notification>";
-const MARKERS: [&[u8]; 5] = [
+const NOTICE: &str = "<task-notification>";
+/// Any of these in a line makes it parsed; a line with none says nothing a restart needs.
+const MARKERS: [&[u8]; 9] = [
+    br#""type":"assistant""#,
+    br#""type":"permission-mode""#,
+    b"<task-notification>",
+    b"Scheduled ",
     b"CronCreate",
     b"CronDelete",
     b"ScheduleWakeup",
     b"run_in_background",
-    br#""Monitor""#,
+    b"background",
 ];
 
-/// Reads `r` to its end (at most MOST_BYTES).
-pub fn read(mut r: impl BufRead) -> Result<Seen, Unreadable> {
-    let mut seen = Seen::default();
-    let mut line = Vec::new();
-    let mut total: u64 = 0;
-    let mut last_main: Option<Vec<u8>> = None;
-    // tool_use ids: a CronCreate's, a background start's; a CronCreate's result names its cron's id
-    let mut crons: Vec<(String, Option<String>)> = Vec::new();
-    let mut deleted: Vec<String> = Vec::new();
-    let mut background: Vec<String> = Vec::new();
-    let mut ended: Vec<String> = Vec::new();
-    loop {
-        line.clear();
-        // a line through a limit: never more of it in memory than LINE_MOST and its newline; the rest of a longer one is skipped
-        let n = (&mut r)
-            .take(LINE_MOST as u64 + 1)
-            .read_until(b'\n', &mut line)
-            .map_err(|_| Unreadable::Io)?;
-        if n == 0 {
-            break;
-        }
-        total += n as u64;
-        if line.last() != Some(&b'\n') && n > LINE_MOST {
-            loop {
-                let buf = r.fill_buf().map_err(|_| Unreadable::Io)?;
-                if buf.is_empty() {
-                    break;
+/// The reader's state across the session's files.
+#[derive(Default)]
+pub struct Reader {
+    seen: Seen,
+    total: u64,
+    last_main: Option<Vec<u8>>,
+    /// CronCreate's tool_use id and the cron id its result names.
+    crons: Vec<(String, Option<String>)>,
+    /// CronDelete's tool_use id and the cron id it names; the ids whose delete's result was no error.
+    deleting: Vec<(String, String)>,
+    deleted: Vec<String>,
+    /// tool_use ids of background starts (by their input or their result's words), and the ids a notice ended.
+    background: Vec<String>,
+    ended: Vec<String>,
+    line: Vec<u8>,
+}
+
+impl Reader {
+    /// Reads `r` to its end; `main`: the session's own file (its last main line gives the model). At most MOST_BYTES over all files.
+    pub fn feed(&mut self, mut r: impl BufRead, main: bool) -> Result<(), Unreadable> {
+        loop {
+            self.line.clear();
+            // a line through a limit: never more of it in memory than LINE_MOST and its newline; the rest of a longer one is skipped
+            let n = (&mut r)
+                .take(LINE_MOST as u64 + 1)
+                .read_until(b'\n', &mut self.line)
+                .map_err(|_| Unreadable::Io)?;
+            if n == 0 {
+                return Ok(());
+            }
+            self.total += n as u64;
+            if self.line.last() != Some(&b'\n') && n > LINE_MOST {
+                loop {
+                    let buf = r.fill_buf().map_err(|_| Unreadable::Io)?;
+                    if buf.is_empty() {
+                        break;
+                    }
+                    let (used, end) = match buf.iter().position(|&b| b == b'\n') {
+                        Some(i) => (i + 1, true),
+                        None => (buf.len(), false),
+                    };
+                    r.consume(used);
+                    self.total += used as u64;
+                    if self.total > MOST_BYTES {
+                        return Err(Unreadable::TooBig);
+                    }
+                    if end {
+                        break;
+                    }
                 }
-                let (used, end) = match buf.iter().position(|&b| b == b'\n') {
-                    Some(i) => (i + 1, true),
-                    None => (buf.len(), false),
-                };
-                r.consume(used);
-                total += used as u64;
-                if total > MOST_BYTES {
-                    return Err(Unreadable::TooBig);
+                self.seen.unread += 1;
+                if main {
+                    self.last_main = Some(Vec::new());
                 }
-                if end {
-                    break;
+                continue;
+            }
+            if self.total > MOST_BYTES {
+                return Err(Unreadable::TooBig);
+            }
+            // a result names its call only by id: a line that names a cron call's id still waiting for its result is read too
+            let pending = |id: &str| !id.is_empty() && has(&self.line, id.as_bytes());
+            if !MARKERS.iter().any(|m| has(&self.line, m))
+                && !self.crons.iter().any(|(t, c)| c.is_none() && pending(t))
+                && !self.deleting.iter().any(|(t, _)| pending(t))
+            {
+                continue;
+            }
+            let body = self.line.strip_suffix(b"\n").unwrap_or(&self.line);
+            let Ok(v) = daneel_json::parse_bytes(body) else {
+                self.seen.unread += 1;
+                if main && has(body, br#""assistant""#) {
+                    self.last_main = Some(Vec::new());
                 }
-            }
+                continue;
+            };
+            self.line_of(&v, main);
         }
-        if total > MOST_BYTES {
-            return Err(Unreadable::TooBig);
-        }
-        let marked = MARKERS.iter().any(|m| has(&line, m));
-        let notice = has(&line, NOTICE);
-        let assistant = has(&line, ASSISTANT);
-        let mode = has(&line, MODE);
-        // a CronCreate's result names its cron's id; one that cannot be read leaves that cron open, which already refuses
-        let scheduled = has(&line, b"Scheduled ");
-        if !(marked || notice || assistant || mode || scheduled) {
-            continue;
-        }
-        if line.len() > LINE_MOST {
-            if marked || notice {
-                seen.unread += 1;
+    }
+
+    fn line_of(&mut self, v: &daneel_json::Value, main: bool) {
+        let kind = s(v.get("type")).unwrap_or("");
+        match kind {
+            "permission-mode" if main => {
+                self.seen.mode = s(v.get("permissionMode")).map(str::to_owned);
+                return;
             }
-            if assistant {
-                // the last main line is not this one, and it cannot be read: no model is known
-                last_main = Some(Vec::new());
+            "queue-operation" => {
+                if let Some(t) = s(v.get("content")) {
+                    self.notice(t);
+                }
+                return;
             }
-            continue;
-        }
-        let Ok(v) = daneel_json::parse_bytes(line.strip_suffix(b"\n").unwrap_or(&line)) else {
-            if marked || notice {
-                seen.unread += 1;
+            "attachment" => {
+                // where 2.1.358 puts a notice in an attachment is not measured here: any string of it that is a notice
+                if let Some(a) = v.get("attachment") {
+                    self.notices_in(a, 0);
+                }
+                return;
             }
-            if assistant {
-                last_main = Some(Vec::new());
-            }
-            continue;
-        };
-        let kind = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
-        if kind == "permission-mode" {
-            seen.mode = v
-                .get("permissionMode")
-                .and_then(|m| m.as_str())
-                .map(str::to_owned);
-            continue;
+            "assistant" | "user" => {}
+            _ => return,
         }
         let content = v
             .get("message")
@@ -152,83 +183,139 @@ pub fn read(mut r: impl BufRead) -> Result<Seen, Unreadable> {
             .and_then(|c| c.as_array())
             .unwrap_or(&[]);
         if kind == "assistant" {
-            if v.get("isSidechain").and_then(|s| s.as_bool()) == Some(false) {
-                last_main = Some(line.clone());
+            if main && v.get("isSidechain").and_then(|x| x.as_bool()) == Some(false) {
+                self.last_main = Some(self.line.clone());
             }
             for b in content {
-                if b.get("type").and_then(|t| t.as_str()) != Some("tool_use") {
+                if s(b.get("type")) != Some("tool_use") {
                     continue;
                 }
-                let id = b
-                    .get("id")
-                    .and_then(|i| i.as_str())
-                    .unwrap_or("")
-                    .to_owned();
+                let id = s(b.get("id")).unwrap_or("").to_owned();
                 let input = b.get("input");
-                match b.get("name").and_then(|n| n.as_str()).unwrap_or("") {
-                    "CronCreate" => crons.push((id, None)),
-                    "ScheduleWakeup" => seen.wakeups += 1,
+                match s(b.get("name")).unwrap_or("") {
+                    "CronCreate" => self.crons.push((id, None)),
+                    "ScheduleWakeup" => self.seen.wakeups += 1,
                     "CronDelete" => {
-                        if let Some(c) = input.and_then(|i| i.get("id")).and_then(|i| i.as_str()) {
-                            deleted.push(c.to_owned());
+                        if let Some(c) = s(input.and_then(|i| i.get("id"))) {
+                            self.deleting.push((id, c.to_owned()));
                         }
                     }
-                    "Monitor" => background.push(id),
+                    "Monitor" => self.background.push(id),
                     _ if input
                         .and_then(|i| i.get("run_in_background"))
-                        .and_then(|b| b.as_bool())
+                        .and_then(|x| x.as_bool())
                         == Some(true) =>
                     {
-                        background.push(id);
+                        self.background.push(id);
                     }
                     _ => {}
                 }
             }
-            continue;
+            return;
         }
-        if kind != "user" {
-            continue;
+        // a user line: a notice as its whole text, or tool results
+        if let Some(t) = s(v.get("message").and_then(|m| m.get("content"))) {
+            self.notice(t);
+            return;
         }
-        // a CronCreate's result: "Scheduled … task ID …"
         for b in content {
-            if b.get("type").and_then(|t| t.as_str()) != Some("tool_result") {
+            if s(b.get("type")) != Some("tool_result") {
                 continue;
             }
-            let Some(tool) = b.get("tool_use_id").and_then(|t| t.as_str()) else {
+            let Some(tool) = s(b.get("tool_use_id")) else {
                 continue;
             };
-            let Some(slot) = crons.iter_mut().find(|(t, _)| t == tool) else {
-                continue;
-            };
-            slot.1 = result_text(b.get("content")).as_deref().and_then(cron_id);
-        }
-        if notice {
-            let mut rest: &[u8] = &line;
-            while let Some(i) = find(rest, b"<tool-use-id>") {
-                rest = &rest[i + 13..];
-                let end = rest.iter().position(|&c| c == b'<').unwrap_or(0);
-                if let Ok(id) = std::str::from_utf8(&rest[..end]) {
-                    ended.push(id.to_owned());
-                }
-                rest = &rest[end..];
+            let error = b.get("is_error").and_then(|x| x.as_bool()) == Some(true);
+            let text = result_text(b.get("content"));
+            if let Some(slot) = self.crons.iter_mut().find(|(t, _)| t == tool) {
+                slot.1 = if error {
+                    None
+                } else {
+                    text.as_deref().and_then(cron_id)
+                };
+            }
+            if !error && let Some((_, c)) = self.deleting.iter().find(|(t, _)| t == tool) {
+                self.deleted.push(c.clone());
+            }
+            // a command sent to the background with no flag (Ctrl+B, not measured) says it so in its result, as a flagged one does
+            if !error
+                && text.as_deref().is_some_and(|t| {
+                    t.starts_with("Command running in background with ID")
+                        || t.starts_with("Async agent launched")
+                })
+                && !self.background.iter().any(|b| b == tool)
+            {
+                self.background.push(tool.to_owned());
             }
         }
     }
-    seen.crons = crons
-        .iter()
-        .filter(|(_, c)| !c.as_ref().is_some_and(|c| deleted.contains(c)))
-        .count();
-    seen.background = background.iter().filter(|b| !ended.contains(b)).count();
-    if let Some(l) = last_main.filter(|l| !l.is_empty())
-        && let Ok(v) = daneel_json::parse_bytes(l.strip_suffix(b"\n").unwrap_or(&l))
-    {
-        let s = |v: Option<&daneel_json::Value>| v.and_then(|x| x.as_str()).map(str::to_owned);
-        seen.requested_model = s(v.get("requestedModel"));
-        seen.model = s(v.get("message").and_then(|m| m.get("model")));
-        seen.effort = s(v.get("effort"));
-        seen.per_turn_effort = s(v.get("perTurnEffort"));
+
+    /// Strings of an attachment that are notices, a few levels down.
+    fn notices_in(&mut self, v: &daneel_json::Value, depth: u32) {
+        if depth > 4 {
+            return;
+        }
+        if let Some(t) = v.as_str() {
+            self.notice(t);
+        } else if let Some(a) = v.as_array() {
+            for x in a {
+                self.notices_in(x, depth + 1);
+            }
+        } else if let Some(o) = v.as_object() {
+            for (_, x) in o {
+                self.notices_in(x, depth + 1);
+            }
+        }
     }
-    Ok(seen)
+
+    /// A notice ends the background start its `<tool-use-id>` names: only a text that begins with the notice and says a `<status>`.
+    fn notice(&mut self, t: &str) {
+        let t = t.trim_start();
+        if !t.starts_with(NOTICE) || !t.contains("<status>") {
+            return;
+        }
+        let mut rest = t;
+        while let Some(i) = rest.find("<tool-use-id>") {
+            rest = &rest[i + 13..];
+            let end = rest.find('<').unwrap_or(0);
+            self.ended.push(rest[..end].to_owned());
+            rest = &rest[end..];
+        }
+    }
+
+    pub fn finish(mut self) -> Seen {
+        let (deleted, ended) = (&self.deleted, &self.ended);
+        self.seen.crons = self
+            .crons
+            .iter()
+            .filter(|(_, c)| !c.as_ref().is_some_and(|c| deleted.contains(c)))
+            .count();
+        self.seen.background = self
+            .background
+            .iter()
+            .filter(|b| !ended.contains(b))
+            .count();
+        if let Some(l) = self.last_main.filter(|l| !l.is_empty())
+            && let Ok(v) = daneel_json::parse_bytes(l.strip_suffix(b"\n").unwrap_or(&l))
+        {
+            let s = |v: Option<&daneel_json::Value>| v.and_then(|x| x.as_str()).map(str::to_owned);
+            self.seen.requested_model = s(v.get("requestedModel"));
+            self.seen.effort = s(v.get("effort"));
+        }
+        self.seen
+    }
+}
+
+/// A field's string, if it is one.
+fn s(x: Option<&daneel_json::Value>) -> Option<&str> {
+    x.and_then(daneel_json::Value::as_str)
+}
+
+/// One file read whole as the session's own (tests, and a session with no sub-agents).
+pub fn read(r: impl BufRead) -> Result<Seen, Unreadable> {
+    let mut rd = Reader::default();
+    rd.feed(r, true)?;
+    Ok(rd.finish())
 }
 
 /// A tool result's text: a string, or the text blocks of an array.
@@ -259,6 +346,8 @@ fn cron_id(text: &str) -> Option<String> {
 pub struct PaneSaid {
     pub dead: bool,
     pub view: bool,
+    /// `#{pane_current_command}`: the foreground program's name.
+    pub command: String,
     pub state: String,
     pub session: String,
     pub opencode: String,
@@ -267,24 +356,40 @@ pub struct PaneSaid {
     pub prompt: String,
 }
 
-/// The fields of `PaneSaid`, in this order, tab between them (a view as `own::VIEW_PANE` tells one). An option with a tab or a newline in it
-/// makes another count of fields, and `pane_said` refuses the whole line.
+/// The fields of `PaneSaid`, in this order, tab between them (a view as `own::VIEW_PANE` tells one). An option with a tab in it makes another
+/// count of fields, one with a newline a second line: `pane_said` refuses the whole answer either way.
 pub fn pane_format() -> String {
     format!(
-        "#{{pane_dead}}\t#{{?{},1,0}}\t#{{@claude}}\t#{{@claude_session}}\t#{{@opencode_session}}\t#{{@daneel_moving}}\t#{{@daneel_stop}}\t#{{@daneel_prompt}}",
+        "#{{pane_dead}}\t#{{?{},1,0}}\t#{{pane_current_command}}\t#{{@claude}}\t#{{@claude_session}}\t#{{@opencode_session}}\t#{{@daneel_moving}}\t#{{@daneel_stop}}\t#{{@daneel_prompt}}",
         crate::own::VIEW_PANE
     )
 }
 
 /// `pane_format`'s answer, or None where it is not one.
 pub fn pane_said(line: &str) -> Option<PaneSaid> {
-    let f: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
-    let [dead, view, state, session, opencode, moving, stop, prompt] = f[..] else {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    if line.contains(['\n', '\r']) {
+        return None;
+    }
+    let f: Vec<&str> = line.split('\t').collect();
+    let [
+        dead,
+        view,
+        command,
+        state,
+        session,
+        opencode,
+        moving,
+        stop,
+        prompt,
+    ] = f[..]
+    else {
         return None;
     };
     Some(PaneSaid {
         dead: dead == "1",
         view: view == "1",
+        command: command.to_owned(),
         state: state.to_owned(),
         session: session.to_owned(),
         opencode: opencode.to_owned(),
@@ -390,7 +495,8 @@ fn base(m: &str) -> &str {
 
 /// The words a resume is given back by flag: a model, an effort. 1 to 64 of the record's word rule.
 fn word_ok(w: &str) -> bool {
-    !w.is_empty()
+    // the first byte a letter or digit: a word that begins with - would be read as a flag
+    w.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && w.len() <= 64
         && w.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-[]".contains(&b))
@@ -424,13 +530,18 @@ pub fn decide(f: &Facts) -> Decision {
             "no".into()
         },
     );
-    let claude = !p.session.is_empty() && p.opencode.is_empty();
+    // the agent's rule (paste's): claude by name, bwrap only with a conversation id; a pane whose Claude crashed keeps its options and its
+    // last screen, and runs a shell then (the audit)
+    let running = p.command == "claude" || p.command == "bwrap";
+    let claude = running && !p.session.is_empty() && p.opencode.is_empty();
     check(
         &mut d,
         "agent",
         claude,
         if claude {
             "Claude".into()
+        } else if !running {
+            "no Claude runs there".into()
         } else if p.opencode.is_empty() {
             "none".into()
         } else {
@@ -522,10 +633,16 @@ pub fn decide(f: &Facts) -> Decision {
         },
     );
     let Some(seen) = seen else { return d };
-    check(&mut d, "unread", seen.unread == 0, seen.unread.to_string());
-    let crons = seen.crons + seen.wakeups + record.as_ref().map_or(0, |r| r.crons as usize);
+    // this turn's record has Claude's own lists (its sub-agents' work, every cron and wakeup that is live now): they decide alone; without
+    // one, the transcript, which counts all that was ever started and cannot see everything
+    let (crons, bg) = match &record {
+        Ok(r) => (r.crons as usize, r.background as usize),
+        Err(_) => {
+            check(&mut d, "unread", seen.unread == 0, seen.unread.to_string());
+            (seen.crons + seen.wakeups, seen.background)
+        }
+    };
     check(&mut d, "crons", crons == 0, crons.to_string());
-    let bg = seen.background + record.as_ref().map_or(0, |r| r.background as usize);
     check(&mut d, "background", bg == 0, bg.to_string());
     // the model, the effort, the mode: the record where there is one, else the transcript; both there and differing: refused
     let pick = |rec: Option<&str>, tr: Option<&str>| -> Result<String, ()> {
@@ -599,10 +716,16 @@ pub fn transcript_of(projects: &std::path::Path, session: &str) -> Option<std::p
 /// settings.json's `model` beside `projects` (its parent is Claude's folder), if it is a string; at most 1 MiB is read.
 pub fn settings_model(projects: &std::path::Path) -> Option<String> {
     let f = projects.parent()?.join("settings.json");
-    if std::fs::metadata(&f).ok()?.len() > 1 << 20 {
+    let mut b = Vec::new();
+    std::fs::File::open(f)
+        .ok()?
+        .take((1 << 20) + 1)
+        .read_to_end(&mut b)
+        .ok()?;
+    if b.len() > 1 << 20 {
         return None;
     }
-    let v = daneel_json::parse_bytes(&std::fs::read(f).ok()?).ok()?;
+    let v = daneel_json::parse_bytes(&b).ok()?;
     v.get("model")?.as_str().map(str::to_owned)
 }
 
@@ -625,20 +748,56 @@ pub fn gather(config: &daneel_core::config::Config, pane: u32) -> Facts {
     f.input = daneel_transport::local_tmux(config, &["capture-pane", "-p", "-t", &target], t)
         .map(|screen| input_of(&screen));
     let session = p.session.clone();
-    f.held = crate::private::id_ok(&session)
-        && crate::terminal::state_path(crate::roles::HELD_DIR)
-            .is_some_and(|d| std::fs::symlink_metadata(d.join(&session)).is_ok());
-    f.stopped =
-        crate::terminal::state_path(STOP_FILE).is_none_or(|s| std::fs::symlink_metadata(s).is_ok());
+    // there, or not known (EACCES): only NotFound is absent
+    let there = |p: std::path::PathBuf| {
+        std::fs::symlink_metadata(p)
+            .map_or_else(|e| e.kind() != std::io::ErrorKind::NotFound, |_| true)
+    };
+    f.held = !crate::private::id_ok(&session)
+        || crate::terminal::state_path(crate::roles::HELD_DIR)
+            .is_none_or(|d| there(d.join(&session)));
+    f.stopped = crate::terminal::state_path(STOP_FILE).is_none_or(there);
     if let Some(projects) = crate::usage::projects() {
-        f.transcript = transcript_of(&projects, &session).map(|path| {
-            std::fs::File::open(path)
-                .map_err(|_| Unreadable::Io)
-                .and_then(|file| read(std::io::BufReader::with_capacity(1 << 16, file)))
-        });
+        f.transcript = transcript_of(&projects, &session).map(|path| read_session(&path));
         f.settings_model = settings_model(&projects);
     }
     f
+}
+
+/// The session's file, then its sub-agents' (`<session>/subagents/agent-*.jsonl` beside it, plain files), into one reader.
+pub fn read_session(path: &std::path::Path) -> Result<Seen, Unreadable> {
+    let open = |p: &std::path::Path| {
+        std::fs::File::open(p)
+            .map(|f| std::io::BufReader::with_capacity(1 << 16, f))
+            .map_err(|_| Unreadable::Io)
+    };
+    let mut rd = Reader::default();
+    rd.feed(open(path)?, true)?;
+    let dir = path.with_extension("").join("subagents");
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => {
+            let mut n = 0;
+            for e in entries {
+                let e = e.map_err(|_| Unreadable::Io)?;
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                if !(name.starts_with("agent-") && name.ends_with(".jsonl")) {
+                    continue;
+                }
+                if !e.file_type().is_ok_and(|t| t.is_file()) {
+                    return Err(Unreadable::Io);
+                }
+                n += 1;
+                if n > SUBAGENTS_MOST {
+                    return Err(Unreadable::TooBig);
+                }
+                rd.feed(open(&e.path())?, false)?;
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(Unreadable::Io),
+    }
+    Ok(rd.finish())
 }
 
 #[cfg(test)]
@@ -659,7 +818,7 @@ mod tests {
 
     fn notice(tool: &str) -> String {
         format!(
-            r#"{{"type":"user","isSidechain":false,"message":{{"role":"user","content":"<task-notification>\n<task-id>x</task-id>\n<tool-use-id>{tool}</tool-use-id>\n</task-notification>"}}}}"#
+            r#"{{"type":"user","isSidechain":false,"message":{{"role":"user","content":"<task-notification>\n<task-id>x</task-id>\n<tool-use-id>{tool}</tool-use-id>\n<status>completed</status>\n</task-notification>"}}}}"#
         )
     }
 
@@ -678,16 +837,13 @@ mod tests {
             assistant(true, "claude-haiku-5-5", ""),
         ]);
         assert_eq!(s.requested_model.as_deref(), Some("claude-sonnet-5-6"));
-        assert_eq!(s.model.as_deref(), Some("claude-sonnet-5-6"));
-        assert_eq!(
-            (s.effort.as_deref(), s.per_turn_effort.as_deref()),
-            (Some("low"), Some("low"))
-        );
+        assert_eq!(s.effort.as_deref(), Some("low"));
         assert_eq!(s.mode.as_deref(), Some("acceptEdits"));
         assert_eq!((s.crons, s.wakeups, s.background, s.unread), (0, 0, 0, 0));
     }
 
-    /// A cron counts until a CronDelete names its id (any age); a wakeup always; a background start until its notice; a marked line that
+    /// A cron counts until a CronDelete of its id worked (any age); a wakeup always; a background start (by its flag, a Monitor, or its
+    /// result's words) until a notice of it, as a user line's whole text or a queued one, never one inside a tool's result; a marked line that
     /// cannot be read counts as unread; a last main line that cannot be read leaves no model.
     #[test]
     fn crons_wakeups_and_background_work_are_counted_until_they_end() {
@@ -706,6 +862,7 @@ mod tests {
             assistant(false, "m", cron2),
             result("t2", made2),
             assistant(false, "m", del),
+            result("t3", "Deleted."),
             assistant(false, "m", wake),
             assistant(false, "m", agent),
             assistant(false, "m", &format!("{bash},{fg}")),
@@ -713,36 +870,115 @@ mod tests {
         ];
         let s = seen(&lines);
         assert_eq!((s.crons, s.wakeups, s.background, s.unread), (1, 1, 1, 0));
-        // the other cron deleted, the command's notice: nothing open but the wakeup
+        // the other cron deleted, the command's notice as a queued one: nothing open but the wakeup
         let mut more = lines.to_vec();
         more.push(assistant(
             false,
             "m",
             &del.replace("fd429b32", "dc17f722").replace("t3", "t8"),
         ));
-        more.push(notice("t6"));
+        more.push(result("t8", "Deleted."));
+        more.push(r#"{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<tool-use-id>t6</tool-use-id>\n<status>completed</status>\n</task-notification>"}"#.to_owned());
         let s = seen(&more);
         assert_eq!((s.crons, s.wakeups, s.background), (0, 1, 0));
+        // a delete whose result is an error deletes nothing; a delete with no result neither
+        let error = r#"{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","is_error":true,"content":"no such task"}]}}"#;
+        let s = seen(&[
+            assistant(false, "m", cron),
+            result("t1", made),
+            assistant(false, "m", del),
+            error.to_owned(),
+        ]);
+        assert_eq!(s.crons, 1);
+        let s = seen(&[
+            assistant(false, "m", cron),
+            result("t1", made),
+            assistant(false, "m", del),
+        ]);
+        assert_eq!(s.crons, 1);
         // a cron whose result names no id stays open
         let s = seen(&[assistant(false, "m", cron), result("t1", "something else")]);
         assert_eq!(s.crons, 1);
+        // a notice inside a tool's result, or one with no status, ends nothing
+        let inside = result(
+            "t6",
+            "<task-notification><tool-use-id>t6</tool-use-id><status>completed</status></task-notification>",
+        );
+        let s = seen(&[assistant(false, "m", bash), inside]);
+        assert_eq!(s.background, 1);
+        let s = seen(&[
+            assistant(false, "m", bash),
+            notice("t6").replace("<status>completed</status>", ""),
+        ]);
+        assert_eq!(s.background, 1);
+        // a command that went to the background with no flag, by its result's words; a Monitor until its notice
+        let s = seen(&[
+            assistant(false, "m", fg),
+            result(
+                "t7",
+                "Command running in background with ID: b1. Output is being written to: x",
+            ),
+        ]);
+        assert_eq!(s.background, 1);
+        let monitor = r#"{"type":"tool_use","id":"t9","name":"Monitor","input":{"command":"x"}}"#;
+        let s = seen(&[assistant(false, "m", monitor)]);
+        assert_eq!(s.background, 1);
         // a marked line that is no JSON: unread; a last main line that is no JSON: no model
         let s = seen(&[
             assistant(false, "m", ""),
             r#"{"type":"assistant","isSidechain":false,"x":"CronCreate"#.to_owned(),
         ]);
-        assert_eq!((s.unread, s.model.as_deref()), (1, None));
+        assert_eq!((s.unread, s.requested_model.as_deref()), (1, None));
     }
 
-    /// Past MOST_BYTES nothing is said; a line past LINE_MOST is not parsed, and one with a marker counts as unread.
+    /// A sub-agent's file is read into the same count: its cron and its background command, never its model.
+    #[test]
+    fn a_sub_agents_work_is_counted_from_its_own_file() {
+        let root = std::env::temp_dir().join(format!("daneel-restart-sub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sub = root.join("s-1/subagents");
+        std::fs::create_dir_all(&sub).expect("sub");
+        let main = root.join("s-1.jsonl");
+        std::fs::write(&main, assistant(false, "claude-opus-5-6", "") + "\n").expect("main");
+        let s = read_session(&main).expect("read");
+        assert_eq!(
+            (s.crons, s.background, s.requested_model.as_deref()),
+            (0, 0, Some("claude-opus-5-6"))
+        );
+        let cron = r#"{"type":"tool_use","id":"t1","name":"CronCreate","input":{"cron":"1 1 * * *","prompt":"p"}}"#;
+        let bash = r#"{"type":"tool_use","id":"t6","name":"Bash","input":{"command":"sleep 600","run_in_background":true}}"#;
+        std::fs::write(
+            sub.join("agent-a1.jsonl"),
+            assistant(true, "claude-haiku-5-5", &format!("{cron},{bash}")) + "\n",
+        )
+        .expect("agent");
+        std::fs::write(sub.join("other.txt"), "CronCreate").expect("other");
+        let s = read_session(&main).expect("read");
+        assert_eq!(
+            (s.crons, s.background, s.requested_model.as_deref()),
+            (1, 1, Some("claude-opus-5-6"))
+        );
+        std::fs::remove_dir_all(&root).expect("clean");
+    }
+
+    /// Past MOST_BYTES nothing is said; a line past LINE_MOST is not parsed and counts as unread, its marker first or last.
     #[test]
     fn the_bounds_refuse_rather_than_guess() {
-        let long = format!(
-            r#"{{"type":"user","x":"run_in_background {}"}}"#,
-            "a".repeat(LINE_MOST)
-        );
-        let s = seen(&[assistant(false, "m", ""), long]);
-        assert_eq!((s.unread, s.model.as_deref()), (1, Some("m")));
+        for long in [
+            format!(
+                r#"{{"type":"user","x":"run_in_background {}"}}"#,
+                "a".repeat(LINE_MOST)
+            ),
+            format!(
+                r#"{{"x":"{}","y":"run_in_background","type":"assistant"}}"#,
+                "a".repeat(LINE_MOST)
+            ),
+            format!(r#"{{"x":"{}"}}"#, "a".repeat(LINE_MOST)),
+        ] {
+            // what it was is not known, so neither is the last main line: no model from the transcript
+            let s = seen(&[assistant(false, "m", ""), long]);
+            assert_eq!((s.unread, s.requested_model.as_deref()), (1, None));
+        }
         struct Endless;
         impl std::io::Read for Endless {
             fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
@@ -754,9 +990,22 @@ mod tests {
         assert_eq!(read(r), Err(Unreadable::TooBig));
     }
 
+    /// The decision's refusal with no record and the transcript's model `m` (the record's rule for a word, there too).
+    fn no_record_model(m: &str) -> Option<&'static str> {
+        let mut f = good();
+        if let Some(p) = f.pane.as_mut() {
+            p.stop.clear();
+        }
+        if let Some(Ok(s)) = f.transcript.as_mut() {
+            s.requested_model = Some(m.into());
+        }
+        decide(&f).refused
+    }
+
     fn good() -> Facts {
         Facts {
             pane: Some(PaneSaid {
+                command: "claude".into(),
                 state: "idle".into(),
                 session: "s-1".into(),
                 stop: "1 1798560000 s-1 p-7 claude-opus-5-6 low acceptEdits 0 0 1000000".into(),
@@ -765,9 +1014,7 @@ mod tests {
             }),
             transcript: Some(Ok(Seen {
                 requested_model: Some("claude-opus-5-6".into()),
-                model: Some("claude-opus-5-6".into()),
                 effort: Some("low".into()),
-                per_turn_effort: Some("low".into()),
                 mode: Some("acceptEdits".into()),
                 ..Seen::default()
             })),
@@ -844,17 +1091,50 @@ mod tests {
             with(&|f| f.transcript = Some(Err(Unreadable::TooBig))),
             Some("transcript")
         );
-        let seen = |change: &dyn Fn(&mut Seen)| {
+        // with no record of this turn the transcript's counts decide; with one, Claude's own lists alone (a wakeup of last week is gone)
+        let seen = |stale: bool, change: &dyn Fn(&mut Seen)| {
             with(&|f: &mut Facts| {
+                if stale && let Some(p) = f.pane.as_mut() {
+                    p.prompt = "s-1 p-8".into();
+                }
                 if let Some(Ok(s)) = f.transcript.as_mut() {
                     change(s);
                 }
             })
         };
-        assert_eq!(seen(&|s| s.unread = 1), Some("unread"));
-        assert_eq!(seen(&|s| s.crons = 1), Some("crons"));
-        assert_eq!(seen(&|s| s.wakeups = 1), Some("crons"));
-        assert_eq!(seen(&|s| s.background = 1), Some("background"));
+        assert_eq!(seen(true, &|s| s.unread = 1), Some("unread"));
+        assert_eq!(seen(true, &|s| s.crons = 1), Some("crons"));
+        assert_eq!(seen(true, &|s| s.wakeups = 1), Some("crons"));
+        assert_eq!(seen(true, &|s| s.background = 1), Some("background"));
+        for change in [
+            &(|s: &mut Seen| s.unread = 1) as &dyn Fn(&mut Seen),
+            &|s: &mut Seen| s.crons = 1,
+            &|s: &mut Seen| s.wakeups = 1,
+            &|s: &mut Seen| s.background = 1,
+        ] {
+            assert_eq!(seen(false, change), None);
+        }
+        // a crashed Claude: its options and its last screen stay, a shell runs; bwrap only with a conversation
+        assert_eq!(pane(&|p| p.command = "zsh".into()), Some("agent"));
+        assert_eq!(pane(&|p| p.command = "bwrap".into()), None);
+        assert_eq!(
+            pane(&|p| {
+                p.command = "bwrap".into();
+                p.session.clear();
+            }),
+            Some("agent")
+        );
+        // a word that would be read as a flag
+        assert_eq!(
+            pane(&|p| p.stop = p
+                .stop
+                .replace("claude-opus-5-6 low", "claude-opus-5-6 -low")),
+            Some("effort")
+        );
+        assert_eq!(
+            no_record_model("--dangerously-skip-permissions"),
+            Some("model")
+        );
         assert_eq!(
             pane(&|p| p.stop = p.stop.replace(" 0 0 ", " 0 1 ")),
             Some("crons")
@@ -948,9 +1228,15 @@ mod tests {
             record_of("1 1 s-1 p-7 m e", "s-1 p-7", "s-1"),
             Err("bad_record")
         );
-        let p = pane_said("0\t1\tidle\ts-1\t\t\tR\ts-1 p-7\n").expect("pane");
+        let p = pane_said("0\t1\tclaude\tidle\ts-1\t\t\tR\ts-1 p-7\n").expect("pane");
         assert!(!p.dead && p.view && p.state == "idle" && p.stop == "R" && p.prompt == "s-1 p-7");
         assert_eq!(pane_said("0\t1\tidle"), None);
+        // an option with a newline makes a second line: refused whole
+        assert_eq!(pane_said("0\t1\tclaude\tidle\ts-1\t\t\tR\ns-1 p-7\n"), None);
+        assert_eq!(
+            pane_said("0\t1\tclaude\tidle\ts-1\t\t\tR\ts-1 p-7\r\n"),
+            None
+        );
     }
 
     /// One transcript of that name, a plain file, under a project's folder; two, a link, an id that is not one: none.
