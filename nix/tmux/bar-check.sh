@@ -451,8 +451,25 @@ for t in $TMUXES; do
   # with a pane of here active, the tab says that pane's agent, not the view's (the README says so; re-review of R1b: nothing held it)
   tm select-pane -t "$vp" -T 'ask|web'; tm select-pane -t "$sp"; ro=$(tm display -p -t main:v '#{E:@daneel_tab_state}')
   tm set -p -t "$sp" @claude blocked:permission; rs=$(tm display -p -t main:v '#{E:@daneel_tab_state}'); tm set -pu -t "$sp" @claude
+  # Another machine's pane snoozed or in doubt (the service names it by the tab's @daneel_target) marks the tab only while the view is the
+  # active pane: a pane of here that asks beside it keeps its ask's plate (audit of the shown pane: ◷ or the dim mark over its live ask).
+  # Read by the plate's bold ! (the sandbox prints ◷ as _), and by the plates the picture draws (@daneel_gasked); red with the target looked
+  # for on any tab of another machine.
+  tm set -w -t main:v @daneel_target hostb/1-1/7; tm set-environment -gh DANEEL_UNTIL 99999999999; tm select-pane -t "$vp" -T 'ask|web'
+  plate() {
+    case $(tm display -p -t main:v '#{E:window-status-format}') in *'#[bold]!'*) printf p ;; *) printf - ;; esac
+    case $(tm display -p -t main:v '#{E:@daneel_gasked}') in 1) printf g ;; *) printf - ;; esac
+  }
+  sz=; for l in SNOOZED DOUBT; do
+    tm set-environment -gh "DANEEL_$l" ' hostb/1-1/7 '; tm select-pane -t "$vp"; sz="$sz$(plate)"
+    tm select-pane -t "$sp"; tm set -p -t "$sp" @claude blocked:permission; sz="$sz$(plate)"; tm set -pu -t "$sp" @claude
+    tm set-environment -gu "DANEEL_$l"; tm select-pane -t "$vp"; sz="$sz$(plate)"
+  done
+  tm set -wu -t main:v @daneel_target; tm set-environment -gu DANEEL_UNTIL
   tm select-pane -t "$vp" -T ''; tm select-pane -t "$sp"
   [ "$ro/$rs" = /ask ] || { echo "$t: a view tab with a pane of here active, its agent none / asks: $ro/$rs" >&2; exit 1; }
+  # view snoozed, a pane of here asking, nothing named; the same in doubt
+  [ "$sz" = --pgpg--pgpg ] || { echo "$t: a view tab's ask plate, the view snoozed / a pane of here asking / none named, then in doubt: $sz" >&2; exit 1; }
   case "${ra%% *}/${rq%% *}/${rk%% *}/${rb%% *}/${rw%% *}/${rd%% *}/${rn%% *}" in ask/ask/ask/busy/busy/done/) ;; *)
     echo "$t: a view tab's state from its machine: ${ra%% *}/${rq%% *}/${rk%% *}/${rb%% *}/${rw%% *}/${rd%% *}/${rn%% *}" >&2; exit 1 ;; esac
   [ "${rq#* }" = "${ra#* }" ] && [ "${rk#* }" = "${ra#* }" ] && [ "${rw#* }" = "${rb#* }" ] || { echo "$t: a view tab's pill differs for one state's words: blocked:permission $rq / blocked $rk / ask $ra / working $rw / busy $rb" >&2; exit 1; }

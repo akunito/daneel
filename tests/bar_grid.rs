@@ -6137,7 +6137,7 @@ fn a_tabs_private_says_when_its_tab_is_gone() {
 /// here split off in it, `daneel export @W` exports that pane, and the tab menu (prefix u) offers Snooze for it though host-b's pane is
 /// snoozed; with the view's pane active again, the export is host-b's pane and the menu offers Unsnooze. Negatives: with the window's target
 /// taken whichever pane is active, the split's export was host-b's pane; with this machine's pane taken always, the view's export lacked
-/// host-b's words; with the menu's label by the raw target (bar.nix snz), the split's menu said Unsnooze.
+/// host-b's words; with the menu's label by the raw target (bar.nix snz by @daneel_host, not by the view), the split's menu said Unsnooze.
 #[test]
 fn a_view_tabs_own_items_take_the_pane_it_shows() {
     let Some((d, _svc)) = far("tabshown") else {

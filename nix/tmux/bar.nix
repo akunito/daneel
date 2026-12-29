@@ -133,13 +133,13 @@ let
     "#{?#{@daneel_host},${chain state},${chain "#{E:@daneel_tab_word}"}}";
   # A snoozed ask (board Legend "◷ 15 m snoozed"): Daneel's service names it in DANEEL_SNOOZED, this machine's by pane id, another
   # machine's as its tab's @daneel_target (measured on 3.7b and 3.8a: formats in m:'s pattern and in an s/// replacement are expanded).
-  # `snz` for the bar's marks, only while Daneel's line is in date, as the counts are (the tab menu takes `snzShown`).
-  snz = "#{||:#{m:* #{pane_id} *,#{DANEEL_SNOOZED}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_SNOOZED}}}}";
+  # Another machine's only while the view is the tab's active pane, as the pane the tab's state and the menu's action take (own.rs
+  # tab_pane): a split of here asking in a view tab whose pane there was snoozed offered Unsnooze, which did nothing, and drew ◷ over its
+  # live ask (audits). The bar's marks only while Daneel's line is in date, as the counts are (`snoozed`); the tab menu's `snz` as it is.
+  # `view` is looked at only while the list names some pane (askMark, below; `asked` asks the list first too), and only on the tab whose
+  # target the list names: the cheap test before the glob (audit).
+  snz = "#{||:#{m:* #{pane_id} *,#{DANEEL_SNOOZED}},#{&&:#{@daneel_host},#{&&:#{m:* #{@daneel_target} *,#{DANEEL_SNOOZED}},${view}}}}";
   snoozed = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},${snz}}";
-  # The tab menu's Snooze and Unsnooze, by the pane their action takes (own.rs tab_pane): another machine's only while the view is the tab's
-  # active pane (audit: a split of here asking in a view tab whose pane there was snoozed offered Unsnooze, which did nothing). Not the
-  # bar's: its marks stay as measured.
-  snzShown = "#{||:#{m:* #{pane_id} *,#{DANEEL_SNOOZED}},#{&&:${view},#{m:* #{@daneel_target} *,#{DANEEL_SNOOZED}}}}";
   # with nothing snoozed (most of the time: the service pushes it empty then) none of that is looked at: a chain's replacements are all
   # expanded, whichever matches. The snoozed branch by its option (@daneel_s_<look>): a #{?} scans the branch it does not take, which cost
   # as much as the test of DANEEL_DOUBT (checks.tmux-bar's count, 3.8a, 2026-12-26).
@@ -148,8 +148,9 @@ let
   # A pane in doubt (DANEEL_DOUBT, pushed by the service in DANEEL_SNOOZED's form: this machine's by pane id, another machine's as its tab's
   # @daneel_target): its state's mark in the look's dim ink, an ask without its plate. The service names the ended agents' panes there
   # (service.rs ended_panes: by the word each tab draws, its window's, not one pane's); a quiet rule waits until it is measured
-  # (docs/configuration.md). Only while Daneel's line is in date, as the snoozes.
-  doubted = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},#{||:#{m:* #{pane_id} *,#{DANEEL_DOUBT}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_DOUBT}}}}}";
+  # (docs/configuration.md). Only while Daneel's line is in date, as the snoozes, and another machine's only while the view is the active pane,
+  # as `snz`.
+  doubted = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},#{||:#{m:* #{pane_id} *,#{DANEEL_DOUBT}},#{&&:#{@daneel_host},#{&&:#{m:* #{@daneel_target} *,#{DANEEL_DOUBT}},${view}}}}}";
   # the marks without colours, after the look's dim ink
   dimChain = "#{s/^[ #].*z$/x/;s/^askz$/ !/;s/^errorz$/ ✗/;s/^donez$/ ✓/;s/^busyz$/ ⧗/;s/^runsz$/ ▸/;s/^offz$/ ◐/;s/^[^ ].*$/  /:${state}z}";
   # Each look's marks in an option, read with E:, and the same tested against the list in another: a tab pays one test of DANEEL_DOUBT,
@@ -181,7 +182,7 @@ let
   plateGround = "#{?#{@daneel_gplate},#{?#{client_picture},default,${asks}},${asks}}";
   # which tabs' plates the picture draws: asking and not snoozed; not the current one while its ctx chip stands after the mark
   # nor in doubt: its mark is dim, without a plate (read by the layout, not at each frame)
-  asked = "#{?#{&&:#{==:#{E:@daneel_tab_state},ask},#{&&:#{!:${snoozed}},#{!:#{?#{DANEEL_DOUBT},${doubted},0}}}},#{?#{&&:#{window_active},${ctxDraws}},,1},}";
+  asked = "#{?#{&&:#{==:#{E:@daneel_tab_state},ask},#{&&:#{!:#{?#{DANEEL_SNOOZED},${snoozed},0}},#{!:#{?#{DANEEL_DOUBT},${doubted},0}}}},#{?#{&&:#{window_active},${ctxDraws}},,1},}";
   # Ask is a filled plate: it differs in shape and lightness from the rest, not in hue alone.
   # bar.pill.style: the group's colour on a tab of a group (neutral: not at all), or no ends at all (bare)
   styleIs = w: "#{==:${pushed "PILL_STYLE" "bar.pill.style"},${w}}";
@@ -731,7 +732,7 @@ let
     # needs the service to keep that option in every window. Left out where the menu is short, as Peek.
     ''"#{?${short tabNeed},,Private: not for the reviewer}" P { run-shell -b "DANEEL_CLIENT='#{client_name}' TMUX_PANE= ${program} private #{DANEEL_TAB} on >/dev/null 2>&1 || :" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
-    ''"${at 7 pView "#{?${ofTab (is "ask")},,-}#{?${ofTab snzShown},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}#{?${ofTab (is "ask")},, · it does not ask}"}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${ofTab snzShown},unsnooze,snooze} #{DANEEL_TAB} >/dev/null 2>&1 || :" } ${rule}''
+    ''"${at 7 pView "#{?${ofTab (is "ask")},,-}#{?${ofTab snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}#{?${ofTab (is "ask")},, · it does not ask}"}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${ofTab snz},unsnooze,snooze} #{DANEEL_TAB} >/dev/null 2>&1 || :" } ${rule}''
     # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), where this one was:
     # display-menu -t @W shows nothing for a window that is not the current one (measured on 3.7b and 3.8a), and a click may be on any
     # tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab, argv_for). Export as ▸: the formats into export.dir.
