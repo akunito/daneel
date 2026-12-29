@@ -2510,6 +2510,9 @@ save_filter_restored() {
 	tmux set-option -g @daneel_views_restored "$now" 2>/dev/null || exit 0
 	have=$(tmux list-panes -a -f "#{m/r:$VIEW_COMMAND,#{pane_start_command}}" -F "#{pane_start_command}" 2>/dev/null)
 	default=$(tmux show-options -gv default-command 2>/dev/null)
+	# a pane made with no command of its own has default-command as its start command, as tmux prints one argument (tmux_word); tmux takes
+	# the session's (spawn.c), this the global one: a session's own default-command leaves the view a tab of its own
+	quoted=$(tmux_word "$default")
 	shell=$(tmux show-options -gv default-shell 2>/dev/null)
 	shell=${shell##*/}
 	# none without the step at pre-restore-all (an install of before): then a view's pane beside one of here becomes a tab of its own
@@ -2643,6 +2646,31 @@ save_filter_restoring() {
 	exit 0
 }
 
+# One argument as tmux prints it in #{pane_start_command}: args_escape (arguments.c) and utf8_strvis (utf8.c) of 3.8a, read in its source and
+# measured: in double quotes where it has a blank or one of #';${}% (" escaped, and $ before a letter, _ or {), else in single quotes where
+# it has a "; \ doubled; a leading ~ as \~ outside single quotes; one such character alone as \C. Not done, all unmatched (the view then
+# comes back as a tab of its own): a control character (tmux: \t, \n, octal), invalid or zero-width UTF-8 (octal), and on macOS a $ before
+# a byte its isalpha may take for a letter (not measured).
+tmux_word() {
+	case $1 in
+	[\#\'\;\$\{\}%\"~])
+		printf '\\%s' "$1"
+		return 0
+		;;
+	esac
+	w=$(printf '%s\n' "$1" | LC_ALL=C sed 's/\\/\\\\/g')
+	case $1 in
+	*[\ \#\'\;\$\{\}%]*)
+		w=$(printf '%s\n' "$w" | LC_ALL=C sed 's/"/\\"/g; s/\$\([A-Za-z_{]\)/\\$\1/g')
+		case $w in '~'*) w=\\$w ;; esac
+		printf '"%s"' "$w"
+		;;
+	*\"*) printf "'%s'" "$w" ;;
+	'~'*) printf '\\%s' "$w" ;;
+	*) printf '%s' "$w" ;;
+	esac
+}
+
 # the pane resurrect made at a view's place: made by this restore (a pane number above the one before it), no command of its own (or the
 # default-command), a shell running
 restore_placeholder() {
@@ -2653,7 +2681,7 @@ restore_placeholder() {
 	case $id$from in *[!0-9]*) return 1 ;; esac
 	[ -n "$from" ] && [ "$id" -gt "$from" ] || return 1
 	start=${info%|*}
-	[ -z "$start" ] || [ "$start" = "$default" ] || return 1
+	[ -z "$start" ] || [ "$start" = "$default" ] || [ "$start" = "$quoted" ] || return 1
 	case ${info##*|} in "$shell" | sh | bash | zsh | dash | fish | ksh | mksh | tcsh | csh | yash | nu | xonsh | elvish) return 0 ;; esac
 	return 1
 }

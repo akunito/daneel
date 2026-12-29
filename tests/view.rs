@@ -2241,6 +2241,79 @@ fn a_view_tab_comes_back_after_a_restart() {
     assert_eq!(view_count(&t.here), 5);
 }
 
+/// A view beside a pane of here comes back in its own place whatever the server's default-command: resurrect makes the pane at the view's
+/// place with none of its own, so tmux takes default-command as its start command and prints it as tmux escapes an argument (measured on
+/// 3.8a: `"/bin/sh -l"` with its quotes, `\` `"` and a `$` before a name escaped inside them), never equal to the option's text where
+/// it has a blank. The pane then stayed an empty shell and the view went to a tab of its own, one more at each restart. Red with the
+/// option's text compared alone, and with every $ escaped.
+#[test]
+fn a_view_beside_a_pane_of_here_comes_back_in_its_place_whatever_the_default_command() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vdefault", AGENT);
+    let daneel = stand_in(&t.here);
+    t.here.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:5",
+        &daneel,
+        "view",
+        "host-b",
+        "4-5",
+        "6",
+    ]);
+    t.here
+        .ok(&["set-option", "-w", "-t", "lab:5", "@daneel_host", "host-b"]);
+    t.here.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "lab:5",
+        "@daneel_target",
+        "host-b/4-5/6",
+    ]);
+    t.here.ok(&[
+        "split-window",
+        "-d",
+        "-t",
+        "lab:5",
+        "printf 'here\\n'; exec cat",
+    ]);
+    let Some(_) = resurrect_save(&t.here, &t.agent, true) else {
+        return;
+    };
+    // tmux's quotes; its \" \${ and \\ in them, and a $0 as it is (agent tmux_word); none; no default-command
+    for default in [
+        "/bin/sh -l",
+        "/bin/sh -c \"exec /bin/sh\" $0 ${HOME}x\\y",
+        "/bin/sh",
+        "",
+    ] {
+        restart(&t.here);
+        t.here.ok(&["set-option", "-g", "default-command", default]);
+        resurrect_restore(&t.here, &t.agent);
+        let windows = t.here.ok(&[
+            "list-windows",
+            "-a",
+            "-F",
+            "#{session_name}:#{window_index} #{window_panes} #{@daneel_host}",
+        ]);
+        assert_eq!(view_count(&t.here), 1, "{default:?}: {windows}");
+        assert!(
+            windows.lines().any(|l| l == "lab:5 2 host-b"),
+            "{default:?}: the view in its window, beside the pane of here: {windows}"
+        );
+        assert_eq!(
+            windows.lines().count(),
+            2,
+            "{default:?}: no tab of its own: {windows}"
+        );
+        shows(&t.here, "lab:5.0", "SHOWS view host-b 4-5 6 RO=0");
+    }
+}
+
 /// A record line is taken only whole and in its form: what it says never reaches a tmux format or a shell, nor makes a tab of what is not a
 /// view, nor goes over a pane of the person's. A save with no view tab leaves a record without views, so that an older one brings back nothing.
 #[test]
