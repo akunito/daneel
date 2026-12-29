@@ -35,6 +35,8 @@ pub struct Seen {
     pub background: usize,
     /// A line too long or not JSON among those that may hold a marker: what it said is not known.
     pub unread: usize,
+    /// The latest time (Unix seconds) of an assistant line with a tool call, in any of the files; `i64::MAX` where one's time cannot be read.
+    pub last_tool_at: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -81,8 +83,8 @@ pub struct Reader {
     seen: Seen,
     total: u64,
     last_main: Option<Vec<u8>>,
-    /// CronCreate's tool_use id and the cron id its result names.
-    crons: Vec<(String, Option<String>)>,
+    /// CronCreate's tool_use id, whether its result came, and the cron id it names (a result with none: a cron not known, counted).
+    crons: Vec<(String, bool, Option<String>)>,
     /// CronDelete's tool_use id and the cron id it names; the ids whose delete's result was no error.
     deleting: Vec<(String, String)>,
     deleted: Vec<String>,
@@ -137,7 +139,7 @@ impl Reader {
             // a result names its call only by id: a line that names a cron call's id still waiting for its result is read too
             let pending = |id: &str| !id.is_empty() && has(&self.line, id.as_bytes());
             if !MARKERS.iter().any(|m| has(&self.line, m))
-                && !self.crons.iter().any(|(t, c)| c.is_none() && pending(t))
+                && !self.crons.iter().any(|(t, came, _)| !came && pending(t))
                 && !self.deleting.iter().any(|(t, _)| pending(t))
             {
                 continue;
@@ -186,6 +188,10 @@ impl Reader {
             if main && v.get("isSidechain").and_then(|x| x.as_bool()) == Some(false) {
                 self.last_main = Some(self.line.clone());
             }
+            if content.iter().any(|b| s(b.get("type")) == Some("tool_use")) {
+                let at = s(v.get("timestamp")).and_then(unix_of).unwrap_or(i64::MAX);
+                self.seen.last_tool_at = self.seen.last_tool_at.max(Some(at));
+            }
             for b in content {
                 if s(b.get("type")) != Some("tool_use") {
                     continue;
@@ -193,7 +199,7 @@ impl Reader {
                 let id = s(b.get("id")).unwrap_or("").to_owned();
                 let input = b.get("input");
                 match s(b.get("name")).unwrap_or("") {
-                    "CronCreate" => self.crons.push((id, None)),
+                    "CronCreate" => self.crons.push((id, false, None)),
                     "ScheduleWakeup" => self.seen.wakeups += 1,
                     "CronDelete" => {
                         if let Some(c) = s(input.and_then(|i| i.get("id"))) {
@@ -227,15 +233,24 @@ impl Reader {
             };
             let error = b.get("is_error").and_then(|x| x.as_bool()) == Some(true);
             let text = result_text(b.get("content"));
-            if let Some(slot) = self.crons.iter_mut().find(|(t, _)| t == tool) {
-                slot.1 = if error {
-                    None
+            // a create that failed made no cron; a delete is looked at once, its result is not looked for again
+            if let Some(at) = self
+                .crons
+                .iter()
+                .position(|(t, came, _)| !came && t == tool)
+            {
+                if error {
+                    self.crons.swap_remove(at);
                 } else {
-                    text.as_deref().and_then(cron_id)
-                };
+                    let id = text.as_deref().and_then(cron_id);
+                    self.crons[at] = (tool.to_owned(), true, id);
+                }
             }
-            if !error && let Some((_, c)) = self.deleting.iter().find(|(t, _)| t == tool) {
-                self.deleted.push(c.clone());
+            if let Some(at) = self.deleting.iter().position(|(t, _)| t == tool) {
+                let (_, c) = self.deleting.swap_remove(at);
+                if !error {
+                    self.deleted.push(c);
+                }
             }
             // a command sent to the background with no flag (Ctrl+B, not measured) says it so in its result, as a flagged one does
             if !error
@@ -271,7 +286,12 @@ impl Reader {
     /// A notice ends the background start its `<tool-use-id>` names: only a text that begins with the notice and says a `<status>`.
     fn notice(&mut self, t: &str) {
         let t = t.trim_start();
-        if !t.starts_with(NOTICE) || !t.contains("<status>") {
+        // a final status only (a Monitor's events may come as notices too, while it runs): `completed` measured; the others as Claude Code
+        // names an end, not measured
+        let fin = ["completed", "failed", "killed", "stopped"]
+            .iter()
+            .any(|w| t.contains(&format!("<status>{w}</status>")));
+        if !t.starts_with(NOTICE) || !fin {
             return;
         }
         let mut rest = t;
@@ -288,7 +308,7 @@ impl Reader {
         self.seen.crons = self
             .crons
             .iter()
-            .filter(|(_, c)| !c.as_ref().is_some_and(|c| deleted.contains(c)))
+            .filter(|(_, _, c)| !c.as_ref().is_some_and(|c| deleted.contains(c)))
             .count();
         self.seen.background = self
             .background
@@ -304,6 +324,40 @@ impl Reader {
         }
         self.seen
     }
+}
+
+/// `2026-12-29T17:51:43.426Z` (the transcripts' `timestamp`, UTC: measured on 2.1.354) as Unix seconds; anything else is None.
+pub fn unix_of(t: &str) -> Option<i64> {
+    let b = t.as_bytes();
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+        || !t.ends_with('Z')
+    {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
+    let (y, m, d, hh, mm, ss) = (
+        n(0..4)?,
+        n(5..7)?,
+        n(8..10)?,
+        n(11..13)?,
+        n(14..16)?,
+        n(17..19)?,
+    );
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    // days from the civil date (Howard Hinnant's algorithm)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146_097 + doe - 719_468) * 86_400 + hh * 3600 + mm * 60 + ss)
 }
 
 /// A field's string, if it is one.
@@ -348,6 +402,8 @@ pub struct PaneSaid {
     pub view: bool,
     /// `#{pane_current_command}`: the foreground program's name.
     pub command: String,
+    /// `#{window_id}`, `@N`: the pane may have been moved to another window since the poll.
+    pub window: String,
     pub state: String,
     pub session: String,
     pub opencode: String,
@@ -360,7 +416,7 @@ pub struct PaneSaid {
 /// count of fields, one with a newline a second line: `pane_said` refuses the whole answer either way.
 pub fn pane_format() -> String {
     format!(
-        "#{{pane_dead}}\t#{{?{},1,0}}\t#{{pane_current_command}}\t#{{@claude}}\t#{{@claude_session}}\t#{{@opencode_session}}\t#{{@daneel_moving}}\t#{{@daneel_stop}}\t#{{@daneel_prompt}}",
+        "#{{pane_dead}}\t#{{?{},1,0}}\t#{{pane_current_command}}\t#{{window_id}}\t#{{@claude}}\t#{{@claude_session}}\t#{{@opencode_session}}\t#{{@daneel_moving}}\t#{{@daneel_stop}}\t#{{@daneel_prompt}}",
         crate::own::VIEW_PANE
     )
 }
@@ -376,6 +432,7 @@ pub fn pane_said(line: &str) -> Option<PaneSaid> {
         dead,
         view,
         command,
+        window,
         state,
         session,
         opencode,
@@ -390,6 +447,7 @@ pub fn pane_said(line: &str) -> Option<PaneSaid> {
         dead: dead == "1",
         view: view == "1",
         command: command.to_owned(),
+        window: window.to_owned(),
         state: state.to_owned(),
         session: session.to_owned(),
         opencode: opencode.to_owned(),
@@ -436,6 +494,8 @@ pub fn input_of(screen: &str) -> Input {
 /// A turn's record on the pane (`@daneel_stop`, the agent's prompt hook), taken only where it is this conversation's and of its last prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
+    /// When the hook wrote it (Unix seconds).
+    pub at: i64,
     pub model: String,
     pub effort: String,
     pub mode: String,
@@ -449,7 +509,7 @@ pub fn record_of(stop: &str, prompt: &str, session: &str) -> Result<Record, &'st
         return Err("no_record");
     }
     let w: Vec<&str> = stop.split(' ').collect();
-    let [one, _at, s, pid, model, effort, mode, bg, crons, _window] = w[..] else {
+    let [one, at, s, pid, model, effort, mode, bg, crons, _window] = w[..] else {
         return Err("bad_record");
     };
     if one != "1" {
@@ -460,6 +520,7 @@ pub fn record_of(stop: &str, prompt: &str, session: &str) -> Result<Record, &'st
     }
     let n = |x: &str| x.parse::<u32>().map_err(|_| "bad_record");
     Ok(Record {
+        at: at.parse().map_err(|_| "bad_record")?,
         model: model.to_owned(),
         effort: effort.to_owned(),
         mode: mode.to_owned(),
@@ -607,10 +668,17 @@ pub fn decide(f: &Facts) -> Decision {
             Input::Unknown => "not seen".into(),
         },
     );
-    let record = record_of(&p.stop, &p.prompt, &p.session);
     let seen = match &f.transcript {
         Some(Ok(s)) => Some(s),
         _ => None,
+    };
+    // a turn that no prompt started (a cron's, a notice's: whether they fire UserPromptSubmit is not measured) and that wrote no Stop (Esc)
+    // leaves the record looking like this turn's: a tool call after it in the transcript says it is not
+    let record = match record_of(&p.stop, &p.prompt, &p.session) {
+        Ok(r) if seen.is_some_and(|s| s.last_tool_at.is_some_and(|t| t > r.at)) => {
+            Err("a tool call after it")
+        }
+        r => r,
     };
     check(
         &mut d,
@@ -716,6 +784,10 @@ pub fn transcript_of(projects: &std::path::Path, session: &str) -> Option<std::p
 /// settings.json's `model` beside `projects` (its parent is Claude's folder), if it is a string; at most 1 MiB is read.
 pub fn settings_model(projects: &std::path::Path) -> Option<String> {
     let f = projects.parent()?.join("settings.json");
+    // a plain file only: opening a fifo would wait for a writer, and hold the checks' one thread
+    if !std::fs::symlink_metadata(&f).ok()?.is_file() {
+        return None;
+    }
     let mut b = Vec::new();
     std::fs::File::open(f)
         .ok()?
@@ -753,8 +825,9 @@ pub fn gather(config: &daneel_core::config::Config, pane: u32) -> Facts {
         std::fs::symlink_metadata(p)
             .map_or_else(|e| e.kind() != std::io::ErrorKind::NotFound, |_| true)
     };
-    f.held = !crate::private::id_ok(&session)
-        || crate::terminal::state_path(crate::roles::HELD_DIR)
+    // a session id that is not one: its transcript is not looked for, and that check refuses
+    f.held = crate::private::id_ok(&session)
+        && crate::terminal::state_path(crate::roles::HELD_DIR)
             .is_none_or(|d| there(d.join(&session)));
     f.stopped = crate::terminal::state_path(STOP_FILE).is_none_or(there);
     if let Some(projects) = crate::usage::projects() {
@@ -929,6 +1002,49 @@ mod tests {
             r#"{"type":"assistant","isSidechain":false,"x":"CronCreate"#.to_owned(),
         ]);
         assert_eq!((s.unread, s.requested_model.as_deref()), (1, None));
+    }
+
+    /// What the re-audit asked for: a notice ends a task only with a final status; one in an attachment does; a create that failed made no
+    /// cron; a tool call's time is read from its line, and one that cannot be read is taken as the latest.
+    #[test]
+    fn a_task_ends_only_by_its_final_notice_and_a_failed_create_makes_no_cron() {
+        let bash = r#"{"type":"tool_use","id":"t6","name":"Bash","input":{"command":"sleep 600","run_in_background":true}}"#;
+        let s = seen(&[
+            assistant(false, "m", bash),
+            notice("t6").replace("completed", "running"),
+        ]);
+        assert_eq!(s.background, 1);
+        for end in ["completed", "failed", "killed", "stopped"] {
+            let s = seen(&[
+                assistant(false, "m", bash),
+                notice("t6").replace("completed", end),
+            ]);
+            assert_eq!(s.background, 0, "{end}");
+        }
+        let attachment = r#"{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>\n<tool-use-id>t6</tool-use-id>\n<status>completed</status>\n</task-notification>"}}"#;
+        let s = seen(&[assistant(false, "m", bash), attachment.to_owned()]);
+        assert_eq!(s.background, 0);
+        let cron = r#"{"type":"tool_use","id":"t1","name":"CronCreate","input":{"cron":"1 1 * * *","prompt":"p"}}"#;
+        let error = r#"{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"bad cron"}]}}"#;
+        let s = seen(&[assistant(false, "m", cron), error.to_owned()]);
+        assert_eq!(s.crons, 0);
+        assert_eq!(unix_of("2026-12-29T17:51:43.426Z"), Some(1_798_566_703));
+        assert_eq!(unix_of("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(unix_of("2024-02-29T12:00:00.5Z"), Some(1_709_208_000));
+        for bad in [
+            "2026-12-29 17:51:43Z",
+            "2026-13-29T17:51:43Z",
+            "2026-12-29T17:51:43",
+            "x",
+        ] {
+            assert_eq!(unix_of(bad), None, "{bad}");
+        }
+        let at = |t: &str| {
+            seen(&[format!(r#"{{"type":"assistant","isSidechain":false,"timestamp":"{t}","requestedModel":"m","effort":"low","message":{{"content":[{bash}]}}}}"#)]).last_tool_at
+        };
+        assert_eq!(at("2026-12-29T17:51:43.426Z"), Some(1_798_566_703));
+        assert_eq!(at("soon"), Some(i64::MAX));
+        assert_eq!(seen(&[assistant(false, "m", "")]).last_tool_at, None);
     }
 
     /// A sub-agent's file is read into the same count: its cron and its background command, never its model.
@@ -1187,6 +1303,24 @@ mod tests {
             d.checks
         );
         assert_eq!(d.refused, None);
+        // a tool call after this turn's record (a turn no prompt started, stopped with Esc): the record is not taken, the transcript decides
+        let late = |at: i64, crons: usize| {
+            let mut f = good();
+            if let Some(Ok(s)) = f.transcript.as_mut() {
+                s.last_tool_at = Some(at);
+                s.crons = crons;
+            }
+            decide(&f)
+        };
+        assert_eq!(late(1_798_560_000, 1).refused, None);
+        let d = late(1_798_560_001, 1);
+        assert_eq!(d.refused, Some("crons"), "{:?}", d.checks);
+        assert!(
+            d.checks
+                .contains(&("record", "a tool call after it".to_owned())),
+            "{:?}",
+            d.checks
+        );
     }
 
     #[test]
@@ -1228,13 +1362,16 @@ mod tests {
             record_of("1 1 s-1 p-7 m e", "s-1 p-7", "s-1"),
             Err("bad_record")
         );
-        let p = pane_said("0\t1\tclaude\tidle\ts-1\t\t\tR\ts-1 p-7\n").expect("pane");
+        let p = pane_said("0\t1\tclaude\t@3\tidle\ts-1\t\t\tR\ts-1 p-7\n").expect("pane");
         assert!(!p.dead && p.view && p.state == "idle" && p.stop == "R" && p.prompt == "s-1 p-7");
         assert_eq!(pane_said("0\t1\tidle"), None);
         // an option with a newline makes a second line: refused whole
-        assert_eq!(pane_said("0\t1\tclaude\tidle\ts-1\t\t\tR\ns-1 p-7\n"), None);
         assert_eq!(
-            pane_said("0\t1\tclaude\tidle\ts-1\t\t\tR\ts-1 p-7\r\n"),
+            pane_said("0\t1\tclaude\t@3\tidle\ts-1\t\t\tR\ns-1 p-7\n"),
+            None
+        );
+        assert_eq!(
+            pane_said("0\t1\tclaude\t@3\tidle\ts-1\t\t\tR\ts-1 p-7\r\n"),
             None
         );
     }

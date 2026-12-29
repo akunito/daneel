@@ -3682,7 +3682,7 @@ fn restart_in(
     toasting: &Toasting,
     args: &str,
     asker: Option<u32>,
-) -> Result<(u32, String), String> {
+) -> Result<(u32, String, u32), String> {
     let f: Vec<&str> = args.split(' ').collect();
     let [host, pane, pid, at] = f[..] else {
         return Err("ERR usage\n".into());
@@ -3740,7 +3740,7 @@ fn restart_in(
     if private {
         return Err("ERR private\n".into());
     }
-    Ok((pane, p.claude_session))
+    Ok((pane, p.claude_session, p.window_id))
 }
 
 /// One restart's checks at a time: a transcript of days is read whole, and the socket's loop answers one peer at a time, so they run on a
@@ -3749,9 +3749,14 @@ static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 /// `ok`, then `check NAME<TAB>SAID`, `give FLAG<TAB>WORD`, `refused NAME` lines, on facts read now; `ERR changed` where the pane's
 /// conversation is not the one whose privacy was judged on the poll. It changes nothing (the restart itself is the next step).
-fn restart_checks(config: &Config, pane: u32, polled: &str) -> String {
+fn restart_checks(config: &Config, pane: u32, polled: &str, window: u32) -> String {
     let facts = crate::restart::gather(config, pane);
-    if facts.pane.as_ref().is_some_and(|p| p.session != polled) {
+    // the conversation and the window whose privacy was judged (a pane joined into a private tab keeps its conversation)
+    if facts
+        .pane
+        .as_ref()
+        .is_some_and(|p| p.session != polled || p.window != format!("@{window}"))
+    {
         return "ERR changed\n".into();
     }
     let d = crate::restart::decide(&facts);
@@ -4445,26 +4450,34 @@ fn answer(
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
             let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
-            let (pane, polled) = match restart_in(config, hosts, states, toasting, rest, asker) {
-                Ok(go) => go,
-                Err(said) => return peer.write_all(said.as_bytes()),
-            };
-            if RESTARTING.swap(true, std::sync::atomic::Ordering::AcqRel) {
-                return peer.write_all(b"ERR busy\n");
-            }
-            let config = config.clone();
-            // the client waits 30 s for it; a peer gone meanwhile is its own problem
+            let (pane, polled, window) =
+                match restart_in(config, hosts, states, toasting, rest, asker) {
+                    Ok(go) => go,
+                    Err(said) => return peer.write_all(said.as_bytes()),
+                };
+            // what can fail before the flag is taken: a flag taken and left would refuse every later restart until the service restarts
             peer.set_write_timeout(Some(Duration::from_secs(30)))?;
             let mut told = peer.try_clone()?;
+            if RESTARTING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                return told.write_all(b"ERR busy\n");
+            }
+            let config = config.clone();
             let spawned = std::thread::Builder::new()
                 .name("restart".into())
                 .spawn(move || {
-                    let said = restart_checks(&config, pane, &polled);
-                    RESTARTING.store(false, std::sync::atomic::Ordering::Release);
+                    // given back however the thread ends (an unwinding panic in a test build too)
+                    struct Free;
+                    impl Drop for Free {
+                        fn drop(&mut self) {
+                            RESTARTING.store(false, std::sync::atomic::Ordering::Release);
+                        }
+                    }
+                    let _free = Free;
+                    let said = restart_checks(&config, pane, &polled, window);
                     drop(peer.write_all(said.as_bytes()));
                 });
             if spawned.is_err() {
-                // no thread left: the caller is told, and the next one may try
+                // no thread left: the closure is dropped unrun, and the flag given back here; the caller is told
                 RESTARTING.store(false, std::sync::atomic::Ordering::Release);
                 return told.write_all(b"ERR busy\n");
             }
