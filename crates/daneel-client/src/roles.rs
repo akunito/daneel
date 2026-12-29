@@ -156,6 +156,11 @@ impl Conv {
         }
     }
 
+    /// Its id, as a pane's option holds it.
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
     pub(crate) fn text(&self) -> String {
         format!("{}:{}", if self.claude { 'c' } else { 'o' }, self.id)
     }

@@ -173,7 +173,7 @@ crate::texts! {
     /// settings: whether the report names each session's window
     INBOX_REPORT_WINDOW = "whether the inbox report names each session's window (what its name says goes to the server)";
     /// settings: the one conversation whose pane may store a review on an open ask (daneel review)
-    ASKS_REVIEWER = "the conversation id (Claude Code or OpenCode) whose pane may store a review on an open ask with daneel review: a note shown beside the ask, never an answer to it";
+    ASKS_REVIEWER = "the conversation id (Claude Code or OpenCode) whose pane may store a review on an open ask with daneel review, or role:NAME, the holder of that role of one holder: a note shown beside the ask, never an answer to it";
     /// settings: what an unset asks.reviewer amounts to
     ASKS_REVIEWER_UNSET = "none: no review is kept";
     /// settings: the groups whose panes' asks the reviewer does not see (daneel asks says only how many)

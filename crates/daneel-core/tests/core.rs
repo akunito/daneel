@@ -146,6 +146,26 @@ fn private_groups_are_a_setting() {
 
 /// roles.<name>: a table a role, its name a group name, sorted by name; mark, holders, texts and hold checked, refused never cleaned.
 #[test]
+fn the_reviewer_may_be_a_role_of_one_holder() {
+    let with = |reviewer: &str| {
+        cfg(&format!(
+            r#"{{"asks":{{"reviewer":"{reviewer}"}},"roles":{{"lead":{{"holders":"one"}},"many":{{}}}}}}"#
+        ))
+    };
+    assert_eq!(
+        with("role:lead").expect("valid").asks_reviewer.as_deref(),
+        Some("role:lead")
+    );
+    for bad in ["role:many", "role:nope", "role:", "role:lead "] {
+        let e = with(bad).expect_err(bad);
+        assert_eq!(e.path.as_deref(), Some("asks.reviewer"), "{bad}");
+    }
+    // without the roles table it names nothing
+    assert!(cfg(r#"{"asks":{"reviewer":"role:lead"}}"#).is_err());
+    assert!(with("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3").is_ok());
+}
+
+#[test]
 fn roles_are_a_setting() {
     use daneel_core::config::{RoleDef, valid_mark, valid_role_text};
     assert!(cfg("{}").expect("valid").roles.is_empty());

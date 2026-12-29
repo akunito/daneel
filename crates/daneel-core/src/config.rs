@@ -601,10 +601,10 @@ fn build(tree: &Value) -> Result<Config, Error> {
     let a = t.table("asks")?;
     a.only(&keys::under("asks"))?;
     let asks_reviewer = a.str("reviewer")?.filter(|c| *c != "none");
-    if asks_reviewer.is_some_and(|c| !valid_conversation(c)) {
+    if asks_reviewer.is_some_and(|c| c.strip_prefix("role:").is_none() && !valid_conversation(c)) {
         return Err(invalid(
             "asks.reviewer",
-            "must be a conversation id: 1 to 128 of a-z, A-Z, 0-9, ., - and _, or none",
+            "must be a conversation id: 1 to 128 of a-z, A-Z, 0-9, ., - and _, role:NAME of a role of one holder, or none",
         ));
     }
     let asks_reviewer = asks_reviewer.map(str::to_owned);
@@ -631,6 +631,17 @@ fn build(tree: &Value) -> Result<Config, Error> {
     };
 
     let roles = roles(&t.table("roles")?)?;
+    // role:NAME: whoever holds that role, which must be one of one holder (a role of many would make several reviewers)
+    if let Some(name) = asks_reviewer
+        .as_deref()
+        .and_then(|r| r.strip_prefix("role:"))
+        && !roles.iter().any(|d| d.name == name && d.one)
+    {
+        return Err(invalid(
+            "asks.reviewer",
+            &format!("role:{name} names no role of one holder (roles.{name}.holders = \"one\")"),
+        ));
+    }
 
     let l = t.table("log")?;
     l.only(&keys::under("log"))?;

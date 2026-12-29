@@ -38,7 +38,7 @@ pub enum Kind {
     Url,
     /// A list of machines, each a `hosts.<name>` once.
     Names,
-    /// A conversation id of Claude Code or OpenCode (`config::valid_conversation`), or `none`.
+    /// A conversation id of Claude Code or OpenCode (`config::valid_conversation`), `role:NAME` (asks.reviewer: a role of one holder), or `none`.
     Conversation,
     /// A list of group names (`config::valid_group`), each once.
     Groups,
