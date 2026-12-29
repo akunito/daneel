@@ -1,0 +1,91 @@
+ daneel  3 selected · esc ends it · 2 hosts                                you are on host-a ◆  esc |
+ /  filter by host, project, state or group:NAME                                       all  ! ✗ ✓ ⧗ |
+────────────────────────────────────────────────────────────────────────────────────────────────────|
+ NEED YOU · asks, errors, done · oldest first in each · snoozed last                                |
+  ! host-a 4 front   asks permission · claude                                             ▸web  now |
+ ▌✓ host-a 1 api     done · claude                                                      ▸infra  now |
+  ✓ host-a 5 docs    done · claude                                                        ▸web  now |
+                                                                                                    |
+ ▾ infra · host-a, host-b · 1 in NEED YOU                                                     ✓1 ⧗2 |
+◆▌⧗ host-a 2 deploy  /srv/example/ops    claude                                                 now |
+       host-a · /srv/example/ops · claude · last output now                                         |
+ ▌⧗ host-b 3 db      /srv/example/db     claude                                                 now |
+ ▾ web · host-a · 2 in NEED YOU                                                               !1 ✓1 |
+ host-a ● here · in no group                                                                     ⧗1 |
+  ⧗ 6 notes   /srv/example/notes  claude                                                        now |
+ host-b ● · in no group                                                                             |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+────────────────────────────────────────────────────────────────────────────────────────────────────|
+ preview · host-a 2 deploy · last 6 lines                                                           |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+ ⏎ open   x seen   z snooze   / filter   ! state   ? keys   ←→ hosts                                |
+
+abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccddddddeeaaaaaa|
+fgfhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhfjjjjjfkflfmfnf|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+fppppppppqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffff|
+ffkfrrrrrrfrrrrrrrffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffssssffqqqf|
+fpmfrrrrrrfrrrrrffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffttttttffqqqf|
+ffmfrrrrrrfrrrrrrfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffssssffqqqf|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ftfuuuuuqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffmmfnnf|
+vvwxyyyyyyxxxxxxxxxxxyyyyyyyyyyyyyyyyxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyx|
+fffffffqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffff|
+fqnfqqqqqqfffffffffffqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+fsfzzzqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffkffmmf|
+frrrrrrfmfqqqqfqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffnnf|
+ffnfffffffffffqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+frrrrrrfmfqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+ABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA|
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA|
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA|
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA|
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA|
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA|
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA|
+hChiiiihhhChiiiihhhChiiiiiihhhChiiiiiihhhChiiiiihhhChiiiihhhCChiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#211b30 bold
+e: fg=#c49bff bg=#211b30
+f: fg=#c9d1dc bg=#171b23
+g: fg=#c49bff bg=#171b23 bold
+h: fg=#c9d1dc bg=#1b2029
+i: fg=#949dad bg=#1b2029
+j: fg=#14181f bg=#82aaff bold
+k: fg=#14181f bg=#ff9e64 bold
+l: fg=#f27a80 bg=#171b23
+m: fg=#8fd18b bg=#171b23
+n: fg=#e6c07b bg=#171b23
+o: fg=#2f3644 bg=#171b23
+p: fg=#c49bff bg=#171b23
+q: fg=#949dad bg=#171b23
+r: fg=#c9d1dc bg=#171b23 bold
+s: fg=#ff9ec4 bg=#171b23
+t: fg=#7fd4d9 bg=#171b23
+u: fg=#7fd4d9 bg=#171b23 bold
+v: fg=#c49bff bg=#2a3242
+w: fg=#e6c07b bg=#2a3242
+x: fg=#c9d1dc bg=#2a3242
+y: fg=#949dad bg=#2a3242
+z: fg=#ff9ec4 bg=#171b23 bold
+A: fg=#c9d1dc bg=#12151c
+B: fg=#949dad bg=#12151c
+C: fg=#c9d1dc bg=#1b2029 bold

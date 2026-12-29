@@ -176,6 +176,27 @@ pub const SCENES: &[Scene] = &[
         answer: REMOTE,
         keys: &[],
     },
+    // `A`: from front, chosen, every row down to the cursor's (deploy), an open folder's line taking none of its own; C-a: every row of the
+    // cursor's section, infra's, its row in NEED YOU (api) too
+    grouped(
+        "groups-range-100x30",
+        100,
+        30,
+        &["a", "Down", "Down", "Down", "Down", "A"],
+    ),
+    grouped(
+        "groups-section-100x30",
+        100,
+        30,
+        &["Down", "Down", "Down", "Down", "C-a"],
+    ),
+    // Esc ends the selection first: the filter typed after it stays, narrowing the list, and the panel is open
+    grouped(
+        "groups-esc-100x30",
+        100,
+        30,
+        &["a", "/", "o", "p", "s", "Enter", "Escape"],
+    ),
     // last of the groups' scenes: in tmux the fold is kept in this desktop's looks, for the scenes after it too
     grouped(
         "groups-folded-100x24",

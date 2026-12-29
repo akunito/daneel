@@ -872,6 +872,42 @@ fn the_bar_is_its_golden_frame_in_every_form() {
         let got = daneel_lab::frame_text(rows[40 - status..].iter().map(Vec::as_slice));
         daneel_lab::check_golden(&format!("grid-{form}-120"), &got);
     }
+    // 45 columns, the side form: cells at least bar.cell_min (24) wide, so one a line, each group's name in its side column; room for all
+    // seven lines
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_BAR_GROUPS", "side"]);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_ROWS_MAX", "8"]);
+    d.size(45, 40);
+    lay_out(&d);
+    let mut last = String::new();
+    daneel_lab::until(
+        "a screen of 45 columns that stays",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(150),
+        || {
+            let seen = d.out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+            let text = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+            // laid out for 45 columns: the hosts line has no room for the keys' hints that 120 does (a layout of 120 drawn into the narrow
+            // client keeps them)
+            let narrow =
+                !text.contains("prefix g") && text.contains("▾ api") && text.contains("▾ web");
+            if seen == last && narrow && !text.contains("00:") {
+                return Ok(());
+            }
+            last = seen;
+            Err("still changing".to_owned())
+        },
+    );
+    let status: usize = d
+        .here
+        .ok(&["display-message", "-p", "#{status}"])
+        .trim()
+        .parse()
+        .expect("lines");
+    let rows = daneel_lab::parse_capture(&last, 45, 40);
+    let got = daneel_lab::frame_text(rows[40 - status..].iter().map(Vec::as_slice));
+    daneel_lab::check_golden("grid-side-45", &got);
 }
 
 /// The terminal's answer to tmux's kitty graphics query typed in (the feature), and laid out until the client has the bar's picture.

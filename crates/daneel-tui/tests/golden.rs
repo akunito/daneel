@@ -27,7 +27,15 @@ fn key(name: &str) -> Key {
         "Tab" => Key::Tab,
         "Enter" => Key::Enter,
         "PageDown" => Key::PageDown,
-        n => Key::Char(n.chars().next().expect("a character")),
+        "Escape" => Key::Esc,
+        "C-a" => Key::Ctrl('a'),
+        n => {
+            let mut c = n.chars();
+            let one = c.next().expect("a character");
+            // a name this list does not know would be its first letter
+            assert!(c.next().is_none(), "no such key name: {n}");
+            Key::Char(one)
+        }
     }
 }
 
@@ -47,15 +55,29 @@ const PALETTES: [(&str, usize, usize, &str); 4] = [
     ("palette-small-40x8", 40, 8, "host"),
 ];
 
+/// The palette over a desk whose sessions are in groups: `group:` finds each of them.
+const GROUP_PALETTES: [(&str, usize, usize, &str); 1] =
+    [("palette-groups-120x30", 120, 30, "group:")];
+
 /// Drawn by tests/golden_light.rs, in a process of its own.
 const LIGHT_FRAMES: [&str; 2] = ["palette-light-120x30", "rename-light-120"];
 /// Drawn by tests/golden_modes.rs (no colour, ascii glyphs), in a process of its own.
 const MODE_FRAMES: [&str; 2] = ["rename-nocolour-120", "panel-ascii-64x24"];
 /// The tab bar as tmux draws it, by tests/bar_grid.rs on the real configuration.
-const GRID_FRAMES: [&str; 3] = ["grid-side-120", "grid-header-120", "grid-off-120"];
+const GRID_FRAMES: [&str; 4] = [
+    "grid-side-120",
+    "grid-header-120",
+    "grid-off-120",
+    "grid-side-45",
+];
 
 /// One used today, often; the bar's keys as the dotfiles bind them.
 fn palette() -> daneel_tui::Palette {
+    palette_of(scenes::HOSTS)
+}
+
+/// `palette` over that answer of the service.
+fn palette_of(answer: &str) -> daneel_tui::Palette {
     let uses = daneel_tui::Uses::parse("panel.show 9 1799999000\n");
     let keys = vec![
         ("a".to_owned(), "client.next"),
@@ -64,7 +86,7 @@ fn palette() -> daneel_tui::Palette {
     let mut p =
         daneel_tui::Palette::new(uses, keys, Some("host-a".to_owned()), None, 1_800_000_000);
     let Some(daneel_client::panel::Answer::Hosts(h)) =
-        from_wire(&daneel_json::parse(scenes::HOSTS).expect("JSON"))
+        from_wire(&daneel_json::parse(answer).expect("JSON"))
     else {
         panic!("hosts");
     };
@@ -99,8 +121,12 @@ fn the_palette_keeps_its_way_out() {
 }
 
 fn palette_frames() {
-    for (name, w, h, typed) in PALETTES {
-        let mut p = palette();
+    let all = PALETTES
+        .iter()
+        .map(|f| (scenes::HOSTS, f))
+        .chain(GROUP_PALETTES.iter().map(|f| (scenes::GROUPS, f)));
+    for (answer, &(name, w, h, typed)) in all {
+        let mut p = palette_of(answer);
         for c in typed.chars() {
             p.key(Key::Char(c));
         }
@@ -435,6 +461,7 @@ fn every_scene_is_drawn_as_it_should() {
         .chain(RENAMES.iter().map(|r| r.0))
         .chain(ONLY_HOST.iter().map(|r| r.0))
         .chain(PALETTES.iter().map(|r| r.0))
+        .chain(GROUP_PALETTES.iter().map(|r| r.0))
         .chain(SETTINGS.iter().map(|r| r.0))
         .chain(LIGHT_FRAMES)
         .chain(MODE_FRAMES)
