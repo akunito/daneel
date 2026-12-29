@@ -2480,6 +2480,9 @@ prompt_hook_verb() {
 			set +f
 			# SELinux's ls marks a file with a context `.`, macOS's one with an extended attribute `@`; an ACL's `+` could open it to others
 			case ${1-} in -rw------- | -rw-------. | -rw-------@) [ "${3-}" != "$(id -u)" ] || ph_texts=$(cat "$ph_tf" 2>/dev/null) ;; esac
+			# macOS prints `@` and then never `+`: an ACL there shows only in `ls -le`, as lines of its own
+			# shellcheck disable=SC2012 # as above
+			if [ "${1-}" = -rw-------@ ] && [ "$(ls -led "$ph_tf" 2>/dev/null | wc -l | tr -d ' ')" != 1 ]; then ph_texts=; fi
 		fi
 	fi
 	# without this machine's texts nothing is told and nothing marked told: the roles are told once the file is there
@@ -2502,7 +2505,18 @@ prompt_hook_verb() {
 			# without jq the payload as it came (one line of JSON; the reader takes its prompt), its first 40000 bytes: 50 of them stay under the
 			# reader's cap of a file (roles.rs held_in)
 			ph_kept=$ph_text
-			[ -n "$ph_jq" ] || ph_kept=$(printf '%s\n' "$ph_in" | head -n 1 | cut -b 1-40000)
+			if [ -z "$ph_jq" ]; then
+				# one line of 40000 bytes at most, or a stand-in that is JSON (a cut one is not, and would never be shown though counted)
+				if (
+					LC_ALL=C
+					case $ph_in in *"$NL"*) exit 1 ;; esac
+					[ ${#ph_in} -le 40000 ]
+				); then
+					ph_kept=$ph_in
+				else
+					ph_kept='"(a payload of more than 40000 bytes, or of several lines: not kept without jq)"'
+				fi
+			fi
 			if [ -n "$ph_heldf" ] && (umask 077 && mkdir -p "${ph_heldf%/*}") 2>/dev/null; then
 				(
 					umask 077

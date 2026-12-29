@@ -497,7 +497,14 @@ impl Roles {
         now: i64,
     ) -> Result<(Moved, u64), Full> {
         let one = on && defs.iter().any(|d| d.name == role && d.one);
-        // what is so already changes nothing (a double click): its stamp stays, so the session is not told it again
+        // a person's set, so already or not: from now on a pane entry of it more than a day ahead is written over (`to_write`)
+        let new_here = self.set_here.len() < MOST
+            && !self.set_here.iter().any(|(c, r)| c == conv && r == role);
+        if new_here {
+            self.set_here.push((conv.clone(), role.to_owned()));
+        }
+        // what is so already changes no record (a double click): its stamp stays, so the session is not told it again; the first such set of
+        // a run looks at its panes again all the same, for an entry far ahead there (short look: an off over a pinned !NAME stayed)
         let already = self
             .list
             .iter()
@@ -510,6 +517,10 @@ impl Roles {
                     .iter()
                     .all(|r| r.role != role || !r.on || r.conv == *conv))
         {
+            if new_here {
+                self.generation += 1;
+                return Ok((vec![conv.clone()], stamp));
+            }
             return Ok((Vec::new(), stamp));
         }
         let beat = self
@@ -520,10 +531,6 @@ impl Roles {
             .max()
             .unwrap_or(0);
         let stamp = now_ms.max(beat).min(STAMP_MOST);
-        if self.set_here.len() < MOST && !self.set_here.iter().any(|(c, r)| c == conv && r == role)
-        {
-            self.set_here.push((conv.clone(), role.to_owned()));
-        }
         self.merge(defs, conv, role, on, stamp, now)
             .map(|moved| (moved, stamp))
     }
@@ -1014,6 +1021,26 @@ mod tests {
         assert_eq!(
             Roles::default().to_write(&d, &c("x"), &format!("c:x%{far}+lead%{far}+paused"), N, no),
             None
+        );
+        // an off already so, set off again by a person: its panes are looked at again, and the far entry written over
+        let mut again = Roles::default();
+        again.merge(&d, &c("x"), "lead", false, 5, 0).unwrap();
+        assert_eq!(
+            again.to_write(&d, &c("x"), &format!("c:x%{far}!lead"), N, no),
+            None
+        );
+        let g = again.generation();
+        let (moved, _) = again.set(&d, &c("x"), "lead", false, N, 0).unwrap();
+        assert_eq!(moved, vec![c("x")]);
+        assert!(again.generation() > g);
+        assert_eq!(
+            again.to_write(&d, &c("x"), &format!("c:x%{far}!lead"), N, no),
+            Some(Some("c:x%5-lead".to_owned()))
+        );
+        // and a second such set is a double click again
+        assert_eq!(
+            again.set(&d, &c("x"), "lead", false, N, 0).unwrap().0,
+            Vec::<Conv>::new()
         );
         let mut merged = Roles::default();
         merged.merge(&d, &c("x"), "lead", true, 5, 0).unwrap();

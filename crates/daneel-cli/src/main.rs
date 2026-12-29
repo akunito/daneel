@@ -3920,7 +3920,7 @@ fn role_held() -> Output {
             .chars()
             // a control character, or one that draws nothing or turns the text (zero widths, bidi): `?`, so the person sees it is there
             .map(|c| {
-                let hidden = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+                let hidden = matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}');
                 if (c.is_control() && c != '\n') || hidden { '?' } else { c }
             })
             .collect::<String>()

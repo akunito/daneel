@@ -6585,6 +6585,20 @@ fn prompt_hook_passes_a_held_sessions_prompt_typed_through_a_client() {
     outer.press_when("lab:0", "hook-ready", &["z"]);
     std::thread::sleep(std::time::Duration::from_secs(4)); // sleep: the key must be older than the hook's 2 s; nothing to wait for
     assert!(hook(&typed).1.contains("block"), "a key 4 s ago");
+    // a read-only client of the pane (View only, a Peek): its key reaches nothing, and counts for nothing
+    let ro = start("hook-ro");
+    ro.ok(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        "lab:0",
+        &format!("exec env -u TMUX {tmux} -S {} attach -r -t lab", s.sock()),
+    ]);
+    s.wait(&["list-clients", "-F", "#{client_readonly}"], |o| {
+        o.lines().any(|l| l == "1")
+    });
+    ro.press_when("lab:0", "hook-ready", &["w"]);
+    assert!(hook(&typed).1.contains("block"), "a read-only client's key");
 }
 
 /// A frozen tmux server holds the hook up no longer than its own limit (2 s a call): it gives up and the prompt passes, even on a pane that

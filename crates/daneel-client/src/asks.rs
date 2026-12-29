@@ -219,8 +219,21 @@ pub fn caller_from(server_var: Option<&str>, pane_var: Option<&str>) -> Option<(
 /// service then requires the pane to be an ancestor of the asking process, by the socket's peer pid (service.rs `asked_from_pane`). A process
 /// of this user can still set a pane's conversation option, and one that runs in the reviewer's pane is the reviewer's. The hard limit does not
 /// rest on either: a review reaches no pane.
+#[cfg(test)]
 pub(crate) fn not_reviewer(
     reviewer: Option<&str>,
+    here: Option<&Reply>,
+    caller: Option<(u32, u32)>,
+) -> Option<&'static str> {
+    not_reviewer_by(reviewer, None, here, caller)
+}
+
+/// `not_reviewer`, with the reviewer's whole conversation where asks.reviewer names a role (`holder`): a pane carries it as a role's
+/// holder is found (`Conv::holds`: OpenCode's id wins), never by an id a pane keeps beside another conversation (short look: a stale
+/// `@claude_session` under OpenCode).
+pub(crate) fn not_reviewer_by(
+    reviewer: Option<&str>,
+    holder: Option<&crate::roles::Conv>,
     here: Option<&Reply>,
     caller: Option<(u32, u32)>,
 ) -> Option<&'static str> {
@@ -236,7 +249,10 @@ pub(crate) fn not_reviewer(
     let Some(p) = r.panes.iter().find(|p| p.pane_id == pane) else {
         return Some("unknown");
     };
-    let carries = |q: &Pane| q.claude_session == reviewer || q.opencode_session == reviewer;
+    let carries = |q: &Pane| match holder {
+        Some(h) => h.holds(q),
+        None => q.claude_session == reviewer || q.opencode_session == reviewer,
+    };
     if !carries(p) {
         return Some("other");
     }
@@ -1703,6 +1719,33 @@ mod tests {
         ] {
             assert_eq!(caller_from(server, pane), None, "{server:?} {pane:?}");
         }
+    }
+
+    /// A role's holder as reviewer: by its whole conversation, as a role's holder is found (OpenCode's id wins), so a pane that still keeps the
+    /// holder's Claude id beside an OpenCode conversation is not the reviewer's; the holder's own pane is.
+    #[test]
+    fn a_roles_reviewer_is_its_whole_conversation() {
+        const R: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let holder = crate::roles::Conv::parse(&format!("c:{R}")).expect("conv");
+        let mut mine = pane(3, "idle");
+        mine.claude_session = R.into();
+        let mut stale = pane(4, "idle");
+        stale.claude_session = R.into();
+        stale.opencode_session = "ses_9x".into();
+        let here = reply(7, vec![mine, stale]);
+        assert_eq!(
+            not_reviewer_by(Some(R), Some(&holder), Some(&here), Some((7, 3))),
+            None
+        );
+        assert_eq!(
+            not_reviewer_by(Some(R), Some(&holder), Some(&here), Some((7, 4))),
+            Some("other")
+        );
+        // by id alone the stale pane would be a second reviewer
+        assert_eq!(
+            not_reviewer(Some(R), Some(&here), Some((7, 3))),
+            Some("twice")
+        );
     }
 
     /// The reviewer's pane is the one of this machine's latest answer that carries the conversation; anything else is refused, with why.

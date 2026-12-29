@@ -3537,17 +3537,13 @@ thread_local! {
     static TEST_PANE_PID: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
-/// `daneel review`'s request after its header: `HOST PANE CALLER_PID CALLER_PANE TEXT` (`-` for a caller not known; the text to the end of
-/// the line). Kept only from the reviewer's pane (asks.rs `not_reviewer`, against this machine's latest answer) on an open ask, with a text
-/// that `review_refused` passes. It writes the ask inbox's memory and file and the log's `ask.review` (host and pane, never the text), and
-/// nothing else: no pane, no program.
-/// The conversation id of `role`'s holder when it is sure to be the only one (`confirmed` and shown on no pane for another conversation),
+/// The conversation of `role`'s holder when it is sure to be the only one (`confirmed`, and shown on no pane for another conversation),
 /// for asks.reviewer = role:NAME; under the roles' lock, then roles_read's (never under a host's state).
-fn role_reviewer(toasting: &Toasting, role: &str) -> Option<String> {
+fn role_reviewer(toasting: &Toasting, role: &str) -> Option<crate::roles::Conv> {
     let roles = lock(&toasting.roles);
     let read = lock(&toasting.roles_read);
     let (c, t) = roles.holders(role).into_iter().next()?;
-    (roles.confirmed(t) && !shown_elsewhere(&read, role, &c)).then(|| c.id().to_owned())
+    (roles.confirmed(t) && !shown_elsewhere(&read, role, &c)).then_some(c)
 }
 
 /// Whether a pane read last still shows `role` on for another conversation than `conv`: its write off failed, or is still to come.
@@ -3558,6 +3554,10 @@ fn shown_elsewhere(read: &RolesRead, role: &str, conv: &crate::roles::Conv) -> b
     })
 }
 
+/// `daneel review`'s request after its header: `HOST PANE CALLER_PID CALLER_PANE TEXT` (`-` for a caller not known; the text to the end of
+/// the line). Kept only from the reviewer's pane (asks.rs `not_reviewer`, against this machine's latest answer) on an open ask, with a text
+/// that `review_refused` passes. It writes the ask inbox's memory and file and the log's `ask.review` (host and pane, never the text), and
+/// nothing else: no pane, no program.
 fn review_in(
     config: &Config,
     hosts: &[&Host],
@@ -3583,24 +3583,25 @@ fn review_in(
     let caller = pid.parse::<u32>().ok().zip(at.parse::<u32>().ok());
     // asks.reviewer = role:NAME: the conversation of that role's holder, confirmed only (not while another machine may hold it still)
     let by_role;
-    let reviewer = match config.asks_reviewer.as_deref() {
+    let (reviewer, holder) = match config.asks_reviewer.as_deref() {
         Some(r) => match r.strip_prefix("role:") {
             Some(name) => {
                 by_role = role_reviewer(toasting, name);
-                match by_role.as_deref() {
-                    Some(id) => Some(id),
+                match &by_role {
+                    Some(c) => (Some(c.id()), Some(c)),
                     None => return "ERR not_reviewer no_holder\n",
                 }
             }
-            None => Some(r),
+            None => (Some(r), None),
         },
-        None => None,
+        None => (None, None),
     };
     // this machine's latest answer, under its state's lock alone: the inbox's is taken after it is let go
     let refused = {
         let here = hosts.iter().position(|h| h.local).map(|i| lock(&states[i]));
-        crate::asks::not_reviewer(
+        crate::asks::not_reviewer_by(
             reviewer,
+            holder,
             here.as_ref().and_then(|s| s.last.as_ref()).map(|(r, _)| r),
             caller,
         )
@@ -7995,7 +7996,12 @@ mod tests {
         let listed = || role_list(&config, &[&far], &states, &toasting);
         assert!(listed().contains("\t1\n"), "{}", listed());
         // asks.reviewer = role:lead: its confirmed holder's conversation; none for a role nobody holds
-        assert_eq!(role_reviewer(&toasting, "lead").as_deref(), Some("c-new"));
+        assert_eq!(
+            role_reviewer(&toasting, "lead")
+                .as_ref()
+                .map(crate::roles::Conv::id),
+            Some("c-new")
+        );
         assert_eq!(role_reviewer(&toasting, "nobody"), None);
         // a pane still says the older holder has it (its write off failed): every host asked, and still not confirmed
         let r = reply("snapshot6,role", &format!("c:c-old%{old}+lead"), &v6);

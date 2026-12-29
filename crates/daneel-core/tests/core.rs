@@ -144,7 +144,7 @@ fn private_groups_are_a_setting() {
     assert!(!daneel_core::config::valid_group(&"a".repeat(25)));
 }
 
-/// roles.<name>: a table a role, its name a group name, sorted by name; mark, holders, texts and hold checked, refused never cleaned.
+/// asks.reviewer = "role:NAME": a role of one holder of the configuration, and nothing else of that form.
 #[test]
 fn the_reviewer_may_be_a_role_of_one_holder() {
     let with = |reviewer: &str| {
@@ -165,6 +165,7 @@ fn the_reviewer_may_be_a_role_of_one_holder() {
     assert!(with("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3").is_ok());
 }
 
+/// roles.<name>: a table a role, its name a group name, sorted by name; mark, holders, texts and hold checked, refused never cleaned.
 #[test]
 fn roles_are_a_setting() {
     use daneel_core::config::{RoleDef, valid_mark, valid_role_text};
