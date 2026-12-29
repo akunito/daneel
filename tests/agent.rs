@@ -5390,6 +5390,179 @@ fn move_works_counts_what_ends_with_claude_and_a_new_one_refuses_the_end() {
 
 /// Move's close-moved: the tab a move left closes only under that move's mark, as the window's only pane, dead (or running nothing under
 /// its shell), its session id empty or that one; else it is left, its mark and remain-on-exit given back.
+/// restart-pane: only under that restart's mark, over the session's own pane (id empty or that id), and only a dead pane: respawned with the
+/// words as its argv (no shell between), the mark gone and remain-on-exit the pane's own again; a pane that runs, or another's mark, is
+/// left (its mark given back where it was ours); a word that ends with `;`, or holds a newline, refused before tmux is asked.
+#[test]
+fn restart_pane_respawns_only_its_own_dead_pane() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-rstpane");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    s.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    s.ok(&["new-window", "-t", "lab:1", "true"]);
+    s.ok(&["new-window", "-t", "lab:2", "sleep 600"]);
+    let pane_of = |w: &str| {
+        s.ok(&["display-message", "-p", "-t", w, "#{pane_id}"])
+            .trim()
+            .trim_start_matches('%')
+            .to_owned()
+    };
+    let (dead, live) = (pane_of("lab:1.0"), pane_of("lab:2.0"));
+    let opt = |p: &str, o: &str| {
+        s.ok(&["show-options", "-pqv", "-t", &format!("%{p}"), o])
+            .trim()
+            .to_owned()
+    };
+    daneel_lab::until(
+        "the first pane is dead",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let d = s.ok(&[
+                "display-message",
+                "-p",
+                "-t",
+                &format!("%{dead}"),
+                "#{pane_dead}",
+            ]);
+            if d.trim() == "1" { Ok(()) } else { Err(d) }
+        },
+    );
+    for p in [&dead, &live] {
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "@daneel_moving",
+            "nonce0005:1:off",
+        ]);
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "remain-on-exit",
+            "on",
+        ]);
+    }
+    let out = s.root().join("respawned");
+    let words = [
+        "/bin/sh",
+        "-c",
+        "echo \"$0 $1\" >\"$2\"; exec sleep 600",
+        "one",
+        "two words",
+        out.to_str().expect("utf-8"),
+    ];
+    let verb = |p: &str, nonce: &str, w: &[&str]| {
+        let mut a = vec!["restart-pane", id, p, SID, nonce];
+        a.extend_from_slice(w);
+        mark(s.sock(), &a)
+    };
+    // bad words: refused before tmux
+    for bad in ["a;", "a\nb", "a\rb", ""] {
+        let (rc, _) = verb(&dead, "nonce0005", &["/bin/sh", bad]);
+        assert_eq!(rc, Some(2), "{bad:?}");
+    }
+    assert_eq!(opt(&dead, "@daneel_moving"), "nonce0005:1:off");
+    // another restart's nonce: left, its mark kept
+    assert_eq!(
+        verb(&dead, "nonce0006", &words),
+        (Some(0), "NO not_ours\n".into())
+    );
+    assert_eq!(opt(&dead, "@daneel_moving"), "nonce0005:1:off");
+    // another session's id on it: left, the mark given back
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{dead}"),
+        "@claude_session",
+        "00000000-0000-4000-8000-000000000000",
+    ]);
+    assert_eq!(
+        verb(&dead, "nonce0005", &words),
+        (Some(0), "NO not_that_session\n".into())
+    );
+    assert_eq!(
+        (
+            opt(&dead, "@daneel_moving").as_str(),
+            opt(&dead, "remain-on-exit").as_str()
+        ),
+        ("", "off")
+    );
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{dead}"),
+        "@claude_session",
+        SID,
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{dead}"),
+        "@daneel_moving",
+        "nonce0005:1:off",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{dead}"),
+        "remain-on-exit",
+        "on",
+    ]);
+    // a pane that runs: left, the mark given back, nothing respawned
+    assert_eq!(
+        verb(&live, "nonce0005", &words),
+        (Some(0), "NO running\n".into())
+    );
+    assert_eq!(opt(&live, "@daneel_moving"), "");
+    assert!(!out.exists());
+    // its own dead pane: respawned with the words as they are, the mark gone, remain-on-exit its own
+    assert_eq!(
+        verb(&dead, "nonce0005", &words),
+        (Some(0), "OK respawned\n".into())
+    );
+    let said = daneel_lab::until(
+        "the respawned command runs",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || std::fs::read_to_string(&out).map_err(|e| e.to_string()),
+    );
+    assert_eq!(said, "one two words\n");
+    assert_eq!(
+        (
+            opt(&dead, "@daneel_moving").as_str(),
+            opt(&dead, "remain-on-exit").as_str()
+        ),
+        ("", "off")
+    );
+    assert_eq!(
+        s.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("%{dead}"),
+            "#{pane_dead}"
+        ])
+        .trim(),
+        "0"
+    );
+    // again: the mark is gone, so it is no longer ours
+    assert_eq!(
+        verb(&dead, "nonce0005", &words),
+        (Some(0), "NO not_ours\n".into())
+    );
+}
+
 #[test]
 fn close_moved_closes_only_the_tab_its_move_left() {
     if !tmux_present() {
