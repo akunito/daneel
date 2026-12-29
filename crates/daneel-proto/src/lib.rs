@@ -108,7 +108,8 @@ pub const QUESTION_FIELD: &str = "@claude_q";
 /// `snapshot6`'s and `snapshot7`'s field after snapshot5's question (always empty in snapshot6, which is snapshot4's and this: no question's text
 /// leaves the host for a client that does not show it): the pane's roles, `@daneel_roles` as the client services write it (daneel-client
 /// roles.rs: the conversation, then names, on or off and times; never a text). At most ROLES_MOST cells (tmux's `=`), ROLES_CUT after it when it
-/// was longer, control characters as `%`: the client takes a value only whole, by its rules, and a cut or a control character makes it no value.
+/// was longer, control characters as `%`: the client takes a value only whole, by its rules, and a cut makes it no value; a control character,
+/// as `%`, splits the value where it is, and what comes of that is a value anything that can set the option could write as well (audit).
 pub const ROLES_FIELD: &str = "@daneel_roles";
 
 /// The most of a pane's roles that is sent, in cells: twice what a client service writes (2048 bytes), so that what it wrote is never cut.

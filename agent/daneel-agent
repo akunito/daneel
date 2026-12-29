@@ -1654,9 +1654,15 @@ role_verb() {
 	case $1 in '' | *[!0-9-]*) fail bad_server 2 ;; esac
 	case $2 in '' | *[!0-9]*) fail bad_pane 2 ;; esac
 	case $3 in c:* | o:*) ;; *) fail bad_conversation 2 ;; esac
-	id=${3#??}
-	case $id in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*) fail bad_conversation 2 ;; esac
-	[ ${#id} -le 64 ] || fail bad_conversation 2
+	# bytes, as name_ok: a range in another locale takes more than ASCII, and ${#id} counts characters
+	if ! (
+		LC_ALL=C
+		id=${3#??}
+		case $id in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*) exit 1 ;; esac
+		[ ${#id} -le 64 ]
+	); then
+		fail bad_conversation 2
+	fi
 	if [ "$4" != - ]; then
 		case $4 in "$3%"*) ;; *) fail bad_value 2 ;; esac
 		# a final `;` ends set-option's command (measured on 3.8a); a role's name never ends with one

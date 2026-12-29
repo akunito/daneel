@@ -572,6 +572,58 @@ mod snapshot_tests {
         );
     }
 
+    /// An agent that offers snapshot6 and snapshot7 (the panes' roles): snapshot6 without the questions wanted, snapshot7 with them; put back to
+    /// one without them, the refused one falls to snapshot4 in the same poll, whose answer's offer drops snapshot7 too. Negative: an agent offering only
+    /// snapshot5 is never asked either.
+    #[test]
+    fn an_agent_that_offers_the_roles_snapshots_is_asked_them() {
+        let old = std::sync::Mutex::new(Verbs::default());
+        let asked = RefCell::new(Vec::new());
+        let seven = "hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5,snapshot6,snapshot7";
+        let five = "hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5";
+        let poll = |verbs: &std::sync::Mutex<Verbs>,
+                    questions: bool,
+                    offers: &'static str,
+                    refuses: bool| {
+            let r = snapshot_with(verbs, "host-a", questions, |verb| {
+                asked.borrow_mut().push(verb.to_owned());
+                if refuses && matches!(verb, "snapshot6" | "snapshot7") {
+                    return refused();
+                }
+                reply(offers)
+            });
+            assert!(r.is_ok());
+        };
+        for questions in [false, false, true, false] {
+            poll(&old, questions, seven, false);
+        }
+        assert_eq!(
+            *asked.borrow(),
+            ["snapshot2", "snapshot6", "snapshot7", "snapshot6"]
+        );
+        asked.borrow_mut().clear();
+        poll(&old, false, five, true);
+        poll(&old, true, five, true);
+        poll(&old, false, five, true);
+        assert_eq!(
+            *asked.borrow(),
+            ["snapshot6", "snapshot4", "snapshot5", "snapshot4"]
+        );
+        let only5 = std::sync::Mutex::new(Verbs::default());
+        asked.borrow_mut().clear();
+        for questions in [false, true, false, true] {
+            poll(&only5, questions, five, false);
+        }
+        assert!(
+            !asked
+                .borrow()
+                .iter()
+                .any(|v| v == "snapshot6" || v == "snapshot7"),
+            "{:?}",
+            asked.borrow()
+        );
+    }
+
     /// Without the questions wanted, an agent that offers snapshot5 is asked snapshot4; wanted from one poll on, snapshot5 at that poll, and back.
     #[test]
     fn snapshot5_is_asked_only_for_wanted_questions() {

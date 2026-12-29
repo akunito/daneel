@@ -295,6 +295,8 @@ fn frozen_server_is_given_up_on() {
         "snapshot3",
         "snapshot4",
         "snapshot5",
+        "snapshot6",
+        "snapshot7",
     ] {
         kill("-STOP");
         let t = std::time::Instant::now();
@@ -450,6 +452,14 @@ fn forced_command_allows_only_the_verbs() {
             forced(shell, &format!("daneel-agent snapshot5 {NONCE}")),
             Ok(1)
         );
+        // and each pane's roles: names, on or off and times
+        for verb in ["snapshot6", "snapshot7"] {
+            assert_eq!(
+                forced(shell, &format!("daneel-agent {verb} {NONCE}")),
+                Ok(1),
+                "{verb}"
+            );
+        }
         assert_eq!(
             forced(shell, &format!("'/opt/a b/agent' hello {NONCE}")),
             Ok(0)
@@ -2119,14 +2129,20 @@ fn role_sets_a_panes_roles_only_where_it_holds_that_conversation() {
         (Some(0), "OK set\n".into())
     );
     assert_eq!(shown(), "|");
+    // another server, a pane that is not there: a real value, and nothing moves (the server's id is in the condition)
     assert_eq!(
-        mark(s.sock(), &["role", "1-1", &pane, "o:ses_x", "-"]),
+        mark(
+            s.sock(),
+            &["role", "1-1", &pane, "o:ses_x", "o:ses_x%9+lead"]
+        ),
         (Some(20), String::new())
     );
+    assert_eq!(shown(), "|");
     assert_eq!(
-        mark(s.sock(), &["role", id, "999", "o:ses_x", "-"]),
+        mark(s.sock(), &["role", id, "999", "o:ses_x", "o:ses_x%9+lead"]),
         (Some(21), String::new())
     );
+    assert_eq!(shown(), "|");
     assert_eq!(
         mark("/nonexistent/sock", &["role", id, &pane, "o:ses_x", "-"]),
         (Some(22), String::new())
@@ -2181,6 +2197,18 @@ fn seen_and_rename_take_only_their_shapes() {
         (&["role", "1-1", "0", "c:", "-"], "bad_conversation"),
         (&["role", "1-1", "0", "c:-abc", "-"], "bad_conversation"),
         (&["role", "1-1", "0", "c:a b", "-"], "bad_conversation"),
+        // bytes, whatever the caller's locale: a letter outside ASCII, and 33 two-byte ones (66 bytes, 33 characters)
+        (&["role", "1-1", "0", "c:ab\u{e9}", "-"], "bad_conversation"),
+        (
+            &[
+                "role",
+                "1-1",
+                "0",
+                &format!("c:a{}", "\u{e9}".repeat(33)),
+                "-",
+            ],
+            "bad_conversation",
+        ),
         (
             &["role", "1-1", "0", &format!("c:{}", "a".repeat(65)), "-"],
             "bad_conversation",

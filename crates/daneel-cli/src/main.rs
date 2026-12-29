@@ -4030,16 +4030,22 @@ fn role_set(
         runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
     let var = |k: &str| std::env::var(k).ok();
     let caller = daneel_client::role_caller(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
-    daneel_client::role_now(c, &runtime, caller, (host, server, pane), role, on)?;
+    let reached = daneel_client::role_now(c, &runtime, caller, (host, server, pane), role, on)?;
     let word = if on { "on" } else { "off" };
+    let note = if reached {
+        ""
+    } else {
+        " (kept; that pane shows it once its machine's agent takes roles: not a streamed one, not one of before)"
+    };
     Ok(Output::ok(
-        format!("{host} {server} {pane} {role} {word}\n"),
+        format!("{host} {server} {pane} {role} {word}{note}\n"),
         Value::object([
             ("host", Value::from(host)),
             ("server", Value::from(server)),
             ("pane", Value::Int(i64::from(pane))),
             ("role", Value::from(role)),
             ("on", Value::Bool(on)),
+            ("reached", Value::Bool(reached)),
         ]),
     ))
 }
