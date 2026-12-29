@@ -350,16 +350,47 @@ fn snapshot2_lines_add_a_dead_pane_and_the_start_flag() {
     assert_eq!(more(&["1", "1"]), (Some((true, Some(true))), 0));
     assert_eq!(more(&["0", "0"]), (Some((false, Some(false))), 0));
     assert_eq!(more(&["0", "1"]), (Some((false, Some(true))), 0));
-    // the negatives: one field more alone, six more (three are snapshot3's, four snapshot4's, five snapshot5's), a flag of another form
+    // the negatives: one field more alone, six more with a flag that is none (three are snapshot3's, four snapshot4's, five snapshot5's, six
+    // snapshot6's), a flag of another form
     for bad in [
         &["1"][..],
-        &["1", "1", "1", "x", "1", "y"],
+        &["1", "1", "x", "x", "1", "y"],
         &["2", "0"],
         &["0", "x"],
         &["", "1"],
     ] {
         assert_eq!(more(bad), (None, 1), "{bad:?}");
     }
+}
+
+/// `snapshot6`'s and `snapshot7`'s P lines: snapshot5's and the pane's roles, as they came (the client takes them by its own rules), `Some("")`
+/// for none; before snapshot6, `None`: not said. Seven fields more is no record.
+#[test]
+fn snapshot6_lines_add_the_roles() {
+    let roles = |extra: &[&str]| {
+        let l = format!("P{N}\u{1f}{}\n", [&GOOD[..], extra].concat().join("\u{1f}"));
+        let mut r = read(format!("{HEAD}{l}END {N}\n").as_bytes()).expect("parses");
+        (r.panes.pop().map(|p| (p.question, p.roles)), r.rejected)
+    };
+    assert_eq!(roles(&["0", "1", "-", ""]), (Some((None, None)), 0));
+    assert_eq!(roles(&["0", "1", "-", "", ""]), (Some((None, None)), 0));
+    assert_eq!(
+        roles(&["0", "1", "-", "", "", ""]),
+        (Some((None, Some(String::new()))), 0)
+    );
+    assert_eq!(
+        roles(&["0", "1", "-", "", "", "c:abc%17+lead%18-my role"]),
+        (Some((None, Some("c:abc%17+lead%18-my role".into()))), 0)
+    );
+    // as it came: a cut's mark or a `%` that stood for a control character stays, for the client to refuse
+    assert_eq!(
+        roles(&["0", "1", "-", "", "Allow it?", "c:abc%17+le%ad\u{1}"]),
+        (
+            Some((Some("Allow it?".into()), Some("c:abc%17+le%ad\u{1}".into()))),
+            0
+        )
+    );
+    assert_eq!(roles(&["0", "1", "-", "", "", "", "x"]), (None, 1));
 }
 
 /// `snapshot5`'s P lines: snapshot4's and the question an asking pane's agent wrote: cleaned as every text field (control characters, invisible

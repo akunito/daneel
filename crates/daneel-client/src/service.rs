@@ -109,6 +109,12 @@ struct Toasting {
     /// One writer of the panes' roles at a time, held across working the values out and the tmux call, so that an older value never goes over
     /// a newer one (audit). `roles` and `roles_shown` are taken under it; never taken under a host's state, `roles` or `roles_shown`.
     roles_writing: Mutex<()>,
+    /// The raw `@daneel_roles` each host's pane showed last, by host index and pane: a value is parsed and merged only when it is another, so
+    /// that a quiet poll parses nothing. A leaf lock, taken under `roles`.
+    roles_read: Mutex<std::collections::HashMap<(usize, u32), String>>,
+    /// Another machine's panes whose write failed, by host index and pane: not tried again before then (one ssh a pane), so that a host
+    /// whose login refuses `role` is not asked at every poll. A leaf lock.
+    roles_retry: Mutex<std::collections::HashMap<(usize, u32), Instant>>,
     /// bar.remote.show and bar.remote.hosts as a remote pill's menu changed them (`daneel bar remote`, which writes the file too), over the
     /// configuration's until a restart reads the file. Taken before a host's state (remote_sessions), never under one.
     remote: Mutex<Option<RemoteShown>>,
@@ -1018,6 +1024,8 @@ pub fn serve(
         roles_written: Mutex::default(),
         roles_shown: Mutex::default(),
         roles_writing: Mutex::default(),
+        roles_read: Mutex::default(),
+        roles_retry: Mutex::default(),
         remote: Mutex::new(None),
     };
     let aside = lock(&toasting.roles).set_aside();
@@ -2065,6 +2073,8 @@ fn watch(
     agents.retire(host);
     loop {
         let (start, boot) = (Instant::now(), since_boot());
+        // when this poll asked: a role's holder is confirmed once every host was asked after its stamp (roles.rs `confirmed`)
+        let asked_ms = crate::roles::stamp_now();
         // numbered as it starts: `daneel wait state` takes a state only from a poll that started after the wait began
         let (poll, answer) = numbered(state, || agents.snapshot(host, ask_text.wanted()));
         let now = Instant::now();
@@ -2147,7 +2157,7 @@ fn watch(
                     i.see_at(&host.name, &r, unix_now(), since_boot())
                 });
                 // the roles' records under their own leaf lock; this machine's panes are written after the state's lock is let go
-                let roles = see_roles(toasting, log, host, &r);
+                let roles = see_roles(config, toasting, log, (at, host), &r, asked_ms);
                 keep_answer(&mut held, r, snoozed, came_back, resumed, back, unix_now());
                 held.heard = held.last.as_ref().map(|&(_, at)| Heard {
                     poll,
@@ -2158,7 +2168,7 @@ fn watch(
                 person = None;
                 drop(held);
                 saves.save(toasting, log);
-                write_roles(config, toasting, log, roles);
+                write_roles(config, toasting, log, (at, host), roles);
                 // this machine's asks that no longer draw are doubted (asks.rs DOUBT_AFTER): one tmux call a poll, only while one is open; after
                 // the state's lock, which no tmux call is made under
                 if host.local
@@ -2790,7 +2800,8 @@ fn pane_in(
     out
 }
 
-/// What a pane of this machine was last given: for which conversation, at which generation of the records, and the value (`None`: unset).
+/// What a pane was last given (or last shown to hold it): for which conversation, at which generation of the records, and the value
+/// (`None`: unset).
 #[derive(Debug)]
 struct Shown {
     conv: crate::roles::Conv,
@@ -2798,53 +2809,114 @@ struct Shown {
     value: Option<String>,
 }
 
-/// A server and panes of it with the conversation each holds.
-type ServerPanes = ((u32, u64), Vec<(u32, crate::roles::Conv)>);
+/// What each host's panes were last given, by `(host index, server pid, server start, pane)`.
+type RolesShown = std::collections::HashMap<(usize, u32, u64, u32), Shown>;
 
-/// What this machine's panes were last given, by `(server pid, server start, pane)`.
-type RolesShown = std::collections::HashMap<(u32, u64, u32), Shown>;
-
-/// A poll's share for the roles: the records' file to write, and this machine's server with the panes (and their conversations) whose value is
-/// to be worked out again (`see_roles`).
-struct RolesSeen {
-    file: Option<(u64, String, PathBuf)>,
-    panes: Option<ServerPanes>,
+/// A pane to look at: its number, its conversation, and its value as the poll read it (`None`: an answer that does not say).
+#[derive(Debug)]
+struct Look {
+    pane: u32,
+    conv: crate::roles::Conv,
+    polled: Option<String>,
 }
 
-/// The file and the panes of a poll written, outside every lock but their own.
-fn write_roles(config: &Config, toasting: &Toasting, log: &Log, seen: RolesSeen) {
+/// A poll's share for the roles: the records' file to write, and the host's server with the panes whose value is to be worked out again.
+struct RolesSeen {
+    file: Option<(u64, String, PathBuf)>,
+    panes: Option<((u32, u64), Vec<Look>)>,
+}
+
+/// The file and the panes of a poll written, outside every lock but their own: this machine's by its tmux, another's by its agent's `role`
+/// over the person's own login.
+fn write_roles(
+    config: &Config,
+    toasting: &Toasting,
+    log: &Log,
+    (at, host): (usize, &Host),
+    seen: RolesSeen,
+) {
     save_roles(toasting, log, seen.file);
     if let Some((server, panes)) = seen.panes {
-        roles_onto_panes(config, toasting, server, &panes);
+        if host.local {
+            roles_onto_panes(config, toasting, at, server, &panes);
+        } else {
+            roles_onto_far(config, toasting, (at, host), server, &panes);
+        }
     }
 }
 
 /// A host's whole answer for the roles: its conversations are seen (records not seen for long end once every host has answered, logged as
-/// `roles.expired` with how many); for this machine, the panes with a conversation whose value may be another than what they were last given:
-/// another conversation, or records of another generation. A quiet poll allocates nothing here. The roles' locks are taken one after the other,
-/// never one under the other.
-fn see_roles(toasting: &Toasting, log: &Log, host: &Host, r: &Reply) -> RolesSeen {
+/// `roles.expired`); what its panes say of their roles is merged (`Roles::merge_said`: names of this machine's configuration, times no more
+/// than a day ahead), a value only when it is another than the one read before, and only for the conversation the pane holds; then the panes
+/// whose value may be another than what they hold or were last given. A quiet poll allocates nothing here. Another machine's panes are
+/// looked at only where its agent takes `role`.
+fn see_roles(
+    config: &Config,
+    toasting: &Toasting,
+    log: &Log,
+    (at, host): (usize, &Host),
+    r: &Reply,
+    asked_ms: u64,
+) -> RolesSeen {
     let (expired, generation, file) = {
         let mut roles = lock(&toasting.roles);
-        roles.heard(&host.name, &r.panes, unix_now());
+        roles.heard(&host.name, &r.panes, unix_now(), asked_ms);
+        {
+            let mut read = lock(&toasting.roles_read);
+            read.retain(|k, _| k.0 != at || r.panes.iter().any(|p| p.pane_id == k.1));
+            for p in &r.panes {
+                let Some(v) = p.roles.as_deref().filter(|v| !v.is_empty()) else {
+                    read.remove(&(at, p.pane_id));
+                    continue;
+                };
+                if read.get(&(at, p.pane_id)).is_some_and(|was| was == v) {
+                    continue;
+                }
+                read.insert((at, p.pane_id), v.to_owned());
+                if let Some((conv, said)) = crate::roles::parse_value(v)
+                    && conv.holds(p)
+                {
+                    roles.merge_said(
+                        &config.roles,
+                        &conv,
+                        &said,
+                        crate::roles::stamp_now(),
+                        unix_now(),
+                    );
+                }
+            }
+        }
         (roles.take_expired(), roles.generation(), roles.take_write())
     };
-    let panes = match (&r.server, host.local) {
+    let writes = host.local || r.agent.can("role");
+    let panes = match (&r.server, writes) {
         (Some(s), true) => {
             let server = (s.pid, s.start_time);
             let mut shown = lock(&toasting.roles_shown);
             // what another server's panes, or panes that are gone, were given is gone with them
-            shown.retain(|k, _| (k.0, k.1) == server && r.panes.iter().any(|p| p.pane_id == k.2));
+            shown.retain(|k, _| {
+                k.0 != at || ((k.1, k.2) == server && r.panes.iter().any(|p| p.pane_id == k.3))
+            });
             let mut out = Vec::new();
             for p in &r.panes {
                 let same = shown
-                    .get(&(server.0, server.1, p.pane_id))
-                    .is_some_and(|e| e.generation == generation && e.conv.holds(p));
+                    .get(&(at, server.0, server.1, p.pane_id))
+                    .is_some_and(|e| {
+                        e.generation == generation
+                            && e.conv.holds(p)
+                            && p.roles
+                                .as_deref()
+                                .is_none_or(|v| v == e.value.as_deref().unwrap_or(""))
+                    });
                 if same {
                     continue;
                 }
                 if let Some(conv) = crate::roles::Conv::of(p) {
-                    out.push((p.pane_id, conv));
+                    out.push(Look {
+                        pane: p.pane_id,
+                        conv,
+                        polled: p.roles.clone(),
+                    });
                 }
             }
             Some((server, out))
@@ -2883,63 +2955,150 @@ fn save_roles(toasting: &Toasting, log: &Log, file: Option<(u64, String, PathBuf
     }
 }
 
+/// What the panes should hold now, worked out under `roles`, and which of them are to be written: those whose value as read, or else as last
+/// given, is another. The ones that hold it already only move their generation on.
+fn roles_to_write(
+    toasting: &Toasting,
+    at: usize,
+    server: (u32, u64),
+    panes: &[Look],
+) -> (u64, Vec<Option<String>>, Vec<usize>) {
+    let (generation, values) = {
+        let roles = lock(&toasting.roles);
+        let values: Vec<Option<String>> = panes.iter().map(|l| roles.pane_value(&l.conv)).collect();
+        (roles.generation(), values)
+    };
+    let mut writes = Vec::new();
+    let mut shown = lock(&toasting.roles_shown);
+    for (i, (l, value)) in panes.iter().zip(&values).enumerate() {
+        let holds = match &l.polled {
+            Some(v) => *v == value.as_deref().unwrap_or(""),
+            None => shown
+                .get(&(at, server.0, server.1, l.pane))
+                .is_some_and(|e| e.conv == l.conv && e.value == *value),
+        };
+        if holds {
+            shown.insert(
+                (at, server.0, server.1, l.pane),
+                Shown {
+                    conv: l.conv.clone(),
+                    generation,
+                    value: value.clone(),
+                },
+            );
+        } else {
+            writes.push(i);
+        }
+    }
+    (generation, values, writes)
+}
+
 /// This machine's panes given what the records say now, in one tmux call: `set-option -p` of `@daneel_roles` (its value one word of the argv,
 /// never a format or a command), or `-pu` where there is nothing. Only that option is ever written: nothing here types, pastes or sends into
 /// a pane (`tests/guards.rs` `roles_never_type_into_a_pane`). Under `roles_writing` from start to end, the values worked out under it: a
-/// set that comes meanwhile writes after this one, with its own values; `roles_shown` only briefly, so a poll never waits on this tmux call. A pane that changed its conversation or its server between the poll and
-/// this call may get the value of the conversation it had: the value names that conversation first, and every reader takes it only for that
-/// one (the hook against its own session, the poll for the record of that conversation). Taken as given only when tmux said yes: else the
-/// next poll tries again.
+/// set that comes meanwhile writes after this one, with its own values; `roles_shown` only briefly, so a poll never waits on this tmux call.
+/// A pane that changed its conversation or its server between the poll and this call may get the value of the conversation it had: the value
+/// names that conversation first, and every reader takes it only for that one (the hook against its own session, the poll for the record of
+/// that conversation). Taken as given only when tmux said yes: else the next poll tries again.
 fn roles_onto_panes(
     config: &Config,
     toasting: &Toasting,
+    at: usize,
     server: (u32, u64),
-    panes: &[(u32, crate::roles::Conv)],
+    panes: &[Look],
 ) {
     if panes.is_empty() {
         return;
     }
     let _writing = lock(&toasting.roles_writing);
-    let (generation, values) = {
-        let roles = lock(&toasting.roles);
-        let values: Vec<Option<String>> = panes.iter().map(|(_, c)| roles.pane_value(c)).collect();
-        (roles.generation(), values)
-    };
-    let mut writes: Vec<(String, &Option<String>)> = Vec::new();
-    {
-        let mut shown = lock(&toasting.roles_shown);
-        for ((p, conv), value) in panes.iter().zip(&values) {
-            match shown.get_mut(&(server.0, server.1, *p)) {
-                // the same as it was given: only its generation moves on, so that the next poll does not work it out again
-                Some(e) if e.conv == *conv && e.value == *value => e.generation = generation,
-                _ => writes.push((format!("%{p}"), value)),
-            }
-        }
-    }
+    let (generation, values, writes) = roles_to_write(toasting, at, server, panes);
     if writes.is_empty() {
         return;
     }
+    let targets: Vec<String> = writes
+        .iter()
+        .map(|&i| {
+            let p = panes[i].pane;
+            format!("%{p}")
+        })
+        .collect();
     let mut args: Vec<&str> = Vec::with_capacity(writes.len() * 7);
-    for (target, value) in &writes {
+    for (&i, target) in writes.iter().zip(&targets) {
         if !args.is_empty() {
             args.push(";");
         }
-        match value {
+        match &values[i] {
             Some(v) => args.extend(["set-option", "-p", "-t", target, crate::roles::OPTION, v]),
             None => args.extend(["set-option", "-pu", "-t", target, crate::roles::OPTION]),
         }
     }
     if daneel_transport::local_tmux(config, &args, Duration::from_secs(1)).is_some() {
         let mut shown = lock(&toasting.roles_shown);
-        for ((p, conv), value) in panes.iter().zip(values) {
+        for i in writes {
             shown.insert(
-                (server.0, server.1, *p),
+                (at, server.0, server.1, panes[i].pane),
                 Shown {
-                    conv: conv.clone(),
+                    conv: panes[i].conv.clone(),
                     generation,
-                    value,
+                    value: values[i].clone(),
                 },
             );
+        }
+    }
+}
+
+/// How long another machine's pane whose write failed is left before it is tried again.
+const FAR_ROLE_RETRY: Duration = Duration::from_secs(30);
+
+/// Another machine's panes given what the records say now: its agent's `role` for each, over the person's own login (never the forced key:
+/// the poll only reads), the value names, on or off and times. Only that host's poll thread writes its panes, one after the other. A pane
+/// whose write failed waits FAR_ROLE_RETRY; one that holds another conversation by then is left to the next poll.
+fn roles_onto_far(
+    config: &Config,
+    toasting: &Toasting,
+    (at, host): (usize, &Host),
+    server: (u32, u64),
+    panes: &[Look],
+) {
+    if panes.is_empty() {
+        return;
+    }
+    let (generation, values, writes) = roles_to_write(toasting, at, server, panes);
+    let server_id = format!("{}-{}", server.0, server.1);
+    for i in writes {
+        let l = &panes[i];
+        if lock(&toasting.roles_retry)
+            .get(&(at, l.pane))
+            .is_some_and(|t| *t > Instant::now())
+        {
+            continue;
+        }
+        let conv = l.conv.text();
+        let done = daneel_transport::remote_role(
+            config,
+            host,
+            &server_id,
+            l.pane,
+            &conv,
+            values[i].as_deref(),
+            Duration::from_secs(10),
+        );
+        match done {
+            Ok(true) => {
+                lock(&toasting.roles_retry).remove(&(at, l.pane));
+                lock(&toasting.roles_shown).insert(
+                    (at, server.0, server.1, l.pane),
+                    Shown {
+                        conv: l.conv.clone(),
+                        generation,
+                        value: values[i].clone(),
+                    },
+                );
+            }
+            Ok(false) => {}
+            Err(_) => {
+                lock(&toasting.roles_retry).insert((at, l.pane), Instant::now() + FAR_ROLE_RETRY);
+            }
         }
     }
 }
@@ -2948,9 +3107,9 @@ fn roles_onto_panes(
 /// role last: a name may hold a blank). `list` is taken from anyone; on and off are refused (`ERR refused`) from a caller that names a pane
 /// that is not a shell's of this machine (an agent's, one the service cannot place, one that cannot be read), and taken from `- -`, one
 /// that names none (the menu's run-shell, a terminal outside tmux): a rule against mistakes, not a wall. The pane is read from the host's latest answer, for its
-/// conversation; this slice puts a role only on this machine's panes (`ERR not_here` for another's). Answers `ok on`, `ok off`, `ok N` and N
+/// conversation; this machine's panes get the value at once, another machine's at its next poll. Answers `ok on`, `ok off`, `ok N` and N
 /// lines `ROLE\tCONVERSATION\tSTAMP\tHOST\tSERVER\tPANE` (`-` where no pane known shows it), or `ERR usage`, `ERR refused`, `ERR no_host`,
-/// `ERR no_pane`, `ERR no_conversation`, `ERR no_role`, `ERR not_here`, `ERR full`, `ERR save` (kept, its file not written: tried again),
+/// `ERR no_pane`, `ERR no_conversation`, `ERR no_role`, `ERR not_newer`, `ERR full`, `ERR save` (kept, its file not written: tried again),
 /// `ERR blocked` (kept, but a file there that is not the roles' could not be moved aside: never written over). Logged as `role.set` with the role and on,
 /// never the conversation.
 fn role_in(
@@ -3002,9 +3161,6 @@ fn role_in(
     let Some(i) = hosts.iter().position(|h| h.name == host) else {
         return "ERR no_host\n".to_owned();
     };
-    if !hosts[i].local {
-        return "ERR not_here\n".to_owned();
-    }
     // the host's latest answer under its state's lock alone
     let found = lock(&states[i]).last.as_ref().and_then(|(r, _)| {
         let on = r.server.as_ref().map(|s| (s.pid, s.start_time)) == Some(server);
@@ -3017,7 +3173,7 @@ fn role_in(
         return "ERR no_conversation\n".to_owned();
     };
     // the roles' lock alone, then the host's state for the panes: a poll takes a state, then the roles (see_roles), never the other way
-    let (set, blocked, file) = {
+    let (set, won, blocked, file) = {
         let mut roles = lock(&toasting.roles);
         let set = roles.set(
             &config.roles,
@@ -3027,36 +3183,49 @@ fn role_in(
             crate::roles::stamp_now(),
             unix_now(),
         );
-        (set, roles.blocked(), roles.take_write())
+        // set wins by its stamp; should it not, the person is told, never answered ok (audit): under the same lock, so no other set comes
+        // between
+        let won = roles.holds(&conv, role) == on;
+        (set, won, roles.blocked(), roles.take_write())
     };
     let moved = match set {
         Ok((moved, _)) => moved,
         Err(crate::roles::Full) => return "ERR full\n".to_owned(),
     };
-    // set wins by its stamp; should it not, the person is told, never answered ok (audit)
-    if lock(&toasting.roles).holds(&conv, role) != on {
+    if !won {
+        // what was pending is written all the same
+        save_roles(toasting, log, file);
         return "ERR not_newer\n".to_owned();
     }
-    let want: Vec<(u32, crate::roles::Conv)> = lock(&states[i])
-        .last
-        .as_ref()
-        .map(|(r, _)| {
-            r.panes
-                .iter()
-                .filter_map(|q| {
-                    let c = moved.iter().find(|c| c.holds(q))?;
-                    Some((q.pane_id, c.clone()))
+    // this machine's panes are written now; another machine's at that machine's next poll (its thread alone writes there)
+    let here = hosts.iter().position(|h| h.local);
+    let want: Option<((u32, u64), Vec<Look>)> = here.and_then(|h| {
+        let st = lock(&states[h]);
+        let (r, _) = st.last.as_ref()?;
+        let s = r.server.as_ref()?;
+        let looks = r
+            .panes
+            .iter()
+            .filter_map(|q| {
+                let c = moved.iter().find(|c| c.holds(q))?;
+                Some(Look {
+                    pane: q.pane_id,
+                    conv: c.clone(),
+                    polled: None,
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+            })
+            .collect();
+        Some(((s.pid, s.start_time), looks))
+    });
     lock(log).event(
         Level::Info,
         "role.set",
         &[("role", Value::from(role)), ("on", Value::Bool(on))],
     );
     let saved = save_roles(toasting, log, file);
-    roles_onto_panes(config, toasting, server, &want);
+    if let (Some(h), Some((here_server, looks))) = (here, want) {
+        roles_onto_panes(config, toasting, h, here_server, &looks);
+    }
     if blocked {
         return "ERR blocked\n".to_owned();
     }
@@ -3073,22 +3242,23 @@ fn role_list(
     states: &[Mutex<State>],
     toasting: &Toasting,
 ) -> String {
-    let held: Vec<(String, crate::roles::Conv, u64)> = {
+    let held: Vec<(String, crate::roles::Conv, u64, bool)> = {
         let roles = lock(&toasting.roles);
         config
             .roles
             .iter()
             .flat_map(|d| {
+                let roles = &roles;
                 roles
                     .holders(&d.name)
                     .into_iter()
-                    .map(|(c, t)| (d.name.clone(), c, t))
+                    .map(move |(c, t)| (d.name.clone(), c, t, !d.one || roles.confirmed(t)))
             })
             .collect()
     };
     let mut out = String::new();
     let mut n = 0;
-    for (role, conv, stamp) in &held {
+    for (role, conv, stamp, confirmed) in &held {
         let mut at = None;
         for (i, h) in hosts.iter().enumerate() {
             let st = lock(&states[i]);
@@ -3103,9 +3273,10 @@ fn role_list(
             }
         }
         out.push_str(&format!(
-            "{role}\t{}\t{stamp}\t{}\n",
+            "{role}\t{}\t{stamp}\t{}\t{}\n",
             conv.text(),
-            at.as_deref().unwrap_or("-\t-\t-")
+            at.as_deref().unwrap_or("-\t-\t-"),
+            u8::from(*confirmed)
         ));
         n += 1;
     }
@@ -5180,10 +5351,6 @@ pub fn role_now(
             Code::Usage,
             format!("no role {role:?} in the service's configuration (roles.<name>)"),
         )),
-        b"ERR not_here\n" => Err(Error::new(
-            Code::Usage,
-            "only this machine's panes take a role so far",
-        )),
         b"ERR no_pane\n" => Err(Error::new(
             Code::PaneGone,
             format!("{host} has no pane {pane} on server {server} in the service's latest answer"),
@@ -5219,6 +5386,9 @@ pub struct Holder {
     pub since: u64,
     /// Where a host's latest answer shows it: host, server, pane.
     pub at: Option<(String, String, u32)>,
+    /// A role of one holder: every host was asked since it was given, so no older holder is left anywhere (roles.rs `confirmed`); always true
+    /// for a role of many.
+    pub confirmed: bool,
 }
 
 /// `daneel role`: every holder of every configured role, from the running service; taken from anyone.
@@ -5242,7 +5412,7 @@ pub fn role_list_now(config: &Config, runtime: &Path) -> Result<Vec<Holder>, Err
     let out: Vec<Holder> = lines
         .filter_map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            let [role, conv, since, host, server, pane] = f.as_slice() else {
+            let [role, conv, since, host, server, pane, confirmed] = f.as_slice() else {
                 return None;
             };
             let at = if *host == "-" {
@@ -5255,6 +5425,7 @@ pub fn role_list_now(config: &Config, runtime: &Path) -> Result<Vec<Holder>, Err
                 conversation: (*conv).to_owned(),
                 since: since.parse().ok()?,
                 at,
+                confirmed: *confirmed == "1",
             })
         })
         .collect();
@@ -6933,6 +7104,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
@@ -7052,6 +7225,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
@@ -7184,6 +7359,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
@@ -7330,6 +7507,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         let said = |states: &[Mutex<State>], rest: &str| {
@@ -7495,6 +7674,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         let states = [Mutex::new(State {
@@ -7535,8 +7716,8 @@ mod tests {
         mode(0o700);
         // the next poll's turn writes it
         let log = Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client"));
-        let seen = see_roles(&t, &log, &host, &r);
-        write_roles(&config, &t, &log, seen);
+        let seen = see_roles(&config, &t, &log, (0, &host), &r, 0);
+        write_roles(&config, &t, &log, (0, &host), seen);
         let text = std::fs::read_to_string(&file).expect("written at the retry");
         assert!(text.contains("c:c-six\tlead\t+"), "{text}");
         // a file that is not the roles', which cannot be moved aside: blocked, never written over
@@ -7551,6 +7732,143 @@ mod tests {
             "not ours\n"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Another machine's answer for the roles: its pane's value is merged (an older holder there loses to the newer one here, and is written
+    /// off), the panes whose value is another than the records' are to be written, a quiet answer after that writes and parses nothing, and an
+    /// agent that does not take `role` gets no writes. Nothing here runs ssh or tmux: the writes are only worked out (`roles_to_write`).
+    #[test]
+    fn another_machines_panes_are_read_and_their_older_holder_written_off() {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(
+                r#"{"self":{"name":"host-c"},"hosts":{"host-a":{}},"tmux":{"socket":"/nonexistent-daneel-test/t.sock"},"roles":{"lead":{"holders":"one"}}}"#,
+            )
+            .expect("JSON"),
+        )
+        .expect("config");
+        let far = Host {
+            name: "host-a".into(),
+            ssh: "host-a".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+            sync: true,
+        };
+        let now = crate::roles::stamp_now();
+        let (old, new) = (now - 2000, now - 1000);
+        let reply = |caps: &str, five: &str, six: &str| {
+            let line = |pane: &str, conversation: &str, value: &str| {
+                let window = pane.replace('%', "@");
+                let f = [
+                    "s",
+                    "3",
+                    &window,
+                    pane,
+                    "w",
+                    "claude",
+                    "idle",
+                    conversation,
+                    "",
+                    "1",
+                    "1",
+                    "0",
+                    "17",
+                    "/tmp",
+                    "t",
+                    "0",
+                    "1",
+                    "-",
+                    "",
+                    "",
+                    value,
+                ];
+                f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+            };
+            let text = format!(
+                "DANEEL 1 0 hello,{caps} UP 42 99 3.8a\n{}\n{}\nEND n\n",
+                line("%5", "c-old", five),
+                line("%6", "c-new", six)
+            );
+            daneel_proto::parse(text.as_bytes(), "n").expect("parses")
+        };
+        let toasting = Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
+            usage: Mutex::default(),
+            asks: Mutex::default(),
+            asks_written: Mutex::default(),
+            private_written: Mutex::default(),
+            roles: Mutex::new(crate::roles::Roles::default().with_hosts(2)),
+            roles_written: Mutex::default(),
+            roles_shown: Mutex::default(),
+            roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
+            remote: Mutex::new(None),
+        };
+        let log = Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client"));
+        let c = |id: &str| crate::roles::Conv::parse(&format!("c:{id}")).expect("conv");
+        lock(&toasting.roles)
+            .merge(&config.roles, &c("c-new"), "lead", true, new, 0)
+            .expect("room");
+        // host-a was off when c-new got it: its pane still says c-old holds it, from before
+        let r = reply("snapshot6,role", &format!("c:c-old%{old}+lead"), "");
+        let seen = see_roles(&config, &toasting, &log, (0, &far), &r, now);
+        assert_eq!(
+            lock(&toasting.roles).holders("lead"),
+            vec![(c("c-new"), new)],
+            "the newer holder wins"
+        );
+        let (server, looks) = seen.panes.expect("an agent that takes role");
+        assert_eq!(
+            looks.iter().map(|l| l.pane).collect::<Vec<_>>(),
+            [5, 6],
+            "{looks:?}"
+        );
+        let (_, values, writes) = roles_to_write(&toasting, 0, server, &looks);
+        assert_eq!(writes, [0, 1]);
+        assert_eq!(
+            values[0].as_deref(),
+            Some(format!("c:c-old%{new}-lead").as_str())
+        );
+        assert_eq!(
+            values[1].as_deref(),
+            Some(format!("c:c-new%{new}+lead").as_str())
+        );
+        // the panes hold that now: taken as given, and a quiet answer after it looks at nothing
+        let (v5, v6) = (values[0].clone().expect("v"), values[1].clone().expect("v"));
+        let r = reply("snapshot6,role", &v5, &v6);
+        let seen = see_roles(&config, &toasting, &log, (0, &far), &r, now);
+        let (server, looks) = seen.panes.expect("looked at");
+        let (_, _, writes) = roles_to_write(&toasting, 0, server, &looks);
+        assert!(writes.is_empty(), "{writes:?}");
+        let seen = see_roles(&config, &toasting, &log, (0, &far), &r, now);
+        assert!(seen.panes.expect("looked at").1.is_empty());
+        // a pane whose value something unset: written again
+        let r = reply("snapshot6,role", &v5, "");
+        let (_, looks) = see_roles(&config, &toasting, &log, (0, &far), &r, now)
+            .panes
+            .expect("looked at");
+        assert_eq!(looks.iter().map(|l| l.pane).collect::<Vec<_>>(), [6]);
+        // an agent of before: read, never written
+        let r = reply("snapshot6", &v5, "");
+        assert!(
+            see_roles(&config, &toasting, &log, (0, &far), &r, now)
+                .panes
+                .is_none()
+        );
+        // not confirmed until every host was asked after it (here one of two)
+        assert!(!lock(&toasting.roles).confirmed(new));
     }
 
     /// With asks.reviewer set, the socket's asks withhold the private ones from every caller that is not a placed pane of this machine with no
@@ -7620,6 +7938,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         let states = [Mutex::new(State {
@@ -7678,7 +7998,7 @@ mod tests {
         assert!(listed.starts_with("ok 2\n"), "{listed:?}");
         assert!(listed.contains("lead\tc:c-five\t"), "{listed:?}");
         assert!(listed.contains("my role\tc:c-five\t"), "{listed:?}");
-        assert!(listed.contains("\thost-a\t42-99\t5\n"), "{listed:?}");
+        assert!(listed.contains("\thost-a\t42-99\t5\t1\n"), "{listed:?}");
         // one holder: the newer ends the older
         assert_eq!(said("- - on host-a 42-99 6 lead"), "ok on\n");
         let listed = said("- - list");
@@ -7792,6 +8112,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         lock(&toasting.asks).see_at("host-a", &r, 100, Duration::from_secs(100));
@@ -7999,6 +8321,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         let states = [Mutex::new(State {
@@ -8085,6 +8409,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         let item = |pane: u32| daneel_infra::notify::Item {
@@ -8197,6 +8523,8 @@ mod tests {
             roles_written: Mutex::default(),
             roles_shown: Mutex::default(),
             roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
             remote: Mutex::new(None),
         };
         let states = [Mutex::new(State {
@@ -8794,6 +9122,7 @@ mod tests {
             agent_start: None,
             front_alone: None,
             question: None,
+            roles: None,
             group: None,
         };
         let panes = [pane(1, "c1"), pane(1, "c1"), pane(2, "c2"), pane(3, "c2")];

@@ -32,9 +32,12 @@ const SEEN_STEP: i64 = 86_400;
 pub(crate) const OPTION: &str = "@daneel_roles";
 /// A pane's value at most, in bytes: a value longer than this from a pane is not read.
 pub(crate) const VALUE_MOST: usize = 2048;
-/// A stamp at most (2^53 ms, about the year 287 000): one past it, from the file or a pane, is no record, so that a forged stamp at the top
+/// Past every stamp (2^53 ms, about the year 287 000): a stamp at it or past it, from the file or a pane, is no record (a set clamps to it, so
+/// a person's set is always past every record), so that a forged stamp at the top
 /// of u64 cannot hold a role where a person's set (one past what it must beat) could no longer win (audit).
 pub(crate) const STAMP_MOST: u64 = 1 << 53;
+/// How far ahead of this machine's clock a stamp read from a pane may be (ms): a day, more than any clock skew between machines.
+const AHEAD_MOST: u64 = 86_400_000;
 
 /// A conversation as a record names it: Claude Code's (`c:`) or OpenCode's (`o:`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -129,7 +132,7 @@ pub(crate) fn parse_value(v: &str) -> Option<(Conv, Vec<Said>)> {
             return None;
         }
         let (stamp, rest) = e.split_at(digits);
-        let stamp = stamp.parse::<u64>().ok().filter(|t| *t <= STAMP_MOST)?;
+        let stamp = stamp.parse::<u64>().ok().filter(|t| *t < STAMP_MOST)?;
         let (on, role) = match rest.split_at_checked(1)? {
             ("+", r) => (true, r),
             ("-", r) => (false, r),
@@ -166,6 +169,9 @@ pub(crate) struct Roles {
     /// stop the first host's poll does not end what another shows.
     answered: Vec<String>,
     hosts: usize,
+    /// When each host's latest whole answer was asked for (unix ms, the poll's start): a holder is confirmed once every host was asked after
+    /// its stamp (`confirmed`), since any older holder there would have been read and ended by then.
+    asked_ms: Vec<(String, u64)>,
 }
 
 impl Roles {
@@ -233,7 +239,7 @@ impl Roles {
             let (Ok(stamp), Ok(seen)) = (stamp[1..].parse::<u64>(), seen.parse::<i64>()) else {
                 continue;
             };
-            if stamp > STAMP_MOST {
+            if stamp >= STAMP_MOST {
                 continue;
             }
             if self.list.iter().any(|r| r.conv == conv && r.role == role) {
@@ -274,14 +280,58 @@ impl Roles {
     }
 
     /// A whole answer of `host`: its conversations are seen; once every host has answered in this run, records not seen for long end.
-    pub(crate) fn heard(&mut self, host: &str, panes: &[daneel_proto::Pane], now: i64) {
+    pub(crate) fn heard(
+        &mut self,
+        host: &str,
+        panes: &[daneel_proto::Pane],
+        now: i64,
+        asked_ms: u64,
+    ) {
         if !self.answered.iter().any(|h| h == host) {
             self.answered.push(host.to_owned());
+        }
+        match self.asked_ms.iter_mut().find(|(h, _)| h == host) {
+            Some((_, t)) => *t = (*t).max(asked_ms),
+            None => self.asked_ms.push((host.to_owned(), asked_ms)),
         }
         self.seen(panes, now);
         if self.answered.len() >= self.hosts {
             self.expire(now);
         }
+    }
+
+    /// Whether a holder given its role at `stamp` is sure to be the only one: every host was asked after it (an older holder on a machine
+    /// that was off is read, and ended, at that machine's first answer). Until then the pill and `daneel role` say not confirmed.
+    pub(crate) fn confirmed(&self, stamp: u64) -> bool {
+        self.asked_ms.len() >= self.hosts && self.asked_ms.iter().all(|(_, t)| *t > stamp)
+    }
+
+    /// What a pane of any machine says of its conversation's roles (`parse_value`'s), merged record by record: only roles of this machine's
+    /// configuration, and only stamps no more than a day ahead of this machine's clock (`now_ms`), so that a value written by anything that
+    /// can write a pane cannot hold a role past every person's change. The conversations whose value moved.
+    pub(crate) fn merge_said(
+        &mut self,
+        defs: &[RoleDef],
+        conv: &Conv,
+        said: &[Said],
+        now_ms: u64,
+        now: i64,
+    ) -> Moved {
+        let mut moved: Moved = Vec::new();
+        for s in said {
+            if s.stamp > now_ms.saturating_add(AHEAD_MOST) || !defs.iter().any(|d| d.name == s.role)
+            {
+                continue;
+            }
+            if let Ok(m) = self.merge(defs, conv, &s.role, s.on, s.stamp, now) {
+                for c in m {
+                    if !moved.contains(&c) {
+                        moved.push(c);
+                    }
+                }
+            }
+        }
+        moved
     }
 
     pub(crate) fn set_aside(&mut self) -> Option<Result<PathBuf, String>> {
@@ -629,11 +679,57 @@ mod tests {
         // a value or a line at the top of u64 is not taken: a person's set always wins
         let top = format!("c:a%{}+lead", u64::MAX);
         assert_eq!(parse_value(&top), None);
-        assert!(parse_value(&format!("c:a%{STAMP_MOST}+lead")).is_some());
-        assert!(parse_value(&format!("c:a%{}+lead", STAMP_MOST + 1)).is_none());
+        assert!(parse_value(&format!("c:a%{}+lead", STAMP_MOST - 1)).is_some());
+        assert!(parse_value(&format!("c:a%{STAMP_MOST}+lead")).is_none());
+        // a record just under it still loses to a person's set, which clamps to it
+        let mut top = Roles::default();
+        top.merge(&d, &c("a"), "held", false, STAMP_MOST - 1, 0)
+            .unwrap();
+        assert_eq!(
+            top.set(&d, &c("a"), "held", true, 5, 0).map(|m| m.1),
+            Ok(STAMP_MOST)
+        );
+        assert!(top.holds(&c("a"), "held"));
         let mut file = Roles::default();
         file.parse(&format!("{HEADER}\nc:a\tlead\t-{}\t0\n", u64::MAX), 0);
         assert_eq!(file.pane_value(&c("a")), None);
+    }
+
+    #[test]
+    fn a_holder_is_confirmed_once_every_host_was_asked_after_it() {
+        let d = defs();
+        let mut r = Roles::default().with_hosts(2);
+        let (_, stamp) = r.set(&d, &c("a"), "lead", true, 100, 0).unwrap();
+        assert!(!r.confirmed(stamp), "no host asked yet");
+        r.heard("host-a", &[], 0, 150);
+        assert!(!r.confirmed(stamp), "host-b not asked since");
+        r.heard("host-b", &[], 0, 90);
+        assert!(!r.confirmed(stamp), "host-b asked before the stamp");
+        r.heard("host-b", &[], 0, 101);
+        assert!(r.confirmed(stamp));
+    }
+
+    #[test]
+    fn another_machines_pane_merges_by_its_records_and_never_from_far_ahead() {
+        let d = defs();
+        let mut r = Roles::default();
+        r.set(&d, &c("a"), "lead", true, 1000, 0).unwrap();
+        // another machine gave the role to b later: a loses it
+        let (conv, said) = parse_value("c:b%2000+lead").unwrap();
+        assert_eq!(
+            r.merge_said(&d, &conv, &said, 3000, 0),
+            vec![c("b"), c("a")]
+        );
+        assert_eq!(r.holders("lead"), vec![(c("b"), 2000)]);
+        // a role this machine has not, and a stamp more than a day ahead: not taken
+        let (conv, said) =
+            parse_value(&format!("c:x%2500+other%{}+lead", 3000 + AHEAD_MOST + 1)).unwrap();
+        assert_eq!(r.merge_said(&d, &conv, &said, 3000, 0), Vec::<Conv>::new());
+        assert_eq!(r.holders("lead"), vec![(c("b"), 2000)]);
+        assert_eq!(r.pane_value(&c("x")), None);
+        // what it already has: nothing moves
+        let (conv, said) = parse_value("c:b%2000+lead").unwrap();
+        assert_eq!(r.merge_said(&d, &conv, &said, 3000, 0), Vec::<Conv>::new());
     }
 
     #[test]
@@ -643,16 +739,16 @@ mod tests {
         r.set(&d, &c("a"), "held", true, 1, 0).unwrap();
         let late = EXPIRE_AFTER + 10;
         // a long stop: the first host's answer, which does not show it, ends nothing
-        r.heard("host-a", &[], late);
+        r.heard("host-a", &[], late, 0);
         assert!(r.holds(&c("a"), "held"));
-        r.heard("host-a", &[], late);
+        r.heard("host-a", &[], late, 0);
         assert!(r.holds(&c("a"), "held"), "the same host twice is still one");
         // the second host shows it: seen, kept
         let shown = crate::private::tests::pane(1, 1, "a", "");
-        r.heard("host-b", std::slice::from_ref(&shown), late);
+        r.heard("host-b", std::slice::from_ref(&shown), late, 0);
         assert!(r.holds(&c("a"), "held"));
         // shown by none for long, now that both answered: it ends
-        r.heard("host-a", &[], late + EXPIRE_AFTER + 1);
+        r.heard("host-a", &[], late + EXPIRE_AFTER + 1, 0);
         assert!(!r.holds(&c("a"), "held"));
         assert_eq!(r.take_expired(), 1);
     }

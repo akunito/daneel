@@ -22,9 +22,9 @@ pub use ssh::{
     close_moved as remote_close_moved, close_view, end_agent as remote_end_agent,
     group as remote_group, group_name_ok, history as remote_history, key_file,
     move_works as remote_move_works, offered_in, offered_key, paste as remote_paste, private_dir,
-    rename as remote_rename, retitle as remote_retitle, seen as remote_seen, sendable_command,
-    unmark_moved as remote_unmark_moved, unrename as remote_unrename, unseen as remote_unseen,
-    view, view_number,
+    rename as remote_rename, retitle as remote_retitle, role as remote_role, seen as remote_seen,
+    sendable_command, unmark_moved as remote_unmark_moved, unrename as remote_unrename,
+    unseen as remote_unseen, view, view_number,
 };
 
 use daneel_core::Error;
@@ -142,16 +142,20 @@ fn unknown_verb(e: &Error) -> bool {
 }
 
 /// Which snapshot verb a host's agent takes, as learned from its answers: hosts that refused `snapshot2` (an agent of before), and hosts whose
-/// last answer offered `snapshot3`, `snapshot4` (the windows' groups) and `snapshot5` (an asking pane's question).
+/// last answer offered `snapshot3`, `snapshot4` (the windows' groups), `snapshot5` (an asking pane's question), `snapshot6` and `snapshot7`
+/// (the panes' roles: snapshot4's and snapshot5's with them).
 #[derive(Default)]
 struct Verbs {
     refused2: Vec<String>,
     offers3: Vec<String>,
     offers4: Vec<String>,
     offers5: Vec<String>,
+    offers6: Vec<String>,
+    offers7: Vec<String>,
 }
 
-/// The newest snapshot a host's agent takes: `snapshot5` where `questions` are wanted, else `snapshot4`, else `snapshot3`, once an answer offered it (the first poll of a new agent asks `snapshot2`, which
+/// The newest snapshot a host's agent takes: `snapshot7` where `questions` are wanted, else `snapshot6` (the panes' roles too), then `snapshot5` where
+/// `questions` are wanted, else `snapshot4`, else `snapshot3`, once an answer offered it (the first poll of a new agent asks `snapshot2`, which
 /// every agent of believable states answers), back to `snapshot2` when it is refused (an agent put back), and `snapshot` for an agent of before.
 fn snapshot_with(
     old: &std::sync::Mutex<Verbs>,
@@ -171,12 +175,16 @@ fn snapshot_with(
                 offers3,
                 offers4,
                 offers5,
+                offers6,
+                offers7,
                 ..
             } = &mut *v;
             for (verb, list) in [
                 ("snapshot3", offers3),
                 ("snapshot4", offers4),
                 ("snapshot5", offers5),
+                ("snapshot6", offers6),
+                ("snapshot7", offers7),
             ] {
                 let had = list.iter().position(|h| h == host);
                 match (r.agent.can(verb), had) {
@@ -189,6 +197,24 @@ fn snapshot_with(
             }
         }
     };
+    if questions && lock().offers7.iter().any(|h| h == host) {
+        match ask("snapshot7") {
+            Err(e) if unknown_verb(&e) => lock().offers7.retain(|h| h != host),
+            r => {
+                learn(&r);
+                return r;
+            }
+        }
+    }
+    if !questions && lock().offers6.iter().any(|h| h == host) {
+        match ask("snapshot6") {
+            Err(e) if unknown_verb(&e) => lock().offers6.retain(|h| h != host),
+            r => {
+                learn(&r);
+                return r;
+            }
+        }
+    }
     if questions && lock().offers5.iter().any(|h| h == host) {
         match ask("snapshot5") {
             Err(e) if unknown_verb(&e) => lock().offers5.retain(|h| h != host),
@@ -379,6 +405,7 @@ mod snapshot_tests {
             front_alone: None,
             group: None,
             question: q.map(str::to_owned),
+            roles: None,
         };
         r.as_mut().expect("reply").panes = vec![
             pane(Some("Allow Bash: export API_TOKEN=hunter2 && curl x")),

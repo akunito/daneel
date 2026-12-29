@@ -811,6 +811,30 @@ pub fn seen(
     }
 }
 
+/// Roles on a session: `daneel-agent role`: that pane's `@daneel_roles` set to `value` (`None`: unset) where it still holds `conversation`
+/// (`c:ID` or `o:ID`). `Ok(true)` set, `Ok(false)` the pane holds another conversation now (nothing done). Over the user's own login: the
+/// value is names, on or off and times (daneel-client roles.rs), never a text.
+pub fn role(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    conversation: &str,
+    value: Option<&str>,
+    deadline: Duration,
+) -> Result<bool, Error> {
+    let pane = pane.to_string();
+    let args = ["role", server, &pane, conversation, value.unwrap_or("-")];
+    match change(config, host, &args, deadline)?.as_str() {
+        "OK set" => Ok(true),
+        "OK changed" => Ok(false),
+        _ => Err(Error::new(
+            Code::AgentError,
+            "its agent said something else",
+        )),
+    }
+}
+
 /// Panel item 5: `daneel-agent rename`: that pane's tab there is named `name` as it is.
 pub fn rename(
     config: &Config,

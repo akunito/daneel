@@ -354,6 +354,7 @@ mod tests {
             front_alone: None,
             // an asking pane's question is conversation text: never in the state log, as no name is
             question: Some(HOSTILE.to_owned()),
+            roles: None,
             group: None,
         }
     }

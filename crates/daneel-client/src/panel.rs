@@ -1090,6 +1090,7 @@ mod tests {
                 agent_start: None,
                 front_alone: None,
                 question: None,
+                roles: None,
                 group: None,
             };
             super::pane(&crate::list::pane_json(&p, &[], None))

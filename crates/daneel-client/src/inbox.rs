@@ -981,6 +981,7 @@ mod tests {
             agent_start: None,
             front_alone: None,
             question: None,
+            roles: None,
             group: None,
         }
     }

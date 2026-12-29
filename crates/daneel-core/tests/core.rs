@@ -585,6 +585,7 @@ fn pane(id: u32, state: &str) -> Pane {
         agent_start: None,
         front_alone: None,
         question: None,
+        roles: None,
         group: None,
     }
 }

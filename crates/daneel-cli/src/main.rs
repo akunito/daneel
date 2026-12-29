@@ -3901,8 +3901,9 @@ fn role_list(a: &Args) -> Result<Output, Error> {
                 || "not shown by any poll".to_owned(),
                 |(host, server, pane)| format!("{host} {server} {pane}"),
             );
+            let sure = if h.confirmed { "" } else { " (not confirmed)" };
             text.push_str(&format!(
-                "{} ({}, {kind}): {} {at}\n",
+                "{} ({}, {kind}): {} {at}{sure}\n",
                 d.name, d.mark, h.conversation
             ));
         }
@@ -3922,6 +3923,7 @@ fn role_list(a: &Args) -> Result<Output, Error> {
                 Value::object([
                     ("conversation", Value::from(h.conversation.as_str())),
                     ("since_ms", Value::Int(h.since as i64)),
+                    ("confirmed", Value::Bool(h.confirmed)),
                     ("host", host),
                     ("server", server),
                     ("pane", pane),

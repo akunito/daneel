@@ -40,7 +40,7 @@ pub const PROTO: u32 = 1;
 
 /// What the agent says it can do, in its hello. A client reads these and ignores the ones it does not know: one more never breaks an older
 /// client (wire.rs header). `new` (board 46) is over the user's own login only, never the forced key.
-pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5,usage,usage2,find,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put,group,group-if,end-agent,close-moved,unmark-moved,move-works";
+pub const CAPABILITIES: &str = "hello,snapshot,snapshot2,snapshot3,snapshot4,snapshot5,usage,usage2,find,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,peek-type,paste,put,group,group-if,end-agent,close-moved,unmark-moved,move-works,snapshot6,snapshot7,role";
 
 /// Field separator. tmux prints it raw only with `-u` or a UTF-8 locale: in the C locale it becomes `_` (measured on 3.7b), so the agent always passes `-u`.
 pub const US: char = '\u{1f}';
@@ -104,6 +104,18 @@ pub const GROUP_FIELD: &str = "@daneel_group";
 /// For whoever writes the hook: never cut it below 121 characters. A cut at 120 or less cannot be told from a whole question, and half a token at
 /// its end goes unknown.
 pub const QUESTION_FIELD: &str = "@claude_q";
+
+/// `snapshot6`'s and `snapshot7`'s field after snapshot5's question (always empty in snapshot6, which is snapshot4's and this: no question's text
+/// leaves the host for a client that does not show it): the pane's roles, `@daneel_roles` as the client services write it (daneel-client
+/// roles.rs: the conversation, then names, on or off and times; never a text). At most ROLES_MOST cells (tmux's `=`), ROLES_CUT after it when it
+/// was longer, control characters as `%`: the client takes a value only whole, by its rules, and a cut or a control character makes it no value.
+pub const ROLES_FIELD: &str = "@daneel_roles";
+
+/// The most of a pane's roles that is sent, in cells: twice what a client service writes (2048 bytes), so that what it wrote is never cut.
+pub const ROLES_MOST: usize = 4096;
+
+/// What the agent puts after a pane's roles it cut.
+pub const ROLES_CUT: char = '\u{1}';
 
 /// The most of a question that is sent (cells, as tmux counts) and kept (characters).
 pub const QUESTION_MOST: usize = 120;

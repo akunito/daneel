@@ -55,6 +55,10 @@ pub struct Pane {
     /// words; `None` when empty (no question, or the pane does not ask) and from the snapshots before. Conversation text: shown only where the client's setting
     /// says so, never logged, never in the inbox report.
     pub question: Option<String>,
+    /// `snapshot6` and `snapshot7` (ROLES_FIELD): the pane's `@daneel_roles` as it came, `Some("")` for none, `None` from the snapshots before
+    /// (which do not say). Not cleaned: the client takes it only whole, by its own rules (daneel-client roles.rs `parse_value`), and anything
+    /// else as no value.
+    pub roles: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -397,23 +401,33 @@ fn pane(line: &str) -> Option<Pane> {
         front_alone: None,
         group: None,
         question: None,
+        roles: None,
     };
-    // `snapshot`'s 15 fields, `snapshot2`'s two more, `snapshot3`'s three more, `snapshot4`'s four more or `snapshot5`'s five more; any other count is
-    // no record
-    match (f.next(), f.next(), f.next(), f.next(), f.next(), f.next()) {
+    // `snapshot`'s 15 fields, `snapshot2`'s two more, `snapshot3`'s three more, `snapshot4`'s four more, `snapshot5`'s five more, or `snapshot6`'s
+    // and `snapshot7`'s six more; any other count is no record
+    match (
+        f.next(),
+        f.next(),
+        f.next(),
+        f.next(),
+        f.next(),
+        f.next(),
+        f.next(),
+    ) {
         (None, ..) => Some(pane),
         (Some(dead), Some(start), None, ..) => Some(Pane {
             dead: flag(dead)?,
             agent_start: Some(flag(start)?),
             ..pane
         }),
-        (Some(dead), Some(start), Some(own), group, question, None) => Some(Pane {
+        (Some(dead), Some(start), Some(own), group, question, roles, None) => Some(Pane {
             dead: flag(dead)?,
             agent_start: Some(flag(start)?),
             front_alone: if own == "-" { None } else { Some(flag(own)?) },
             // Some(""): snapshot4 said no group; None: a snapshot that does not say
             group: group.map(clean),
             question: question.map(question_text).filter(|q| !q.is_empty()),
+            roles: roles.map(str::to_owned),
             ..pane
         }),
         _ => None,

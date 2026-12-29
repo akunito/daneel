@@ -1569,9 +1569,10 @@ fn reads_only(body: &str) -> Result<(), String> {
     }
 }
 
-/// Roles (roles.rs, the service's role_in, role_list, see_roles, save_roles, write_roles, role_caller, role_now, role_list_now, role_refused, the CLI's role_list,
+/// Roles (roles.rs, the service's role_in, role_list, see_roles, save_roles, write_roles, role_caller, roles_to_write, role_now, role_list_now, role_refused, the CLI's role_list,
 /// role_pane, role_set, role_tab) never type, paste or send into a pane: roles.rs runs nothing at all, and the one function that writes a
-/// pane, `roles_onto_panes`, calls the local tmux once with `set-option` and its flags as its only words (its value one word of the argv). A
+/// pane of this machine, `roles_onto_panes`, calls the local tmux once with `set-option` and its flags as its only words (its value one word of
+/// the argv), and the one that writes another machine's, `roles_onto_far`, only calls its agent's `role` (which sets that option alone). A
 /// planted line that types into a pane is found, in each of them.
 #[test]
 fn roles_never_type_into_a_pane() {
@@ -1595,6 +1596,7 @@ fn roles_never_type_into_a_pane() {
         ("service.rs", &service, "role_refused"),
         ("service.rs", &service, "write_roles"),
         ("service.rs", &service, "role_caller"),
+        ("service.rs", &service, "roles_to_write"),
         ("main.rs", &cli, "role_list"),
         ("main.rs", &cli, "role_pane"),
         ("main.rs", &cli, "role_set"),
@@ -1692,6 +1694,33 @@ fn roles_never_type_into_a_pane() {
         assert_ne!(planted, onto);
         assert!(!writer(&planted).is_empty(), "{planted}");
     }
+    // the other machines' writer: one call of the agent's role verb and nothing else that reaches a pane
+    let far = fn_body(&service, "roles_onto_far");
+    assert!(
+        far.lines().count() > 5 && next_is_an_item(&service, far),
+        "service.rs: fn roles_onto_far: {far:?}"
+    );
+    let role_call = format!("{}::remote_role(", ["daneel_", "transport"].concat());
+    let far_writer = |body: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        if body.matches(role_call.as_str()).count() != 1 {
+            out.push(format!("not one call of the agent's role: {body}"));
+        }
+        out.extend(pane_writes(&body.replace(role_call.as_str(), "")));
+        out
+    };
+    assert_eq!(far_writer(far), Vec::<String>::new());
+    let planted = far.replacen(
+        "        let conv = l.conv.text();",
+        &format!(
+            "        let conv = l.conv.text();\n        crate::{}::{}(config, host, &conv);",
+            ["ow", "n"].concat(),
+            ["pas", "te_to"].concat()
+        ),
+        1,
+    );
+    assert_ne!(planted, far);
+    assert!(!far_writer(&planted).is_empty(), "{planted}");
     let planted = format!(
         "fn role_in(\n    x,\n) {{\n    run(&[\"{}\", p, \"y\"]);\n    \"ok on\"\n}}\n\nfn after() {{}}\n",
         ["sen", "d-keys"].concat()

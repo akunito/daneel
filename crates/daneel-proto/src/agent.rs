@@ -1,6 +1,7 @@
 use crate::{
     AGENT_START, ASKING, CAPABILITIES, DEAD_FIELD, FIELDS, FRONT_ASKED, GROUP_FIELD, PANE_FILTER,
-    PROTO, PUT_FOLDER_MAX, PUT_MAX, QUESTION_CUT, QUESTION_FIELD, QUESTION_MOST, VIEW_COMMAND,
+    PROTO, PUT_FOLDER_MAX, PUT_MAX, QUESTION_CUT, QUESTION_FIELD, QUESTION_MOST, ROLES_CUT,
+    ROLES_FIELD, ROLES_MOST, VIEW_COMMAND,
 };
 use std::fmt::Write;
 
@@ -37,6 +38,12 @@ pub fn agent_constants() -> String {
         s,
         "QUESTION_TAIL=$(printf '\\037#{{?#{{m/r:{ASKING},#{{@claude}}}},#{{=/{QUESTION_MOST}/\\{:03o};s/[\\001-\\037\\177]/ /:{QUESTION_FIELD}}},}}')",
         u32::from(QUESTION_CUT)
+    );
+    // `snapshot6` and `snapshot7`: the pane's roles after the question (empty in snapshot6); substituted, then cut with its mark, as the question
+    let _ = writeln!(
+        s,
+        "ROLES_TAIL=$(printf '\\037#{{=/{ROLES_MOST}/\\{:03o};s/[\\001-\\037\\177]/%%/:{ROLES_FIELD}}}')",
+        u32::from(ROLES_CUT)
     );
     // `history`'s line for each window of the pane: in the shell's printf, as `history_row` has it for this machine.
     let _ = writeln!(
