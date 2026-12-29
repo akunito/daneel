@@ -340,6 +340,7 @@ pub(crate) fn host(
         last: None,
         group: group.map(str::to_owned),
         group_said: true,
+        roles: Vec::new(),
         usage: crate::panel::Usage::None,
         review: None,
         question: None,

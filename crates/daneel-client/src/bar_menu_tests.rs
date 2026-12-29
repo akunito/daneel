@@ -1013,6 +1013,7 @@ fn far_sessions_are_read_by_checked_keys() {
         last: None,
         group: None,
         group_said: false,
+        roles: Vec::new(),
         usage: crate::panel::Usage::None,
         review: None,
         question: None,

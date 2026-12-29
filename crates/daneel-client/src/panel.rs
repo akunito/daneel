@@ -197,6 +197,8 @@ pub struct PaneRow {
     /// Whether the service sent a group for it, a name or null (snapshot4): "said none" is not "not said", and a view tab here never stands
     /// over what another machine said.
     pub group_said: bool,
+    /// The roles its conversation holds (`roles`, names by the role rule), as its pane says them; empty for none.
+    pub roles: Vec<String>,
     /// Its session's share of this machine's use (the service's usage.rs); `None` on another machine's row.
     pub usage: Usage,
     /// The reviewer's note on its open ask (`daneel review`, asks.rs), passed by `review_refused` again here; drawn labelled as a review,
@@ -617,6 +619,17 @@ fn pane(v: &Value) -> Option<PaneRow> {
         // only what the name rule takes, as tmux's own value is read
         group: text(v, "group").filter(|g| crate::group::name_ok(g)),
         group_said: v.get("group").is_some(),
+        roles: v
+            .get("roles")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|n| daneel_core::config::valid_role_name(n))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
         usage: Usage::from_wire(v.get("use")),
         review: text(v, "review").filter(|r| crate::asks::review_refused(r).is_none()),
         question: v
@@ -923,6 +936,7 @@ mod tests {
             last: None,
             group: None,
             group_said: false,
+            roles: Vec::new(),
             usage: Usage::None,
             review: None,
             question: None,
@@ -995,6 +1009,7 @@ mod tests {
             last: None,
             group: None,
             group_said: false,
+            roles: Vec::new(),
             usage: Usage::None,
             review: None,
             question: None,
@@ -1138,6 +1153,51 @@ mod tests {
         assert_eq!(said(""), (None, false));
         // a name the rule refuses is said, and none: the view tab does not stand over it either
         assert_eq!(said(r#","group":"in#fra""#), (None, true));
+    }
+
+    /// A row's roles: the on ones of its pane's value, only where that value is of the pane's own conversation (a value moved with a pane to
+    /// another conversation says nothing), names by the role rule; none without a value.
+    #[test]
+    fn a_row_takes_its_roles_from_its_own_conversations_value() {
+        let id = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let of = |roles: Option<&str>| {
+            let p = daneel_proto::Pane {
+                session: "s".into(),
+                window_index: 0,
+                window_id: 0,
+                pane_id: 1,
+                window_name: "w".into(),
+                command: "claude".into(),
+                state: String::new(),
+                claude_session: id.into(),
+                opencode_session: String::new(),
+                window_active: true,
+                pane_active: true,
+                attached: 1,
+                activity: 0,
+                path: "/srv/example".into(),
+                title: String::new(),
+                dead: false,
+                agent_start: None,
+                front_alone: None,
+                question: None,
+                roles: roles.map(str::to_owned),
+                group: None,
+            };
+            super::pane(&crate::list::pane_json(&p, &[], None))
+                .expect("a pane")
+                .roles
+        };
+        let mine = format!("c:{id}%5+lead%6-held%7+my role");
+        assert_eq!(of(Some(&mine)), ["lead", "my role"]);
+        assert!(of(Some("c:another%5+lead")).is_empty());
+        assert!(of(Some(&format!("c:{id}%5+lead%x"))).is_empty());
+        assert!(of(Some("")).is_empty());
+        assert!(of(None).is_empty());
+        // a name the rule refuses, sent by a service of another make, is dropped here
+        let wire = r#"{"session":"s","window":1,"pane_id":1,"window_name":"w","command":"bash","state":"done","path":"/","title":"","roles":["lead","bad;","x#[bg=red]"]}"#;
+        let row = super::pane(&daneel_json::parse(wire).expect("JSON")).expect("a pane");
+        assert_eq!(row.roles, ["lead"]);
     }
 
     /// The service's ended list comes to the panel under its host, the id checked again; a service that sends none leaves it empty.

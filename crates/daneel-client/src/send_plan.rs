@@ -565,6 +565,7 @@ mod tests {
             last: None,
             group: None,
             group_said: false,
+            roles: Vec::new(),
             usage: crate::panel::Usage::None,
             review: None,
             question: None,

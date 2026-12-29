@@ -65,6 +65,11 @@ fn configure(panel: &mut Panel, config: &Config) {
         .iter()
         .filter_map(|h| Some((h.name.clone(), h.alias.clone()?)))
         .collect();
+    panel.role_marks = config
+        .roles
+        .iter()
+        .map(|r| (r.name.clone(), r.mark.clone()))
+        .collect();
     panel.snooze_minutes = config.snooze_minutes;
     panel.continues = config.sync_command.is_some();
     panel.preview_lines = usize::from(config.open.preview_lines);

@@ -301,6 +301,21 @@ pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)], private: Option<bool>)
         let named = Some(g.as_str()).filter(|g| crate::group::name_ok(g));
         o.push(("group".to_owned(), named.map_or(Value::Null, Value::from)));
     }
+    // the roles its conversation holds, as its pane says them (the service writes that value from its records each poll): names only, and only
+    // of the pane's own conversation; no key without one
+    if let (Some(r), Value::Object(o)) = (p.roles.as_deref().filter(|r| !r.is_empty()), &mut v)
+        && let Some((conv, said)) = crate::roles::parse_value(r)
+        && conv.holds(p)
+    {
+        let on: Vec<Value> = said
+            .iter()
+            .filter(|s| s.on)
+            .map(|s| Value::from(s.role.as_str()))
+            .collect();
+        if !on.is_empty() {
+            o.push(("roles".to_owned(), Value::Array(on)));
+        }
+    }
     if let (Some(private), Value::Object(o)) = (private, &mut v) {
         let q = if private { None } else { question_of(p) };
         o.push(("question".to_owned(), q.map_or(Value::Null, Value::from)));

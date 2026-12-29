@@ -399,6 +399,8 @@ pub struct Panel {
     pub keys_preset: &'static str,
     /// keys.prefix.*: the help's prefix keys where tmux does not say which they are (board 31).
     pub prefix_keys: daneel_core::keymap::PrefixKeys,
+    /// roles.<name>'s marks, `(name, mark)`: what a row of a session that holds that role shows after its place.
+    pub role_marks: Vec<(String, String)>,
     /// Unix time of what is shown.
     pub(crate) now: i64,
     /// What the pane looked at shows.
@@ -543,6 +545,7 @@ impl Panel {
             keys,
             own,
             labels: Vec::new(),
+            role_marks: Vec::new(),
             hidden: Vec::new(),
             keys_preset: "default",
             prefix_keys: daneel_core::keymap::PrefixKeys::new(Default::default()),

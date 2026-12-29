@@ -42,6 +42,7 @@ fn pane(n: i64, state: Option<AgentState>, snoozed: i64) -> PaneRow {
         last: None,
         group: None,
         group_said: false,
+        roles: Vec::new(),
         usage: daneel_client::panel::Usage::None,
         review: None,
         question: None,

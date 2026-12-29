@@ -1682,7 +1682,14 @@ impl Panel {
             end -= USAGE_W + 2;
         }
         let narrow = waiting && w < 80;
-        let place = place(h, p, Say::row(waiting, w));
+        let mut place = place(h, p, Say::row(waiting, w));
+        // the marks of the roles it holds, after its place (cut with it where the row is narrow)
+        for r in &p.roles {
+            if let Some((_, m)) = self.role_marks.iter().find(|(n, _)| n == r) {
+                place.push(' ');
+                place.push_str(m);
+            }
+        }
         if !c.text {
             f.put(x, y, &place, name, end.saturating_sub(x));
         } else {
@@ -3811,6 +3818,43 @@ mod tests {
         }
         let t = text(&mut p, 80, 24);
         assert!(t.contains("w1") && !t.contains("No session matches"), "{t}");
+    }
+
+    /// A row of a session that holds roles shows their marks after its place, in the order the service sends them; a role the configuration
+    /// does not have shows nothing.
+    #[test]
+    fn a_row_shows_the_marks_of_its_roles() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[pane(1, 1, r#""working""#).replace(
+                    r#""activity":5"#,
+                    r#""activity":5,"roles":["lead","gone","held"]"#
+                )]
+            )
+        );
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: None,
+                home: None,
+            },
+        );
+        p.role_marks = vec![
+            ("lead".to_owned(), "★".to_owned()),
+            ("held".to_owned(), "H".to_owned()),
+        ];
+        p.news(
+            from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+            0,
+        );
+        let t = text(&mut p, 80, 24);
+        assert!(t.contains("1 w1 ★ H"), "{t}");
+        p.role_marks.clear();
+        let t = text(&mut p, 80, 24);
+        assert!(t.contains("1 w1") && !t.contains("★"), "{t}");
     }
 
     /// Board 43 C: no other host answers: the rows are last snapshots, and this machine's agents still count.
