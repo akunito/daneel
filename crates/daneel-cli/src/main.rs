@@ -3882,8 +3882,9 @@ fn private_pane(
     private(&c, host, server, pane, how).map(|(out, _)| out)
 }
 
-/// `daneel private @WINDOW [on|off]`: that tab's active pane (the tab menu's item sends `on`; without a word, the toggle); said as a toast to the
-/// client that chose it. Reads the tab (tab_pane) and says to the client (tell), nothing more: the mark is the service's.
+/// `daneel private @WINDOW [on|off]`: the pane that tab shows (tab_pane; the tab menu's item sends `on`; without a word, the toggle); said as a
+/// toast to the client that chose it, its machine's label first: a view's tab with a pane of here active marks that pane, and the toast says so
+/// (audit). Reads the tab and says to the client (tell), nothing more: the mark is the service's.
 #[cfg(feature = "client")]
 fn private_tab(a: &Args, window: &str, how: &str) -> Result<Output, Error> {
     let c = load(a)?;
@@ -3891,8 +3892,12 @@ fn private_tab(a: &Args, window: &str, how: &str) -> Result<Output, Error> {
     let done = private(&c, &name, &server, pane, how);
     if let Some(client) = daneel_client::own::whose(&c) {
         use daneel_client::toast::Kind;
+        let machine = c
+            .enabled_hosts()
+            .find(|h| h.name == name)
+            .map_or(name.as_str(), |h| h.label());
         let (kind, said) = match &done {
-            Ok((_, said)) => (Kind::Result, (*said).to_owned()),
+            Ok((_, said)) => (Kind::Result, format!("{machine} · {said}")),
             Err(e) => (Kind::Failure, e.message.clone()),
         };
         daneel_client::own::tell(&c, &client, kind, "private", &said);
@@ -3901,7 +3906,9 @@ fn private_tab(a: &Args, window: &str, how: &str) -> Result<Output, Error> {
 }
 
 /// What `daneel private` asks the running service, as the caller (`$TMUX`, `$TMUX_PANE`): it marks that pane private, or takes its marks off;
-/// what it is then, as a line and as the toast's words. Only the service's inbox and its file change; nothing reaches the pane.
+/// what it is then, as a line and as the toast's words. Only the service's inbox and its file change; nothing reaches the pane. The toast's
+/// words are short: a toast keeps 44 columns (toast.rs CELLS - 3, then …), and the machine's label goes before them, up to 12 columns and
+/// " · " (the line's words, 44 columns, were cut by any label).
 #[cfg(feature = "client")]
 fn private(
     c: &config::Config,
@@ -3913,12 +3920,21 @@ fn private(
     let runtime =
         runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
     let now = daneel_client::private_now(c, &runtime, private_caller(), host, server, pane, how)?;
-    let (word, said) = match now {
-        daneel_client::Private::On => ("on", "private · the reviewer does not see its asks"),
-        daneel_client::Private::Off => ("off", "not private · the reviewer sees its asks"),
+    let (word, said, toast) = match now {
+        daneel_client::Private::On => (
+            "on",
+            "private · the reviewer does not see its asks",
+            "private · not for the reviewer",
+        ),
+        daneel_client::Private::Off => (
+            "off",
+            "not private · the reviewer sees its asks",
+            "not private · reviewer sees it",
+        ),
         daneel_client::Private::Group => (
             "group",
             "still private · its group is one of asks.private_groups",
+            "still private · by its group",
         ),
     };
     Ok((
@@ -3931,7 +3947,7 @@ fn private(
                 ("private", Value::from(word)),
             ]),
         ),
-        said,
+        toast,
     ))
 }
 

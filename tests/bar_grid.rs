@@ -6035,6 +6035,80 @@ fn the_doors_selection_moves_into_a_group_and_out_with_one_machine_stopped() {
     );
 }
 
+/// `daneel private @W`, as the tab menu's Private sends it from a client, says in its toast whose pane it marked, its machine's label first
+/// and whole (a toast keeps 44 columns, toast.rs): in a view tab of host-b's session (its alias bee) host-b's pane, and with a pane of here
+/// split off and active there, this machine's. Negatives: without the machine in the toast, both said the same words; the machine by its
+/// name, host-b was said where its alias is.
+#[test]
+fn a_tabs_private_toast_names_the_machine_of_the_pane_it_marked() {
+    let Some((d, _svc)) = far("privtoast") else {
+        return;
+    };
+    let (server, pane) = d.far_key();
+    let o = door_output(&mut d.lab.daneel(&["alias", "host-b", "bee"]));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    d.here(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:",
+        "-n",
+        "vtab",
+        "exec sleep 1000",
+    ]);
+    daneel_lab::view_tab(
+        |a| d.here(a),
+        "main:vtab",
+        &format!("host-b/{server}/{pane}"),
+    );
+    let id = d.here(&["display-message", "-p", "-t", "main:vtab", "#{window_id}"]);
+    let client = d.here(&["list-clients", "-F", "#{client_name}"]);
+    // the tab menu's own way: from the client, with no pane of its own (bar.nix: TMUX_PANE=)
+    let private = || {
+        let (ok, v) = far_door_from(&d, &["private", id.trim(), "on"], Some(client.trim()));
+        assert!(ok, "{v}");
+        v
+    };
+    let v = private();
+    assert_eq!(
+        v.get("host").and_then(|h| h.as_str()),
+        Some("host-b"),
+        "{v}"
+    );
+    d.toast("bee · private · not for the reviewer");
+    let split = d.here(&[
+        "split-window",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        "main:vtab",
+        "exec sleep 1000",
+    ]);
+    // the mark is the service's: a pane it has not listed yet is refused, as one that is gone
+    let split: i64 = split
+        .trim()
+        .trim_start_matches('%')
+        .parse()
+        .expect("a pane id");
+    d.lab.wait("the service lists the split here", |v| {
+        v.get("hosts")
+            .and_then(|h| h.as_array())
+            .unwrap_or_default()
+            .iter()
+            .filter(|h| h.get("host").and_then(|n| n.as_str()) == Some("here"))
+            .flat_map(|h| {
+                h.get("panes")
+                    .and_then(|p| p.as_array())
+                    .unwrap_or_default()
+            })
+            .any(|p| p.get("pane_id").and_then(|n| n.as_i64()) == Some(split))
+    });
+    let v = private();
+    assert_eq!(v.get("host").and_then(|h| h.as_str()), Some("here"), "{v}");
+    d.toast("here · private · not for the reviewer");
+}
+
 /// A tab's own items by its id take what the tab shows (own.rs tab_pane): in a view tab of host-b's session whose active pane is a pane of
 /// here split off in it, `daneel export @W` exports that pane, and the tab menu (prefix u) offers Snooze for it though host-b's pane is
 /// snoozed; with the view's pane active again, the export is host-b's pane and the menu offers Unsnooze. Negatives: with the window's target
