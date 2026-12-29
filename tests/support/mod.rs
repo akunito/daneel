@@ -153,11 +153,24 @@ impl Lab {
         (code, std::fs::read_to_string(&out).expect("its output"))
     }
 
+    /// `daneel client run`, on the PATH the module gives the installed service (DANEEL_SERVICE_PATH, set by the gate and slow-rounds; with
+    /// DANEEL_REQUIRE_SERVICE_PATH=1 its absence is a failure) after the lab's guard folder (its tmux, and the fakes a test puts there);
+    /// without it, the client's.
     pub fn service(&self) -> Service {
         let log = std::fs::File::create(self.h.path("service.log")).expect("create");
+        let mut c = self.daneel(&["client", "run"]);
+        match std::env::var_os("DANEEL_SERVICE_PATH") {
+            Some(p) => {
+                let dirs = std::iter::once(self.h.path("guard")).chain(std::env::split_paths(&p));
+                c.env("PATH", std::env::join_paths(dirs).expect("PATH"));
+            }
+            None => assert!(
+                std::env::var_os("DANEEL_REQUIRE_SERVICE_PATH").is_none(),
+                "DANEEL_REQUIRE_SERVICE_PATH is set and DANEEL_SERVICE_PATH is not"
+            ),
+        }
         Service(
-            self.daneel(&["client", "run"])
-                .stdin(Stdio::null())
+            c.stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(log)
                 .spawn()

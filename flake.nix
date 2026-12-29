@@ -456,6 +456,9 @@
             ${sandboxSshd}
             ${require}
             export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1 DANEEL_TMUX_CONF_STUB=1
+            # the lab's service runs on the PATH the module gives the installed one (its unit's PATH=), and nothing else beside the lab's
+            # guard: a program a local verb starts that the module leaves out is red here (awk, 30 Dec: every restart refused as installed)
+            export DANEEL_SERVICE_PATH=${lib.makeBinPath barConfTest.hm.programs.daneel.service.path} DANEEL_REQUIRE_SERVICE_PATH=1
             ${run}
           '';
         in
