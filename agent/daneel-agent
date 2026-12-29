@@ -1675,7 +1675,8 @@ role_verb() {
 		fail bad_conversation 2
 	fi
 	if [ "$4" != - ]; then
-		case $4 in "$3%"*) ;; *) fail bad_value 2 ;; esac
+		# the bare conversation is a value too: no roles (the client writes it over one that is not ours, which an unset would show again)
+		case $4 in "$3" | "$3%"*) ;; *) fail bad_value 2 ;; esac
 		# a final `;` ends set-option's command (measured on 3.8a); a role's name never ends with one
 		case $4 in *';') fail bad_value 2 ;; esac
 		[ "$(printf %s "$4" | wc -c)" -le 2048 ] || fail bad_value 2
@@ -2409,16 +2410,15 @@ prompt_hook_verb() {
 	ph_now=$(date +%s)
 	# a control character in either value becomes `%`, which the reading below refuses (an empty entry): all or nothing, as the client's
 	ctl=$(printf '[\001-\037\177]')
-	ph_r=$(tq_quiet -N -u -S "$ph_sock" display-message -p -t "$ph_pane" "v#{s/$ctl/%/:@daneel_roles}$US#{s/$ctl/%/:@daneel_roles_told}$US#{session_id}" \; \
-		list-clients -F "c#{session_id} #{client_activity}") || exit 0
+	ph_r=$(tq_quiet -N -u -S "$ph_sock" display-message -p -t "$ph_pane" "v#{s/$ctl/%/:@daneel_roles}$US#{s/$ctl/%/:@daneel_roles_told}" \; \
+		list-clients -F "c#{pane_id} #{client_readonly} #{client_activity}") || exit 0
 	ph_line=${ph_r%%"$NL"*}
 	case $ph_line in v*) ;; *) exit 0 ;; esac
 	ph_line=${ph_line#v}
 	ph_val=${ph_line%%"$US"*}
-	ph_line=${ph_line#*"$US"}
-	ph_told=${ph_line%%"$US"*}
-	ph_sid=${ph_line#*"$US"}
-	# the newest key of a client on this pane's session (none attached: no person typed through tmux)
+	ph_told=${ph_line#*"$US"}
+	# the newest key of a client that can type and whose active pane is this one (none: no person typed into it through tmux); a client of
+	# another window of the session, a read-only one (View only, Peek) does not count
 	ph_key=
 	ph_rest=${ph_r#*"$NL"}
 	[ "$ph_rest" != "$ph_r" ] || ph_rest=
@@ -2426,7 +2426,7 @@ prompt_hook_verb() {
 	ph_ifs=$IFS
 	IFS=$NL
 	for l in $ph_rest; do
-		case $l in "c$ph_sid "*) ;; *) continue ;; esac
+		case $l in "c$ph_pane 0 "*) ;; *) continue ;; esac
 		a=${l##* }
 		case $a in '' | *[!0-9]*) continue ;; esac
 		if [ -z "$ph_key" ] || [ "$a" -gt "$ph_key" ]; then ph_key=$a; fi
@@ -2437,6 +2437,14 @@ prompt_hook_verb() {
 	# another conversation, or one that is not ours, says nothing
 	ph_on=
 	ph_hold=
+	# past what a client writes (VALUE_MOST) a value is not ours, and is not read (sh's splitting of it is quadratic: 64 KB took 28 s)
+	if ! (
+		LC_ALL=C
+		[ ${#ph_val} -le 2048 ] && [ ${#ph_told} -le 2048 ]
+	); then
+		ph_val=
+		ph_told=
+	fi
 	case $ph_val in
 	"c:$ph_session%"*) role_entries "${ph_val#"c:$ph_session"}" || {
 		ph_on=
@@ -2458,34 +2466,6 @@ prompt_hook_verb() {
 	case $ph_state in /*) ;; *) case ${HOME-} in /*) ph_state=$HOME/.local/state ;; *) ph_state= ;; esac ;; esac
 	ph_heldf=
 	[ -z "$ph_state" ] || ph_heldf=$ph_state/daneel/held/$ph_session
-	if [ -n "$ph_hold" ]; then
-		ph_kind=other
-		case $ph_text in '"<task-notification>'*) ph_kind=task ;; '"<cross-session-message'*) ph_kind=peer ;; esac
-		ph_refuse=1
-		if [ "$ph_kind" = other ] && [ -n "$ph_key" ] && [ $((ph_now - ph_key)) -le 2 ]; then ph_refuse=; fi
-		if [ -n "$ph_refuse" ]; then
-			# kept for the person (daneel role held): the first 2000 characters, at most 50, oldest out, this user's only
-			# without jq the payload as it came (one line of JSON; the reader takes its prompt), its first 100000 bytes
-			ph_kept=$ph_text
-			[ -n "$ph_jq" ] || ph_kept=$(printf '%s\n' "$ph_in" | head -n 1 | cut -b 1-100000)
-			if [ -n "$ph_heldf" ] && (umask 077 && mkdir -p "${ph_heldf%/*}") 2>/dev/null; then
-				(
-					umask 077
-					printf '%s\t%s\t%s\n' "$ph_kind" "$ph_now" "$ph_kept" >>"$ph_heldf" &&
-						tail -n 50 "$ph_heldf" >"$ph_heldf.n" && mv -f "$ph_heldf.n" "$ph_heldf"
-				) 2>/dev/null
-			fi
-			if [ -n "$ph_jq" ]; then
-				jq -nc --arg r "held: ${ph_hold%%"$US"*} is on in Daneel; a person's typed prompt passes" '{decision: "block", reason: $r}'
-			else
-				printf '%s\n' '{"decision":"block","reason":"held: a role that holds is on in Daneel; a person'"'"'s typed prompt passes"}'
-			fi
-			exit 0
-		fi
-	fi
-	# telling needs jq for its answer: without it nothing is told and nothing marked told
-	[ -n "$ph_jq" ] || exit 0
-	# what changed since the session was last told, by this machine's texts
 	ph_ctx=
 	ph_texts=
 	if [ -n "$ph_state" ]; then
@@ -2498,7 +2478,8 @@ prompt_hook_verb() {
 			# shellcheck disable=SC2086
 			set -- $ph_ls
 			set +f
-			if [ "${1-}" = -rw------- ] && [ "${3-}" = "$(id -u)" ]; then ph_texts=$(cat "$ph_tf" 2>/dev/null); fi
+			# SELinux's ls marks a file with a context `.`, macOS's one with an extended attribute `@`; an ACL's `+` could open it to others
+			case ${1-} in -rw------- | -rw-------. | -rw-------@) [ "${3-}" != "$(id -u)" ] || ph_texts=$(cat "$ph_tf" 2>/dev/null) ;; esac
 		fi
 	fi
 	# without this machine's texts nothing is told and nothing marked told: the roles are told once the file is there
@@ -2511,6 +2492,38 @@ prompt_hook_verb() {
 		;;
 	*) ph_texts= ;;
 	esac
+	if [ -n "$ph_hold" ]; then
+		ph_kind=other
+		case $ph_text in '"<task-notification>'*) ph_kind=task ;; '"<cross-session-message'*) ph_kind=peer ;; esac
+		ph_refuse=1
+		if [ "$ph_kind" = other ] && [ -n "$ph_key" ] && [ $((ph_now - ph_key)) -le 2 ]; then ph_refuse=; fi
+		if [ -n "$ph_refuse" ]; then
+			# kept for the person (daneel role held): the first 2000 characters, at most 50, oldest out, this user's only
+			# without jq the payload as it came (one line of JSON; the reader takes its prompt), its first 40000 bytes: 50 of them stay under the
+			# reader's cap of a file (roles.rs held_in)
+			ph_kept=$ph_text
+			[ -n "$ph_jq" ] || ph_kept=$(printf '%s\n' "$ph_in" | head -n 1 | cut -b 1-40000)
+			if [ -n "$ph_heldf" ] && (umask 077 && mkdir -p "${ph_heldf%/*}") 2>/dev/null; then
+				(
+					umask 077
+					printf '%s\t%s\t%s\n' "$ph_kind" "$ph_now" "$ph_kept" >>"$ph_heldf" &&
+						tail -n 50 "$ph_heldf" >"$ph_heldf.n" && mv -f "$ph_heldf.n" "$ph_heldf"
+				) 2>/dev/null
+			fi
+			# the role by its name only where this machine's texts list it: the pane's value is anyone's
+			ph_named=${ph_hold%%"$US"*}
+			case "$NL$ph_texts" in *"$NL$ph_named$TAB"*) ;; *) ph_named= ;; esac
+			if [ -n "$ph_jq" ] && [ -n "$ph_named" ]; then
+				jq -nc --arg r "held: $ph_named is on in Daneel; a person's typed prompt passes" '{decision: "block", reason: $r}'
+			else
+				printf '%s\n' '{"decision":"block","reason":"held: a role that holds is on in Daneel; a person'"'"'s typed prompt passes"}'
+			fi
+			exit 0
+		fi
+	fi
+	# telling needs jq for its answer: without it nothing is told and nothing marked told
+	[ -n "$ph_jq" ] || exit 0
+	# what changed since the session was last told, by this machine's texts
 	set -f
 	IFS=$US
 	for n in $ph_on; do

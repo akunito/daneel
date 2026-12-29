@@ -280,6 +280,9 @@ pub(crate) struct Roles {
     /// When each host's latest whole answer was asked for (unix ms, the poll's start): a holder is confirmed once every host was asked after
     /// its stamp (`confirmed`), since any older holder there would have been read and ended by then.
     asked_ms: Vec<(String, u64)>,
+    /// The (conversation, role) records a person set on this machine in this run: only for these is a pane's entry more than a day ahead
+    /// written over (`to_write`). On every poll that would make a machine whose clock is a day behind fight every other (audit 3).
+    set_here: Vec<(Conv, String)>,
 }
 
 impl Roles {
@@ -517,6 +520,10 @@ impl Roles {
             .max()
             .unwrap_or(0);
         let stamp = now_ms.max(beat).min(STAMP_MOST);
+        if self.set_here.len() < MOST && !self.set_here.iter().any(|(c, r)| c == conv && r == role)
+        {
+            self.set_here.push((conv.clone(), role.to_owned()));
+        }
         self.merge(defs, conv, role, on, stamp, now)
             .map(|moved| (moved, stamp))
     }
@@ -653,8 +660,9 @@ impl Roles {
 
     /// What to write on a pane of `conv` whose value reads `polled` (`""`: unset): `None` while it is not behind the records, else the value
     /// (`Some(None)`: unset). Behind: a record of the conversation it lacks, holds older, holds on where the record is off at the same time,
-    /// or holds `+` where this machine's configuration holds (`hold`); an entry of a configured role more than a day ahead of `now_ms`, which
-    /// no person's change could beat (re-audit: such an entry was carried for ever); a value of another conversation, or not ours. What is
+    /// or holds `+` where this machine's configuration holds (`hold`); an entry more than a day ahead of `now_ms` of a role a person set here
+    /// (`set_here`), which no person's change could beat otherwise (re-audit: such an entry was carried for ever; machines' clocks must agree
+    /// within a day); a value of another conversation, or not ours. What is
     /// written never takes an entry back: an entry this machine does not keep (a role it does not configure, a record it had no room for) or
     /// keeps older is carried as it is, so two machines that cannot agree stop after one write each (audit: two services whose roles differ
     /// wrote each other's panes at every poll). Records of a role no longer configured are not written. Over a value that is not ours this
@@ -682,7 +690,10 @@ impl Roles {
         // (role, stamp, sign)
         let mut out: Vec<(&str, u64, char)> = Vec::with_capacity(theirs.len() + 2);
         for t in &theirs {
-            if configured(&t.role) && t.stamp > ahead {
+            if configured(&t.role)
+                && t.stamp > ahead
+                && self.set_here.iter().any(|(c, r)| c == conv && *r == t.role)
+            {
                 behind = true;
                 continue;
             }
@@ -998,10 +1009,28 @@ mod tests {
             off.to_write(&d, &c("x"), &format!("c:x%{far}+lead"), N, no),
             Some(Some("c:x%5-lead".to_owned()))
         );
+        // ...only for a role a person set here: on a poll, a machine whose clock is a day behind carries it (audit 3: else it fought every
+        // other machine at every poll), and one that merely merged the record too
         assert_eq!(
             Roles::default().to_write(&d, &c("x"), &format!("c:x%{far}+lead%{far}+paused"), N, no),
-            Some(Some(format!("c:x%{far}+paused")))
+            None
         );
+        let mut merged = Roles::default();
+        merged.merge(&d, &c("x"), "lead", true, 5, 0).unwrap();
+        assert_eq!(
+            merged.to_write(&d, &c("x"), &format!("c:x%{far}!lead"), N, no),
+            None
+        );
+        // what this machine would add takes the value past what a reader takes: nothing written
+        let mut long = String::from("c:x");
+        let mut i = 0;
+        while long.len() < VALUE_MOST - 5 {
+            long.push_str(&format!("%1+r{i:03}"));
+            i += 1;
+        }
+        assert!(parse_value(&long).is_some(), "{}", long.len());
+        assert_eq!(a.to_write(&d, &c("x"), &long, N, no), None);
+
         // at the same time an off wins: off there stays, on there is written off
         assert_eq!(a.to_write(&d, &c("x"), "c:x%5-lead", N, no), None);
         assert_eq!(

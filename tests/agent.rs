@@ -2129,6 +2129,20 @@ fn role_sets_a_panes_roles_only_where_it_holds_that_conversation() {
         (Some(0), "OK set\n".into())
     );
     assert_eq!(shown(), "|");
+    // the bare conversation is a value too (no roles): what the client writes over one that is not ours
+    assert_eq!(
+        mark(s.sock(), &["role", id, &pane, "o:ses_x", "o:ses_x"]),
+        (Some(0), "OK set\n".into())
+    );
+    assert_eq!(shown(), "o:ses_x|");
+    assert_eq!(
+        mark(s.sock(), &["role", id, &pane, "o:ses_x", "o:ses_xy"]),
+        (Some(2), "ERR bad_value\n".into())
+    );
+    assert_eq!(
+        mark(s.sock(), &["role", id, &pane, "o:ses_x", "-"]),
+        (Some(0), "OK set\n".into())
+    );
     // another server, a pane that is not there: a real value, and nothing moves (the server's id is in the condition)
     assert_eq!(
         mark(
@@ -6441,6 +6455,13 @@ fn prompt_hook_fails_open() {
         hook_in(&s, &pane, &state, nojq, &words).1.contains("block"),
         "untyped all the same"
     );
+    let kept = std::fs::read_to_string(state.join("daneel/held/s-1")).expect("held");
+    assert!(
+        kept.lines()
+            .last()
+            .is_some_and(|l| l.starts_with("other\t")),
+        "the words are not a task's: {kept}"
+    );
     // the same pane holding for another conversation: nothing held here
     s.ok(&[
         "set-option",
@@ -6548,6 +6569,22 @@ fn prompt_hook_passes_a_held_sessions_prompt_typed_through_a_client() {
             .1
             .contains("block")
     );
+    // a key in another window of the session: not a key into this pane
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "echo other-ready; exec sleep 1000",
+    ]);
+    s.ok(&["select-window", "-t", "lab:1"]);
+    outer.press_when("lab:0", "other-ready", &["y"]);
+    assert!(hook(&typed).1.contains("block"), "a key in another window");
+    // back on the pane, a key over 2 s old: untyped
+    s.ok(&["select-window", "-t", "lab:0"]);
+    outer.press_when("lab:0", "hook-ready", &["z"]);
+    std::thread::sleep(std::time::Duration::from_secs(4)); // sleep: the key must be older than the hook's 2 s; nothing to wait for
+    assert!(hook(&typed).1.contains("block"), "a key 4 s ago");
 }
 
 /// A frozen tmux server holds the hook up no longer than its own limit (2 s a call): it gives up and the prompt passes, even on a pane that

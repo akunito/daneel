@@ -3910,18 +3910,25 @@ fn private_forget(a: &Args, mark: &str) -> Result<Output, Error> {
 fn role_held() -> Output {
     let held = daneel_client::held_prompts();
     let offset = daneel_client::clock::utc_offset_cached();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
     let mut text = String::new();
     for h in &held {
         let shown: String = h
             .text
             .chars()
-            .map(|c| if c.is_control() && c != '\n' { '?' } else { c })
+            // a control character, or one that draws nothing or turns the text (zero widths, bidi): `?`, so the person sees it is there
+            .map(|c| {
+                let hidden = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+                if (c.is_control() && c != '\n') || hidden { '?' } else { c }
+            })
             .collect::<String>()
             .replace('\n', " ⏎ ");
         let told = if h.told { " (told)" } else { "" };
         text.push_str(&format!(
             "{} {} {}{told}: {shown}\n",
-            daneel_client::clock::hm(h.at.max(0) as u64, offset),
+            daneel_client::clock::short(h.at, now, offset),
             h.session,
             h.kind
         ));
