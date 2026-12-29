@@ -248,7 +248,7 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
             if n.trim() == "4" { Ok(()) } else { Err(n) }
         },
     );
-    // a tab in a group has Take out of the group as well: every step is one line higher
+    // a tab in a group has Take out of the group and Group NAME ▸ as well: every step is two lines higher
     for (grouped, (h, copy, swaps, group)) in [
         (17, true, true, true),
         (16, false, true, true),
@@ -260,11 +260,11 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
     .map(|step| (false, step))
     .chain(
         [
-            (18, true, true, true),
-            (17, false, true, true),
+            (19, true, true, true),
+            (18, false, true, true),
+            (17, false, false, true),
             (16, false, false, true),
-            (15, false, false, true),
-            (14, false, false, false),
+            (15, false, false, false),
         ]
         .into_iter()
         .map(|step| (true, step)),
@@ -304,6 +304,7 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
                 ("Swap right", swaps),
                 ("Put in group ▸", group),
                 ("Take out of the group", group && grouped),
+                ("Group api ▸", group && grouped),
             ] {
                 assert_eq!(
                     seen.contains(item),

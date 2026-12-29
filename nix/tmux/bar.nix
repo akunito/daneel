@@ -670,11 +670,11 @@ let
   sureTab = act: yes: ''if-shell "${aloneCommand} ${late (ofTab (aloneArgs "#{?#{==:#{window_panes},1},${alone},}"))}" { ${yes} } { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ask-tab ${act} '#{session_id}' '#{DANEEL_TAB}' >/dev/null 2>&1 || :" }'';
   # 21 rows on either (15 items, 4 not built and 2 rules; Send a file… the 14th, Private… the 15th): a view's tab has Host ▸ instead of New tab after this and
   # Respawn, and View only or Type into it, which a tab of this machine has not
-  # a tab in a group has one row more (Take out of the group): each of these is one higher for it
-  inGroup = need: "#{e|+|:${need},#{?#{!=:${ofTab "#{@daneel_group}"},},1,0}}";
+  # a tab in a group has two rows more (Take out of the group, and its group's own menu): each of these is two higher for it
+  inGroup = need: "#{e|+|:${need},#{?#{!=:${ofTab "#{@daneel_group}"},},2,0}}";
   tabNeed = inGroup "23";
   # Without them, 13 items and 2 rules on either: whole from 17 lines. At 16 Copy target id goes (copyLeast), under that the two swaps too, and
-  # under 14 Put in group ▸ and Take out (groupLeast), with which the menu is whole down to 13 as before them. Measured before Put in group ▸: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
+  # under 14 Put in group ▸, Take out and Group NAME ▸ (groupLeast; 16 for a tab in a group), with which the menu is whole down to 13 as before them. Measured before Put in group ▸: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
   # cut at 15). Under that its least used go too (Copy target id, Swap left, Swap right: Panel release check F4), whole down to 13; the rules
   # cannot go, as tmux takes an empty name for a rule before it expands it (menu.c menu_add_item).
   tabLeast = inGroup "16";
@@ -714,6 +714,14 @@ let
     # this one tab's, chosen or not (the menus of a chosen tab and of a group's name are bar-menu's own, at the release)
     ''"#{?${short groupLeast},,Put in group ▸}" p { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} add-menu '#{session_id}' W '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
     ''"#{?#{||:${short groupLeast},#{==:${ofTab "#{@daneel_group}"},}},,Take out of the group}" o { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} out '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
+    # the tab's group's own menu (Select its tabs, Fold, Rename…, Colour ▸), as a right click on its name opens it, where this one was: the
+    # keyboard's way to it (prefix u, a; g is tmux's own move, bar-check.sh). By the group's place on the bar (@daneel_gi), as the click's
+    # range gN names it; none where the layout gave it none (bar.groups off, a name it refuses, a tab just put in): `bar-menu group` refuses
+    # a bare g, and its answer goes nowhere (audit). As a sum: a number whatever the option holds (checks.tmux-bar takes no option's text
+    # into a command).
+    # Both options: a place left from a group the tab has just left showed "Group  ▸" (re-audit). Cut at 12: tmux cuts an item by bytes, and
+    # 16 two-byte letters at 45 columns drew a stray > (menu.c; texts.rs measured it).
+    ''"#{?#{||:${short groupLeast},#{||:#{==:${ofTab "#{@daneel_gi}"},},#{==:${ofTab "#{@daneel_group}"},}}},,Group ${ofTab "#{=/12/…:#{q/h:@daneel_group}}"} ▸}" a { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} group '#{session_id}' 'g${ofTab "#{e|+|:#{@daneel_gi},0}"}' W >/dev/null 2>&1 || :" }''
     # a greyed item says why, as the panel's do (b4e55fa), after " · " as "not built yet" (Panel release check F5); short: the menu fits 45
     # columns
     ''"${at 6 pView "#{?${ofTab (is "done")},,-}Mark seen#{?${ofTab (is "done")},, · it is not done}"}" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''

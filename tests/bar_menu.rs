@@ -357,6 +357,54 @@ fn wait_listed(d: &Desk, line: &str) {
     );
 }
 
+/// A tab's own menu on a tab in a group has its group's own menu as Group NAME ▸ (a), the keyboard's way to what a right click on the
+/// group's name opens, by prefix u and by a right click on another tab; a tab in no group has none. The second group on the bar (web) as
+/// well as the first: the place is the tab's. Negative: without the item, a did nothing and no group's menu opened.
+#[test]
+fn a_tabs_menu_opens_its_groups_own_menu_by_a() {
+    let Some(d) = tabs("menugkey") else {
+        return;
+    };
+    let id = |name: &str| {
+        let ids = d
+            .here
+            .ok(&["list-windows", "-F", "#{window_name} #{window_id}"]);
+        ids.lines()
+            .find_map(|l| l.strip_prefix(&format!("{name} ")).map(str::to_owned))
+            .expect("the tab")
+    };
+    let zulu = id("zulu");
+    d.here.ok(&["select-window", "-t", &zulu]);
+    d.out.press_when("lab:0", "zulu", &["C-b", "u"]);
+    let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
+    assert!(!seen.contains("Group "), "a tab in no group:\n{seen}");
+    key(&d, "Open here", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("Open here"));
+    let charlie = id("charlie");
+    d.here.ok(&["select-window", "-t", &charlie]);
+    d.out.press_when("lab:0", "charlie", &["C-b", "u"]);
+    let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
+    assert!(seen.contains("Group web ▸"), "{seen}");
+    key(&d, "Group web ▸", "a");
+    let seen = opened(&d, "web group · 2 tabs");
+    assert!(!seen.contains("Open here"), "{seen}");
+    key(&d, "Select its tabs", "s");
+    d.out.wait(&SEE, |t| t.contains("2 selected · esc"));
+    assert_eq!(chosen(&d), "charlie delta");
+    key(&d, "2 selected · esc", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+    // by a right click on a tab that is not the current one: its own group's
+    right_click(&d, "alpha");
+    opened(&d, "alpha");
+    let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
+    assert!(seen.contains("Group api ▸"), "{seen}");
+    key(&d, "Group api ▸", "a");
+    opened(&d, "api group · 2 tabs");
+    key(&d, "Select its tabs", "s");
+    d.out.wait(&SEE, |t| t.contains("2 selected · esc"));
+    assert_eq!(chosen(&d), "alpha bravo");
+}
+
 /// The menu on a group's name, chosen item by item: its tabs, the fold, the colour, the name.
 #[test]
 fn a_groups_menu_selects_folds_colours_and_renames_it() {
