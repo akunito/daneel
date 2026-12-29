@@ -49,22 +49,24 @@ fn set(l: &Lab, pane: &str, option: &str, value: &str) {
     l.h.tmux("host-c", &["set-option", "-p", "-t", pane, option, value]);
 }
 
-/// A stand-in named claude that draws what Claude Code's screen shows at a free prompt (2.1.354: `❯`, a no-break space, the footer), `typed`
-/// in its box, then waits on a fifo, forking nothing. Named by argv[0], as tmux reads `pane_current_command` (measured on 3.8a: a shebang
-/// script's name is its interpreter's, `sh`; nix's coreutils is one program that picks its tool by argv[0], so `exec -a claude sleep` fails):
-/// so the shell itself, exec'd as claude.
+/// A stand-in named claude (`daneel_lab::fake_agent`: bash under that name, as tmux reads `pane_current_command` from argv[0]; not /bin/sh,
+/// busybox in the flake's sandbox) that draws what Claude Code's screen shows at a free prompt (2.1.354: `❯`, a no-break space, the
+/// footer), `typed` in its box, then waits on a fifo, forking nothing.
 fn screen(l: &Lab, typed: &str) -> String {
-    use std::os::unix::fs::PermissionsExt;
-    let f = l.h.path("bin/stand");
-    std::fs::create_dir_all(f.parent().expect("bin")).expect("mkdir");
-    std::fs::write(
-        &f,
-        "#!/bin/sh\nprintf '%s\\n' '● Reply 2 to SECRETWORD.' \"❯\u{a0}$1\" '  ? for shortcuts'\n[ -p \"$0.idle\" ] || mkfifo \"$0.idle\"\nexec -a claude /bin/sh -c 'exec 9<>\"$0\"; read -r _ <&9' \"$0.idle\"\n",
-    )
-    .expect("write");
-    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let claude = daneel_lab::fake_agent(&l.h.path("bin"));
+    let fifo = l.h.path("bin/idle");
+    let script = format!(
+        "printf '%s\\n' '● Reply 2 to SECRETWORD.' \"❯{nb}$1\" '  ? for shortcuts'; [ -p {f} ] || mkfifo {f}; exec 9<>{f}; read -r _ <&9",
+        nb = '\u{a0}',
+        f = q(&fifo.to_string_lossy())
+    );
     // exec: under `sh -c` the shell would stay the pane's foreground program
-    format!("exec {} {}", q(&f.to_string_lossy()), q(typed))
+    format!(
+        "exec {} -c {} x {}",
+        q(&claude.to_string_lossy()),
+        q(&script),
+        q(typed)
+    )
 }
 
 fn envelope(stdout: &[u8]) -> Value {
