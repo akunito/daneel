@@ -92,7 +92,7 @@ in
           pkgs.systemd
         ];
         defaultText = lib.literalMD "tmux, OpenSSH, coreutils, procps, gawk, gnugrep, findutils, gnused and curl; on Linux libnotify and systemd (notify-send, busctl)";
-        description = "Programs the service can run. A ProxyCommand of the ssh configuration may need more.";
+        description = "Programs the service can run. A ProxyCommand of the ssh configuration, or the sync program (sync.command, which the service runs for restart in place), may need more.";
       };
     };
 

@@ -210,18 +210,28 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     let lead = window(&l, "sleep 600");
     set(&l, &lead, "@claude_session", "c-lead");
     let target = window(&l, &screen(&l, ""));
-    set(&l, &target, "@claude_session", "s-1");
+    set(
+        &l,
+        &target,
+        "@claude_session",
+        "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d",
+    );
     set(&l, &target, "@claude", "idle");
-    set(&l, &target, "@daneel_prompt", "s-1 p-7");
+    set(
+        &l,
+        &target,
+        "@daneel_prompt",
+        "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-7",
+    );
     set(
         &l,
         &target,
         "@daneel_stop",
-        "1 1798560000 s-1 p-7 claude-opus-5-6 low acceptEdits 0 0 1000000",
+        "1 1798560000 4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-7 claude-opus-5-6 low acceptEdits 0 0 1000000",
     );
     let project = l.h.path(".claude/projects/-work");
     std::fs::create_dir_all(&project).expect("project");
-    let transcript = project.join("s-1.jsonl");
+    let transcript = project.join("4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d.jsonl");
     let lines = [
         r#"{"type":"permission-mode","permissionMode":"acceptEdits"}"#,
         r#"{"type":"user","isSidechain":false,"message":{"role":"user","content":"SECRETWORD hello"}}"#,
@@ -308,26 +318,27 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     // a pane whose Claude still runs a command: the dry run refuses it, as the restart would before its TERM (it once said "would restart")
     let working = window(&l, &screen_working(&l));
     for (k, val) in [
-        ("@claude_session", "s-1"),
+        ("@claude_session", "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d"),
         ("@claude", "idle"),
-        ("@daneel_prompt", "s-1 p-7"),
+        ("@daneel_prompt", "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-7"),
         (
             "@daneel_stop",
-            "1 1798560000 s-1 p-7 claude-opus-5-6 low acceptEdits 0 0 1000000",
+            "1 1798560000 4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-7 claude-opus-5-6 low acceptEdits 0 0 1000000",
         ),
     ] {
         set(&l, &working, k, val);
     }
     let (rc, v, _) = daneel_lab::until(
-        "the poll shows the working pane",
+        "the poll shows the working pane with its options",
         Duration::from_secs(10),
         Duration::from_millis(100),
         || {
+            // before a poll shows it (no_pane), or one showed it before its options were set (`changed`): asked again
             let r = restart_from(&l, &lead, &["host-c", &number(&working)]);
-            if code(&r.1) == Some("no_pane") || code(&r.1) == Some("pane_gone") {
-                Err(r.1.to_string())
-            } else {
+            if refused(&r.1).is_some() {
                 Ok(r)
+            } else {
+                Err(r.1.to_string())
             }
         },
     );
@@ -359,9 +370,9 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     // a crashed Claude's pane: its options stay, a shell (here a sleep) runs: refused by the agent check
     let crashed = window(&l, "sleep 600");
     for (k, v) in [
-        ("@claude_session", "s-1"),
+        ("@claude_session", "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d"),
         ("@claude", "idle"),
-        ("@daneel_prompt", "s-1 p-7"),
+        ("@daneel_prompt", "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-7"),
     ] {
         set(&l, &crashed, k, v);
     }
@@ -369,18 +380,18 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
         &l,
         &crashed,
         "@daneel_stop",
-        "1 1798560000 s-1 p-7 claude-opus-5-6 low acceptEdits 0 0 1000000",
+        "1 1798560000 4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-7 claude-opus-5-6 low acceptEdits 0 0 1000000",
     );
     let (rc, v, _) = daneel_lab::until(
-        "the poll shows the crashed pane",
+        "the poll shows the crashed pane with its options",
         Duration::from_secs(10),
         Duration::from_millis(100),
         || {
             let r = restart_from(&l, &lead, &["host-c", &number(&crashed)]);
-            if code(&r.1) == Some("no_pane") || code(&r.1) == Some("pane_gone") {
-                Err(r.1.to_string())
-            } else {
+            if refused(&r.1).is_some() {
                 Ok(r)
+            } else {
+                Err(r.1.to_string())
             }
         },
     );
@@ -399,7 +410,11 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     // the stop file is a person's to take away: from outside tmux taken
     let stopf = l.h.path("state/daneel/restart-stopped");
     std::fs::create_dir_all(stopf.parent().expect("parent")).expect("state");
-    std::fs::write(&stopf, "1 host-c 2 s-1 end\n").expect("stop");
+    std::fs::write(
+        &stopf,
+        "1 host-c 2 4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d end\n",
+    )
+    .expect("stop");
     // a program in no pane, with no terminal and no job of the server (left by its parents) cannot be told from an agent's orphan:
     // refused; the bar's menu (a job of the server) is a person
     let (rc, text) = l.daneel_as(By::Gone(None), &["--json", "restart", "clear"]);
@@ -467,12 +482,17 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
     assert_eq!(rc, Some(0), "{v}");
     // a prompt after the record (a turn stopped with Esc writes no Stop): the transcript decides, and its cron refuses
-    set(&l, &target, "@daneel_prompt", "s-1 p-8");
+    set(
+        &l,
+        &target,
+        "@daneel_prompt",
+        "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-8",
+    );
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
     assert_eq!((rc, refused(&v)), (Some(7), Some("crons")), "{v}");
     // and the sub-agents' files count too
     std::fs::write(&transcript, lines.join("\n") + "\n").expect("transcript");
-    let sub = project.join("s-1/subagents");
+    let sub = project.join("4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d/subagents");
     std::fs::create_dir_all(&sub).expect("subagents");
     std::fs::write(
         sub.join("agent-a1.jsonl"),
@@ -482,7 +502,12 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
     assert_eq!((rc, refused(&v)), (Some(7), Some("crons")), "{v}");
     std::fs::remove_file(sub.join("agent-a1.jsonl")).expect("unagent");
-    set(&l, &target, "@daneel_prompt", "s-1 p-7");
+    set(
+        &l,
+        &target,
+        "@daneel_prompt",
+        "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-7",
+    );
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
     assert_eq!(rc, Some(0), "{v}");
     // a private pane: refused before any check
@@ -846,7 +871,20 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
     assert!(!log.contains(SID3), "{log}");
     l.wait("every host again", |v| served(v) && ok(v, "host-c"));
-    let (rc, v, _) = restart_from(&l, &lead, &["host-c", &number(&target)]);
+    // the new service confirms the lead's role again at its first polls
+    let (rc, v, _) = daneel_lab::until(
+        "the new service confirms the lead",
+        Duration::from_secs(20),
+        Duration::from_millis(200),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&target)]);
+            if code(&r.1) == Some("not_restarter") {
+                Err(r.1.to_string())
+            } else {
+                Ok(r)
+            }
+        },
+    );
     assert_eq!((rc, refused(&v)), (Some(7), Some("stopped")), "{v}");
 }
 

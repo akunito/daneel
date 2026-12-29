@@ -668,7 +668,7 @@ pub fn decide(f: &Facts) -> Decision {
         "stopped",
         !f.stopped,
         if f.stopped {
-            "a restart failed: a person must look first (daneel restart --clear)".into()
+            "a restart failed: a person must look first (daneel restart clear)".into()
         } else {
             "no".into()
         },
@@ -946,6 +946,30 @@ fn stop(host: &str, pane: u32, session: &str, step: &str) -> bool {
         .is_ok()
 }
 
+/// Words as a person types them into a shell: each that holds anything but `A-Z a-z 0-9 _ . / = : , + -` in single quotes (a `[1m]`
+/// model word is a glob to zsh, "no matches found"; `restart_words_ok` keeps every `'` out of them).
+fn typed(words: &[&str]) -> String {
+    let plain = |w: &str| {
+        !w.is_empty()
+            && w.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_./=:,+-".contains(&b))
+    };
+    let mut out = String::new();
+    for w in words {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        if plain(w) {
+            out.push_str(w);
+        } else {
+            out.push('\'');
+            out.push_str(w);
+            out.push('\'');
+        }
+    }
+    out
+}
+
 /// The STEP of the stop file's line written before the TERM, the resume's words after it.
 const GOING: &str = "going";
 
@@ -971,6 +995,10 @@ pub struct Left {
 /// The stop file as `doctor` and a service's start say it: `None` there is none; `Some((lines, left))`.
 pub fn stopped_now() -> Option<(usize, Option<Left>)> {
     let f = crate::terminal::state_path(STOP_FILE)?;
+    // a plain file only: a fifo would hold the service's start (and doctor) until a writer came
+    if !std::fs::metadata(&f).ok()?.is_file() {
+        return None;
+    }
     let mut b = Vec::new();
     std::fs::File::open(f)
         .ok()?
@@ -996,6 +1024,37 @@ pub fn left(line: &str) -> Option<Left> {
         session: daneel_proto::clean(session),
         resume: daneel_proto::clean(resume),
     })
+}
+
+/// The stop file made with this restart's line before its TERM (`create_new`: one that is there already is another's, and is kept). A
+/// line that could not be written whole takes the file it made away again.
+fn stop_first(host: &str, pane: u32, session: &str, step: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let Some(f) = crate::terminal::state_path(STOP_FILE) else {
+        return Err("no state folder".into());
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut o = match std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&f)
+    {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err("a stop file came meanwhile: a person must look first".into());
+        }
+        Err(_) => return Err("the stop file could not be written before the TERM".into()),
+    };
+    if writeln!(o, "{now} {host} {pane} {session} {step}").is_ok() {
+        return Ok(());
+    }
+    drop(o);
+    drop(std::fs::remove_file(&f));
+    Err("the stop file could not be written before the TERM".into())
 }
 
 /// Whether the stop file could be written now (its folder made, a file made and removed in it): checked before anything is ended, so that a
@@ -1078,7 +1137,7 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
     if !stop_writable() {
         return refused(
             steps,
-            "stop file",
+            "stop_file",
             "the stop file could not be written: a stop after the end could not say so".into(),
         );
     }
@@ -1136,7 +1195,7 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
     ];
     let said = format!(
         "daneel: restart in place stopped (its lease was not released). To resume here: {}",
-        resume.join(" ")
+        typed(&resume)
     );
     let shown = [
         shell.as_str(),
@@ -1167,7 +1226,7 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
     Ok(Ready {
         words: owned(&words),
         shown: owned(&shown),
-        resume: resume.join(" "),
+        resume: typed(&resume),
         steps,
         sync,
         holder,
@@ -1214,23 +1273,22 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         shown.iter().map(String::as_str).collect(),
     );
     let refused = |steps: Vec<_>, step, why: String| (steps, Outcome::Refused(step, why));
-    if !stop(
+    // made here, never there before (gather's check of it was seconds ago): so taking it away takes no line but this restart's own
+    match stop_first(
         &g.host.name,
         g.pane,
         &g.session,
         &format!("{GOING} {resume}"),
     ) {
-        return refused(
-            steps,
-            "stop file",
-            "the stop file could not be written before the TERM".into(),
-        );
+        Ok(()) => {}
+        Err(why) => return refused(steps, "stop_file", why),
     }
-    // no TERM went: the stop file written for it goes again
-    let unstopped = |steps: Vec<_>, step, why: String| {
+    // no TERM went: the stop file written for it goes again; where it cannot, a last line says so, so that it is not read as cut off
+    let unstopped = |steps: Vec<_>, step: &'static str, why: String| {
         let why = if unstop() {
             why
         } else {
+            let _ = stop(&g.host.name, g.pane, &g.session, "refused");
             format!("{why} (and the stop file written before the TERM could not be taken away)")
         };
         (steps, Outcome::Refused(step, why))

@@ -3991,7 +3991,7 @@ fn restart_checks(config: &Config, a: &Asked) -> String {
             out.push_str(&format!("check {name}\t{said}\n"));
         }
         if let Some(name) = refused {
-            out.push_str(&format!("refused {}\n", name.replace(' ', "_")));
+            out.push_str(&format!("refused {name}\n"));
         }
         return out;
     }
@@ -4089,7 +4089,11 @@ pub struct RestartSaid {
 // the checks (a transcript read whole), the lease (10 s), the works (10 s), the end (20 s and its margin, 20 s), the release (150 s, its last
 // ask 10 s more), the respawn (10 s), the new Claude (90 s, each look 2 s), the lease and ps again (15 s), and a margin: 420 s, by the
 // constants (the audit, M1: 330 was under that sum). Past it the client says the restart may still be going on.
-const RESTART_MOST: Duration = Duration::from_secs(420);
+pub(crate) const RESTART_MOST: Duration = Duration::from_secs(420);
+
+/// The longest the dry run takes: the checks (2 s and 2 s of tmux, a transcript read whole), the lease (10 s), the works (10 s), the shell
+/// (2 s), and a margin (the audit of 30 Dec: 30 s was under the lease and the works with the checks).
+const RESTART_CHECKS_MOST: Duration = Duration::from_secs(60);
 
 pub fn restart_now(
     config: &Config,
@@ -4115,7 +4119,7 @@ pub fn restart_now(
         if go {
             RESTART_MOST
         } else {
-            Duration::from_secs(30)
+            RESTART_CHECKS_MOST
         },
     )
     .map_err(|e| {

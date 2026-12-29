@@ -107,7 +107,10 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
     }
     // the stop file of restart in place: every restart refused while it is there, and a restart cut off between its TERM and its end named
     let stopped = crate::restart::stopped_now();
-    if let Some(l) = stopped.as_ref().map(stopped_line) {
+    if let Some(l) = stopped
+        .as_ref()
+        .map(|s| stopped_line(s, crate::service::unix_now()))
+    {
         r.text.push_str(&l);
         r.text.push('\n');
     }
@@ -140,6 +143,7 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
                                 ("host", Value::from(l.host.as_str())),
                                 ("pane", Value::Int(i64::from(l.pane))),
                                 ("at", Value::Int(l.at)),
+                                ("resume", Value::from(l.resume.as_str())),
                             ])
                         }),
                     ),
@@ -150,13 +154,25 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
     Ok(r)
 }
 
-/// The stop file's line: what is left where a restart was cut off, else that it is there.
-fn stopped_line((lines, left): &(usize, Option<crate::restart::Left>)) -> String {
+/// The stop file's line: what is left where a restart was cut off, else that it is there. `now`: Unix seconds.
+fn stopped_line((lines, left): &(usize, Option<crate::restart::Left>), now: i64) -> String {
     match left {
-        Some(l) => format!(
-            "warn  restart: a restart in place was cut off between its TERM and its end (its service ended): pane %{} of {} may be dead or a bare shell, its move mark and remain-on-exit still on; to resume its conversation there, run in it: {}; every restart is refused until daneel restart clear",
-            l.pane, l.host, l.resume
-        ),
+        Some(l) => {
+            let age = now.saturating_sub(l.at);
+            // the service answers a restart within RESTART_MOST: a line younger than that may be one still going on
+            let going = if age < crate::service::RESTART_MOST.as_secs() as i64 {
+                "; or it is still going on: look again in a few minutes"
+            } else {
+                ""
+            };
+            format!(
+                "warn  restart: a restart in place of pane %{p} of {h} wrote its line before its TERM {m} min ago and never ended (its service stopped, was killed or crashed{going}): the pane may be dead or a bare shell, its move mark and remain-on-exit still on. To resume its conversation there: tmux respawn-pane -t %{p} if it is dead, run in it {r} (not if Claude runs there already), then tmux set -pu -t %{p} @daneel_moving \\; set -pu -t %{p} remain-on-exit; every restart is refused until daneel restart clear",
+                p = l.pane,
+                h = l.host,
+                m = age / 60,
+                r = l.resume
+            )
+        }
         None => format!(
             "warn  restart: a restart in place stopped ({lines} {} in the stop file): every restart is refused until daneel restart clear",
             if *lines == 1 { "line" } else { "lines" }
