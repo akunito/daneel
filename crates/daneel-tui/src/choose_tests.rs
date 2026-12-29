@@ -174,6 +174,14 @@ fn the_menu_acts_on_this_machines_chosen_tabs() {
     for _ in 0..3 {
         p.key(Key::Down);
     }
+    // while another item is done: refused at its key, said, the menu and the selection kept (its negative: without the refusal its line
+    // opened, and its ⏎ was PutInGroup, refused only on the run loop's thread after the line had closed)
+    p.acting = true;
+    assert_eq!(p.key(Key::Enter), Then::Stay);
+    assert!(p.renaming.is_none() && p.sel_menu.is_some());
+    assert!(text(&mut p, 100, 24).contains("one action at a time"));
+    assert_eq!(names(&p), ["notes"]);
+    p.acting = false;
     p.key(Key::Enter);
     assert!(text(&mut p, 100, 24).contains("put 1 in group"));
     for c in "ops".chars() {

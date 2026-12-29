@@ -1058,6 +1058,9 @@ impl Panel {
                 }
                 return Then::Stay;
             }
+            // Put in group…, Join and a group's Rename… open a line first: refused at their key while another item is done, as every item
+            // that runs beside it (audit: a group of this machine was renamed at once at ⏎, beside it). No item starts while a line is open.
+            Item::Group | Item::Join | Item::Rename if self.refused_busy() => return Then::Stay,
             Item::Group => {
                 // the group of the first chosen row, of any machine, to be kept or typed over
                 let first = rows

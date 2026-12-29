@@ -141,6 +141,17 @@ fn a_groups_folder_has_its_own_menu() {
     assert!(text(&mut p, 100, 30).contains("f   Unfold"));
     p.key(Key::Esc);
 
+    // Rename… while another item is done: refused at its key, said, the group's menu kept (its negative: without the refusal its line
+    // opened, and its ⏎ was RenameGroup, which run.rs does at once for a group of this machine only)
+    p.key(Key::Char('.'));
+    p.acting = true;
+    assert_eq!(p.key(Key::Char('r')), Then::Stay);
+    assert!(p.renaming.is_none());
+    assert!(p.sel_menu.as_ref().is_some_and(|m| m.group.is_some()));
+    assert!(text(&mut p, 100, 30).contains("one action at a time"));
+    p.acting = false;
+    p.key(Key::Esc);
+
     // Rename…: the line holds its name, typed over
     p.key(Key::Char('.'));
     p.key(Key::Char('r'));
@@ -239,11 +250,9 @@ fn a_groups_folder_has_its_own_menu() {
     p.acting = true;
     assert_eq!(p.key(Key::Char('o')), Then::Stay);
     assert!(text(&mut p, 100, 30).contains("one action at a time"));
+    // the group's menu stays open (reopening it here hid whether it had)
+    assert!(p.sel_menu.as_ref().is_some_and(|m| m.group.is_some()));
     p.acting = false;
-    if p.menu.is_none() && p.sel_menu.is_none() {
-        cursor_on(&mut p, "infra");
-        p.key(Key::Char('.'));
-    }
     assert_eq!(
         p.key(Key::Char('o')),
         Then::GroupOut {
@@ -502,6 +511,11 @@ fn two_whole_groups_join_or_fold() {
     let t = text(&mut p, 100, 30);
     assert!(t.contains("i   Join the groups into one…  5 of 6"), "{t}");
     assert!(t.contains("f   Fold the groups"), "{t}");
+    // refused at its key while another item is done, its menu kept (negative: without the refusal its line opened)
+    p.acting = true;
+    assert_eq!(p.key(Key::Char('i')), Then::Stay);
+    assert!(p.renaming.is_none() && p.sel_menu.is_some());
+    p.acting = false;
     p.key(Key::Char('i'));
     assert!(text(&mut p, 100, 30).contains("rename join 2 groups into ›"));
     for _ in 0.."infra".len() {
