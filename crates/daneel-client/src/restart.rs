@@ -128,6 +128,8 @@ impl Reader {
                     }
                 }
                 self.seen.unread += 1;
+                // what it said is not known: it may be a tool call after the record
+                self.seen.last_tool_at = Some(i64::MAX);
                 if main {
                     self.last_main = Some(Vec::new());
                 }
@@ -147,6 +149,8 @@ impl Reader {
             let body = self.line.strip_suffix(b"\n").unwrap_or(&self.line);
             let Ok(v) = daneel_json::parse_bytes(body) else {
                 self.seen.unread += 1;
+                // what it said is not known: it may be a tool call after the record
+                self.seen.last_tool_at = Some(i64::MAX);
                 if main && has(body, br#""assistant""#) {
                     self.last_main = Some(Vec::new());
                 }
@@ -285,21 +289,32 @@ impl Reader {
 
     /// A notice ends the background start its `<tool-use-id>` names: only a text that begins with the notice and says a `<status>`.
     fn notice(&mut self, t: &str) {
-        let t = t.trim_start();
-        // a final status only (a Monitor's events may come as notices too, while it runs): `completed` measured; the others as Claude Code
-        // names an end, not measured
-        let fin = ["completed", "failed", "killed", "stopped"]
-            .iter()
-            .any(|w| t.contains(&format!("<status>{w}</status>")));
-        if !t.starts_with(NOTICE) || !fin {
+        // its header only, a tag a line before any output (measured on 2.1.354: task-id, tool-use-id, output-file, status, summary, then
+        // the note and the result): a watched log that quotes a notice ends nothing. A final status only (a Monitor's events may come as
+        // notices while it runs): `completed` measured; the others as Claude Code names an end, not measured
+        let mut lines = t.trim_start().lines();
+        if lines.next() != Some(NOTICE) {
             return;
         }
-        let mut rest = t;
-        while let Some(i) = rest.find("<tool-use-id>") {
-            rest = &rest[i + 13..];
-            let end = rest.find('<').unwrap_or(0);
-            self.ended.push(rest[..end].to_owned());
-            rest = &rest[end..];
+        let (mut id, mut fin) = (None, false);
+        for l in lines {
+            let tag = |name: &str| {
+                l.strip_prefix(&format!("<{name}>"))
+                    .and_then(|r| r.strip_suffix(&format!("</{name}>")))
+            };
+            if let Some(v) = tag("tool-use-id") {
+                id.get_or_insert(v);
+            } else if let Some(v) = tag("status") {
+                fin = matches!(v, "completed" | "failed" | "killed" | "stopped");
+            } else if tag("task-id").is_none()
+                && tag("output-file").is_none()
+                && tag("summary").is_none()
+            {
+                break;
+            }
+        }
+        if let (Some(id), true) = (id, fin) {
+            self.ended.push(id.to_owned());
         }
     }
 
@@ -785,7 +800,8 @@ pub fn transcript_of(projects: &std::path::Path, session: &str) -> Option<std::p
 pub fn settings_model(projects: &std::path::Path) -> Option<String> {
     let f = projects.parent()?.join("settings.json");
     // a plain file only: opening a fifo would wait for a writer, and hold the checks' one thread
-    if !std::fs::symlink_metadata(&f).ok()?.is_file() {
+    // through a link (home-manager links it into the store); a link to a fifo is still no file
+    if !std::fs::metadata(&f).ok()?.is_file() {
         return None;
     }
     let mut b = Vec::new();
@@ -1045,6 +1061,17 @@ mod tests {
         assert_eq!(at("2026-12-29T17:51:43.426Z"), Some(1_798_566_703));
         assert_eq!(at("soon"), Some(i64::MAX));
         assert_eq!(seen(&[assistant(false, "m", "")]).last_tool_at, None);
+        // a notice whose output quotes another's status, after its own header, ends nothing; a line that cannot be read may be a tool call
+        let quoted = r#"{"type":"user","isSidechain":false,"message":{"role":"user","content":"<task-notification>\n<task-id>x</task-id>\n<tool-use-id>t6</tool-use-id>\n<status>running</status>\n<result>log: <status>completed</status></result>\n</task-notification>"}}"#;
+        assert_eq!(
+            seen(&[assistant(false, "m", bash), quoted.to_owned()]).background,
+            1
+        );
+        let s = seen(&[
+            assistant(false, "m", ""),
+            r#"{"type":"user","x":"CronCreate"#.to_owned(),
+        ]);
+        assert_eq!(s.last_tool_at, Some(i64::MAX));
     }
 
     /// A sub-agent's file is read into the same count: its cron and its background command, never its model.

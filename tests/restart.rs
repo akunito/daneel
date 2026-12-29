@@ -327,7 +327,8 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     );
     assert_eq!(rc, Some(7), "{v}");
     std::fs::remove_file(&stop).expect("unstop");
-    let cron = r#"{"type":"assistant","isSidechain":false,"requestedModel":"claude-opus-5-6","effort":"low","perTurnEffort":"low","message":{"model":"claude-opus-5-6","content":[{"type":"tool_use","id":"t1","name":"CronCreate","input":{"cron":"1 1 * * *","prompt":"p"}}]}}"#;
+    // a call made before the record (its time is read: one with none counts as after it)
+    let cron = r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-01T00:00:00.000Z","requestedModel":"claude-opus-5-6","effort":"low","perTurnEffort":"low","message":{"model":"claude-opus-5-6","content":[{"type":"tool_use","id":"t1","name":"CronCreate","input":{"cron":"1 1 * * *","prompt":"p"}}]}}"#;
     std::fs::write(&transcript, [lines[0], lines[1], cron].join("\n") + "\n").expect("cron");
     // this turn's record says no cron: Claude's own list decides (one of an earlier process ended with it)
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
