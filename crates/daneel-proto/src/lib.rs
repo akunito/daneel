@@ -202,6 +202,8 @@ pub enum Pasted {
     /// The agent is not at its prompt as far as its state says (idle, done or wait are): working, asking (a permission or a question, whose
     /// menu a text could answer), in error, or no state.
     Busy,
+    /// A role that holds is on for its session (roles.<name>.hold, `!NAME` in its pane's `@daneel_roles`): Daneel's own doors refuse it.
+    Held,
 }
 
 impl Pasted {
@@ -212,6 +214,7 @@ impl Pasted {
             "OK refused not_agent" => Self::NotAgent,
             "OK refused no_bracketed_paste" => Self::NoBracketedPaste,
             "OK refused busy" => Self::Busy,
+            "OK refused held" => Self::Held,
             _ => return None,
         })
     }
@@ -223,6 +226,7 @@ impl Pasted {
             Self::NotAgent => "not_agent",
             Self::NoBracketedPaste => "no_bracketed_paste",
             Self::Busy => "busy",
+            Self::Held => "held",
         }
     }
 
@@ -236,6 +240,9 @@ impl Pasted {
             }
             Self::Busy => {
                 "nothing pasted: the agent is not at its prompt (working, asking or in error)"
+            }
+            Self::Held => {
+                "nothing pasted: a role that holds is on for that session (daneel role); a person types into it"
             }
         }
     }

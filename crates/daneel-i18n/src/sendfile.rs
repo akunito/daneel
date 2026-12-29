@@ -46,6 +46,8 @@ crate::texts! {
     PASTE_NO_BRACKETED = "its program has no bracketed paste on";
     /// a paste refused: the agent is not at its prompt
     PASTE_BUSY = "it is working, asking or in error";
+    /// why a paste was refused: a role that holds is on for that session
+    PASTE_HELD = "a role that holds is on for it (daneel role)";
     /// after c: {0} the path copied
     PATH_COPIED = "copied: {0}";
     /// the field held nothing

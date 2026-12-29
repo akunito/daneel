@@ -3456,6 +3456,22 @@ fn paste_goes_only_into_an_idle_agent_and_sends_nothing() {
         mark_in("sh", s.sock(), &["paste", id, &shell], b"x"),
         (Some(0), "OK refused not_agent\n".into())
     );
+    // idle, but a role that holds is on for its session (`!NAME` in @daneel_roles): Daneel's own doors refuse it
+    set(&on, "idle");
+    let roles = |v: Option<&str>| {
+        let t = format!("%{on}");
+        match v {
+            Some(v) => s.ok(&["set-option", "-p", "-t", &t, "@daneel_roles", v]),
+            None => s.ok(&["set-option", "-pu", "-t", &t, "@daneel_roles"]),
+        };
+    };
+    roles(Some("c:x%3+lead%5!paused"));
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, &on], b"x"),
+        (Some(0), "OK refused held\n".into())
+    );
+    roles(None);
+    set(&on, "working");
     no_buffer();
     std::thread::sleep(std::time::Duration::from_millis(300)); // sleep: what was refused must not come late either; nothing to wait for
     assert_eq!(read(&got_shell), "");

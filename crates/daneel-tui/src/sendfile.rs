@@ -356,6 +356,8 @@ fn why_refused(p: Pasted) -> (&'static str, bool) {
         // Daneel types nothing into a shell: trying again would not change that
         Pasted::NotAgent => (t::PASTE_NOT_AGENT.get(), false),
         Pasted::NoBracketedPaste => (t::PASTE_NO_BRACKETED.get(), true),
+        // until a person takes the role off: trying again changes nothing before that
+        Pasted::Held => (t::PASTE_HELD.get(), false),
         Pasted::Busy | Pasted::Pasted => (t::PASTE_BUSY.get(), true),
     }
 }

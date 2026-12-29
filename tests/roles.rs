@@ -203,7 +203,8 @@ fn a_role_goes_on_its_pane_from_a_person_only() {
     );
     let (rc, v) = role_from(&l, None, &[&window, "held", "on"]);
     assert_eq!(rc, Some(0), "{v}");
-    wait_shown(&l, &one, "c:c-role-one%+held%-lead");
+    // held holds (roles.held.hold): `!`, which Daneel's own doors read
+    wait_shown(&l, &one, "c:c-role-one%!held%-lead");
     // the file: a line a record, names only
     let text = std::fs::read_to_string(l.h.path("state/daneel/roles")).expect("the roles' file");
     let lines: Vec<&str> = text.lines().collect();

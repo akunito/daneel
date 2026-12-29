@@ -134,6 +134,39 @@ fn a_paste_here_goes_only_into_an_idle_agent_and_sends_nothing() {
         read(&got_wrap) == "^[[200~in^[[201~"
     });
     no_buffer();
+    // a role that holds is on for that session (`!NAME` in its @daneel_roles): refused, nothing left behind; `+NAME`, an off one, or a name
+    // that holds `!` itself is no hold
+    let roles = |v: &str| {
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{wrap}"),
+            "@daneel_roles",
+            v,
+        ]);
+    };
+    for held in ["o:s1%5!paused", "o:s1%3+lead%5!paused"] {
+        roles(held);
+        assert_eq!(paste(&c, id, wrap, "x"), Ok(Pasted::Held), "{held}");
+        no_buffer();
+    }
+    for free in ["o:s1%5+paused", "o:s1%5-paused", "o:s1%5+a!b"] {
+        roles(free);
+        assert_eq!(paste(&c, id, wrap, "f"), Ok(Pasted::Pasted), "{free}");
+    }
+    s.wait(&["display-message", "-p", "x"], |_| {
+        read(&got_wrap) == "^[[200~in^[[201~^[[200~f^[[201~^[[200~f^[[201~^[[200~f^[[201~"
+    });
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-u",
+        "-t",
+        &format!("%{wrap}"),
+        "@daneel_roles",
+    ]);
+    no_buffer();
     set(off, "idle");
     assert_eq!(paste(&c, id, off, "x"), Ok(Pasted::NoBracketedPaste));
     set(shell, "idle");

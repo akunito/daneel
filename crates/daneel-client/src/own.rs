@@ -1375,6 +1375,15 @@ pub fn unseen(config: &Config, server: i64, pane: i64, command: &str) -> Result<
 /// else branch when its id is in the condition; a dead pane keeps its bracket_paste_flag, and paste-buffer into it fails and leaves the
 /// buffer). The text goes by a file in memory, never in argv; whatever else comes of the call, the buffer is deleted. After a timeout the
 /// text may still be pasted (a frozen server does what it was asked once it goes on: measured on 3.7b), and the error says so.
+/// A pane whose `@daneel_roles` holds a role that holds (`%STAMP!NAME`, roles.rs `pane_value`; a name never holds `%`): the agent's `HELD` too.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! own_held {
+    () => {
+        "#{m/r:%[0-9]+!,#{@daneel_roles}}"
+    };
+}
+
 pub fn paste(config: &Config, server: &str, pane: u32, text: &str) -> Result<Pasted, Error> {
     daneel_proto::paste_text_ok(text).map_err(|m| Error::new(Code::Usage, m))?;
     if server.is_empty() || !server.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
@@ -1391,6 +1400,7 @@ pub fn paste(config: &Config, server: &str, pane: u32, text: &str) -> Result<Pas
         "#{==:#{bracket_paste_flag},1}",
         "#{||:#{m/r:^(claude|opencode)$,#{pane_current_command}},#{&&:#{==:#{pane_current_command},bwrap},#{||:#{!=:#{@claude_session},},#{!=:#{@opencode_session},}}}}",
         "#{m/r:^(idle|done|wait)$,#{@claude}}",
+        concat!("#{!:", crate::own_held!(), "}"),
     ]
     .iter()
     .fold(format!("#{{==:#{{pane_id}},{id}}}"), |a, x| and(a, x));
@@ -1398,7 +1408,11 @@ pub fn paste(config: &Config, server: &str, pane: u32, text: &str) -> Result<Pas
     let paste = format!("paste-buffer -d -p -b {b} -t {id} ; display-message -p PASTED-{k}");
     let drop = format!("delete-buffer -b {b}");
     // the state and the name cleaned (s/ of 3.8a: `a|b` came back `a_b`), so that no field can shift another
-    let fields = "p#{s/[^a-z]/_/:@claude}|#{bracket_paste_flag}|#{pane_dead}#{pane_input_off}|#{?#{||:#{!=:#{@claude_session},},#{!=:#{@opencode_session},}},s,-}|#{s/[^A-Za-z0-9._+-]/_/:pane_current_command}";
+    let fields = concat!(
+        "p#{s/[^a-z]/_/:@claude}|#{bracket_paste_flag}|#{pane_dead}#{pane_input_off}|#{?#{||:#{!=:#{@claude_session},},#{!=:#{@opencode_session},}},s,-}|#{?",
+        crate::own_held!(),
+        ",h,-}|#{s/[^A-Za-z0-9._+-]/_/:pane_current_command}"
+    );
     let args = [
         "display-message",
         "-p",
@@ -1465,7 +1479,8 @@ pub fn paste(config: &Config, server: &str, pane: u32, text: &str) -> Result<Pas
         return Ok(Pasted::Pasted);
     }
     let mut it = p.split('|').skip(1);
-    let (bracket, open, conversation, command) = (it.next(), it.next(), it.next(), it.next());
+    let (bracket, open, conversation, held, command) =
+        (it.next(), it.next(), it.next(), it.next(), it.next());
     if open.is_some_and(|o| o.starts_with('1')) {
         return Err(Error::new(Code::PaneGone, "that pane is gone"));
     }
@@ -1475,6 +1490,8 @@ pub fn paste(config: &Config, server: &str, pane: u32, text: &str) -> Result<Pas
             || (command == "bwrap" && conversation != Some("s"))
         {
             Pasted::NotAgent
+        } else if held == Some("h") {
+            Pasted::Held
         } else if bracket != Some("1") {
             Pasted::NoBracketedPaste
         } else {
@@ -2448,6 +2465,14 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// The agent's paste door reads the same hold as this machine's: one pattern, written twice (the agent is a shell script).
+    #[test]
+    fn the_agent_holds_by_the_same_pattern() {
+        let agent = include_str!("../../../agent/daneel-agent");
+        assert!(agent.contains(concat!("\nHELD='", crate::own_held!(), "'\n")));
+        assert!(agent.contains("\"#{!:$HELD}\")"));
+    }
+
     /// A failed group step is told, but for a tab that is gone (audit LOW 1: PaneGone is also tmux refusing part of the list, the tab there).
     #[test]
     fn a_failed_group_step_is_told_unless_the_tab_is_gone() {
