@@ -332,3 +332,77 @@ fn a_role_goes_onto_another_machines_pane_and_the_newest_holder_wins() {
     );
     drop(service);
 }
+
+static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// `daneel --json role ARGS` run inside `pane` itself (its process respawned: the pane keeps its id and options), with `tmux_env` for its
+/// $TMUX and $TMUX_PANE: an agent there may drop them, or name another pane.
+fn role_in_pane(l: &Lab, pane: &str, tmux_env: &str, args: &[&str]) -> (Option<i32>, Value) {
+    let q = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
+    let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (out, rc) = (
+        l.h.path(&format!("role-{n}.out")),
+        l.h.path(&format!("role-{n}.rc")),
+    );
+    let cmd = format!(
+        "cd /; env -i {tmux_env} PATH={path} HOME={home} XDG_CONFIG_HOME={home}/c XDG_STATE_HOME={home}/state XDG_RUNTIME_DIR={run} TMUX_TMPDIR={run} CLAUDE_CONFIG_DIR={home}/.claude {bin} --json role {args} >{out} 2>&1; echo $? >{rc}.tmp; mv {rc}.tmp {rc}; exec sleep 600",
+        path = q(&l.h.client_path().to_string_lossy()),
+        home = q(&l.h.path("").to_string_lossy()),
+        run = q(&l.h.runtime().to_string_lossy()),
+        bin = q(env!("CARGO_BIN_EXE_daneel")),
+        args = args.iter().map(|a| q(a)).collect::<Vec<_>>().join(" "),
+        out = q(&out.to_string_lossy()),
+        rc = q(&rc.to_string_lossy()),
+    );
+    l.h.tmux("host-c", &["respawn-pane", "-k", "-t", pane, &cmd]);
+    let code = daneel_lab::until(
+        "the role in the pane ends",
+        Duration::from_secs(20),
+        Duration::from_millis(20),
+        || {
+            std::fs::read_to_string(&rc)
+                .map_err(|e| e.to_string())?
+                .trim()
+                .parse::<i32>()
+                .map_err(|e| e.to_string())
+        },
+    );
+    let text = std::fs::read_to_string(&out).expect("the role's output");
+    (
+        Some(code),
+        parse(text.trim_end()).unwrap_or_else(|e| panic!("{e:?}: {text:?}")),
+    )
+}
+
+/// The person's rule by who asks, not by what it says (the kernel's peer pid and its ancestors): an agent's pane that drops $TMUX and
+/// $TMUX_PANE (as if outside tmux), or that names a person's shell pane, is refused, and nothing reaches a pane; from the person's own shell
+/// pane, run there, the role goes on.
+#[test]
+fn a_role_is_refused_to_an_agent_that_drops_or_borrows_its_pane() {
+    let Some(l) = lab("roleask") else {
+        return;
+    };
+    let agent = pane(&l, Some("c-role-agent"));
+    let shell = pane(&l, None);
+    let server =
+        l.h.tmux("host-c", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let number = |p: &str| p.trim_start_matches('%').to_owned();
+    let _service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    let on = ["host-c", server.as_str(), &number(&agent), "lead", "on"].map(str::to_owned);
+    let on: Vec<&str> = on.iter().map(String::as_str).collect();
+    let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
+    let sock = l.h.path("host-c/tmux");
+    for env in [
+        "TMUX= TMUX_PANE=".to_owned(),
+        format!("TMUX={},{pid},0 TMUX_PANE={shell}", sock.display()),
+    ] {
+        let (rc, v) = role_in_pane(&l, &agent, &env, &on);
+        assert_eq!(rc, Some(7), "{env}: {v}");
+        assert!(v.to_string().contains("refused"), "{env}: {v}");
+    }
+    assert_eq!(shown(&l, &agent), "");
+    let (rc, v) = role_in_pane(&l, &shell, r#"TMUX="$TMUX" TMUX_PANE="$TMUX_PANE""#, &on);
+    assert_eq!(rc, Some(0), "{v}");
+    wait_shown(&l, &agent, "c:c-role-agent%+lead");
+}
