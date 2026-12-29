@@ -193,8 +193,10 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     // before the role: nobody holds it
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
     assert_eq!((rc, code(&v)), (Some(7), Some("not_restarter")), "{v}");
-    let o = l
-        .daneel(&[
+    // given as the bar's menu gives it: a job of the terminal server (the test itself is nobody: no pane, no terminal)
+    let (rc, text) = l.daneel_as(
+        By::Menu(None),
+        &[
             "--json",
             "role",
             "host-c",
@@ -202,10 +204,9 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
             &number(&lead),
             "lead",
             "on",
-        ])
-        .output()
-        .expect("spawn");
-    assert_eq!(o.status.code(), Some(0), "{o:?}");
+        ],
+    );
+    assert_eq!(rc, 0, "{text}");
     daneel_lab::until(
         "the lead's pane shows its role",
         Duration::from_secs(15),
@@ -502,8 +503,10 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     let number = |p: &str| p.trim_start_matches('%').to_owned();
     let _service = l.service();
     l.wait("every host", |v| served(v) && ok(v, "host-c"));
-    let o = l
-        .daneel(&[
+    // given as the bar's menu gives it: a job of the terminal server (the test itself is nobody: no pane, no terminal)
+    let (rc, text) = l.daneel_as(
+        By::Menu(None),
+        &[
             "--json",
             "role",
             "host-c",
@@ -511,10 +514,9 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
             &number(&lead),
             "lead",
             "on",
-        ])
-        .output()
-        .expect("spawn");
-    assert_eq!(o.status.code(), Some(0), "{o:?}");
+        ],
+    );
+    assert_eq!(rc, 0, "{text}");
     // the checks pass first (the role confirmed), then the restart itself
     daneel_lab::until(
         "the checks pass",
