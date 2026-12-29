@@ -487,6 +487,8 @@ fn render(
     }
     let mut bytes = Vec::with_capacity(body.len() + 64);
     let mut joined = Vec::new();
+    // the kinds a line found, and how many of each: (an index into r.found, the kind, the count)
+    let mut new: Vec<(usize, &'static str, usize)> = Vec::new();
     // Where each mark's line begins in `bytes`, which kind (an index into r.found) and how many: what is counted is what the cut keeps.
     let mut marks: Vec<(usize, usize, usize)> = Vec::new();
     let mut had: Vec<usize> = Vec::new();
@@ -496,21 +498,23 @@ fn render(
         let mut n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
         // A row as wide as the pane that goes on in the next one is one line, as -J would have made it (proto width_row): only between two
         // printable ASCII bytes, which is what a secret is made of; a rule of box characters stays a row of its own. Only to redact (an export
-        // without it is the rows as they are), and to JOIN_MAX bytes: a secret is shorter, and a history of full rows (base64 -w at the
-        // pane's width) would else be one line that `newest` cannot cut.
+        // without it is the rows as they are). Redacted whole, and cut only after (`pieces`): a cut before let a secret across it out in two
+        // parts that each look like none (audit, twice: at JOIN_MAX, then at a row the redactor saw nothing across). No bound of its own: a
+        // line is never longer than what was read (READ_MAX), and a line left out unseen would hide the redactor's state from the next one
+        // (audit: a key opened at its end, its body then in clear).
+        let mut joins = false;
         let mut line = if redact
             && width > 0
             && goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width)
         {
+            joins = true;
             joined.clear();
             joined.extend_from_slice(&rest[..n]);
             loop {
                 rest = &rest[n + 1..];
                 n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
                 joined.extend_from_slice(&rest[..n]);
-                if joined.len() > JOIN_MAX
-                    || !goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width)
-                {
+                if !goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width) {
                     break;
                 }
             }
@@ -526,17 +530,26 @@ fn render(
             }
         }
         let start = bytes.len();
-        if r.line(line, &mut bytes) {
+        let ends = r.line(line, &mut bytes);
+        // where each piece of it begins, for the counts below: only a joined line is cut
+        let cuts = if joins {
+            pieces(&mut bytes, start)
+        } else {
+            Vec::new()
+        };
+        if ends {
             bytes.push(b'\n');
         }
         if r.found.total() != total {
             total = r.found.total();
+            new.clear();
             for (i, k) in r.found.0.iter().enumerate() {
                 let h = had.get(i).copied().unwrap_or(0);
                 if k.1 > h {
-                    marks.push((start, i, k.1 - h));
+                    new.push((i, k.0, k.1 - h));
                 }
             }
+            counted(&mut marks, &bytes, start, &cuts, &mut new);
             had.clear();
             had.extend(r.found.0.iter().map(|k| k.1));
         }
@@ -564,8 +577,120 @@ fn render(
     (bytes, lines, found, cut)
 }
 
-/// The longest line rows are joined into.
+/// The longest piece a joined line is written in, once redacted: `newest` cuts between lines.
 const JOIN_MAX: usize = 8192;
+
+/// What opens a redaction's mark, `«redacted:KIND»` (redact.rs MARK_OPEN), and what closes it.
+const MARK: &[u8] = "«redacted:".as_bytes();
+const MARK_END: &[u8] = "»".as_bytes();
+
+/// A joined line's redacted bytes, `bytes[start..]`, cut into pieces of JOIN_MAX or less, each but the last ending in a newline: never
+/// inside a character, an escape or a redaction's mark. In place, with no second buffer of the line (a 64 MiB line read whole). The
+/// pieces' starts after the first.
+fn pieces(bytes: &mut Vec<u8>, start: usize) -> Vec<usize> {
+    let mut at = Vec::new();
+    let mut from = start;
+    while bytes.len() - from > JOIN_MAX {
+        from += cut_at(&bytes[from..], JOIN_MAX);
+        at.push(from);
+    }
+    if at.is_empty() {
+        return at;
+    }
+    // each cut gets its newline, from the back: every byte moves once
+    let mut end = bytes.len();
+    bytes.resize(end + at.len(), 0);
+    for (k, &cut) in at.iter().enumerate().rev() {
+        let shift = k + 1;
+        bytes.copy_within(cut..end, cut + shift);
+        bytes[cut + shift - 1] = b'\n';
+        end = cut;
+    }
+    for (k, cut) in at.iter_mut().enumerate() {
+        *cut += k + 1;
+    }
+    at
+}
+
+/// The last place at or before `max` (and after 0) where a cut splits no character, escape or mark; else the last that splits no character.
+fn cut_at(s: &[u8], max: usize) -> usize {
+    let (mut best, mut i, mut mark) = (0, 0, false);
+    while i < s.len().min(max + 1) {
+        if i > 0 && !mark && !(0x80..=0xbf).contains(&s[i]) {
+            best = i;
+        }
+        match s[i] {
+            // CSI to its final byte (the redactor keeps no other escape: SGR in Colours, none in Text); any other is two bytes
+            0x1b if s.get(i + 1) == Some(&b'[') => {
+                i += 2;
+                while i < s.len() && !(0x40..=0x7e).contains(&s[i]) {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            0x1b => {
+                i += 2;
+                continue;
+            }
+            // only the redactor's own mark: a person's « is any text
+            _ if s[i..].starts_with(MARK) => mark = true,
+            _ if mark && s[i..].starts_with(MARK_END) => mark = false,
+            _ => {}
+        }
+        i += 1;
+    }
+    if best > 0 {
+        return best;
+    }
+    // nowhere clean (a mark or an escape over the whole piece): at least between two characters
+    let mut j = max.min(s.len());
+    while j > 1 && s.get(j).is_some_and(|c| (0x80..=0xbf).contains(c)) {
+        j -= 1;
+    }
+    j
+}
+
+/// The counts of redactions a line made (`new`, consumed): each on the piece that shows its mark (`«redacted:KIND»`), what no mark shows on
+/// the line's first, so that a cut keeps the counts of what it keeps. One pass over the line.
+fn counted(
+    marks: &mut Vec<(usize, usize, usize)>,
+    bytes: &[u8],
+    start: usize,
+    cuts: &[usize],
+    new: &mut [(usize, &'static str, usize)],
+) {
+    if !cuts.is_empty() {
+        let line = &bytes[start..];
+        let (mut piece, mut next) = (start, 0);
+        let mut at = 0;
+        while let Some(k) = line[at..].windows(MARK.len()).position(|w| w == MARK) {
+            let open = at + k + MARK.len();
+            let Some(len) = line[open..]
+                .windows(MARK_END.len())
+                .position(|w| w == MARK_END)
+            else {
+                break;
+            };
+            while next < cuts.len() && cuts[next] <= start + at + k {
+                piece = cuts[next];
+                next += 1;
+            }
+            let kind = &line[open..open + len];
+            if let Some(n) = new.iter_mut().find(|n| n.2 > 0 && n.1.as_bytes() == kind) {
+                n.2 -= 1;
+                match marks.last_mut() {
+                    Some(m) if m.0 == piece && m.1 == n.0 => m.2 += 1,
+                    _ => marks.push((piece, n.0, 1)),
+                }
+            }
+            at = open + len;
+        }
+    }
+    for &(i, _, n) in new.iter().filter(|n| n.2 > 0) {
+        marks.push((start, i, n));
+    }
+}
 
 /// Whether `row` fills a pane `width` cells wide (or a whole number of times, after -J) and ends in a printable ASCII byte, and `next` begins with
 /// one. Never at a run of five dashes on either side (Opus audit: an RSA key's BEGIN line is 31 cells, and joined to its first line
@@ -1156,6 +1281,175 @@ mod tests {
         assert_eq!(bytes, b"abcdefghijklmn\nafter it\n");
     }
 
+    /// A stream of text as a pane of `width` shows it: full rows, each `width` bytes, the last as long as is left.
+    fn wrapped(stream: &str, width: usize) -> String {
+        let mut body = String::with_capacity(stream.len() + stream.len() / width + 1);
+        for (i, c) in stream.char_indices() {
+            if i > 0 && i % width == 0 {
+                body.push('\n');
+            }
+            body.push(c);
+        }
+        body.push('\n');
+        body
+    }
+
+    /// Rows joined into one line are redacted whole, wherever that line is cut for writing (audit: cut at 8 KiB, a JWT longer than a row went
+    /// out in two parts that each look like none, and a key's name in one line and its value in the next). Every place across the first
+    /// two cuts that a line of 8 KiB or so could have, in txt, md and ansi.
+    #[test]
+    fn a_secret_is_redacted_wherever_its_line_is_cut() {
+        let payload = "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiYWRtaW4iOnRydWUsImlhdCI6MTUxNjIzOTAyMiwic2NvcGUiOiJyZWFkIHdyaXRlIGFkbWluIiwiaXNzIjoiaHR0cHM6Ly9leGFtcGxlLm9yZyIsImF1ZCI6ImRhbmVlbC10ZXN0In0";
+        let jwt = format!(
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.{payload}.c2lnbmF0dXJlLW5vdC1yZWFsLWF0LWFsbC0xMjM0NTY3ODkw"
+        );
+        let secrets: [(&str, String, &str, &[&str]); 2] = [
+            (
+                "jwt",
+                jwt.clone(),
+                "jwt",
+                &[
+                    &payload[..24],
+                    &payload[payload.len() - 24..],
+                    "c2lnbmF0dXJl",
+                ],
+            ),
+            (
+                "api_key",
+                "API_KEY=zzzz9999notreal8888yyyy".to_owned(),
+                "api_key",
+                &["zzzz9999", "8888yyyy"],
+            ),
+        ];
+        let mut out = Vec::new();
+        for (name, secret, kind, parts) in &secrets {
+            for width in [80, 20] {
+                // a secret that ends anywhere from before the first cut to past the second
+                for end in (8100..8300).chain(16_300..16_500) {
+                    let at = end - secret.len();
+                    // commas around it: a token byte before it (the filler's) would make it no word of its own, and nothing is found
+                    let stream = format!(
+                        "{},{secret},{}",
+                        "z".repeat(at - 1),
+                        "z".repeat(20_000 - end - 1)
+                    );
+                    let body = wrapped(&stream, width);
+                    for (format, sgr) in [
+                        (Format::Txt, ""),
+                        (Format::Md, ""),
+                        (Format::Ansi, "\x1b[32m"),
+                    ] {
+                        // in colours an escape at every row's start: some then sit at a cut
+                        let body = if sgr.is_empty() {
+                            body.clone()
+                        } else {
+                            body.lines().map(|l| format!("{sgr}{l}\n")).collect()
+                        };
+                        let got = render(body.as_bytes(), format, true, MAX, false, width).0;
+                        // the colours out before the pieces are looked for: an escape at a row's start would hide a piece that went out
+                        let got = String::from_utf8_lossy(&got).replace(sgr, "");
+                        if !got.contains(&format!("«redacted:{kind}»"))
+                            || parts.iter().any(|p| got.contains(p))
+                        {
+                            out.push(format!("{name} ending at {end}, width {width}, {format:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        let by = |what: &str| {
+            out.iter()
+                .filter(|o| {
+                    o.starts_with(what.split(' ').next().unwrap_or(""))
+                        && o.ends_with(what.rsplit(' ').next().unwrap_or(""))
+                })
+                .count()
+        };
+        assert!(
+            out.is_empty(),
+            "{} of them: jwt {}/{}/{}, api_key {}/{}/{} (Txt/Md/Ansi); the first: {:?}",
+            out.len(),
+            by("jwt Txt"),
+            by("jwt Md"),
+            by("jwt Ansi"),
+            by("api_key Txt"),
+            by("api_key Md"),
+            by("api_key Ansi"),
+            &out[..out.len().min(3)]
+        );
+    }
+
+    /// A joined line is cut once redacted, between characters, escapes and marks; the redactor's state goes on past it; a cut keeps the counts
+    /// of the pieces it keeps.
+    #[test]
+    fn a_joined_line_is_cut_between_what_it_shows() {
+        // a character, an escape and a mark across JOIN_MAX: each stays whole
+        for (head, what) in [
+            ("é", "a character"),
+            ("\x1b[38;5;196m", "an escape"),
+            ("«redacted:jwt»", "a mark"),
+        ] {
+            for back in 0..head.len() {
+                let mut s = "z".repeat(JOIN_MAX - back).into_bytes();
+                s.extend_from_slice(head.as_bytes());
+                s.extend_from_slice(&[b'y'; 64]);
+                let at = cut_at(&s, JOIN_MAX);
+                assert_eq!(at, JOIN_MAX - back, "{what} cut {back} bytes into it");
+            }
+        }
+        // a person's « is text, not a mark: the cut is before the escape that crosses JOIN_MAX, not at the fallback inside it
+        let mut s = "«".as_bytes().to_vec();
+        s.extend(b"z".repeat(JOIN_MAX - 6));
+        s.extend(b"\x1b[31m");
+        s.extend(b"y".repeat(64));
+        assert_eq!(cut_at(&s, JOIN_MAX), JOIN_MAX - 4);
+        // a mark open over the whole piece: between two characters all the same (odd: inside an é)
+        let mut s = MARK.to_vec();
+        s.extend("é".repeat(5000).as_bytes());
+        let at = cut_at(&s, JOIN_MAX);
+        assert!(
+            at <= JOIN_MAX && std::str::from_utf8(&s[..at]).is_ok(),
+            "{at}"
+        );
+        // what the redactor carries from a line to the next goes on past a joined line of many pieces (audit: a line left out unseen lost it):
+        // a password's name at its end, its value on the next line
+        let body = format!(
+            "{}$ tool --password \\\n  hunter2forreal\n",
+            format!("{}\n", "A".repeat(80)).repeat(3 * JOIN_MAX / 80)
+        );
+        let (got, ..) = render(body.as_bytes(), Format::Txt, true, MAX, false, 80);
+        assert!(
+            !String::from_utf8_lossy(&got).contains("hunter2forreal"),
+            "the password went out"
+        );
+        // a token in each of the joined line's pieces, and only the newest kept: its count is what is kept
+        let row = "ghp_abcdefghijklmnopqrstuvwxyz0123456789 ".repeat(2);
+        let stream = row.repeat(4 * JOIN_MAX / row.len());
+        let body = wrapped(&stream.replace(' ', ","), 80);
+        let all = render(body.as_bytes(), Format::Txt, true, MAX, false, 80);
+        let tokens = all.2.total();
+        assert!(tokens > 100, "{tokens}");
+        assert!(
+            String::from_utf8_lossy(&all.0)
+                .lines()
+                .all(|l| l.len() <= JOIN_MAX),
+            "a piece past JOIN_MAX"
+        );
+        let some = render(
+            body.as_bytes(),
+            Format::Txt,
+            true,
+            JOIN_MAX + 100,
+            false,
+            80,
+        );
+        let kept = String::from_utf8_lossy(&some.0)
+            .matches("«redacted:")
+            .count();
+        assert!(kept > 0, "the cut kept nothing");
+        assert_eq!((some.2.total(), some.3), (kept, true));
+    }
+
     /// Hand check, 2026-12-14: zsh's line editor broke `API_KEY=…` over two rows of a pane 13 cells wide itself, and the second half went out.
     #[test]
     fn a_row_as_wide_as_the_pane_goes_on() {
@@ -1225,12 +1519,12 @@ mod tests {
             txt("\u{26a1} export API_K\nEY=zzzz9999notreal\n", 15),
             "\u{26a1} export API_KEY=«redacted:api_key»\n"
         );
-        // full rows without end are cut into lines of JOIN_MAX or so: `newest` keeps whole lines
+        // full rows without end, redacted as one line, are then cut into lines of JOIN_MAX at most: `newest` keeps whole lines
         let full = "A".repeat(12) + "\n";
         assert!(
             txt(&full.repeat(4000), 12)
                 .lines()
-                .all(|l| l.len() <= JOIN_MAX + 12)
+                .all(|l| l.len() <= JOIN_MAX)
         );
         // escapes take no cell, at the end of one row and the start of the next
         let ansi = "\x1b[1mexport API_K\x1b[0m\n\x1b[32mEY=zzzz9999notreal\n";
