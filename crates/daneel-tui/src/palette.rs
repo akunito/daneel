@@ -2641,6 +2641,43 @@ mod tests {
         assert_eq!(p.key(Key::Esc), Then::Close);
     }
 
+    /// Other words while searching (a key, an erase, a paste) drop the search in flight: its answer, for the old words, never shows under the
+    /// new ones, and Enter searches the new words (audit: the hit came in under them and Enter opened it).
+    #[test]
+    fn other_words_while_searching_drop_the_answer() {
+        let late = || {
+            Ok(daneel_client::find::merge(vec![got(
+                "host-a",
+                vec![hit(ENDED_ID, "", "/w/api", "late")],
+                false,
+            )]))
+        };
+        let changes: [fn(&mut Palette); 3] = [
+            |p| typed(p, "x"),
+            |p| {
+                p.key(Key::Backspace);
+            },
+            |p| p.paste("x"),
+        ];
+        for change in changes {
+            let mut p = palette("", r#""working""#);
+            p.begin_find(0);
+            typed(&mut p, "parked");
+            let Then::Find { ask, .. } = p.key(Key::Enter) else {
+                panic!("no search asked");
+            };
+            change(&mut p);
+            assert!(!p.searching());
+            p.found(ask, late(), &[]);
+            let seen = text(&p.render(100, 30));
+            assert!(!seen.contains("late"), "{seen}");
+            assert!(
+                matches!(p.key(Key::Enter), Then::Find { ask: next, .. } if next != ask),
+                "Enter searches the new words"
+            );
+        }
+    }
+
     /// Foreign text: a control or format character of a folder or context never reaches the screen, and a wide one takes two columns, as the
     /// frame measures it: the tail stays whole at the row's end.
     #[test]

@@ -79,17 +79,20 @@ pub fn view(
         _ => Some(daneel_client::again::Retry::One),
     };
     let (login, logged) = std::sync::mpsc::channel::<bool>();
-    let rest = next.and_then(|next| {
+    // when the login was through, for the mark below (again.rs LOGGED_FOR)
+    let rest = {
         let (config, name) = (config.clone(), host.name.clone());
         std::thread::Builder::new()
             .spawn(move || {
                 // true: the login is through (the transport); false: the view ended without
-                if logged.recv() == Ok(true) {
+                let at = (logged.recv() == Ok(true)).then(std::time::Instant::now);
+                if let (Some(_), Some(next)) = (at, next) {
                     daneel_client::again::retry_views(&config, &name, next);
                 }
+                at
             })
             .ok()
-    });
+    };
     let ended = match read_only {
         Ok(read_only) => daneel_transport::view(
             config,
@@ -107,11 +110,19 @@ pub fn view(
         ),
         Err(e) => Ended::Broken(e),
     };
+    // as it ends, not after the join: the thread may still be in retry_views' two tmux calls (audit)
+    let end = std::time::Instant::now();
     let _ = login.send(false);
     drop(login);
-    if let Some(rest) = rest {
-        let _ = rest.join();
-    }
+    let shown = if next == Some(daneel_client::again::Retry::One) {
+        daneel_client::again::LOGGED_FOR
+    } else {
+        daneel_client::again::LOGGED_FOR_AUTO
+    };
+    let at = rest.and_then(|rest| rest.join().ok().flatten());
+    let logged = at.is_some_and(|at| end.duration_since(at) >= shown);
+    // a view whose login never went through has shown nothing: its frame says it could not be opened
+    let opened = at.is_some();
     let (error, again) = match ended {
         Ended::Well => return Ok(()),
         // `i` in View only: this pane no longer View only, and the view again, to type into (the person's: its login may ask)
@@ -157,7 +168,8 @@ pub fn view(
         // coordinator 09:45: one refused, none of that host is tried again by itself
         daneel_client::again::refused(config, &host.name);
     }
-    let marked = match (&here, again && !refused) {
+    // nor a view whose ssh could not be started (not on the PATH): its host coming back mends nothing (audit)
+    let marked = match (&here, again && !refused && error.code != Code::Spawn) {
         (Some(here), true) => {
             let started = ["display-message", "-p", "-t", here, "#{pane_start_command}"];
             let started = daneel_transport::local_tmux(config, &started, Duration::from_secs(2))
@@ -167,7 +179,13 @@ pub fn view(
                 .ends_with(&format!(" view {} {server} {pane}", host.name));
             if this {
                 let pid = std::process::id().to_string();
-                let mark = [
+                // logged: shown and then lost, which the service starts again while the host answers (again.rs Retry::Logged)
+                let logged: &[&str] = if logged {
+                    &["set-option", "-p", "-t", here, "@daneel_view_logged", "1"]
+                } else {
+                    &["set-option", "-p", "-u", "-t", here, "@daneel_view_logged"]
+                };
+                let mut mark = vec![
                     "set-option",
                     "-p",
                     "-t",
@@ -181,7 +199,9 @@ pub fn view(
                     here,
                     "@daneel_view_pid",
                     &pid,
+                    ";",
                 ];
+                mark.extend_from_slice(logged);
                 let _ = daneel_transport::local_tmux(config, &mark, Duration::from_secs(2));
             }
             this
@@ -223,7 +243,7 @@ pub fn view(
     loop {
         let (w, h) = terminal.size();
         if terminal
-            .show(frame(&host.name, &error, &keys, w, h))
+            .show(frame(&host.name, opened, &error, &keys, w, h))
             .is_err()
         {
             unmark(marked);
@@ -475,9 +495,14 @@ fn keys_for(host: &str, error: &Error, again: bool, marked: bool) -> String {
     }
 }
 
-fn frame(host: &str, error: &Error, keys: &str, w: usize, h: usize) -> Frame {
+/// `opened`: the view's login went through, and it showed its host until it ended; else it never showed anything.
+fn frame(host: &str, opened: bool, error: &Error, keys: &str, w: usize, h: usize) -> Frame {
     let mut f = Frame::new(w, h);
-    let head = format!("{host} is not shown here any more");
+    let head = if opened {
+        format!("{host} is not shown here any more")
+    } else {
+        format!("{host} could not be opened")
+    };
     let (said, to_do) = (
         error.said_bare().to_string(),
         error.to_do_said().map(|t| t.to_string()),
@@ -538,6 +563,7 @@ mod tests {
             for h in 0..12 {
                 let f = frame(
                     "host-b",
+                    true,
                     &e,
                     &keys_for("host-b", &e, w % 2 == 0, false),
                     w,
@@ -546,12 +572,46 @@ mod tests {
                 assert_eq!((f.width(), f.height()), (w, h));
             }
         }
-        let f = frame("host-b", &e, &keys_for("host-b", &e, true, false), 40, 14);
+        let f = frame(
+            "host-b",
+            true,
+            &e,
+            &keys_for("host-b", &e, true, false),
+            40,
+            14,
+        );
         let text: String = (0..14)
             .flat_map(|y| f.row(y).iter().map(|c| c.ch).chain([' ']))
             .collect();
         let words: Vec<_> = text.split_whitespace().collect();
         let all = "host-b is not shown here any more the host's SSH key is not in known_hosts — ñ check the key's fingerprint and add it to known_hosts r tries again · Enter closes this";
         assert_eq!(words.join(" "), all);
+    }
+
+    /// A view that never showed anything (no ssh on the tmux server's PATH, from a click) says it could not be opened, and what to set.
+    #[test]
+    fn a_view_that_never_opened_says_so() {
+        let e = daneel_transport::cannot_run(
+            "ssh",
+            Some("ssh.program"),
+            &std::io::Error::from(std::io::ErrorKind::NotFound),
+        );
+        let f = frame(
+            "host-b",
+            false,
+            &e,
+            &keys_for("host-b", &e, true, false),
+            60,
+            14,
+        );
+        let text: String = (0..14)
+            .flat_map(|y| f.row(y).iter().map(|c| c.ch).chain([' ']))
+            .collect();
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            words.starts_with("host-b could not be opened cannot run ssh: ")
+                && words.contains("set ssh.program to its full path"),
+            "{words}"
+        );
     }
 }

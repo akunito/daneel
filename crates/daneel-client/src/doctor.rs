@@ -333,6 +333,24 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
             "warn  bar: bar.rows_max is {rows}, and the running tmux server has room for {room} lines of tabs (a stock tmux, or one not restarted since the patched one): the wheel on the bar scrolls the rest"
         );
     }
+    // what a click, a key or a popup starts by name is looked for on the tmux server's PATH, not this shell's
+    // the whole global environment in one call: no answer (a busy server, none) says nothing; an answer without PATH= (unset, `-PATH`)
+    // means its jobs get sh's own default, which is said (audit: two calls, a timeout of the second read as no PATH)
+    let env =
+        daneel_transport::local_tmux(config, &["show-environment", "-g"], Duration::from_secs(2));
+    match env.as_deref().map(server_path) {
+        Some(Some(path)) => {
+            let here = std::env::var_os("PATH").unwrap_or_default();
+            for l in path_gaps(config, std::ffi::OsStr::new(path), &here) {
+                text.push_str(&l);
+                text.push('\n');
+            }
+        }
+        Some(None) => text.push_str(
+            "warn  path: the tmux server has no PATH of its own: what a click, a key or a popup starts finds only what sh's default PATH holds; set one where tmux is started\n",
+        ),
+        None => {}
+    }
     let data = Value::object([
         ("hosts", Value::Array(checks)),
         ("tmux_other", Value::Array(skewed)),
@@ -355,6 +373,58 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     );
     r.failed = errors;
     Ok(r)
+}
+
+/// The PATH of `show-environment -g`'s lines, if it has one set.
+fn server_path(env: &str) -> Option<&str> {
+    env.lines().find_map(|l| l.strip_prefix("PATH="))
+}
+
+/// The programs that a click, a key or a popup starts by a bare name (each with the setting that names it), as of 29 Dec: ssh; tmux (every
+/// call to this machine's server); ps (whether a shared connection's master is ssh); date (an export's time); curl (the inbox); systemctl
+/// (the service's reload, Linux); the sync program. notify-send and busctl run in the service only, which has a PATH of its own (the Home
+/// Manager module's service.path). ssh and tmux are warned of always; the others only where this shell has them (one this machine does
+/// not have at all is not warned of). A session's own PATH (set-environment -t) is not looked at.
+fn path_gaps(config: &Config, server: &std::ffi::OsStr, here: &std::ffi::OsStr) -> Vec<String> {
+    let on = |path: &std::ffi::OsStr, name: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        std::env::split_paths(path).any(|d| {
+            d.is_absolute()
+                && std::fs::metadata(d.join(name))
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    };
+    let sync = config.sync_command.as_deref().filter(|c| !c.contains('/'));
+    let named = [
+        (Some(config.ssh_program.as_str()), Some("ssh.program"), true),
+        (Some("tmux"), None, true),
+        (Some("ps"), None, false),
+        (Some("date"), None, false),
+        (Some("curl"), None, false),
+        (
+            cfg!(target_os = "linux").then_some("systemctl"),
+            None,
+            false,
+        ),
+        (sync, Some("sync.command"), false),
+    ];
+    let mut out = Vec::new();
+    for (name, setting, needed) in named {
+        let Some(name) = name.filter(|n| !n.contains('/')) else {
+            continue;
+        };
+        if on(server, name) || !(needed || on(here, name)) {
+            continue;
+        }
+        let to_do = match setting {
+            Some(s) => format!("set {s} to its full path"),
+            None => "add its folder to the PATH the tmux server starts with".to_owned(),
+        };
+        out.push(format!(
+            "warn  path: {name} is not on the tmux server's PATH, which a click, a key or a popup has (a shell's may have it): {to_do}"
+        ));
+    }
+    out
 }
 
 /// `Agents::other_keys` of each host, all at once: a `Match exec` of the ssh configuration may take its time.
@@ -476,6 +546,71 @@ pub fn theme_check(config: &Config) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A click's PATH is the tmux server's: what is on a shell's PATH and not on that one is warned of, with what to do; ssh and tmux even
+    /// where neither has them; a full path never.
+    #[test]
+    fn what_a_click_starts_is_looked_for_on_the_servers_path() {
+        let root = std::env::temp_dir().join(format!("dt-doctor-path-{}", std::process::id()));
+        let (server, shell) = (root.join("server"), root.join("shell"));
+        for (d, names) in [
+            (&server, &["tmux"][..]),
+            (&shell, &["ssh", "ps", "curl"][..]),
+        ] {
+            std::fs::create_dir_all(d).expect("mkdir");
+            for n in names {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::write(d.join(n), "").expect("write");
+                std::fs::set_permissions(d.join(n), std::fs::Permissions::from_mode(0o755))
+                    .expect("chmod");
+            }
+        }
+        let config = |json: &str| {
+            daneel_core::config::from_value(daneel_json::parse(json).expect("JSON"))
+                .expect("config")
+        };
+        let gaps = |c: &Config, server: &Path, shell: &Path| {
+            path_gaps(c, server.as_os_str(), shell.as_os_str()).join("\n")
+        };
+        let plain = config("{}");
+        let said = gaps(&plain, &server, &shell);
+        for name in ["ssh", "ps", "curl"] {
+            assert!(
+                said.contains(&format!(
+                    "warn  path: {name} is not on the tmux server's PATH"
+                )),
+                "{said}"
+            );
+        }
+        assert!(said.contains("ssh is not on the tmux server's PATH, which a click, a key or a popup has (a shell's may have it): set ssh.program to its full path"), "{said}");
+        assert!(said.contains("ps is not on the tmux server's PATH, which a click, a key or a popup has (a shell's may have it): add its folder to the PATH the tmux server starts with"), "{said}");
+        assert!(
+            !said.contains("tmux is not") && !said.contains("date is not"),
+            "{said}"
+        );
+        // neither has tmux: still said; a full path of ssh: never
+        let full = config(r#"{"ssh":{"program":"/opt/ssh/bin/ssh"}}"#);
+        let said = gaps(&full, &shell, &shell);
+        assert!(
+            said.contains("tmux is not") && !said.contains("ssh"),
+            "{said}"
+        );
+        // on the server's PATH: nothing
+        assert_eq!(
+            gaps(&plain, &shell, &shell),
+            "warn  path: tmux is not on the tmux server's PATH, which a click, a key or a popup has (a shell's may have it): add its folder to the PATH the tmux server starts with"
+        );
+        assert_eq!(server_path("HOME=/h\nPATH=/a:/b\nTERM=x\n"), Some("/a:/b"));
+        assert_eq!(server_path("HOME=/h\n-PATH\n"), None);
+        assert_eq!(server_path("MYPATH=/x\n"), None);
+        // not executable: not there
+        std::fs::write(server.join("ssh"), "").expect("write");
+        assert!(
+            gaps(&plain, &server, &shell).contains("ssh is not"),
+            "a file that cannot run counted as ssh"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn the_supported_version_is_the_tmux_line_of_the_file() {

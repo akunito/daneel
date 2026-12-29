@@ -327,9 +327,7 @@ pub fn tmux_bytes(
             Code::TooLarge,
             format!("more than {} MiB", max >> 20),
         )),
-        Err(RunError::Spawn(e) | RunError::Io(e)) => {
-            Err(Error::new(Code::Spawn, format!("cannot run tmux: {e}")))
-        }
+        Err(RunError::Spawn(e) | RunError::Io(e)) => Err(crate::cannot_run("tmux", None, &e)),
     }
 }
 

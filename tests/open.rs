@@ -1010,6 +1010,133 @@ fn a_view_tries_again_when_its_host_is_back() {
     );
 }
 
+/// A view shown and then lost while its host answers all along (its own connection gone, or the service's back before the view saw it go)
+/// starts again by itself at one of the service's next looks (audit: it waited for a change that had come and gone). One the service started
+/// that is lost again within a minute waits for the next change: views never start each other again at every look (audit).
+#[test]
+fn a_view_lost_while_its_host_answers_tries_again_by_itself() {
+    let Some(d) = Desk::new("olost") else { return };
+    let _service = d.lab.service();
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    host_ok(&d, "host-a", true);
+    let shown = daneel_client::again::LOGGED_FOR + std::time::Duration::from_millis(500);
+    std::thread::sleep(shown); // sleep: a view the person started counts as shown this long after its login (again.rs LOGGED_FOR)
+    let pid = |d: &Desk| {
+        d.here(&[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_pid}",
+        ])
+    };
+    let ended = |d: &Desk| {
+        // the frame first: the old view's screen is there until it draws (audit)
+        d.wait(&["capture-pane", "-p", "-t", "main:1"], |t| {
+            t.contains("r tries again")
+        });
+    };
+    cut(&d, "main:1");
+    ended(&d);
+    // no key, and the service saw no failure
+    d.wait_within(15, &["capture-pane", "-p", "-t", "main:1"], |t| {
+        t.contains("THIS IS host-a")
+    });
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_wait}",
+        ],
+        str::is_empty,
+    );
+    // lost again within its minute: it waits for the next change, through the service's looks
+    cut(&d, "main:1");
+    ended(&d);
+    let waits = pid(&d);
+    std::thread::sleep(std::time::Duration::from_secs(8)); // sleep: three looks of the service (5 polls of 500 ms each)
+    host_ok(&d, "host-a", true);
+    assert_eq!(pid(&d), waits, "started again at a look");
+    assert_eq!(
+        d.here(&[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_wait}"
+        ])
+        .trim(),
+        "host-a"
+    );
+}
+
+/// A view opened from the bar (a click's run-shell: no shell of the person's in between) has the tmux server's PATH, which may hold no ssh (a
+/// server started by a service manager with a few packages: a click opened "cannot run ssh: No such file or directory" under "is not shown
+/// here any more"). Its frame says it could not be opened, and names ssh.program.
+#[test]
+fn a_view_opened_where_the_servers_path_has_no_ssh_names_ssh_program() {
+    let Some(d) = Desk::new("onossh") else { return };
+    // ssh by its bare name, as a configuration that does not set it has it (the lab's is a wrapper that runs ssh from sh: a 127 there)
+    let file = d.lab.h.path("c/daneel/config.json");
+    let c = std::fs::read_to_string(&file).expect("read");
+    let wrapper = format!(r#""program":"{}""#, d.lab.h.path("ssh").display());
+    assert!(c.contains(&wrapper), "{c}");
+    std::fs::write(&file, c.replace(&wrapper, r#""program":"ssh""#)).expect("write");
+    let path = std::env::var_os("PATH").expect("PATH");
+    let kept: Vec<_> = std::env::split_paths(&path)
+        .filter(|p| !p.join("ssh").exists())
+        .collect();
+    // a folder with ssh and tmux together (a system profile outside the sandbox) would take tmux too, and the test would fail for that
+    assert!(
+        kept.iter().any(|d| d.join("tmux").is_file()),
+        "tmux beside ssh on this PATH: {path:?}"
+    );
+    let kept = std::env::join_paths(kept).expect("PATH");
+    d.here(&[
+        "set-environment",
+        "-g",
+        "PATH",
+        kept.to_str().expect("UTF-8"),
+    ]);
+    // as a pill's click runs it: run-shell, with the client's name (bar.nix)
+    let client = d.here(&["list-clients", "-F", "#{client_name}"]);
+    let line = format!(
+        "DANEEL_CLIENT='{}' {} open host-a {} {}",
+        client.lines().next().expect("a client"),
+        env!("CARGO_BIN_EXE_daneel"),
+        d.server("host-a").trim(),
+        d.pane("host-a"),
+    );
+    let said = d.here(&["run-shell", &line]);
+    eprintln!("open said: {said:?}");
+    // the tab first: a capture of a window not there yet is refused
+    d.wait_within(
+        15,
+        &["list-windows", "-t", "main", "-F", "#{window_index}"],
+        |t| t.lines().any(|l| l == "1"),
+    );
+    d.wait_within(15, &["capture-pane", "-p", "-t", "main:1"], |t| {
+        t.contains("host-a could not be opened") && t.contains("ssh.program")
+    });
+    // the host coming back mends nothing: r only, and no mark for the service to start it again
+    let frame = d.here(&["capture-pane", "-p", "-J", "-t", "main:1"]);
+    assert!(
+        !frame.contains("by itself") && frame.contains("r tries again"),
+        "{frame}"
+    );
+    let wait = d.here(&[
+        "display-message",
+        "-p",
+        "-t",
+        "main:1",
+        "#{@daneel_view_wait}",
+    ]);
+    assert_eq!(wait.trim(), "", "marked to wait");
+}
+
 /// The guard that keeps the person's shell safe (audit, critical): a `daneel view` typed in a shell that ended as its host did not answer, the
 /// frame closed with Enter: when the host is back, the shell is not started again (only a pane started as that view is marked, and only a
 /// pane started as a view of that host is retried).
@@ -3348,9 +3475,37 @@ fn prefix_a_passes_no_ask_that_still_waits() {
                 a => Err(format!("activity {a}, before {before}")),
             },
         );
-        d.lab.wait("the service knows it drew again", |v| {
-            v.to_string().contains(&format!("\"activity\":{now}"))
-        });
+        // at or past that second: cat's echo may move it once more (a later second than the keys'); a miss says what tmux has, to tell a
+        // service that has not polled from one that lists an old value
+        let pane: i64 = id[1..].parse().expect("pane id");
+        daneel_lab::until(
+            "the service knows it drew again",
+            std::time::Duration::from_secs(15),
+            std::time::Duration::from_millis(50),
+            || {
+                let (_, v) = d.lab.ls();
+                let seen = host(&v, "host-b")
+                    .and_then(|h| h.get("panes"))
+                    .and_then(daneel_json::Value::as_array)
+                    .and_then(|ps| {
+                        ps.iter().find(|p| {
+                            p.get("pane_id").and_then(daneel_json::Value::as_i64) == Some(pane)
+                        })
+                    })
+                    .and_then(|p| p.get("activity"))
+                    .and_then(daneel_json::Value::as_i64);
+                match seen {
+                    Some(a) if a >= now => Ok(()),
+                    a => Err(format!(
+                        "the service has {a:?}, tmux {}, drawn at {now}, age {:?}",
+                        activity(id),
+                        host(&v, "host-b")
+                            .and_then(|h| h.get("age_ms"))
+                            .map(ToString::to_string)
+                    )),
+                }
+            },
+        );
     };
     let bin = env!("CARGO_BIN_EXE_daneel");
     let next = format!("DANEEL_CLIENT='#{{client_name}}' {bin} next");

@@ -62,7 +62,7 @@ pub fn find(config: &Config, host: &Host, words: &[String]) -> Result<Finds, Err
         crate::ssh::own_login(config, host, &call)
     };
     let program = if host.local {
-        "sh"
+        "/bin/sh"
     } else {
         &config.ssh_program
     };
@@ -97,7 +97,8 @@ fn answer(
     nonce: &str,
     words: &[String],
 ) -> Result<Finds, Error> {
-    let cannot = |e: std::io::Error| Error::new(Code::Spawn, format!("cannot run {program}: {e}"));
+    let cannot =
+        |e: std::io::Error| crate::cannot_run(program, (!local).then_some("ssh.program"), &e);
     let input = on_stdin(words).map_err(cannot)?;
     let f = match run_with(c, input, DEADLINE, MAX) {
         Ok(f) => f,

@@ -258,9 +258,10 @@ impl<'a> Ssh<'a> {
                 let a = answer(&f, &nonce, &host.name).map_err(|e| placed(e, &host.name));
                 return (a, Some(!no_agent(&f)));
             }
-            Err(RunError::Spawn(e)) => Err(Error::new(
-                Code::Spawn,
-                format!("cannot run {}: {e}", self.config.ssh_program),
+            Err(RunError::Spawn(e)) => Err(crate::cannot_run(
+                &self.config.ssh_program,
+                Some("ssh.program"),
+                &e,
             )),
             Err(RunError::Timeout) => {
                 // The shared connection may be dead, or its sessions used up by commands that hang on the host: start over with a new one.
@@ -540,8 +541,11 @@ pub fn view(
     let mut child = match c.stderr(Stdio::piped()).stdout(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => {
-            let m = format!("cannot run {}: {e}", config.ssh_program);
-            return Ended::Broken(Error::new(Code::Spawn, m));
+            return Ended::Broken(crate::cannot_run(
+                &config.ssh_program,
+                Some("ssh.program"),
+                &e,
+            ));
         }
     };
     let (relayed, relaying) = std::sync::mpsc::channel::<()>();
@@ -706,8 +710,10 @@ pub fn close_view(
         ));
     }
     let call = quote::join([host.agent.as_str(), "close", server, name]);
-    let f = run(&mut own_login(config, host, &call), deadline, 4096)
-        .map_err(|_| Error::new(Code::HostTimeout, "the host did not answer in time"))?;
+    let f = run(&mut own_login(config, host, &call), deadline, 4096).map_err(|e| match e {
+        RunError::Spawn(e) => crate::cannot_run(&config.ssh_program, Some("ssh.program"), &e),
+        _ => Error::new(Code::HostTimeout, "the host did not answer in time"),
+    })?;
     if f.status.code() == Some(0) && f.stdout.starts_with(b"OK closed") {
         return Ok(());
     }
@@ -1050,7 +1056,7 @@ fn spawn_or_lost(e: RunError, ssh: &str) -> Error {
             Code::HostUnreachable,
             format!("lost {ssh} once it ran: {e}"),
         ),
-        RunError::Spawn(e) => Error::new(Code::Spawn, format!("cannot run {ssh}: {e}")),
+        RunError::Spawn(e) => crate::cannot_run(ssh, Some("ssh.program"), &e),
         _ => Error::new(Code::Spawn, format!("cannot run {ssh}")),
     }
 }

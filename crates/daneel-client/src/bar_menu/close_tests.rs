@@ -391,6 +391,11 @@ fn a_question_over_one_tab_names_its_panes() {
         lines(&m)[1..3],
         ["  closes · agent works", "  closes · cat"]
     );
+    // a view's tab: its Close takes the view's pane only (close_view_pane), and what was split off beside it stays (audit: it said closes)
+    let view = pane("@1|%1|1||daneel").expect("a pane");
+    let panes = [view, pane("@1|%4|0||vim").expect("a pane")];
+    let m = asked(Act::Close, None, &tabs, &panes, 40);
+    assert_eq!(lines(&m)[1..3], ["  closes · daneel", "  stays · vim"]);
 }
 
 /// The centre while it ends above the rows of the menu that asked; else the end of the window away from the status line.

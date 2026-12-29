@@ -2075,6 +2075,10 @@ fn watch(
     let mut up = None;
     let mut person: Option<(Code, Instant)> = None;
     let mut poked_try = false;
+    // r1b-2c: a retry of the views that wait whose tmux call did not answer is made at the next good answer; and the views shown and then lost
+    // while the host answers are looked for every 5 polls (again.rs Retry::Logged; each look one tmux call)
+    let mut owed = false;
+    let mut looked = Instant::now();
     let files = std::cell::RefCell::new(files);
     let mut seen = crate::state_log::Seen::new(&lock(log));
     // this machine's own tabs only: a group follows its conversation after a restore
@@ -2187,8 +2191,16 @@ fn watch(
                 {
                     lock(&toasting.asks).see_output(&host.name, &counts, since_boot());
                 }
-                if answers_again {
-                    crate::again::retry_views(config, &host.name, crate::again::Retry::One);
+                if answers_again || owed {
+                    // owed once: with this machine's tmux gone every answer would else make a call (audit)
+                    // the call first: `answers_again && !retry` would skip the owed one
+                    let listed =
+                        crate::again::retry_views(config, &host.name, crate::again::Retry::One);
+                    owed = answers_again && !listed;
+                    looked = Instant::now();
+                } else if looked.elapsed() >= 5 * interval {
+                    crate::again::retry_views(config, &host.name, crate::again::Retry::Logged);
+                    looked = Instant::now();
                 }
                 if !news.is_empty() {
                     lock(&toasting.news).extend(news);

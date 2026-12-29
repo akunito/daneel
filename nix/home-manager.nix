@@ -159,6 +159,12 @@ in
 
     home.packages = [ cfg.package ] ++ lib.optional (cfg.agent.package != null) cfg.agent.package;
 
+    # ssh by its store path unless the configuration names one: a view opened by a click, a key or a popup has the tmux server's PATH, and
+    # a tmux started by a service manager may have no ssh on it (a click on a desk: "cannot run ssh: No such file or directory", 29 Dec).
+    # Linux only, where the service already polls with this ssh (service.path): on macOS the system's ssh reads options of Apple's own
+    # (UseKeychain) that nixpkgs' OpenSSH refuses as fatal (audit)
+    programs.daneel.settings.ssh.program = lib.mkIf pkgs.stdenv.isLinux (lib.mkDefault (lib.getExe' pkgs.openssh "ssh"));
+
     xdg.configFile."daneel/config.json".source = file;
 
     # no TerminalEmulator category: terminal pickers would hand it other entries' Terminal=true commands, which it ignores

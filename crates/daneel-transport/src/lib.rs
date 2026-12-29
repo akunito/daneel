@@ -28,6 +28,23 @@ pub use ssh::{
 };
 
 use daneel_core::Error;
+
+/// `cannot run PROGRAM: why`. A bare name that is not found says what to do: what a click, a key or a popup starts has the tmux server's
+/// PATH, not a shell's, and a server started by a service manager may have no ssh (a click on a desk opened "cannot run ssh: No such file
+/// or directory", 29 Dec; from a shell the same view worked). `setting`: the one that names the program (ssh.program), if there is one.
+pub fn cannot_run(program: &str, setting: Option<&str>, e: &std::io::Error) -> Error {
+    let error = Error::new(
+        daneel_core::Code::Spawn,
+        format!("cannot run {program}: {e}"),
+    );
+    if e.kind() != std::io::ErrorKind::NotFound || program.contains('/') {
+        return error;
+    }
+    match setting {
+        Some(s) => error.says(&daneel_i18n::errors::SET_PROGRAM_PATH, &[program, s]),
+        None => error.says(&daneel_i18n::errors::ON_SERVER_PATH, &[program]),
+    }
+}
 use daneel_core::config::{Config, Host};
 use daneel_proto::Reply;
 use std::path::Path;
@@ -258,6 +275,45 @@ fn snapshot_with(
     }
     learn(&r);
     r
+}
+
+#[cfg(test)]
+mod cannot_run_tests {
+    use std::io::{Error, ErrorKind};
+
+    /// Only a bare name that is not found gets the advice: a path is the person's own choice, and another failure is not the PATH's.
+    #[test]
+    fn a_bare_name_not_found_says_what_to_set() {
+        let not_found = || Error::from(ErrorKind::NotFound);
+        let to_do = |program, setting, e: &Error| {
+            crate::cannot_run(program, setting, e)
+                .to_do()
+                .map(str::to_owned)
+        };
+        let ssh = to_do("ssh", Some("ssh.program"), &not_found()).unwrap_or_default();
+        assert!(
+            ssh.starts_with("ssh is not on this PATH")
+                && ssh.ends_with("set ssh.program to its full path"),
+            "{ssh}"
+        );
+        let tmux = to_do("tmux", None, &not_found()).unwrap_or_default();
+        assert!(
+            tmux.ends_with("add its folder to the PATH the tmux server starts with"),
+            "{tmux}"
+        );
+        assert_eq!(to_do("/x/ssh", Some("ssh.program"), &not_found()), None);
+        assert_eq!(
+            to_do(
+                "ssh",
+                Some("ssh.program"),
+                &Error::from(ErrorKind::PermissionDenied)
+            ),
+            None
+        );
+        let e = crate::cannot_run("ssh", Some("ssh.program"), &not_found());
+        assert_eq!(e.code, daneel_core::Code::Spawn);
+        assert!(e.message.starts_with("cannot run ssh: "), "{}", e.message);
+    }
 }
 
 #[cfg(test)]

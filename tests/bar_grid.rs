@@ -4853,10 +4853,14 @@ fn the_panels_mark_seen_over_this_machine_and_a_frozen_one() {
     // done again, as the panel shows it, then host-b's tmux stops answering
     done();
     screen_once(&d.out, both_done);
-    let frozen = d.lab.h.freeze_tmux("host-b");
+    // both chosen and the menu open while host-b answers, and then it stops: frozen first, the service may call host-b stale before the
+    // keys, its row leaves the asks and C-a takes this machine's alone (red in a gate at a load of 28). A stale host keeps its rows, and
+    // the selection with them (model.rs arrange)
     d.out.press_when("lab:0", "1 hjob", &["Home", "C-a"]);
     d.out
         .press_when("lab:0", "2 selected · esc ends it", &["."]);
+    screen_once(&d.out, |t| t.contains("x   Mark seen"));
+    let frozen = d.lab.h.freeze_tmux("host-b");
     d.out.press_when("lab:0", "x   Mark seen", &["x"]);
     d.shows("Marked seen: 1 of 2 · on host-b: no answer in time");
     assert_eq!(here(), "idle");

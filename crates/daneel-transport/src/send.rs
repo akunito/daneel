@@ -193,12 +193,7 @@ pub fn send_file(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| {
-            Error::new(
-                Code::Spawn,
-                format!("cannot run {}: {e}", config.ssh_program),
-            )
-        })?;
+        .map_err(|e| crate::cannot_run(&config.ssh_program, Some("ssh.program"), &e))?;
     // what it says comes by a channel, so that its end is waited for 2 s at most: a process left in ssh's group (a ProxyCommand's child)
     // could hold the pipe open for as long as it lives (audit, measured 25 s; run.rs has the same gotcha)
     let reader = |p: Option<Box<dyn Read + Send>>, cap: u64| {

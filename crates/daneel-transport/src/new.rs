@@ -108,11 +108,15 @@ pub fn new_window(
         }
         Err(RunError::Spawn(e)) => {
             let what = if host.local {
-                "sh"
+                "/bin/sh"
             } else {
                 config.ssh_program.as_str()
             };
-            return Err(Error::new(Code::Spawn, format!("cannot run {what}: {e}")));
+            return Err(crate::cannot_run(
+                what,
+                (!host.local).then_some("ssh.program"),
+                &e,
+            ));
         }
     };
     made(
@@ -159,11 +163,11 @@ pub fn new_check(
         RunError::Io(e) => Error::new(Code::Spawn, format!("its answer was lost: {e}")),
         RunError::Spawn(e) => {
             let what = if host.local {
-                "sh"
+                "/bin/sh"
             } else {
                 config.ssh_program.as_str()
             };
-            Error::new(Code::Spawn, format!("cannot run {what}: {e}"))
+            crate::cannot_run(what, (!host.local).then_some("ssh.program"), &e)
         }
     })?;
     checked(&f, &nonce, &host.name, (folder, program), host.local)
@@ -381,7 +385,19 @@ pub fn dirs(
         Err(RunError::TooLarge) => {
             return Err(Error::new(Code::TooLarge, "more folders than can be shown"));
         }
-        Err(RunError::Io(e) | RunError::Spawn(e)) => {
+        Err(RunError::Spawn(e)) => {
+            let what = if host.local {
+                "/bin/sh"
+            } else {
+                config.ssh_program.as_str()
+            };
+            return Err(crate::cannot_run(
+                what,
+                (!host.local).then_some("ssh.program"),
+                &e,
+            ));
+        }
+        Err(RunError::Io(e)) => {
             return Err(Error::new(
                 Code::Spawn,
                 format!("cannot ask {}: {e}", host.name),

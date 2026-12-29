@@ -137,7 +137,20 @@ pub enum Retry {
     One,
     /// The view started first logged in: the others too.
     Rest,
+    /// The host answers, and has since a view of it was shown and then lost its connection (`@daneel_view_logged`): one of those, as `One`
+    /// (audit: such a view, its ssh slower to see the connection gone than the service, waited after the one chance for good).
+    Logged,
 }
+
+/// A view marks itself logged (`@daneel_view_logged`) when it ended this long after its login or more: what was shown and then lost, not a
+/// view that ends after its login (the tmux there not running), which would else be started again at every look without end
+/// (tests/open.rs views_that_end_after_their_login_do_not_start_each_other_again). A view the person started.
+pub const LOGGED_FOR: Duration = Duration::from_secs(5);
+
+/// LOGGED_FOR of a view the service started (DANEEL_VIEW_AUTO): one started as Logged starts the rest at its login, and while each try lasts
+/// 5 s and then breaks (an agent there that ends after the attach, a path that drops a session after a while) they would start each other
+/// again at every look (audit). A connection that breaks every minute is tried about once a minute.
+pub const LOGGED_FOR_AUTO: Duration = Duration::from_secs(60);
 
 /// R1b, r1b-2c (coordinator 07:45, 09:45): views of this machine that wait for that host (their view ended so that it may try again: tab.rs
 /// marks them) start again, each once: on the service's answer of that host after a failed one, or its first, one of them; when the view started
@@ -145,16 +158,22 @@ pub enum Retry {
 /// another pane must never kill what runs there), all in one tmux call, each with DANEEL_VIEW_AUTO (BatchMode: nobody to answer a prompt).
 /// A view that fails again waits for the next change. Measured on 3.8a: a pane split from a marked one is not marked (user pane options are
 /// the pane's own).
-pub fn retry_views(config: &Config, host: &str, which: Retry) {
-    let filter = format!(
+/// False: tmux did not answer the list, and nothing was started (audit: the one chance after a failed answer was lost so). A start that tmux
+/// did not answer may have run: not said, so that it is never made twice.
+pub fn retry_views(config: &Config, host: &str, which: Retry) -> bool {
+    let started = format!(
         "#{{&&:#{{==:#{{@daneel_view_wait}},{host}}},#{{m/r:daneel[^ ]* view {host} [0-9]+-[0-9]+ [0-9]+$,#{{pane_start_command}}}}}}"
     );
+    let filter = match which {
+        Retry::Logged => format!("#{{&&:#{{@daneel_view_logged}},{started}}}"),
+        Retry::One | Retry::Rest => started,
+    };
     let list = ["list-panes", "-a", "-f", &filter, "-F", "#{pane_id}"];
     let Some(panes) = daneel_transport::local_tmux(config, &list, Duration::from_secs(2)) else {
-        return;
+        return false;
     };
     let (take, env) = match which {
-        Retry::One => (1, "DANEEL_VIEW_AUTO=first"),
+        Retry::One | Retry::Logged => (1, "DANEEL_VIEW_AUTO=first"),
         Retry::Rest => (usize::MAX, "DANEEL_VIEW_AUTO=rest"),
     };
     let mut again: Vec<&str> = Vec::new();
@@ -163,11 +182,21 @@ pub fn retry_views(config: &Config, host: &str, which: Retry) {
             again.push(";");
         }
         again.extend(["set-option", "-p", "-u", "-t", p, "@daneel_view_wait", ";"]);
+        again.extend([
+            "set-option",
+            "-p",
+            "-u",
+            "-t",
+            p,
+            "@daneel_view_logged",
+            ";",
+        ]);
         again.extend(["respawn-pane", "-k", "-e", env, "-t", p]);
     }
     if !again.is_empty() {
         let _ = daneel_transport::local_tmux(config, &again, Duration::from_secs(2));
     }
+    true
 }
 
 /// A view of that host was refused the login or a host key (coordinator 09:45): no view of it waits any more, and each says so; its frame

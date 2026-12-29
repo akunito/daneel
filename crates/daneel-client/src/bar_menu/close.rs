@@ -371,6 +371,8 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
 
     // one tab: what stays of it and what goes
     let panes: Vec<String> = if one {
+        // a view's tab: its Close takes the view's pane only, as the yes does (close_view_pane)
+        let viewed = view(first);
         a.panes
             .iter()
             .filter(|p| p.window == first.id)
@@ -378,6 +380,7 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
             .map(|(i, p)| {
                 let says = match (a.act, i) {
                     (Act::Restart, 0) => &text::PANE_STAYS,
+                    (Act::Close, _) if viewed && !p.view => &text::PANE_STAYS,
                     _ => &text::PANE_CLOSES,
                 };
                 says.fill(&[&p.runs]).to_string()

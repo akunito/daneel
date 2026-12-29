@@ -154,8 +154,10 @@ impl Finding {
         }
     }
 
-    /// Other words: what was found was for the old ones.
+    /// Other words: what was found was for the old ones, and so is what is being searched (audit: its answer came in under the new words, and
+    /// Enter opened one of its hits): dropped when it comes, as at Esc.
     fn typed(&mut self) {
+        self.asked = None;
         self.got = None;
         self.cur = 0;
         self.top = 0;

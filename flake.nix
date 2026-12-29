@@ -824,6 +824,7 @@
                 tmux.push = true;
               } { };
               noLauncher = home { } { programs.daneel.window.launcher = false; };
+              ownSsh = home { ssh.program = "/opt/ssh/bin/ssh"; } { };
               files = "${good.home.activationPackage}/home-files/.config";
               # Fails to build, as it must.
               bad = pkgs.testers.testBuildFailure (home { pol.interval_ms = 1000; } { }).xdg.configFile."daneel/config.json".source;
@@ -851,6 +852,10 @@
               ! grep -q TerminalEmulator ${good.home.path}/share/applications/daneel.desktop
               [ ! -e ${noLauncher.home.path}/share/applications/daneel.desktop ]
               grep -q 'unknown key' ${bad}/testBuildFailure.log
+              # ssh by its store path (a click has the tmux server's PATH), and the configuration's own when it names one
+              grep -qF '"${lib.getExe' pkgs.openssh "ssh"}"' ${files}/daneel/config.json
+              grep -qF '"/opt/ssh/bin/ssh"' ${ownSsh.xdg.configFile."daneel/config.json".source}
+              ! grep -qF '${pkgs.openssh}' ${ownSsh.xdg.configFile."daneel/config.json".source}
               for format in ${lib.escapeShellArgs [ "'${good.programs.daneel.statusFormat}'" good.programs.daneel.bar.counts good.programs.daneel.bar.hosts "a pill that is ${toString good.programs.daneel.bar.countsWidth} columns wide" ]}; do
                 grep -qF -- "$format" ${./docs/configuration.md}
               done

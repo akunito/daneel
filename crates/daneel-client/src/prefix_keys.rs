@@ -553,6 +553,9 @@ fn source(
         Err(daneel_transport::RunError::Timeout) => {
             Err(Error::new(Code::HostTimeout, "tmux did not answer in time"))
         }
+        Err(daneel_transport::RunError::Spawn(e)) => {
+            Err(daneel_transport::cannot_run("tmux", None, &e))
+        }
         Err(e) => Err(Error::new(Code::Spawn, format!("cannot run tmux: {e:?}"))),
     }
 }
