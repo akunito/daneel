@@ -2722,6 +2722,69 @@ fn the_door_refuses_to_ask_over_an_open_popup() {
     let _ = other.wait();
 }
 
+/// A group in two sessions, the second's client with a popup open: the refusal there closes the question already opened on the first's,
+/// so no question is left open by a refusal (door.rs's header; hunt: it stayed, and a yes there closed the tabs).
+#[test]
+fn a_refusal_on_a_second_session_leaves_no_question_open() {
+    let Some(d) = tabs("doortwo") else {
+        return;
+    };
+    named(&d);
+    d.here.ok(&[
+        "new-session",
+        "-d",
+        "-s",
+        "solo",
+        "-n",
+        "s1",
+        "exec sleep 1000",
+    ]);
+    d.here
+        .ok(&["set-option", "-w", "-t", "solo:s1", "@daneel_group", "web"]);
+    let (pane, second) = d.second_client();
+    d.here.ok(&["switch-client", "-c", &second, "-t", "solo"]);
+    let mut other = d
+        .here
+        .command()
+        .args([
+            "display-popup",
+            "-c",
+            &second,
+            "-T",
+            " mine ",
+            "-E",
+            "printf OTHER-POPUP; exec sleep 30",
+        ])
+        .spawn()
+        .expect("spawn");
+    d.out.popup(&pane, "OTHER-POPUP");
+    let all = |d: &Desk| d.here.ok(&["list-windows", "-a", "-F", "#{window_id}"]);
+    let before = all(&d);
+    let e = door(&d, &["group", "close", "web"]).expect_err("refused");
+    let message = text_of(e.get("error").expect("an error"), "message");
+    // the first session's question was opened before the second refused: the case of the hunt
+    assert!(
+        message.contains("a popup is open on") && message.contains("asked already"),
+        "{e}"
+    );
+    d.out.wait(&SEE, |t| !t.contains("esc: Keep them"));
+    assert_eq!(all(&d), before);
+    let _ = other.kill();
+    let _ = other.wait();
+    // its client gone, the popup stays on the server until its command ends: closed as a person would
+    d.here.ok(&["display-popup", "-C", "-c", &second]);
+    d.out.wait(&["capture-pane", "-p", "-t", &pane], |t| {
+        !t.contains("OTHER-POPUP")
+    });
+    // asked again, it opens on both clients: the first one's question was really closed (open_door refuses over an open popup)
+    let v = door(&d, &["group", "close", "web"]).expect("asked on both");
+    let asked = v
+        .get("asked")
+        .and_then(daneel_json::Value::as_array)
+        .expect("asked");
+    assert_eq!(asked.len(), 2, "{v}");
+}
+
 /// A group on a session with no client: close and restart refuse, say why, and leave every tab.
 #[test]
 fn the_door_refuses_to_close_with_nobody_to_ask() {

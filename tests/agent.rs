@@ -1995,6 +1995,9 @@ fn rename_names_the_tab_as_typed_only_on_that_server() {
     // tmux keeps a backslash of a window's name as `\\` (its own rename-window too, measured on 3.8a: `a\b` is `a\\b`); the client sends none
     for (typed, kept) in [
         ("#{pid} a##b;", "#{pid} a##b;"),
+        // a run of # before `[` is kept by tmux as it is (local.rs literal, measured): doubled it was stored doubled
+        ("docs#[bg=red]", "docs#[bg=red]"),
+        ("a##[x #[ y#", "a##[x #[ y#"),
         ("-n", "-n"),
         (r"a\;", r"a\\;"),
         (job.as_str(), job.as_str()),
@@ -2384,6 +2387,25 @@ fn retitle_answers_what_was_and_unrename_sets_it_back() {
         (of("lab:1", "#{window_name}"), own("lab:1")),
         ("old".into(), "automatic-rename off".into())
     );
+    // an old name past what a name to send may be (64 bytes, new.rs name_ok) is no undo, so it is not said: the answer stays under the
+    // transport's 4096 bytes and the rename is said done (hunt: "its agent said too much" over a rename that was done); one of 64 is said
+    for (was, said_was) in [
+        ("a".repeat(5000), String::new()),
+        ("b".repeat(64), "b".repeat(64)),
+    ] {
+        s.ok(&["rename-window", "-t", "lab:1", &was]);
+        let (code, said) = mark(s.sock(), &["retitle", id, one, "short"]);
+        assert!(said.len() < 4096, "{} bytes", said.len());
+        assert_eq!(
+            (code, said),
+            (
+                Some(0),
+                format!("OK retitled off\t{w1}\tshort\t{said_was}\n")
+            )
+        );
+        assert_eq!(of("lab:1", "#{window_name}"), "short");
+    }
+    s.ok(&["rename-window", "-t", "lab:1", "old"]);
     // one tmux names: none of its own before, none after, and tmux's again
     // what tmux named it is whatever it had got to (it names at its leisure): taken from the answer
     let (code, said) = mark(s.sock(), &["retitle", id, two, "mine"]);

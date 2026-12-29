@@ -2641,6 +2641,48 @@ mod tests {
         assert_eq!(p.key(Key::Esc), Then::Close);
     }
 
+    /// Every host not read is said under a full list, however many (hunt: two lines were kept for the notes, a third failed host was dropped
+    /// with nothing to say so): at the palette's own height and at a low one, where what does not fit goes on the last line, joined.
+    #[test]
+    fn every_host_not_read_is_said_under_a_full_list() {
+        let hits = (0..40)
+            .map(|i| {
+                hit(
+                    &format!("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2{i:02x}"),
+                    "",
+                    "/w/api",
+                    "api",
+                )
+            })
+            .collect();
+        let failed = |h: &str| -> Got {
+            (
+                h.to_owned(),
+                // as long as ssh's own words are: joined, two of them are wider than the line
+                Err(daneel_core::Error::new(
+                    daneel_core::Code::HostTimeout,
+                    "ssh: connect to host example.org port 22: Connection timed out",
+                )),
+            )
+        };
+        let mut p = finding(
+            "api",
+            vec![
+                got("host-a", hits, false),
+                failed("host-b"),
+                failed("host-c"),
+                failed("host-d"),
+                failed("host-e"),
+            ],
+        );
+        for (w, h) in [(100, 30), (100, 14)] {
+            let seen = text(&p.render(w, h));
+            for host in ["host-b", "host-c", "host-d", "host-e"] {
+                assert!(seen.contains(host), "{w}x{h}: {host} not said\n{seen}");
+            }
+        }
+    }
+
     /// Other words while searching (a key, an erase, a paste) drop the search in flight: its answer, for the old words, never shows under the
     /// new ones, and Enter searches the new words (audit: the hit came in under them and Enter opened it).
     #[test]

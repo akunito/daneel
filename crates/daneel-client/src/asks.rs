@@ -1070,9 +1070,15 @@ pub fn wait(
     let mut from = if new { next } else { 0 };
     let mut list = first;
     let mut failing: Option<Instant> = None;
+    // the id space changed during the wait: an ask that opened since it began is new whatever its id (one stale at the switch is below the
+    // new start, and was never taken once its host showed it again: hunt)
+    let mut switched = false;
     loop {
         // a stale or doubted ask may be over already: what comes is one its host still shows, and that still draws
-        if let Some(a) = list.iter().find(|a| a.id >= from && !a.stale && !a.doubted) {
+        if let Some(a) = list
+            .iter()
+            .find(|a| (a.id >= from || switched && a.since >= began) && !a.stale && !a.doubted)
+        {
             return Ok(a.clone());
         }
         let left = timeout.map(|t| t.saturating_sub(start.elapsed()));
@@ -1092,6 +1098,7 @@ pub fn wait(
                 if new && now_space != space {
                     space = now_space;
                     from = next;
+                    switched = true;
                     // its ids say nothing against the old space's: only an ask that opened since the wait began is new
                     if let Some(a) = l
                         .iter()
@@ -2585,6 +2592,48 @@ mod tests {
         .expect("an ask");
         assert_eq!((got.id, got.pane), (6, 8));
         assert!(calls.get() >= 4);
+    }
+
+    /// An ask that opened since the wait began and was stale in the answer that switched the id space is returned once its host shows it
+    /// again (hunt: its id was below the new start, so it was never new).
+    #[test]
+    fn wait_new_takes_an_ask_stale_at_the_switch_once_it_is_fresh() {
+        use std::cell::Cell;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let ask = |stale: bool| Listed {
+            id: 3,
+            host: "host-b".into(),
+            server: "1-2".into(),
+            pane: 7,
+            agent: None,
+            conversation: None,
+            kind: "other".into(),
+            // after the wait began whatever second it began in
+            since: now + 60,
+            seen: false,
+            answered_s: Some(0),
+            stale,
+            doubted: false,
+            review: None,
+            question: None,
+        };
+        let calls = Cell::new(0);
+        let got = wait(
+            || {
+                calls.set(calls.get() + 1);
+                Ok(match calls.get() {
+                    1 => (Vec::new(), 5, false),
+                    2 => (vec![ask(true)], 4, true),
+                    _ => (vec![ask(false)], 4, true),
+                })
+            },
+            true,
+            Some(Duration::from_secs(3)),
+        )
+        .expect("the ask, once fresh");
+        assert_eq!((got.id, got.stale), (3, false));
     }
 
     /// At the switch of id space, an ask of the switching answer that opened at or after the wait began is returned; one older is not.

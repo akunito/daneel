@@ -718,6 +718,7 @@ fn ask(
     }
     let mut text = String::new();
     let mut asked = Vec::with_capacity(on.len());
+    let mut opened_on: Vec<String> = Vec::with_capacity(on.len());
     let ids = match over {
         Over::Windows(ids, _) => ids
             .iter()
@@ -736,12 +737,17 @@ fn ask(
         let n = match opened {
             Ok(Some(n)) => n,
             Ok(None) => continue,
-            // the questions already open stay, and are said: each is a question of its own
+            // the questions already open are closed again, as the header says no question is left open by a refusal (hunt: one stayed, and
+            // a yes there acted): `display-popup -C` closes the client's popup, which is that question, opened a moment ago (line.rs
+            // popup_replacing, measured on 3.8a)
             Err(e) if !asked.is_empty() => {
+                for client in &opened_on {
+                    super::close::close_door(config, client);
+                }
                 return Err(Error::new(
                     e.code,
                     format!(
-                        "{}; asked already: {}",
+                        "{}; asked already, and closed again: {}",
                         e.message,
                         text.trim_end().replace('\n', "; ")
                     ),
@@ -753,6 +759,7 @@ fn ask(
             text,
             "asked on {client}: {what} {n} tabs of session {session}? Nothing is done without a yes there."
         );
+        opened_on.push(client.clone());
         asked.push(Value::object([
             ("session", Value::from(session.as_str())),
             ("client", Value::from(client.as_str())),

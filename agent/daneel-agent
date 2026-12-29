@@ -1640,6 +1640,9 @@ retitle_on() {
 		esac
 	done
 	[ -n "$left" ] || fail tmux_error
+	# an old name longer than a name the client sends (64 bytes, new.rs name_ok) is no undo there: not said, so that the answer stays under
+	# the transport's 4096 bytes (hunt: a rename done was said failed, "its agent said too much")
+	[ "${#old}" -le 64 ] || old=
 	printf 'OK retitled %s\t%s\t%s\n' "$auto" "$left" "$old"
 	exit 0
 }
@@ -3415,17 +3418,32 @@ history_verb() {
 	exit 22
 }
 
-# A name or a folder for new-window: tmux expands formats in -n and -c (measured on 3.7b and 3.8a: "#{pane_id}r" became "%0r"), so every # is
-# doubled, and a final ; would end the command (as last_arg in daneel-transport).
+# A name or a folder for new-window: tmux expands formats in -n and -c (measured on 3.7b and 3.8a: "#{pane_id}r" became "%0r"), so a # is
+# doubled (not a run of them before `[`, below), and a final ; would end the command (as last_arg in daneel-transport).
 # shellcheck disable=SC2329 # new_on runs it
 literal() {
+	# a # is doubled, not a run of them before `[`: tmux keeps that as it is (local.rs literal, measured on 3.7b and 3.8a)
 	r=
 	s=$1
 	while :; do
 		case $s in
 		*'#'*)
-			r=$r${s%%#*}'##'
-			s=${s#*#}
+			r=$r${s%%#*}
+			s=${s#"${s%%#*}"}
+			run=
+			while :; do
+				case $s in
+				'#'*)
+					run=$run#
+					s=${s#?}
+					;;
+				*) break ;;
+				esac
+			done
+			case $s in
+			'['*) r=$r$run ;;
+			*) r=$r$run$run ;;
+			esac
 			;;
 		*)
 			r=$r$s

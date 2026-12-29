@@ -286,7 +286,10 @@ impl Finding {
         } else {
             0
         };
-        let rows = h.saturating_sub(y + foot).saturating_sub(notes.min(2));
+        // the notes take up to half the list's height (at least two lines); what does not fit goes on their last line, joined: a host not
+        // read is always said (the header's promise; hunt: a third failed host was dropped under a full list)
+        let room = h.saturating_sub(y + foot);
+        let rows = room.saturating_sub(notes.min(2.max(room / 2)));
         if self.cur < self.top {
             self.top = self.cur;
         } else if rows > 0 && self.cur >= self.top + rows {
@@ -301,9 +304,24 @@ impl Finding {
             self.row(&mut f, y + r, i, i == self.cur);
         }
         // under the list: each host not read, or not all of it; with none found, what that means
-        let notes = self.notes.iter().filter(|_| self.got.is_some());
-        for (at, n) in (y + shown..h.saturating_sub(foot)).zip(notes) {
-            f.put(1, at, n, dim_style(), w - 2);
+        let lines = h.saturating_sub(foot).saturating_sub(y + shown);
+        if self.got.is_some() && lines > 0 {
+            let n = self.notes.len();
+            for (k, note) in self.notes.iter().take(lines.min(n)).enumerate() {
+                let at = y + shown + k;
+                if k + 1 == lines && n > lines {
+                    let mut rest = self.notes[k..].join(" · ");
+                    // too wide for the line: the hosts by name only, as "nothing found" says them (audit: the last host was cut off)
+                    if daneel_term::columns(&rest) > w.saturating_sub(2)
+                        && let Some(g) = &self.got
+                    {
+                        rest = format!("not read: {}", g.not_read());
+                    }
+                    f.put(1, at, &rest, dim_style(), w - 2);
+                } else {
+                    f.put(1, at, note, dim_style(), w - 2);
+                }
+            }
         }
         let said = said.or(self.said.as_deref());
         if big {

@@ -52,4 +52,5 @@ unit pane_wait::tests::already_there_returns_at_the_next_poll_and_another_state_
 unit pane_wait::tests::the_wait_ends_at_the_change_or_not_known
 unit rowmenu::tests::the_keys_work_on_the_list
 unit send::tests::stop_ends_it_at_once
+unit service::tests::a_dripping_peer_is_cut_at_the_request_time
 unit service::tests::a_suspend_is_told_from_a_long_sleep

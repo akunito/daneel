@@ -576,7 +576,7 @@ mod tests {
                 r####"r##"[13]' 'if -F "#{?#{==:#{window_panes},1},#{==:#{@claude},done},#{m:*done*,#{P:#{@claude} }}}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"####,
                 r####"r##"#{L:#{?#{&&:#{==:#{client_session},#{session_name}},#{&&:#{!:#{client_control_mode}},#{m:*focused*,#{client_flags}}}},1,}}}}" { run-shell -C "#{P:#{?#{&&:#{==:#{@claude},done},#{&&:#{||:#{pane_active},#{!:#{window_zoomed_flag}}},#{!:#{m:*daneel* view *,#{pane_start_command}}}}},set -p -t #{pane_id} @claude idle ; ,}}" ; "##,"####,
                 r#"let idle = format!("set-option -p -t {id} @claude idle");"#,
-                r#"let set = format!("set-option -p -t {id} @claude done");"#,
+                r#"let set = format!("set-option -p -t {id} @claude done ; display-message -p UNSEEN-SET");"#,
                 // the paste (own.rs): a buffer's name, a pane id and this call's nonce, never the text, which goes on stdin
                 // split in two: whole, it is a key press to tests/guards.rs (a_new_key_press_names_its_screen)
                 concat!(

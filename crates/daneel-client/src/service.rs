@@ -18,7 +18,7 @@ use daneel_transport::{Agents, Role, local_socket, private_dir};
 use std::fmt::Write as _;
 use std::fs::{File, TryLockError};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -135,6 +135,9 @@ impl Toasting {
 
 /// For a local peer, so that one that stops half way does not hold up the rest.
 const PEER_TIMEOUT: Duration = Duration::from_millis(500);
+/// A peer's whole request line, however it comes: PEER_TIMEOUT was for each read, and a peer sending a byte just under every 500 ms held the
+/// only accept loop for up to MAX_REQUEST reads, about half an hour (hunt). Its clients wait PEER_TIMEOUT or 4 × PEER_TIMEOUT for the answer.
+const REQUEST_TIME: Duration = Duration::from_secs(2);
 /// Board 24: a host that is back has its chip tinted green this long (ui.motion full).
 const BACK_TINT: Duration = Duration::from_millis(300);
 /// Board 24's `◐ m:ss` ticks at 1 Hz; with the frame cost (≈ 6–7 ms a redraw at 30 tabs) the coordinator's fallback (c): every 5 s.
@@ -341,6 +344,9 @@ fn keep_answer(
     // the usage thread's, which a poll's answer does not say
     let (limits, usage2_refused) = (held.limits.take(), held.usage2_refused.take());
     let (polls, heard) = (held.polls, held.heard);
+    // a Connect now that came while this poll ran asks for one more: its answer may be older than the request (hunt: dropped, a seen
+    // mark or a rename then showed at the next poll only, up to poll.interval_ms later)
+    let poke = held.poke;
     *held = State {
         error: None,
         last: Some((r, since_boot())),
@@ -351,8 +357,7 @@ fn keep_answer(
         down: None,
         lost: false,
         back,
-        // a host that answers needs no poke
-        poke: false,
+        poke,
         parked: false,
         asleep: None,
         unanswered: None,
@@ -2851,7 +2856,9 @@ fn found_in(
     let mut unheard = false;
     for (h, state) in hosts.iter().zip(states) {
         let state = lock(state);
-        unheard |= state.last.is_none();
+        // never answered, or answered with lines left out (one lost may be the pane that holds it; any line counts, of any kind: on the
+        // private side)
+        unheard |= state.last.as_ref().is_none_or(|(r, _)| r.rejected > 0);
         if let Some((r, _)) = &state.last
             && let Some(server) = r.server.as_ref().map(|s| (s.pid, s.start_time))
         {
@@ -2866,7 +2873,7 @@ fn found_in(
     }
     let mut out = "ok withheld".to_owned();
     let inbox = lock(&toasting.asks);
-    // a pane of a host not heard since the service started may hold it, in a group nobody knows yet
+    // a pane of a host not heard since the service started, or of a line it left out, may hold it, in a group nobody knows yet
     let unknown = unheard && crate::private::group_private(&config.asks_private_groups, None);
     for id in ids {
         if inbox.marks.has_conversation("claude", id)
@@ -4688,6 +4695,42 @@ fn listen(runtime: &Path) -> Result<(UnixListener, File), Error> {
     Ok((UnixListener::bind(&path).map_err(fail)?, lock))
 }
 
+/// A peer's request: one line of MAX_REQUEST bytes at most, read within `within` whatever the pace of its bytes (TimedOut past it).
+fn read_request(peer: &UnixStream, within: Duration) -> std::io::Result<String> {
+    let end = Instant::now() + within;
+    let mut got = Vec::with_capacity(256);
+    let mut buf = [0u8; 4096];
+    let mut r = peer;
+    while (got.len() as u64) < MAX_REQUEST {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        r.set_read_timeout(Some(left.min(PEER_TIMEOUT)))?;
+        let want = buf.len().min((MAX_REQUEST - got.len() as u64) as usize);
+        let n = match r.read(&mut buf[..want]) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            // a read's own timeout (EAGAIN on Linux) is the same cut as the whole request's: one kind for both (a drip of 200 ms was now and
+            // then past 500 ms on two busy CPUs, slow-rounds)
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            Err(e) => return Err(e),
+        };
+        if n == 0 {
+            break;
+        }
+        // what comes after the line is not read: one request a connection
+        if let Some(k) = buf[..n].iter().position(|&c| c == b'\n') {
+            got.extend_from_slice(&buf[..=k]);
+            break;
+        }
+        got.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8(got).map_err(|_| std::io::ErrorKind::InvalidData.into())
+}
+
 /// To `ls` it says nothing, so that the hosts are asked directly, unless it knows about every one of them now.
 #[allow(
     clippy::too_many_arguments,
@@ -4703,10 +4746,8 @@ fn answer(
     toasting: &Toasting,
     log: &Log,
 ) -> std::io::Result<()> {
-    peer.set_read_timeout(Some(PEER_TIMEOUT))?;
     peer.set_write_timeout(Some(PEER_TIMEOUT))?;
-    let mut got = String::new();
-    BufReader::new((&peer).take(MAX_REQUEST)).read_line(&mut got)?;
+    let got = read_request(&peer, REQUEST_TIME)?;
     let mut ask_text = false;
     match got {
         g if g == request("ls", config) => {}
@@ -6057,8 +6098,15 @@ pub fn role_now(
         "{} {pid} {at} {how} {host} {server} {pane} {role}\n",
         request("role", config).trim_end()
     );
-    let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
-        .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
+    let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT).map_err(|e| match e.kind() {
+        // the line was taken by the socket: a service busy with another peer reads it later and does it, without looking whether anybody
+        // still waits (hunt)
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Error::new(
+            Code::Timeout,
+            "the service did not answer in time: the role may still be set once it reads the request; see daneel role",
+        ),
+        _ => Error::new(Code::NoService, format!("no service answers: {e}")),
+    })?;
     match said.as_slice() {
         b"ok on\n" | b"ok off\n" => Ok(true),
         b"ok on unreached\n" | b"ok off unreached\n" => Ok(false),
@@ -6963,6 +7011,85 @@ mod tests {
         let row = row(&config.hosts[0], &held, Duration::ZERO);
         let got: Vec<_> = row.since.iter().map(|s| (s.pane, s.at, s.least)).collect();
         assert_eq!(got, [(5, 100, true)]);
+        // a Connect now that came during the poll asks for one after it: that poll's answer may be older than what it was asked for
+        held.poke = true;
+        keep_answer(
+            &mut held,
+            reply(42, 99, "ask"),
+            Vec::new(),
+            false,
+            false,
+            None,
+            300,
+        );
+        assert!(held.poke, "the poke was dropped by the poll's answer");
+    }
+
+    /// `daneel role` to a service that takes the request and does not answer in time: the role may be set all the same once it reads it, and
+    /// the error says so, not that no service answers (hunt); with no service at all, it says that.
+    #[test]
+    fn a_role_not_answered_in_time_may_still_be_set() {
+        let root = daneel_lab::LabRoot::new("roletime");
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{}}}"#).expect("JSON"),
+        )
+        .expect("config");
+        let ask = || {
+            role_now(
+                &config,
+                root.path(),
+                RoleCaller::NoPane,
+                ("host-a", "1-2", 5),
+                "reviewer",
+                true,
+            )
+            .expect_err("no answer")
+        };
+        let none = ask();
+        assert!(
+            none.message.starts_with("no service answers"),
+            "{}",
+            none.message
+        );
+        let sock = socket_path(root.path());
+        std::fs::create_dir_all(sock.parent().expect("dir")).expect("mkdir");
+        // listening, and never taking it: the line waits in the socket as behind a busy accept loop
+        let _held = std::os::unix::net::UnixListener::bind(&sock).expect("bind");
+        let late = ask();
+        assert_eq!(late.code, Code::Timeout, "{}", late.message);
+        assert!(
+            late.message.contains("may still be set"),
+            "{}",
+            late.message
+        );
+    }
+
+    /// A peer that drips its request a byte at a time, each within a read's timeout, is cut at the request's time and not held for every
+    /// byte (hunt: up to half an hour of the only accept loop); a whole line comes as it is, without what follows it.
+    #[test]
+    fn a_dripping_peer_is_cut_at_the_request_time() {
+        use std::os::unix::net::UnixStream;
+        let (a, b) = UnixStream::pair().expect("pair");
+        let drip = std::thread::spawn(move || {
+            for _ in 0..40 {
+                if (&a).write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200)); // sleep: one byte inside each read's timeout, as the hunt's peer
+            }
+        });
+        let t = Instant::now();
+        let got = read_request(&b, Duration::from_secs(1));
+        assert_eq!(got.map_err(|e| e.kind()), Err(std::io::ErrorKind::TimedOut));
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+        drop(b);
+        drip.join().expect("drip");
+        let (a, b) = UnixStream::pair().expect("pair");
+        (&a).write_all(b"ls 1\nmore").expect("write");
+        assert_eq!(
+            read_request(&b, Duration::from_secs(1)).expect("line"),
+            "ls 1\n"
+        );
     }
 
     /// An agent's answer: server PID-START, and pane 5 in that state (twice: a session group).
@@ -8195,6 +8322,20 @@ mod tests {
             format!("ok withheld {ID}\n")
         );
         assert_eq!(found("[]", &unheard), "ok withheld\n");
+        // a host whose answer had lines left out is not fully heard: the line lost may be that pane's, in a private group
+        let partial = {
+            let (mut r, at) = lock(&states[0]).last.clone().expect("heard");
+            r.rejected = 1;
+            [Mutex::new(State {
+                last: Some((r, at)),
+                ..State::default()
+            })]
+        };
+        assert_eq!(
+            found(r#"["secret"]"#, &partial),
+            format!("ok withheld {ID}\n")
+        );
+        assert_eq!(found("[]", &partial), "ok withheld\n");
     }
 
     /// `daneel wait state`'s request: the pane's judged state on the server asked for, its host's freshness by the asks' rule, and the poll
@@ -9599,7 +9740,7 @@ mod tests {
             let service = std::thread::spawn(move || {
                 let (mut peer, _) = l.accept().expect("accept");
                 let mut line = String::new();
-                let _ = BufReader::new(&peer).read_line(&mut line);
+                let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&peer), &mut line);
                 let _ = peer.write_all(said);
             });
             let e = pane_now(&config, &dir, "host-a", "42-99", 5).expect_err("refused");

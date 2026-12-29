@@ -1355,16 +1355,34 @@ pub fn unseen(config: &Config, server: i64, pane: i64, command: &str) -> Result<
     {
         return Err("it has changed since: left as it is");
     }
-    // looked at again where it is set: the pane id in the condition too, as display-message and if-shell -F of a pane that is gone do not
-    // fail (measured on 3.8a)
+    unseen_set(config, server, &id, command)
+}
+
+/// `unseen`'s set: looked at again where it is set, the pane id in the condition too, as display-message and if-shell -F of a pane that is
+/// gone do not fail (measured on 3.8a); the command too, cleaned as the paste's fields are (an agent that ended between the two calls left a
+/// shell there, which was marked done); and the set says it was done, as if-shell's false branch is silent (hunt: a pane gone busy between
+/// the two calls was said undone, and stayed busy).
+fn unseen_set(config: &Config, server: i64, id: &str, command: &str) -> Result<(), &'static str> {
+    let cmd: String = command
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     let is = format!(
-        "#{{&&:#{{==:#{{pid}},{server}}},#{{&&:#{{==:#{{pane_id}},{id}}},#{{||:#{{==:#{{@claude}},}},#{{==:#{{@claude}},idle}}}}}}}}"
+        "#{{&&:#{{==:#{{pid}},{server}}},#{{&&:#{{==:#{{pane_id}},{id}}},#{{&&:#{{==:#{{s/[^A-Za-z0-9._+-]/_/:pane_current_command}},{cmd}}},#{{||:#{{==:#{{@claude}},}},#{{==:#{{@claude}},idle}}}}}}}}}}"
     );
-    let set = format!("set-option -p -t {id} @claude done");
-    let args = ["if-shell", "-F", "-t", &id, &is, &set];
-    local_tmux(config, &args, DEADLINE)
-        .map(drop)
-        .ok_or("that pane is gone")
+    let set = format!("set-option -p -t {id} @claude done ; display-message -p UNSEEN-SET");
+    let args = ["if-shell", "-F", "-t", id, &is, &set];
+    match local_tmux(config, &args, DEADLINE) {
+        None => Err("that pane is gone"),
+        Some(o) if o.lines().any(|l| l == "UNSEEN-SET") => Ok(()),
+        Some(_) => Err("it has changed since: left as it is"),
+    }
 }
 
 /// The paste on this machine: TEXT into the prompt of the pane, never sent (the person's own Enter sends it), only on the server SERVER
@@ -2686,7 +2704,7 @@ mod tests {
 
     use super::{
         active_of, been, bound, hidden_after, hidden_in, in_chain, keys_of, nothing_next,
-        panel_popup, parse_was, turn,
+        panel_popup, parse_was, turn, unseen_set,
     };
     use crate::prefix_keys::{Bound, Server, shadows};
     use daneel_core::keymap::PrefixKeys;
@@ -3317,5 +3335,60 @@ bind-key    -T prefix u       { set-environment -g DANEEL_TAB "#{window_id}" ; d
         let shown = cut.rsplit_once(": ").expect("the command").1;
         assert_eq!(shown.chars().count(), 60);
         assert!(shown.ends_with('…') && !shown.contains('\x07'));
+    }
+
+    /// `unseen`'s set, as after a change between its look and its set: done where the pane is as seen left it; a pane gone busy, or whose
+    /// agent ended (another command in front, no @claude), is left as it is and the set says so (hunt). Each a negative of the other.
+    #[test]
+    fn unseen_sets_done_only_where_the_pane_is_as_it_was() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("unseen");
+        t.ok(&["respawn-pane", "-k", "-t", "lab:0", "exec sleep 100"]);
+        t.wait(
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                "lab:0",
+                "#{pane_current_command}",
+            ],
+            |c| c.trim() == "sleep",
+        );
+        let json = format!(r#"{{"tmux":{{"socket":"{}"}}}}"#, t.sock());
+        let config = daneel_core::config::from_value(daneel_json::parse(&json).expect("JSON"))
+            .expect("valid");
+        let ask = |f: &str| {
+            t.ok(&["display-message", "-p", "-t", "lab:0", f])
+                .trim()
+                .to_owned()
+        };
+        let pid: i64 = ask("#{pid}").parse().expect("pid");
+        let id = ask("#{pane_id}");
+        let state = |v: Option<&str>| match v {
+            Some(v) => t.ok(&["set-option", "-p", "-t", &id, "@claude", v]),
+            None => t.ok(&["set-option", "-p", "-u", "-t", &id, "@claude"]),
+        };
+        state(Some("busy"));
+        assert_eq!(
+            unseen_set(&config, pid, &id, "sleep"),
+            Err("it has changed since: left as it is")
+        );
+        assert_eq!(ask("#{@claude}"), "busy");
+        state(None);
+        assert_eq!(
+            unseen_set(&config, pid, &id, "claude"),
+            Err("it has changed since: left as it is")
+        );
+        assert_eq!(ask("#{@claude}"), "");
+        assert_eq!(
+            unseen_set(&config, pid + 1, &id, "sleep"),
+            Err("it has changed since: left as it is")
+        );
+        assert_eq!(ask("#{@claude}"), "");
+        state(Some("idle"));
+        assert_eq!(unseen_set(&config, pid, &id, "sleep"), Ok(()));
+        assert_eq!(ask("#{@claude}"), "done");
     }
 }
