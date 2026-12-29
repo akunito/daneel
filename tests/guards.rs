@@ -1571,8 +1571,8 @@ fn reads_only(body: &str) -> Result<(), String> {
 
 /// Roles (roles.rs, the service's role_in, role_list, see_roles, save_roles, write_roles, role_caller, roles_to_write, role_now, role_list_now, role_refused, the CLI's role_list,
 /// role_pane, role_set, role_tab) never type, paste or send into a pane: roles.rs runs nothing at all, and the one function that writes a
-/// pane of this machine, `roles_onto_panes`, calls the local tmux once with `set-option` and its flags as its only words (its value one word of
-/// the argv), and the one that writes another machine's, `roles_onto_far`, only calls its agent's `role` (which sets that option alone). A
+/// pane of this machine, `roles_onto_panes`, has one call of the local tmux (once a list of `role_lists`), with `set-option` and its flags as
+/// its only words (its value one word of the argv), and the one that writes another machine's, `roles_onto_far`, only calls its agent's `role` (which sets that option alone). A
 /// planted line that types into a pane is found, in each of them.
 #[test]
 fn roles_never_type_into_a_pane() {

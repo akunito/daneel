@@ -3034,7 +3034,7 @@ fn roles_to_write(
     (generation, out, writes)
 }
 
-/// This machine's panes given what the records say now, in one tmux call: `set-option -p` of `@daneel_roles` (its value one word of the argv,
+/// This machine's panes given what the records say now, in tmux calls of lists it takes (`role_lists`), stopped at the first it refuses: `set-option -p` of `@daneel_roles` (its value one word of the argv,
 /// never a format or a command), or `-pu` where there is nothing. Only that option is ever written: nothing here types, pastes or sends into
 /// a pane (`tests/guards.rs` `roles_never_type_into_a_pane`). Under `roles_writing` from start to end, the values worked out under it: a
 /// set that comes meanwhile writes after this one, with its own values; `roles_shown` only briefly, so a poll never waits on this tmux call.
@@ -3056,13 +3056,17 @@ fn roles_onto_panes(
     if writes.is_empty() {
         return;
     }
-    // one call a list, and only that list's panes counted as shown where the call was taken
+    // one call a list, and only that list's panes counted as shown where the call was taken; the first refusal ends the pass (the next poll
+    // tries again what is behind), so that a slow server holds roles_writing for one call, not one a list: `daneel role` waits on that
+    // lock and its client gives up after 2 s (audit)
     let mut from = 0;
-    for list in role_lists(&writes, &values, panes) {
+    for (list, n) in role_lists(&writes, &values, panes) {
         let args: Vec<&str> = list.iter().map(String::as_str).collect();
-        let n = args.iter().filter(|w| **w == ";").count() + 1;
         let took = daneel_transport::local_tmux(config, &args, Duration::from_secs(1)).is_some();
-        if took {
+        if !took {
+            break;
+        }
+        {
             let mut shown = lock(&toasting.roles_shown);
             for &i in &writes[from..from + n] {
                 shown.insert(
@@ -3080,8 +3084,13 @@ fn roles_onto_panes(
 }
 
 /// The writes as tmux lists, each under what one call takes (bar.rs ARGV_MAX bytes, ARGV_WORDS words): one list for every pane was refused
-/// whole from about 150 panes, and sent again at every poll (hunt 3-findings #2). The commands keep `writes`' order, one a pane.
-fn role_lists(writes: &[usize], values: &[Option<String>], panes: &[Look]) -> Vec<Vec<String>> {
+/// whole from about 150 panes, and sent again at every poll. The commands keep `writes`' order, one a pane; each list comes with how many
+/// panes it holds (no word of it is `;` but the separators: a value starts `c:` or `o:` and its names end in no `;`, config.rs).
+fn role_lists(
+    writes: &[usize],
+    values: &[Option<String>],
+    panes: &[Look],
+) -> Vec<(Vec<String>, usize)> {
     let mut commands: Vec<Vec<String>> = Vec::with_capacity(writes.len());
     for &i in writes {
         let p = panes[i].pane;
@@ -3096,6 +3105,12 @@ fn role_lists(writes: &[usize], values: &[Option<String>], panes: &[Look]) -> Ve
         });
     }
     crate::remote::lists(&commands, crate::bar::ARGV_MAX)
+        .into_iter()
+        .map(|l| {
+            let n = l.iter().filter(|w| *w == ";").count() + 1;
+            (l, n)
+        })
+        .collect()
 }
 
 /// How long another machine's pane whose write failed is left before it is tried again.
@@ -7869,7 +7884,8 @@ mod tests {
         let lists = role_lists(&writes, &values, &panes);
         assert!(lists.len() > 1, "{}", lists.len());
         let mut seen = Vec::new();
-        for l in &lists {
+        let mut total = 0;
+        for (l, n) in &lists {
             let words: Vec<&str> = l.iter().map(String::as_str).collect();
             assert!(
                 words.len() < crate::bar::ARGV_WORDS,
@@ -7881,12 +7897,32 @@ mod tests {
                 "{} bytes",
                 crate::bar::cost(&words)
             );
+            total += crate::bar::cost(&words);
+            let before = seen.len();
             for c in words.split(|w| *w == ";") {
                 seen.push(c[3].to_owned());
             }
+            assert_eq!(seen.len() - before, *n, "a list's count of its panes");
         }
         let want: Vec<String> = (0..400).map(|p| format!("%{p}")).collect();
         assert_eq!(seen, want);
+        // not split more than it must: each list but the last is more than half full
+        assert!(
+            lists.len() <= total / (crate::bar::ARGV_MAX / 2) + 1,
+            "{} lists for {total} bytes",
+            lists.len()
+        );
+        // the longest command one may hold, a value of VALUE_MOST bytes, is far under what one call takes
+        let long = "x".repeat(crate::roles::VALUE_MOST);
+        let most = [
+            "set-option",
+            "-p",
+            "-t",
+            "%4294967295",
+            crate::roles::OPTION,
+            &long,
+        ];
+        assert!(crate::bar::cost(&most) * 2 < crate::bar::ARGV_MAX);
     }
 
     /// Another machine's answer for the roles: its pane's value is merged (an older holder there loses to the newer one here, and is written
