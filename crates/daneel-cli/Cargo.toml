@@ -143,6 +143,11 @@ path = "../../tests/roles.rs"
 required-features = ["client"]
 
 [[test]]
+name = "restart"
+path = "../../tests/restart.rs"
+required-features = ["client"]
+
+[[test]]
 name = "asks"
 path = "../../tests/asks.rs"
 required-features = ["client"]

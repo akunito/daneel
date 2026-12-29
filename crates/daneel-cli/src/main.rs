@@ -105,6 +105,9 @@ usage: daneel [--json] [--config FILE] COMMAND
   review HOST PANE TEXT   a note on that open ask (PANE as asks says it), shown beside it in asks and the panel, from the pane of the
                           conversation asks.reviewer names only; at most 200 characters, no control or invisible one; it ends with its ask.
                           Never an answer: it goes to no pane. Exit 5 not the reviewer, 6 no such open ask
+  restart HOST PANE --dry-run  whether this machine's idle Claude session in PANE could be ended and the same conversation resumed in the
+                          same pane, each check and what it said (no text of the conversation), from the pane of the role restart.by
+                          names only, never over its own pane. Changes nothing. Exit 7 not that pane or refused, 0 it could
   new --on HOST FOLDER PROGRAM [--name NAME] [--dry-run]
                           a session on that host's tmux: PROGRAM (claude, opencode, codex, shell) in FOLDER (/… or a quoted ~/…; never made)
   fix HOST                what to do about a host a person must fix: its key, its login, its agent (changes nothing)
@@ -143,7 +146,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   errors                  list the error codes
   version, help
 
---dry-run goes with config set, config unset, config import, snooze, unsnooze, new, group send and select send: what would
+--dry-run goes with config set, config unset, config import, snooze, unsnooze, new, restart, group send and select send: what would
 change is said and nothing is done; any other command refuses it. After --, nothing is an option.
 
 Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed, 5 not the reviewer, 6 no such open ask, 7 refused (daneel private), 8 not known
@@ -529,6 +532,7 @@ fn takes_dry_run(words: &[&str]) -> bool {
         ["config", "set" | "unset" | "import", ..]
             | ["snooze" | "unsnooze", ..]
             | ["new", ..]
+            | ["restart", ..]
             | ["group" | "select", "send", ..]
     )
 }
@@ -749,6 +753,12 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["asks"] => asks(a),
         #[cfg(feature = "client")]
         ["review", host, pane, text] => review(a, host, pane, text),
+        #[cfg(feature = "client")]
+        ["restart", host, pane] if a.dry_run => restart(a, host, pane),
+        #[cfg(feature = "client")]
+        ["restart", _, _] => Err(usage(
+            "only daneel restart HOST PANE --dry-run in this build: it says whether a restart could be done",
+        )),
         #[cfg(feature = "client")]
         ["wait"] | ["wait", "asks"] => wait(a),
         #[cfg(feature = "client")]
@@ -3826,6 +3836,77 @@ fn asks(a: &Args) -> Result<Output, Error> {
     ))
 }
 
+/// `daneel restart HOST PANE --dry-run`: the running service's checks of a restart in place of that pane (restart.by's holder's pane only).
+/// Exit 0 when nothing refuses, 7 (refused) when a check does, with each check either way.
+#[cfg(feature = "client")]
+fn restart(a: &Args, host: &str, pane: &str) -> Result<Output, Error> {
+    let config = load(a)?;
+    if !config.hosts.iter().any(|h| h.name == host) {
+        return Err(usage(format!("no host {host} in the configuration")));
+    }
+    let pane = pane
+        .strip_prefix('%')
+        .unwrap_or(pane)
+        .parse::<u32>()
+        .map_err(|_| usage("PANE is a pane's number"))?;
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let var = |k: &str| std::env::var(k).ok();
+    let caller =
+        daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
+    let r = daneel_client::restart_now(&config, &runtime, host, pane, caller)?;
+    let mut text = String::new();
+    for (name, said) in &r.checks {
+        text.push_str(&format!("{name:<11} {said}\n"));
+    }
+    let pair = |l: &[(String, String)]| {
+        Value::Array(
+            l.iter()
+                .map(|(k, v)| {
+                    Value::object([
+                        ("name", Value::from(k.as_str())),
+                        ("said", Value::from(v.as_str())),
+                    ])
+                })
+                .collect(),
+        )
+    };
+    let json = Value::object([
+        ("host", Value::from(host)),
+        ("pane", Value::Int(i64::from(pane))),
+        ("checks", pair(&r.checks)),
+        ("give", pair(&r.give)),
+        (
+            "refused",
+            r.refused.as_deref().map_or(Value::Null, Value::from),
+        ),
+    ]);
+    match &r.refused {
+        Some(why) => {
+            // exit 7 with every check, in the text and beside the error in --json (an Err would carry its message alone)
+            text.push_str(&format!("refused: {why}\n"));
+            let e = Error::new(Code::RestartRefused, format!("refused by its check {why}"));
+            let mut env = envelope_err(&e);
+            if let Value::Object(o) = &mut env {
+                o.push(("data".to_owned(), json));
+            }
+            Ok(Output {
+                text,
+                json: env,
+                exit: e.code.exit(),
+            })
+        }
+        None => {
+            let give: Vec<String> = r.give.iter().map(|(f, w)| format!("{f} {w}")).collect();
+            text.push_str(&format!(
+                "would restart {host} {pane}: claude --resume with {}\n",
+                give.join(" ")
+            ));
+            Ok(Output::ok(text, json))
+        }
+    }
+}
+
 /// `daneel review HOST PANE TEXT`: a review kept on that open ask by the running service, from the reviewer's pane (asks.reviewer) only; the
 /// caller is the pane `$TMUX` and `$TMUX_PANE` name. Exit codes in the door of `wait`: 0 kept, 1 no service, 2 usage, 5 not the reviewer, 6 no
 /// such open ask. The service keeps it in the ask inbox; it reaches no pane.
@@ -4551,7 +4632,7 @@ mod tests {
     fn a_refused_dry_run_names_the_commands_that_take_it() {
         assert_eq!(
             dry_run_refused(),
-            "--dry-run goes with config set, config unset, config import, snooze, unsnooze, new, group send and select send"
+            "--dry-run goes with config set, config unset, config import, snooze, unsnooze, new, restart, group send and select send"
         );
         let a = args(["ls", "--dry-run"].map(OsString::from).to_vec()).expect("parsed");
         assert_eq!(run(&a).err().map(|e| e.message), Some(dry_run_refused()));
@@ -4589,7 +4670,7 @@ mod tests {
             .map(|c| c.split_whitespace().collect::<Vec<_>>())
             .filter(|c| !c.is_empty())
             .collect();
-        assert_eq!(named.len(), 8, "{named:?}");
+        assert_eq!(named.len(), 9, "{named:?}");
         for c in &named {
             assert!(
                 takes_dry_run(c),

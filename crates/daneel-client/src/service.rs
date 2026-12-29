@@ -3671,6 +3671,195 @@ fn review_in(
     if kept { "ok\n" } else { "ERR no_ask\n" }
 }
 
+/// `daneel restart`'s request after its header: `HOST PANE CALLER_PID CALLER_PANE`. Only from the pane of the confirmed holder of the role
+/// restart.by names (the reviewer's rule: `not_reviewer_by` against this machine's latest answer, then the asking process in that pane),
+/// never over its own pane, only over a pane of this machine that is not private. Then the checks (`restart::decide`, on facts read now):
+/// `ok`, then `check NAME<TAB>SAID`, `give FLAG<TAB>WORD`, `refused NAME` lines. It changes nothing (the restart itself is the next step).
+fn restart_in(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    toasting: &Toasting,
+    args: &str,
+    asker: Option<u32>,
+) -> String {
+    let f: Vec<&str> = args.split(' ').collect();
+    let [host, pane, pid, at] = f[..] else {
+        return "ERR usage\n".into();
+    };
+    let Ok(pane) = pane.parse::<u32>() else {
+        return "ERR usage\n".into();
+    };
+    let caller = pid.parse::<u32>().ok().zip(at.parse::<u32>().ok());
+    let Some(name) = config
+        .restart_by
+        .as_deref()
+        .and_then(|r| r.strip_prefix("role:"))
+    else {
+        return "ERR not_restarter unset\n".into();
+    };
+    let Some(holder) = role_reviewer(toasting, name) else {
+        return "ERR not_restarter no_holder\n".into();
+    };
+    let Some(local) = hosts.iter().position(|h| h.local) else {
+        return "ERR not_here\n".into();
+    };
+    if hosts[local].name != host {
+        return "ERR not_here\n".into();
+    }
+    // the reviewer's rule, under this machine's state alone; the pane's privacy from the same answer, the inbox's lock after it is let go
+    let (refused, seen) = {
+        let here = lock(&states[local]);
+        let last = here.last.as_ref().map(|(r, _)| r);
+        let seen = last.and_then(|r| {
+            let server = r.server.as_ref().map(|s| (s.pid, s.start_time))?;
+            Some((server, r.panes.iter().find(|p| p.pane_id == pane)?.clone()))
+        });
+        (
+            crate::asks::not_reviewer_by(Some(holder.id()), Some(&holder), last, caller),
+            seen,
+        )
+    };
+    match refused {
+        Some("twice") => return "ERR not_restarter twice\n".into(),
+        Some("other") => return "ERR not_restarter other\n".into(),
+        Some(_) => return "ERR not_restarter unknown\n".into(),
+        None => {}
+    }
+    if crate::asks::reviews_itself(Some(pane), caller) {
+        return "ERR not_restarter self\n".into();
+    }
+    if !caller.is_some_and(|(_, at)| asked_from_pane(config, at, asker)) {
+        return "ERR not_restarter outside\n".into();
+    }
+    let Some((server, p)) = seen else {
+        return "ERR no_pane\n".into();
+    };
+    let private = lock(&toasting.asks).marks.covers(host, server, &p)
+        || crate::private::group_private(&config.asks_private_groups, p.group.as_deref());
+    if private {
+        return "ERR private\n".into();
+    }
+    let d = crate::restart::decide(&crate::restart::gather(config, pane));
+    let mut out = String::from("ok\n");
+    for (name, said) in &d.checks {
+        out.push_str(&format!("check {name}\t{said}\n"));
+    }
+    for (flag, word) in &d.give {
+        out.push_str(&format!("give {flag}\t{word}\n"));
+    }
+    if let Some(r) = d.refused {
+        out.push_str(&format!("refused {r}\n"));
+    }
+    out
+}
+
+/// What `daneel restart --dry-run` hears: each check and what it said, what a resume would be given, the first refusal.
+pub struct RestartSaid {
+    pub checks: Vec<(String, String)>,
+    pub give: Vec<(String, String)>,
+    pub refused: Option<String>,
+}
+
+pub fn restart_now(
+    config: &Config,
+    runtime: &Path,
+    host: &str,
+    pane: u32,
+    caller: Option<(u32, u32)>,
+) -> Result<RestartSaid, Error> {
+    let (pid, at) = caller.map_or_else(
+        || ("-".to_owned(), "-".to_owned()),
+        |(p, a)| (p.to_string(), a.to_string()),
+    );
+    let line = format!(
+        "{} {host} {pane} {pid} {at}\n",
+        request("restart", config).trim_end()
+    );
+    // a transcript of days is read whole: seconds, not a poll's time
+    let said = ask_line(&line, runtime, Duration::from_secs(30))
+        .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
+    let said = String::from_utf8_lossy(&said);
+    let who = |why: &str| Error::new(Code::NotRestarter, why.to_owned());
+    match said.lines().next().unwrap_or("") {
+        "ok" => {}
+        "ERR not_restarter unset" => {
+            return Err(who(
+                "restart.by is not set: no session is restarted in place",
+            ));
+        }
+        "ERR not_restarter no_holder" => {
+            return Err(who(
+                "nobody holds the role restart.by names now, or its holder is not confirmed yet (daneel role)",
+            ));
+        }
+        "ERR not_restarter other" => {
+            return Err(who(
+                "this pane is not the pane of the role restart.by names",
+            ));
+        }
+        "ERR not_restarter twice" => {
+            return Err(who(
+                "another pane carries that role's conversation too: nothing is restarted until one of them is gone",
+            ));
+        }
+        "ERR not_restarter self" => return Err(who("a pane never restarts its own session")),
+        "ERR not_restarter outside" => {
+            return Err(who(
+                "this process does not run in the pane its $TMUX_PANE names: run it in that pane itself",
+            ));
+        }
+        "ERR not_restarter unknown" => {
+            return Err(who(
+                "the service does not know this pane as one of this machine's (a new pane is known after the next poll)",
+            ));
+        }
+        "ERR not_here" => {
+            return Err(Error::new(
+                Code::Usage,
+                format!("{host} is not this machine: a session is restarted in place only here"),
+            ));
+        }
+        "ERR no_pane" => {
+            return Err(Error::new(
+                Code::PaneGone,
+                format!("the last poll of {host} shows no pane {pane}"),
+            ));
+        }
+        "ERR private" => {
+            return Err(Error::new(
+                Code::Refused,
+                format!(
+                    "pane {pane} is private (asks.private_groups or its tab's mark): it is not restarted from another pane"
+                ),
+            ));
+        }
+        _ => {
+            return Err(Error::new(
+                Code::NoService,
+                "the service does not take it: restart it (it is older, or its configuration changed)",
+            ));
+        }
+    }
+    let mut r = RestartSaid {
+        checks: Vec::new(),
+        give: Vec::new(),
+        refused: None,
+    };
+    for l in said.lines().skip(1) {
+        if let Some(c) = l.strip_prefix("check ") {
+            let (n, v) = c.split_once('\t').unwrap_or((c, ""));
+            r.checks.push((n.to_owned(), v.to_owned()));
+        } else if let Some(g) = l.strip_prefix("give ") {
+            let (n, v) = g.split_once('\t').unwrap_or((g, ""));
+            r.give.push((n.to_owned(), v.to_owned()));
+        } else if let Some(x) = l.strip_prefix("refused ") {
+            r.refused = Some(x.to_owned());
+        }
+    }
+    Ok(r)
+}
+
 /// Board 44 + ANSWER d5a-park (b): the same trouble for a person this long, and the host is parked. Not on the first one: an agent replaced
 /// during a deploy is "not installed" for a moment.
 const PARK_AFTER: Duration = Duration::from_secs(30);
@@ -4221,6 +4410,15 @@ fn answer(
         g if g == request("budget", config) => {
             let cut = *lock(&toasting.cut);
             return peer.write_all(cut.to_wire().as_bytes());
+        }
+        // `daneel restart`: the checks of a restart in place (restart_in); the asker as the kernel says it, as for review
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("restart", config).trim_end())) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
+            let said = restart_in(config, hosts, states, toasting, rest, asker);
+            return peer.write_all(said.as_bytes());
         }
         // `daneel review`: kept in the ask inbox only (review_in)
         g if g.ends_with('\n')

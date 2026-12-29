@@ -267,10 +267,16 @@ pub struct PaneSaid {
     pub prompt: String,
 }
 
-/// The fields of `PaneSaid`, in this order, tab between them; a control character in an option becomes `%` (it is all or nothing below).
-pub const PANE_FORMAT: &str = "#{pane_dead}\t#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,0}\t#{s/[\x01-\x1f]/%/:@claude}\t#{s/[\x01-\x1f]/%/:@claude_session}\t#{s/[\x01-\x1f]/%/:@opencode_session}\t#{s/[\x01-\x1f]/%/:@daneel_moving}\t#{s/[\x01-\x1f]/%/:@daneel_stop}\t#{s/[\x01-\x1f]/%/:@daneel_prompt}";
+/// The fields of `PaneSaid`, in this order, tab between them (a view as `own::VIEW_PANE` tells one). An option with a tab or a newline in it
+/// makes another count of fields, and `pane_said` refuses the whole line.
+pub fn pane_format() -> String {
+    format!(
+        "#{{pane_dead}}\t#{{?{},1,0}}\t#{{@claude}}\t#{{@claude_session}}\t#{{@opencode_session}}\t#{{@daneel_moving}}\t#{{@daneel_stop}}\t#{{@daneel_prompt}}",
+        crate::own::VIEW_PANE
+    )
+}
 
-/// `PANE_FORMAT`'s answer, or None where it is not one.
+/// `pane_format`'s answer, or None where it is not one.
 pub fn pane_said(line: &str) -> Option<PaneSaid> {
     let f: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
     let [dead, view, state, session, opencode, moving, stop, prompt] = f[..] else {
@@ -438,8 +444,14 @@ pub fn decide(f: &Facts) -> Decision {
         idle,
         if p.state.is_empty() {
             "none said".into()
-        } else {
+        } else if p.state.len() <= 32
+            && p.state
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b":_-".contains(&b))
+        {
             p.state.clone()
+        } else {
+            "other".into()
         },
     );
     check(
@@ -539,8 +551,12 @@ pub fn decide(f: &Facts) -> Decision {
             &mut d,
             name,
             ok,
-            v.clone()
-                .unwrap_or_else(|()| "not known, or two that differ".into()),
+            // only a word of the rule is said back: a transcript's field is not ours
+            match v {
+                Ok(w) if ok => w.clone(),
+                Ok(_) => "not a word".into(),
+                Err(()) => "not known, or two that differ".into(),
+            },
         );
     }
     if d.refused.is_none() {
@@ -552,6 +568,77 @@ pub fn decide(f: &Facts) -> Decision {
         }
     }
     d
+}
+
+/// The file whose being there refuses every restart: a restart that failed half-way writes it, a person removes it (`daneel restart --clear`).
+pub const STOP_FILE: &str = "restart-stopped";
+
+/// The transcript of `session` under `projects`: `<project>/<session>.jsonl`, the only one of that name, a plain file (not followed through a
+/// link). None where there is none or more than one.
+pub fn transcript_of(projects: &std::path::Path, session: &str) -> Option<std::path::PathBuf> {
+    if !crate::private::id_ok(session) {
+        return None;
+    }
+    let name = format!("{session}.jsonl");
+    let mut found = None;
+    for e in std::fs::read_dir(projects).ok()?.flatten() {
+        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let f = e.path().join(&name);
+        if std::fs::symlink_metadata(&f).is_ok_and(|m| m.is_file()) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(f);
+        }
+    }
+    found
+}
+
+/// settings.json's `model` beside `projects` (its parent is Claude's folder), if it is a string; at most 1 MiB is read.
+pub fn settings_model(projects: &std::path::Path) -> Option<String> {
+    let f = projects.parent()?.join("settings.json");
+    if std::fs::metadata(&f).ok()?.len() > 1 << 20 {
+        return None;
+    }
+    let v = daneel_json::parse_bytes(&std::fs::read(f).ok()?).ok()?;
+    v.get("model")?.as_str().map(str::to_owned)
+}
+
+/// Everything about this machine's pane `%pane` that the decision needs, read now: one tmux call for its options, one for its screen, the
+/// held folder, the stop file, its transcript, the saved model.
+pub fn gather(config: &daneel_core::config::Config, pane: u32) -> Facts {
+    let target = format!("%{pane}");
+    let t = std::time::Duration::from_secs(2);
+    let format = pane_format();
+    let said = daneel_transport::local_tmux(
+        config,
+        &["display-message", "-p", "-t", &target, &format],
+        t,
+    );
+    let mut f = Facts {
+        pane: said.as_deref().and_then(pane_said),
+        ..Facts::default()
+    };
+    let Some(p) = &f.pane else { return f };
+    f.input = daneel_transport::local_tmux(config, &["capture-pane", "-p", "-t", &target], t)
+        .map(|screen| input_of(&screen));
+    let session = p.session.clone();
+    f.held = crate::private::id_ok(&session)
+        && crate::terminal::state_path(crate::roles::HELD_DIR)
+            .is_some_and(|d| std::fs::symlink_metadata(d.join(&session)).is_ok());
+    f.stopped =
+        crate::terminal::state_path(STOP_FILE).is_none_or(|s| std::fs::symlink_metadata(s).is_ok());
+    if let Some(projects) = crate::usage::projects() {
+        f.transcript = transcript_of(&projects, &session).map(|path| {
+            std::fs::File::open(path)
+                .map_err(|_| Unreadable::Io)
+                .and_then(|file| read(std::io::BufReader::with_capacity(1 << 16, file)))
+        });
+        f.settings_model = settings_model(&projects);
+    }
+    f
 }
 
 #[cfg(test)]
@@ -864,6 +951,38 @@ mod tests {
         let p = pane_said("0\t1\tidle\ts-1\t\t\tR\ts-1 p-7\n").expect("pane");
         assert!(!p.dead && p.view && p.state == "idle" && p.stop == "R" && p.prompt == "s-1 p-7");
         assert_eq!(pane_said("0\t1\tidle"), None);
+    }
+
+    /// One transcript of that name, a plain file, under a project's folder; two, a link, an id that is not one: none.
+    #[test]
+    fn the_transcript_is_the_one_file_of_its_session() {
+        let root = std::env::temp_dir().join(format!("daneel-restart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let a = root.join("projects/-a");
+        let b = root.join("projects/-b");
+        std::fs::create_dir_all(&a).expect("a");
+        std::fs::create_dir_all(&b).expect("b");
+        let projects = root.join("projects");
+        std::fs::write(a.join("s-1.jsonl"), "").expect("s-1");
+        assert_eq!(transcript_of(&projects, "s-1"), Some(a.join("s-1.jsonl")));
+        std::fs::write(b.join("s-1.jsonl"), "").expect("second");
+        assert_eq!(transcript_of(&projects, "s-1"), None);
+        std::os::unix::fs::symlink(a.join("s-1.jsonl"), b.join("s-2.jsonl")).expect("link");
+        assert_eq!(transcript_of(&projects, "s-2"), None);
+        assert_eq!(transcript_of(&projects, "../x"), None);
+        assert_eq!(transcript_of(&projects, "s-3"), None);
+        std::fs::write(
+            root.join("settings.json"),
+            r#"{"model":"claude-opus-5-6[1m]"}"#,
+        )
+        .expect("settings");
+        assert_eq!(
+            settings_model(&projects).as_deref(),
+            Some("claude-opus-5-6[1m]")
+        );
+        std::fs::write(root.join("settings.json"), r#"{"model":1}"#).expect("settings");
+        assert_eq!(settings_model(&projects), None);
+        std::fs::remove_dir_all(&root).expect("clean");
     }
 
     #[test]
