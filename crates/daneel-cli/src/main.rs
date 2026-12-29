@@ -3884,23 +3884,28 @@ fn private_pane(
 
 /// `daneel private @WINDOW [on|off]`: the pane that tab shows (tab_pane; the tab menu's item sends `on`; without a word, the toggle); said as a
 /// toast to the client that chose it, its machine's label first: a view's tab with a pane of here active marks that pane, and the toast says so
-/// (audit). Reads the tab and says to the client (tell), nothing more: the mark is the service's.
+/// (audit); a tab it cannot read is told too. Reads the tab and says to the client (tell), nothing more: the mark is the service's.
 #[cfg(feature = "client")]
 fn private_tab(a: &Args, window: &str, how: &str) -> Result<Output, Error> {
     let c = load(a)?;
-    let (name, server, pane) = daneel_client::own::tab_pane(&c, window).map_err(usage)?;
-    let done = private(&c, &name, &server, pane, how);
+    // a tab that cannot be read is said too: the menu drops what the item prints (audit)
+    let done = daneel_client::own::tab_pane(&c, window)
+        .map_err(usage)
+        .and_then(|(name, server, pane)| {
+            let machine = c
+                .enabled_hosts()
+                .find(|h| h.name == name)
+                .map_or(name.as_str(), |h| h.label());
+            private(&c, &name, &server, pane, how)
+                .map(|(out, said)| (out, format!("{machine} · {said}")))
+        });
     if let Some(client) = daneel_client::own::whose(&c) {
         use daneel_client::toast::Kind;
-        let machine = c
-            .enabled_hosts()
-            .find(|h| h.name == name)
-            .map_or(name.as_str(), |h| h.label());
         let (kind, said) = match &done {
-            Ok((_, said)) => (Kind::Result, format!("{machine} · {said}")),
-            Err(e) => (Kind::Failure, e.message.clone()),
+            Ok((_, said)) => (Kind::Result, said.as_str()),
+            Err(e) => (Kind::Failure, e.message.as_str()),
         };
-        daneel_client::own::tell(&c, &client, kind, "private", &said);
+        daneel_client::own::tell(&c, &client, kind, "private", said);
     }
     done.map(|(out, _)| out)
 }

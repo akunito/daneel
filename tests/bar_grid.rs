@@ -6109,6 +6109,30 @@ fn a_tabs_private_toast_names_the_machine_of_the_pane_it_marked() {
     d.toast("here · private · not for the reviewer");
 }
 
+/// `daneel private @W` for a tab that is gone says so in a toast to the client that asked, as the tab menu's item sends its output nowhere.
+/// Negative: with the tab read before the toast's path, as before, nothing was said.
+#[test]
+fn a_tabs_private_says_when_its_tab_is_gone() {
+    let Some((d, _svc)) = far("privgone") else {
+        return;
+    };
+    // a toast goes on the hosts line once the service runs and has listed this client (else tell falls back to tmux's own message, which
+    // DANEEL_TOAST does not hold): both once it has drawn the other machines' pills here
+    screen_once(&d.out, |t| t.contains("dbx") && t.contains("logs"));
+    let client = d.here(&["list-clients", "-F", "#{client_name}"]);
+    let (ok, v) = far_door_from(&d, &["private", "@99999", "on"], Some(client.trim()));
+    assert!(!ok, "{v}");
+    // the command line's answer as before: a usage error
+    assert_eq!(
+        v.get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(|c| c.as_str()),
+        Some("usage"),
+        "{v}"
+    );
+    d.toast("that window is gone");
+}
+
 /// A tab's own items by its id take what the tab shows (own.rs tab_pane): in a view tab of host-b's session whose active pane is a pane of
 /// here split off in it, `daneel export @W` exports that pane, and the tab menu (prefix u) offers Snooze for it though host-b's pane is
 /// snoozed; with the view's pane active again, the export is host-b's pane and the menu offers Unsnooze. Negatives: with the window's target
