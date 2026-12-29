@@ -130,8 +130,8 @@ fn the_menu_of_split_stays_open() {
 }
 
 /// Rows that the tab menu has with every item (and rules), and the pane menu: the window's lines beyond them are `ROOM` (bar.nix `room`).
-/// A tab of this machine has no View only (a view's tab has it or Type into it: 21 either way, bar.nix tabNeed).
-const TAB_ROWS: usize = 21;
+/// A tab of this machine has no View only (a view's tab has it or Type into it: 22 either way, Role ▸ the 22nd, bar.nix tabNeed).
+const TAB_ROWS: usize = 22;
 const PANE_ROWS: usize = 7;
 const ROOM: usize = 2;
 /// The client of `w` columns whose window is `rows` lines tall: the bar takes its own lines from the client's.
@@ -161,8 +161,9 @@ fn window_of(d: &desk::Desk, w: usize, rows: usize) {
         },
     );
 }
-const UNBUILT: [&str; 6] = [
+const UNBUILT: [&str; 7] = [
     "Peek",
+    "Role ▸",
     "Send a file",
     "Private: not for the reviewer",
     "Move to",
