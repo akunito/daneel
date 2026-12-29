@@ -6186,6 +6186,126 @@ fn hook_in(
     )
 }
 
+/// A Stop's record for restart in place: `@daneel_stop` on its own pane, from the payload's own fields (2.1.354's Stop has them all: measured),
+/// and each prompt's id in `@daneel_prompt`; a field missing (`background_tasks` gone is not a count of 0) or one that is not a word leaves no
+/// record at all, a new conversation (SessionStart startup, clear) takes both away and resume keeps them, and without jq nothing is recorded.
+#[test]
+fn prompt_hook_records_a_stop_for_restart() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("hook-stop");
+    let pane = s.ok(&["display-message", "-p", "-t", "lab:0", "#{pane_id}"]);
+    let pane = pane.trim().to_owned();
+    let state = s.root().join("state");
+    let path = std::env::var_os("PATH").expect("PATH");
+    let opt = |o: &str| {
+        s.ok(&["show-options", "-pqv", "-t", &pane, o])
+            .trim_end()
+            .to_owned()
+    };
+    let stop = |rest: &str| {
+        format!(
+            r#"{{"session_id":"s-1","transcript_path":"/x/t.jsonl","cwd":"/x","prompt_id":"p-7","hook_event_name":"Stop",{rest}}}"#
+        )
+    };
+    let full = r#""permission_mode":"acceptEdits","effort":{"level":"low"},"model":"claude-opus-5-6[1m]","background_tasks":[],"session_crons":[{"id":"c1"}],"context_window":{"context_window_size":1000000}"#;
+    let quiet = (Some(0), String::new());
+    assert_eq!(hook_in(&s, &pane, &state, &path, &stop(full)), quiet);
+    let rec = opt("@daneel_stop");
+    let w: Vec<&str> = rec.split(' ').collect();
+    assert_eq!(w.len(), 10, "{rec}");
+    assert_eq!(
+        (w[0], &w[2..]),
+        (
+            "1",
+            &[
+                "s-1",
+                "p-7",
+                "claude-opus-5-6[1m]",
+                "low",
+                "acceptEdits",
+                "0",
+                "1",
+                "1000000"
+            ][..]
+        ),
+        "{rec}"
+    );
+    assert!(
+        w[1].parse::<u64>().is_ok_and(|t| t > 1_700_000_000),
+        "{rec}"
+    );
+    // a prompt's id; a SessionStart resume keeps both, startup takes both away
+    let mut p = payload("UserPromptSubmit", "", "hi");
+    p = p.replacen(
+        r#""hook_event_name""#,
+        r#""prompt_id":"p-8","hook_event_name""#,
+        1,
+    );
+    assert_eq!(hook_in(&s, &pane, &state, &path, &p), quiet);
+    assert_eq!(opt("@daneel_prompt"), "p-8");
+    assert_eq!(
+        hook_in(
+            &s,
+            &pane,
+            &state,
+            &path,
+            &payload("SessionStart", "resume", "")
+        ),
+        quiet
+    );
+    assert_eq!(
+        (opt("@daneel_prompt"), opt("@daneel_stop")),
+        ("p-8".to_owned(), rec.clone())
+    );
+    assert_eq!(
+        hook_in(
+            &s,
+            &pane,
+            &state,
+            &path,
+            &payload("SessionStart", "startup", "")
+        ),
+        quiet
+    );
+    assert_eq!(
+        (opt("@daneel_prompt"), opt("@daneel_stop")),
+        (String::new(), String::new())
+    );
+    // a field gone, or not a word: no record, the one before taken away too
+    for bad in [
+        full.replacen(r#""background_tasks":[],"#, "", 1),
+        full.replacen(r#""effort":{"level":"low"},"#, "", 1),
+        full.replacen("acceptEdits", "accept edits", 1),
+        full.replacen("claude-opus-5-6[1m]", "x;kill-server", 1),
+        full.replacen("1000000", r#""big""#, 1),
+    ] {
+        assert_eq!(hook_in(&s, &pane, &state, &path, &stop(full)), quiet);
+        assert!(!opt("@daneel_stop").is_empty());
+        assert_eq!(
+            hook_in(&s, &pane, &state, &path, &stop(&bad)),
+            quiet,
+            "{bad}"
+        );
+        assert_eq!(opt("@daneel_stop"), "", "{bad}");
+    }
+    // without jq: no record
+    let bin = s.root().join("nojq");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    for t in ["sh", "cat", "date", "timeout", "tmux", "tr", "cut", "head"] {
+        if let Some(w) = which(t) {
+            std::os::unix::fs::symlink(&w, bin.join(t)).expect("ln");
+        }
+    }
+    assert_eq!(hook_in(&s, &pane, &state, &path, &stop(full)), quiet);
+    assert_eq!(
+        hook_in(&s, &pane, &state, bin.as_os_str(), &stop(full)),
+        quiet
+    );
+    assert_eq!(opt("@daneel_stop"), "");
+}
+
 /// The roles' texts as the service writes them (roles.rs `texts`): 0600.
 fn role_texts(state: &std::path::Path, text: &str, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
