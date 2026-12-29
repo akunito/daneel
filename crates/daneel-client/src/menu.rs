@@ -52,6 +52,11 @@ pub enum What<'a> {
     Remote(crate::remote::Record<'a>),
     /// A remote pill's Remote sessions on the bar ▸, from a pill of that machine (a name of the configuration).
     RemoteBar(&'a str),
+    /// The tab menu's Role ▸ (its window, `@N`): the roles of the configuration, on or off for the conversation of the pane that tab shows,
+    /// as the running service's holders say (`daneel role`), then Private.
+    Role(&'a str, &'a [crate::Holder]),
+    /// A remote pill's Role ▸: the same for that pane of another machine (`HOST`, `PID-START`, the pane), without Private (a tab's).
+    RoleAt(&'a str, &'a str, u32, &'a [crate::Holder]),
 }
 
 /// Where a menu opens: under a column of the status line (a right click), or where the tab menu was (its submenu: a key may have opened
@@ -202,6 +207,21 @@ pub fn open(
         What::BarUnloaded => bar_unloaded(&r),
         What::Host(n) => host_menu(n, None)?,
         What::TabHost(w) => host_menu(&crate::own::tab_target(config, w)?.0, Some("tab"))?,
+        What::Role(w, held) => {
+            let (h, server, p) = crate::own::tab_pane(config, w)?;
+            let label = config
+                .enabled_hosts()
+                .find(|c| c.name == h)
+                .map_or(h.as_str(), |c| c.label());
+            role(config, label, (&h, &server, p), Some(w), held, program)
+        }
+        What::RoleAt(h, server, p, held) => {
+            let label = config
+                .enabled_hosts()
+                .find(|c| c.name == h)
+                .map_or(h, |c| c.label());
+            role(config, label, (h, server, p), None, held, program)
+        }
         What::Export(w) => {
             let (h, _, _) = crate::own::tab_pane(config, w)?;
             // a view's tab by the name its pill shows, the other machine's (bar.nix shows and viewName; Panel release check F8: its own
@@ -679,6 +699,77 @@ pub(crate) fn doctor_popup(program: &str) -> Popup {
     }
 }
 
+/// What each Role ▸ item opens it by: a digit, the first nine roles of the configuration.
+const ROLE_KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+/// The tab menu's Role ▸ (`window`: the tab, `@N`) and a remote pill's (none: that pane of another machine): each role of the configuration
+/// (the first nine) for the conversation of that pane, `✓` where it holds it (and `not confirmed` while a role of one holder is not yet sure to
+/// be its only one), and what choosing it does: `daneel role @W NAME on|off`, or `daneel role HOST SERVER PANE NAME on|off`; then, for a tab,
+/// Private, as the tab menu has it. Run with an empty `$TMUX_PANE`: a run-shell has no pane of its own, and the service takes a change only
+/// from a person (a shell's pane, or none). A name is only a word of that argv, never a format.
+pub fn role(
+    config: &Config,
+    label: &str,
+    (host, server, pane): (&str, &str, u32),
+    window: Option<&str>,
+    held: &[crate::Holder],
+    program: &str,
+) -> Menu {
+    let run = |args: &[&str]| {
+        TmuxLine::background(
+            &[
+                ("DANEEL_CLIENT", Value::Format("#{client_name}")),
+                ("TMUX_PANE", Value::Text("")),
+            ],
+            &ShellLine::new([program].iter().chain(args).copied()),
+        )
+    };
+    let pane_word = pane.to_string();
+    let mut entries = Vec::with_capacity(config.roles.len() + 2);
+    for (d, key) in config.roles.iter().zip(ROLE_KEYS) {
+        let holder = held.iter().find(|h| {
+            h.role == d.name
+                && h.at
+                    .as_ref()
+                    .is_some_and(|(hh, s, p)| hh == host && s == server && *p == pane)
+        });
+        let sure = match holder {
+            Some(h) if !h.confirmed => {
+                format!(" · {}", daneel_i18n::menus::ROLE_NOT_CONFIRMED.get())
+            }
+            _ => String::new(),
+        };
+        let mark = if holder.is_some() { "✓" } else { " " };
+        let how = if holder.is_some() { "off" } else { "on" };
+        let line = match window {
+            Some(w) => run(&["role", w, &d.name, how]),
+            None => run(&["role", host, server, &pane_word, &d.name, how]),
+        };
+        entries.push(item(
+            format!("{mark} {} ({}){sure}", d.name, d.mark),
+            key,
+            line,
+        ));
+    }
+    if config.roles.is_empty() {
+        entries.push(grey(daneel_i18n::menus::ROLE_MENU_NONE.get(), ""));
+    }
+    if let Some(w) = window {
+        entries.push(Entry::Line);
+        entries.push(item(
+            "Private: not for the reviewer",
+            "P",
+            run(&["private", w, "on"]),
+        ));
+    }
+    Menu {
+        title: daneel_i18n::menus::ROLE_MENU_TITLE
+            .fill(&[&label])
+            .to_string(),
+        entries,
+    }
+}
+
 /// Board 30: a tab's Export as ▸. The digits save that format into `export.dir` (`daneel export @N`, which tells the client where it went);
 /// what is not built yet is greyed with why. y copies the Markdown transcript to the client's clipboard (`--copy`). `window` is shown only (its name is the program's), `id` is `@N`.
 pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu {
@@ -1017,6 +1108,11 @@ pub fn remote(f: &Far, h: &HostPanes, s: HostState, r: &Reach) -> Menu {
             item(t::MARK_SEEN.get(), "x", r.run(&["bar-menu", "seen", &key]))
         });
     }
+    entries.push(item(
+        "Role ▸",
+        "l",
+        r.run(&["menu", "role-at", rec.host, rec.server, &pane, f.x]),
+    ));
     let there = m::ONLY_THERE.fill(&[&f.label]).to_string();
     entries.push(grey(m::FAR_SEND_UNBUILT.get(), "m"));
     entries.push(grey(dim(t::EXPORT_AS.get(), &there), "e"));
@@ -1260,6 +1356,99 @@ mod tests {
     use crate::panel::PaneRow;
     use daneel_core::state::Block;
     use std::time::Duration;
+
+    /// Role ▸: each role of the configuration with its mark, `✓` and `off` where the pane's conversation holds it (`not confirmed` until it is
+    /// sure), `on` where not; a tab's ends with Private, a remote pill's does not; every command runs with an empty `$TMUX_PANE` and carries
+    /// the name as one quoted word; no role, one grey line.
+    #[test]
+    fn the_role_menu_offers_each_role_on_or_off() {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(
+                r#"{"hosts":{"host-a":{}},"roles":{"lead":{"holders":"one","mark":"L"},"my role":{"mark":"M"},"held":{}}}"#,
+            )
+            .expect("JSON"),
+        )
+        .expect("config");
+        let holder = |role: &str, confirmed: bool, pane: u32| crate::Holder {
+            role: role.into(),
+            conversation: "c:abc".into(),
+            since: 1,
+            at: Some(("host-a".into(), "1-2".into(), pane)),
+            confirmed,
+        };
+        let held = [
+            holder("lead", false, 5),
+            holder("my role", true, 5),
+            holder("held", true, 6),
+        ];
+        let m = role(
+            &config,
+            "lap",
+            ("host-a", "1-2", 5),
+            Some("@3"),
+            &held,
+            "/bin/daneel",
+        );
+        assert_eq!(m.title, "role · lap");
+        let items: Vec<(String, &str, String)> = m
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Item {
+                    label, key, run, ..
+                } => Some((label.clone(), *key, run.as_str().to_owned())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            items
+                .iter()
+                .map(|(l, k, _)| (l.as_str(), *k))
+                .collect::<Vec<_>>(),
+            [
+                ("  held (h)", "1"),
+                ("✓ lead (L) · not confirmed", "2"),
+                ("✓ my role (M)", "3"),
+                ("Private: not for the reviewer", "P"),
+            ]
+        );
+        for (_, _, run) in &items {
+            assert!(run.contains("TMUX_PANE="), "{run}");
+        }
+        assert!(items[0].2.contains("role @3 held on"), "{}", items[0].2);
+        assert!(items[1].2.contains("role @3 lead off"), "{}", items[1].2);
+        assert!(items[2].2.contains("'my role' off"), "{}", items[2].2);
+        // a remote pill's: by host, server and pane, no Private
+        let m = role(
+            &config,
+            "lap",
+            ("host-a", "1-2", 6),
+            None,
+            &held,
+            "/bin/daneel",
+        );
+        let runs: Vec<String> = m
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Item { run, .. } => Some(run.as_str().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(runs.len(), 3);
+        assert!(
+            runs[0].contains("role host-a 1-2 6 held off"),
+            "{}",
+            runs[0]
+        );
+        // none configured
+        let bare = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{}}}"#).expect("JSON"),
+        )
+        .expect("config");
+        let m = role(&bare, "lap", ("host-a", "1-2", 5), None, &[], "/bin/daneel");
+        assert!(matches!(&m.entries[..], [Entry::Item { grey: true, .. }]));
+    }
 
     /// Board 48: every popup of the menus takes the client's whole width under 80 columns, and its own share from there.
     #[test]

@@ -1521,12 +1521,18 @@ fn run(a: &Args) -> Result<Output, Error> {
                 ["export", w, x] if window(w) => (What::Export(w), *x),
                 ["tab-host", w, x] if window(w) => (What::TabHost(w), *x),
                 ["tab-new", w, x] if window(w) => (What::TabNew(w), *x),
+                ["role", w, x] if window(w) => (What::Role(w, &[]), *x),
+                ["role-at", h, server, pane, x]
+                    if daneel_client::remote::server_ok(server) && pane.parse::<u32>().is_ok() =>
+                {
+                    (What::RoleAt(h, server, pane.parse().unwrap_or(0), &[]), *x)
+                }
                 // I as the press reads it: checked against what it reads back below (a stale one is no usage error)
                 ["remote", _, x] => (What::RemoteBar(""), *x),
                 ["remote-bar", h, x] => (What::RemoteBar(h), *x),
                 _ => {
                     return Err(usage(
-                        "menu counts X, menu bar X, menu host NAME|@N X, menu export @WINDOW X|W, menu tab-host @WINDOW X|W, menu tab-new @WINDOW W, menu remote I X or menu remote-bar NAME X",
+                        "menu counts X, menu bar X, menu host NAME|@N X, menu export @WINDOW X|W, menu tab-host @WINDOW X|W, menu tab-new @WINDOW W, menu role @WINDOW W, menu role-at HOST SERVER PANE X, menu remote I X or menu remote-bar NAME X",
                     ));
                 }
             };
@@ -1536,13 +1542,15 @@ fn run(a: &Args) -> Result<Output, Error> {
             };
             // W: at the tab (a submenu of the tab menu)
             let at = match (&what, x) {
-                (What::Export(w) | What::TabHost(w) | What::TabNew(w), "W") => At::Tab(w),
+                (What::Export(w) | What::TabHost(w) | What::TabNew(w) | What::Role(w, _), "W") => {
+                    At::Tab(w)
+                }
                 _ if !x.is_empty() && x.len() <= 5 && x.bytes().all(|b| b.is_ascii_digit()) => {
                     At::Column(x)
                 }
                 _ => {
                     return Err(usage(
-                        "X is the pointer's column (W: at the tab, for export, tab-host and tab-new)",
+                        "X is the pointer's column (W: at the tab, for export, tab-host, tab-new and role)",
                     ));
                 }
             };
@@ -1566,7 +1574,18 @@ fn run(a: &Args) -> Result<Output, Error> {
                 std::env::current_exe().map_err(|e| Error::new(Code::Unknown, e.to_string()))?;
             let named;
             let rmt;
+            let held;
             let what = match (what, remote_id) {
+                // the holders as the running service has them: its answer is what the items say
+                (What::Role(w, _), _) => {
+                    held = daneel_client::role_list_now(&c, &runtime).inspect_err(tell)?;
+                    What::Role(w, &held)
+                }
+                (What::RoleAt(h, server, pane, _), _) => {
+                    named = host_named(&c, h).inspect_err(tell)?;
+                    held = daneel_client::role_list_now(&c, &runtime).inspect_err(tell)?;
+                    What::RoleAt(&named, server, pane, &held)
+                }
                 (What::Host(h), _) => {
                     named = host_named(&c, h).inspect_err(tell)?;
                     What::Host(&named)

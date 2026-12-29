@@ -53,6 +53,12 @@ crate::texts! {
     SETUP_TITLE = "setup", "configuración", "konfiguracja";
     /// the new-session dialog's title (lower case)
     NEW_SESSION_TITLE = "new session", "nueva sesión", "nowa sesja";
+    /// the Role ▸ menu's title: {0} the machine of the tab's pane
+    ROLE_MENU_TITLE = "role · {0}";
+    /// the Role ▸ menu's line when the configuration has no roles.<name>
+    ROLE_MENU_NONE = "No roles · set roles.<name> in the configuration";
+    /// the Role ▸ menu's line after a role of one holder whose holder is not confirmed yet
+    ROLE_NOT_CONFIRMED = "not confirmed";
     /// the Export as ▸ menu's title: {0} the host, {1} the tab
     EXPORT_MENU_TITLE = "export {0} · {1} as", "exportar {0} · {1} como", "eksport {0} · {1} jako";
     /// the bar menu's item: the command palette
