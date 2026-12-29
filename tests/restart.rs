@@ -408,11 +408,12 @@ const SID2: &str = "6b2d4f8c-3e5a-4b7c-8d9e-1f2a3b4c5d6e";
 /// second TERM, the stop file written, and every restart refused until a person takes it away.
 #[test]
 fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
-    let tmux = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
-        .map(|d| d.join("tmux"))
-        .find(|p| p.is_file());
-    let Some(tmux) = tmux else { return };
     let Some(l) = Lab::with("restartgo", r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        // past the lab's own check of its tools (a missing tmux is then a failure, never a skip)
+        let tmux = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|d| d.join("tmux"))
+            .find(|p| p.is_file())
+            .expect("tmux on PATH");
         let stub = h.path("sync");
         daneel_lab::write_program(
             &stub,
