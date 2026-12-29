@@ -15,13 +15,35 @@ use daneel_json::{Value, parse};
 use std::time::Duration;
 use support::*;
 
+/// host-c as this machine, with the role restart.by names and a sync program whose lease is this machine's (the dry run asks it, as the
+/// restart does before its TERM).
 fn lab(name: &str) -> Option<Lab> {
-    Lab::with(name, r#"{"interval_ms":500}"#, &["host-c"], |h| {
+    let l = Lab::with(name, r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        let stub = h.path("sync");
+        daneel_lab::write_program(
+            &stub,
+            "#!/bin/sh\ncase $1 in\nlease) echo 'held LAB 2 1200 yes' ;;\n*) exit 9 ;;\nesac\n",
+        );
         format!(
-            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}},"roles":{{"lead":{{"holders":"one","mark":"L"}}}},"restart":{{"by":"role:lead"}}"#,
-            h.path("host-c/tmux").display()
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}},"sync":{{"command":"{}"}},"roles":{{"lead":{{"holders":"one","mark":"L"}}}},"restart":{{"by":"role:lead"}}"#,
+            h.path("host-c/tmux").display(),
+            stub.display()
         )
-    })
+    })?;
+    sync_name(&l);
+    Some(l)
+}
+
+/// This machine's word in the sync program's lease line.
+fn sync_name(l: &Lab) {
+    let conf = l.h.path("c/daneel/config.json");
+    let text = std::fs::read_to_string(&conf).expect("config");
+    let text = text.replacen(
+        r#""hosts":{"#,
+        r#""hosts":{"host-c":{"sync_name":"LAB"},"#,
+        1,
+    );
+    std::fs::write(&conf, text).expect("config");
 }
 
 fn q(a: &str) -> String {
@@ -69,10 +91,29 @@ fn screen(l: &Lab, typed: &str) -> String {
     )
 }
 
+/// `screen`'s stand-in with a command of its own still running, as Claude Code runs one: its direct child, writing to `…/tasks/ID.output`
+/// (the agent's works count, measured on 2.1.354).
+fn screen_working(l: &Lab) -> String {
+    let claude = daneel_lab::fake_agent(&l.h.path("bin"));
+    let tasks = l.h.path("work/tasks");
+    std::fs::create_dir_all(&tasks).expect("tasks");
+    let fifo = l.h.path("bin/idle-w");
+    let script = format!(
+        "sleep 600 >{t} & printf '%s\\n' '● Reply 2.' \"❯{nb}\" '  ? for shortcuts'; [ -p {f} ] || mkfifo {f}; exec 9<>{f}; read -r _ <&9",
+        t = q(&tasks.join("w1.output").to_string_lossy()),
+        nb = '\u{a0}',
+        f = q(&fifo.to_string_lossy())
+    );
+    format!("exec {} -c {} x", q(&claude.to_string_lossy()), q(&script))
+}
+
 fn envelope(stdout: &[u8]) -> Value {
     let text = String::from_utf8_lossy(stdout);
     parse(text.trim_end()).unwrap_or_else(|e| panic!("{e:?}: {text:?}"))
 }
+
+/// `in_pane`'s `extra` that starts the restart in the pane and does not wait for its end (the words it is given: none).
+const NO_WAIT: &str = " ";
 
 static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -123,6 +164,9 @@ fn in_pane(
         rc = q(&rc.to_string_lossy()),
     );
     l.h.tmux("host-c", &["respawn-pane", "-k", "-t", pane, &cmd]);
+    if extra == NO_WAIT {
+        return (None, Value::Null, String::new());
+    }
     let code = daneel_lab::until(
         "the restart's check in the pane ends",
         Duration::from_secs(90),
@@ -247,6 +291,49 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
         "{v}"
     );
     assert!(!out.contains("SECRETWORD"), "{out}");
+    // the checks before the TERM are the dry run's too: the lease, the works, the shell, the words
+    let names: Vec<&str> = v
+        .get("data")
+        .and_then(|d| d.get("checks"))
+        .and_then(Value::as_array)
+        .map(|c| {
+            c.iter()
+                .filter_map(|c| c.get("name").and_then(Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    for want in ["lease", "works"] {
+        assert!(names.contains(&want), "{want}: {v}");
+    }
+    // a pane whose Claude still runs a command: the dry run refuses it, as the restart would before its TERM (it once said "would restart")
+    let working = window(&l, &screen_working(&l));
+    for (k, val) in [
+        ("@claude_session", "s-1"),
+        ("@claude", "idle"),
+        ("@daneel_prompt", "s-1 p-7"),
+        (
+            "@daneel_stop",
+            "1 1798560000 s-1 p-7 claude-opus-5-6 low acceptEdits 0 0 1000000",
+        ),
+    ] {
+        set(&l, &working, k, val);
+    }
+    let (rc, v, _) = daneel_lab::until(
+        "the poll shows the working pane",
+        Duration::from_secs(10),
+        Duration::from_millis(100),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&working)]);
+            if code(&r.1) == Some("no_pane") || code(&r.1) == Some("pane_gone") {
+                Err(r.1.to_string())
+            } else {
+                Ok(r)
+            }
+        },
+    );
+    assert_eq!((rc, refused(&v)), (Some(7), Some("works")), "{v}");
+    assert!(v.to_string().contains("1 still run"), "{v}");
+    l.h.tmux("host-c", &["kill-pane", "-t", &working]);
     // another process of the user's with the lead's $TMUX and $TMUX_PANE: refused
     let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
     let o = l
@@ -422,6 +509,7 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
 
 const SID: &str = "5a1c3e7b-2d4f-4a6b-9c8d-0e1f2a3b4c5d";
 const SID2: &str = "6b2d4f8c-3e5a-4b7c-8d9e-1f2a3b4c5d6e";
+const SID3: &str = "7c3e5a9d-4f6b-4c8d-9e0f-2a3b4c5d6e7f";
 
 /// The restart itself, from the lead's pane: the stand-in Claude ended by its one TERM (its trap marks the lease released, as SessionEnd's
 /// push would), the same pane respawned through the login shell with the strict wrap's `--resume ID --model M --effort E`, the
@@ -458,15 +546,7 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     }) else {
         return;
     };
-    // this machine's word in the sync program's lease line
-    let conf = l.h.path("c/daneel/config.json");
-    let text = std::fs::read_to_string(&conf).expect("config");
-    let text = text.replacen(
-        r#""hosts":{"#,
-        r#""hosts":{"host-c":{"sync_name":"LAB"},"#,
-        1,
-    );
-    std::fs::write(&conf, text).expect("config");
+    sync_name(&l);
     let lead = window(&l, "sleep 600");
     set(&l, &lead, "@claude_session", "c-lead");
     let target = window(&l, &stand_in(&l.h, true));
@@ -501,7 +581,7 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     let server =
         l.h.tmux("host-c", &["display-message", "-p", "#{pid}-#{start_time}"]);
     let number = |p: &str| p.trim_start_matches('%').to_owned();
-    let _service = l.service();
+    let service = l.service();
     l.wait("every host", |v| served(v) && ok(v, "host-c"));
     // given as the bar's menu gives it: a job of the terminal server (the test itself is nobody: no pane, no terminal)
     let (rc, text) = l.daneel_as(
@@ -673,23 +753,127 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     assert!(!l.h.path("state/daneel/restart-stopped").exists());
     let mode = std::fs::metadata(l.h.path("state/daneel")).map(|m| m.is_dir());
     assert_eq!(mode.ok(), Some(true));
+    // a service that ends between the TERM and the respawn (a deploy, a reload, a crash: here killed while it waits for the release): the
+    // stop file, with the resume, was written before the TERM; doctor and the next service's start name the pane, and no restart runs over it
+    let cut = window(&l, &stand_in_holding(&l.h));
+    set(&l, &cut, "@claude_session", SID3);
+    set(&l, &cut, "@claude", "idle");
+    set(&l, &cut, "@daneel_prompt", &format!("{SID3} p-7"));
+    set(
+        &l,
+        &cut,
+        "@daneel_stop",
+        &format!("1 {now} {SID3} p-7 claude-opus-5-6 low acceptEdits 0 0 1000000"),
+    );
+    set(&l, &cut, "remain-on-exit", "off");
+    std::fs::write(
+        project.join(format!("{SID3}.jsonl")),
+        r#"{"type":"permission-mode","permissionMode":"acceptEdits"}
+{"type":"assistant","isSidechain":false,"requestedModel":"claude-opus-5-6","effort":"low","message":{"model":"claude-opus-5-6","content":[{"type":"text","text":"SECRETWORD"}]}}
+"#,
+    )
+    .expect("transcript");
+    daneel_lab::until(
+        "the cut pane passes the checks",
+        Duration::from_secs(20),
+        Duration::from_millis(200),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&cut)]);
+            if r.0 == Some(0) {
+                Ok(())
+            } else {
+                Err(r.1.to_string())
+            }
+        },
+    );
+    in_pane(
+        &l,
+        &lead,
+        r#"TMUX="$TMUX" TMUX_PANE="$TMUX_PANE""#,
+        &["host-c", &number(&cut)],
+        NO_WAIT,
+    );
+    daneel_lab::until(
+        "the cut pane's Claude ends on its TERM",
+        Duration::from_secs(30),
+        Duration::from_millis(50),
+        || {
+            let d = l.h.tmux(
+                "host-c",
+                &["display-message", "-p", "-t", &cut, "#{pane_dead}"],
+            );
+            if d == "1" { Ok(()) } else { Err(d) }
+        },
+    );
+    drop(service);
+    let stopped =
+        std::fs::read_to_string(l.h.path("state/daneel/restart-stopped")).expect("the stop file");
+    let last = stopped.lines().last().unwrap_or_default();
+    assert!(
+        last.contains(&format!(" host-c {} {SID3} going ", number(&cut)))
+            && last.ends_with(&format!(
+                "wrap-strict --resume {SID3} --model claude-opus-5-6 --effort low"
+            )),
+        "{stopped}"
+    );
+    assert_ne!(opt(&cut, "@daneel_moving"), "");
+    let o = l.daneel(&["doctor"]).output().expect("spawn");
+    let text = String::from_utf8_lossy(&o.stdout);
+    let line = text
+        .lines()
+        .find(|t| t.starts_with("warn  restart: "))
+        .unwrap_or_else(|| panic!("no restart line:\n{text}"));
+    assert!(
+        line.contains(&format!("pane {cut} of host-c"))
+            && line.contains(&format!("--resume {SID3}"))
+            && !line.contains("SECRETWORD"),
+        "{line}"
+    );
+    let _again = l.service();
+    daneel_lab::until(
+        "the next service names the restart that was cut off",
+        Duration::from_secs(20),
+        Duration::from_millis(100),
+        || {
+            let log = std::fs::read_to_string(l.h.path("service.log")).unwrap_or_default();
+            if log.contains("restart.left") {
+                Ok(())
+            } else {
+                Err(log)
+            }
+        },
+    );
+    let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+    assert!(!log.contains(SID3), "{log}");
+    l.wait("every host again", |v| served(v) && ok(v, "host-c"));
+    let (rc, v, _) = restart_from(&l, &lead, &["host-c", &number(&target)]);
+    assert_eq!((rc, refused(&v)), (Some(7), Some("stopped")), "{v}");
 }
 
 /// The stand-in Claude (the lab's fake agent: bash under the name claude, as tmux and ps name it) at a free prompt; `ends`: its TERM ends
 /// it and leaves the lease released (as SessionEnd's push and release would), else it counts the TERM in `terms` and goes on.
 fn stand_in(h: &daneel_lab::Hosts, ends: bool) -> String {
-    let fifo = h.path(if ends { "idle-a" } else { "idle-b" });
     let on_term = if ends {
         format!("touch {}; exit 0", q(&h.path("released").to_string_lossy()))
     } else {
         format!("echo term >>{}", q(&h.path("terms").to_string_lossy()))
     };
+    stand_in_with(h, if ends { "idle-a" } else { "idle-b" }, &on_term)
+}
+
+/// The stand-in whose TERM ends it with its lease still held (its last turns not pushed: the restart waits for the release).
+fn stand_in_holding(h: &daneel_lab::Hosts) -> String {
+    stand_in_with(h, "idle-c", "exit 0")
+}
+
+fn stand_in_with(h: &daneel_lab::Hosts, fifo: &str, on_term: &str) -> String {
+    let fifo = h.path(fifo);
     daneel_lab::as_agent_in(
         &h.path("bin"),
         &format!(
             "printf '%s\\n' '● Reply 2.' '❯{nb}' '  ? for shortcuts'; trap {t} TERM; [ -p {f} ] || mkfifo {f}; exec 9<>{f}; while :; do read -r _ <&9; done",
             nb = '\u{a0}',
-            t = q(&on_term),
+            t = q(on_term),
             f = q(&fifo.to_string_lossy()),
         ),
     )
