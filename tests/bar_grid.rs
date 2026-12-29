@@ -6035,6 +6035,124 @@ fn the_doors_selection_moves_into_a_group_and_out_with_one_machine_stopped() {
     );
 }
 
+/// A tab's own items by its id take what the tab shows (own.rs tab_pane): in a view tab of host-b's session whose active pane is a pane of
+/// here split off in it, `daneel export @W` exports that pane, and the tab menu (prefix u) offers Snooze for it though host-b's pane is
+/// snoozed; with the view's pane active again, the export is host-b's pane and the menu offers Unsnooze. Negatives: with the window's target
+/// taken whichever pane is active, the split's export was host-b's pane; with this machine's pane taken always, the view's export lacked
+/// host-b's words; with the menu's label by the raw target (bar.nix snz), the split's menu said Unsnooze.
+#[test]
+fn a_view_tabs_own_items_take_the_pane_it_shows() {
+    let Some((d, _svc)) = far("tabshown") else {
+        return;
+    };
+    let (server, pane) = d.far_key();
+    // host-b's pane, with words of its own (respawned: the same pane, the same key)
+    d.lab.h.tmux(
+        "host-b",
+        &[
+            "respawn-pane",
+            "-k",
+            "-t",
+            "main:0",
+            "printf 'words-of-the-pane-there\\n'; exec sleep 1000",
+        ],
+    );
+    daneel_lab::until(
+        "host-b's pane says its words",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(50),
+        || {
+            let t = d
+                .lab
+                .h
+                .tmux("host-b", &["capture-pane", "-p", "-t", "main:0"]);
+            if t.contains("words-of-the-pane-there") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
+    d.here(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:",
+        "-n",
+        "vtab",
+        "exec sleep 1000",
+    ]);
+    daneel_lab::view_tab(
+        |a| d.here(a),
+        "main:vtab",
+        &format!("host-b/{server}/{pane}"),
+    );
+    let id = d.here(&["display-message", "-p", "-t", "main:vtab", "#{window_id}"]);
+    let id = id.trim();
+    // split off in the view's tab, and active there
+    d.here(&[
+        "split-window",
+        "-t",
+        "main:vtab",
+        "printf 'words-of-the-split-here\\n'; exec sleep 1000",
+    ]);
+    d.until(&["capture-pane", "-p", "-t", "main:vtab"], |t| {
+        t.contains("words-of-the-split-here")
+    });
+    let exported = |what: &str| {
+        let o = door_output(&mut d.lab.daneel(&["export", id, "--out", "-"]));
+        assert!(
+            o.status.success(),
+            "{what}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let split = exported("the split");
+    assert!(
+        split.contains("words-of-the-split-here") && !split.contains("words-of-the-pane-there"),
+        "{split}"
+    );
+    d.here(&["select-pane", "-t", "main:vtab.0"]);
+    let there = exported("the view");
+    assert!(
+        there.contains("words-of-the-pane-there") && !there.contains("words-of-the-split-here"),
+        "{there}"
+    );
+    // host-b's pane asks and is snoozed; the split here asks too
+    d.lab.set_state("host-b", "ask");
+    d.lab.wait("the service lists host-b asking", |v| {
+        v.get("hosts")
+            .and_then(|h| h.as_array())
+            .unwrap_or_default()
+            .iter()
+            .filter(|h| h.get("host").and_then(|n| n.as_str()) == Some("host-b"))
+            .any(|h| h.to_string().contains(r#""state":"blocked""#))
+    });
+    let o = door_output(
+        &mut d
+            .lab
+            .daneel(&["snooze", "host-b", &server, &pane.to_string()]),
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    d.until(&["show-environment", "-gh", "DANEEL_SNOOZED"], |t| {
+        t.contains("host-b/")
+    });
+    d.here(&["set-option", "-p", "-t", "main:vtab.1", "@claude", "ask"]);
+    d.here(&["select-window", "-t", "main:vtab"]);
+    d.here(&["select-pane", "-t", "main:vtab.1"]);
+    let menu = |want: &str, not: &str| {
+        d.out
+            .press_when("lab:0", "words-of-the-split-here", &["C-b", "u"]);
+        d.out.wait(&SEE, |t| t.contains(want) && !t.contains(not));
+        d.out.press_when("lab:0", want, &["Escape"]);
+        d.out.wait(&SEE, |t| !t.contains(want));
+    };
+    menu("Snooze 15 m", "Unsnooze");
+    d.here(&["select-pane", "-t", "main:vtab.0"]);
+    menu("Unsnooze", "Snooze 15 m");
+}
+
 /// `group ls --json` lists each group's tabs on other machines too, as this machine's service lists them, with their machine and state
 /// counted, and a group that only another machine has after this server's, with no colour of the bar here; without the service it says
 /// nothing of theirs is known. Negatives: with no other machines read, web's machines were this one alone and api was missing; with

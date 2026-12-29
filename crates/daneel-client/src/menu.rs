@@ -201,7 +201,7 @@ pub fn open(
         What::Bar => bar(hosts, own, &r),
         What::BarUnloaded => bar_unloaded(&r),
         What::Host(n) => host_menu(n, None)?,
-        What::TabHost(w) => host_menu(&crate::own::tab_pane(config, w)?.0, Some("tab"))?,
+        What::TabHost(w) => host_menu(&crate::own::tab_target(config, w)?.0, Some("tab"))?,
         What::Export(w) => {
             let (h, _, _) = crate::own::tab_pane(config, w)?;
             // a view's tab by the name its pill shows, the other machine's (bar.nix shows and viewName; Panel release check F8: its own

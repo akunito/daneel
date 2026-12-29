@@ -2067,20 +2067,21 @@ pub fn peek_tab(config: &Config, window: &str) -> Result<(), &'static str> {
     peek_later(config, found, &server, pane.into(), &title)
 }
 
-/// What a tab of this tmux shows, for `daneel snooze @WINDOW` and the others that take a tab by id: its host, server (PID-START) and pane;
-/// for a tab of another machine's, from `@daneel_target` whichever of its panes is active (the menus' Snooze takes `tab_pane_shown`).
+/// What a tab of this tmux shows, for `daneel snooze @WINDOW` and the others that take a tab by id (export, private, the tab menu's Peek,
+/// Send a file… and New session…, the menus' Snooze): its host, server (PID-START) and pane; another machine's from `@daneel_target` only
+/// where the tab's active pane is its view, as `seen_tab` takes it. A pane of here split off in a view's tab, or the view's pane started
+/// again as one of here, has the window's options too, and is this machine's (audit: Snooze over such a tab snoozed the pane there, and the
+/// door snoozed it a second time; `daneel export @W` exported the pane there).
 pub fn tab_pane(config: &Config, window: &str) -> Result<(String, String, u32), &'static str> {
-    tab_pane_with(config, window, false)
+    tab_pane_with(config, window, true)
 }
 
-/// `tab_pane`, the other machine's only where the tab's active pane is its view, as `seen_tab` takes it: a pane of here split off in a
-/// view's tab, or the view's pane started again as one of here, has the window's options too, and is this machine's (audit: Snooze over such
-/// a tab snoozed the pane there, and the door snoozed it a second time).
-pub fn tab_pane_shown(
+/// The machine a tab is a view of, whichever of its panes is active: the tab menu's Host ▸, whose label the bar draws from the same option.
+pub(crate) fn tab_target(
     config: &Config,
     window: &str,
 ) -> Result<(String, String, u32), &'static str> {
-    tab_pane_with(config, window, true)
+    tab_pane_with(config, window, false)
 }
 
 fn tab_pane_with(

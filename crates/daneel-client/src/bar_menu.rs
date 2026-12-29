@@ -1697,8 +1697,8 @@ pub fn snooze_each(
                 return crate::snooze(config, runtime, host, server, pane, config.snooze_minutes)
                     .map(|()| String::new());
             }
-            let (name, server, pane) = crate::own::tab_pane_shown(config, bare(w))
-                .map_err(|m| Error::new(Code::PaneGone, m))?;
+            let (name, server, pane) =
+                crate::own::tab_pane(config, bare(w)).map_err(|m| Error::new(Code::PaneGone, m))?;
             crate::snooze(config, runtime, &name, &server, pane, config.snooze_minutes)
                 .map(|()| String::new())
         })
