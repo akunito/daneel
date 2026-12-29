@@ -303,6 +303,51 @@ fn look_shows_the_window_and_passes_no_key() {
     );
 }
 
+/// A view marks seen (done or wait to idle) the pane it was asked for, by that pane's own state: the condition was read on the window's
+/// active pane, as the view's session has it before the view selects the asked one, and the mark written on the asked one. A window of two
+/// there, the asked pane not the active one: an asked pane that asks keeps its question beside a done neighbour (it went idle), and a done
+/// asked pane beside an asking neighbour is seen (it stayed done); the neighbour as it was both times.
+#[test]
+fn a_view_marks_seen_the_pane_it_was_asked_for_by_its_own_state() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vseen", AGENT);
+    let asked = t.pane("lab:1");
+    let at = format!("%{asked}");
+    t.there
+        .ok(&["split-window", "-d", "-t", "lab:1", "exec sleep 1000"]);
+    let other = t
+        .there
+        .ok(&["display-message", "-p", "-t", "lab:1.1", "#{pane_id}"])
+        .trim()
+        .to_owned();
+    let state = |p: &str| {
+        t.there
+            .ok(&["show-options", "-pqv", "-t", p, "@claude"])
+            .trim()
+            .to_owned()
+    };
+    for (mine, theirs, after) in [
+        ("blocked:permission", "done", "blocked:permission"),
+        ("done", "ask", "idle"),
+    ] {
+        t.there.ok(&["select-pane", "-t", &other]);
+        t.there
+            .ok(&["set-option", "-p", "-t", &at, "@claude", mine]);
+        t.there
+            .ok(&["set-option", "-p", "-t", &other, "@claude", theirs]);
+        t.open_line(&t.line(t.server().trim(), &asked));
+        // the mark is in the command list before the attach: done once the view shows the pane
+        t.sees("SECOND");
+        assert_eq!(state(&at), after, "the asked pane, {mine} beside {theirs}");
+        assert_eq!(state(&other), theirs, "its neighbour, {theirs}");
+        t.here
+            .ok(&["respawn-pane", "-k", "-t", "lab:0", "exec sleep 1000"]);
+        t.no_view("its pane here started again");
+    }
+}
+
 /// Peek (board 45, coordinator 16:05: B, the read-only attach): `peek` shows the window as `look` does, its client read-only, with a key table
 /// of the view's own: Escape and q end it with 25 (closed), Enter with 26 (open it here), v with 27 (View only), any other key reaches nothing;
 /// each time the view's session, its sinks and its table gone, and a client-detached hook of the user's never ran (a detach-client from the key
@@ -1944,7 +1989,16 @@ fn the_save_filter_reads_every_kind_of_row() {
         // a read-only view's sinks, and one while it ends (audit of Peek's client)
         "pane\t_dnl_7_24\t0\t1\t:*\t0\tt\t:/\t1\tcat\t:cat",
         "window\t_dnl_7_27_\t0\t:w\t1\t:*\tlayout\t:",
+        // the typing client's sinks of Peek, 28 to 31 (they stayed: the filter knew 24 to 27)
+        "pane\t_dnl_7_28\t0\t1\t:*\t0\tt\t:/\t1\tcat\t:cat",
+        "window\t_dnl_7_31_\t0\t:w\t1\t:*\tlayout\t:",
         "window\twork\t0\t:w\t1\t:*\tlayout\t:",
+        // no sink's: kept (audit: a looser rule than 24 to 31 would pass the rows above)
+        "pane\t_dnl_7_23\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:",
+        "pane\t_dnl_7_32\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:",
+        "pane\t_dnl_7_3\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:",
+        "pane\t_dnl_7_310\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:",
+        "window\t_dnl_7_31__\t0\t:w\t1\t:*\tlayout\t:",
         "state\t_dnl_7\twork",
     ];
     std::fs::write(&file, rows.join("\n") + "\n").expect("write");
@@ -1960,7 +2014,12 @@ fn the_save_filter_reads_every_kind_of_row() {
         rows[4],
         rows[5],
         rows[6],
-        rows[10],
+        rows[12],
+        rows[13],
+        rows[14],
+        rows[15],
+        rows[16],
+        rows[17],
         "state\t\twork",
     ];
     assert_eq!(kept, want.join("\n") + "\n");
@@ -1973,6 +2032,8 @@ fn the_save_filter_reads_every_kind_of_row() {
         "_dnl_x",
         "_dnl_1_2",
         "_dnl_7_25",
+        "_dnl_7_28",
+        "_dnl_7_31",
     ];
     let made = names
         .map(|n| format!("echo x >\"$d/pane_contents/pane-{n}:0.0\""))
@@ -2314,6 +2375,63 @@ fn a_view_beside_a_pane_of_here_comes_back_in_its_place_whatever_the_default_com
     }
 }
 
+/// A view tab comes back in a session whose name has a blank or a letter past ASCII, as tmux allows: the restore refused such a name, and the
+/// tab, out of resurrect's save, was in neither (lost). One in `work` beside them, as before.
+#[test]
+fn a_view_tab_comes_back_in_a_session_named_with_a_blank_or_an_accent() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vnames", AGENT);
+    let daneel = stand_in(&t.here);
+    let names = ["my work", "café", "work"];
+    for (i, s) in names.iter().enumerate() {
+        let pane = (i + 3).to_string();
+        // -u: a client not in UTF-8 gives tmux `caf_` for `café` (measured in the gate's sandbox, which has no UTF-8 locale)
+        t.here.ok(&[
+            "-u",
+            "new-session",
+            "-d",
+            "-s",
+            s,
+            &daneel,
+            "view",
+            "host-b",
+            "1-1",
+            &pane,
+        ]);
+        let w = format!("={s}:");
+        t.here
+            .ok(&["-u", "set-option", "-w", "-t", &w, "@daneel_host", "host-b"]);
+        let target = format!("host-b/1-1/{pane}");
+        t.here.ok(&[
+            "-u",
+            "set-option",
+            "-w",
+            "-t",
+            &w,
+            "@daneel_target",
+            &target,
+        ]);
+    }
+    let Some(_) = resurrect_save(&t.here, &t.agent, true) else {
+        return;
+    };
+    restart(&t.here);
+    resurrect_restore(&t.here, &t.agent);
+    let views = t.here.ok(&[
+        "-u",
+        "list-panes",
+        "-a",
+        "-F",
+        "#{session_name}|#{@daneel_host}|#{pane_start_command}",
+    ]);
+    for (i, s) in names.iter().enumerate() {
+        let want = format!("{s}|host-b|{daneel} view host-b 1-1 {}", i + 3);
+        assert!(views.lines().any(|l| l == want), "{s}: {views}");
+    }
+}
+
 /// A record line is taken only whole and in its form: what it says never reaches a tmux format or a shell, nor makes a tab of what is not a
 /// view, nor goes over a pane of the person's. A save with no view tab leaves a record without views, so that an older one brings back nothing.
 #[test]
@@ -2374,6 +2492,8 @@ fn a_record_line_that_is_not_one_is_skipped() {
         format!("lab\t22\t0\t1\t{daneel}\thost-b\t22-22\t22\tid-2\tnocolon"),
         format!("lab\t23\t0\t1\t{daneel}\thost-b\t23-23\t23\t-\tmain:build;"),
         format!("l#b\t7\t0\t1\t{daneel}\thost-b\t1-2\t3"),
+        // a view's own session, a sink of Peek's typing client that a record of before kept: a tab there would run unseen (audit)
+        format!("_dnl_7_28\t1\t1\t1\t{daneel}\thost-b\t1-2\t3"),
         format!("lab\t7\t0\t2\t{daneel}\thost-b\t1-2\t3"),
         // said of the person's own first pane, which is no shell resurrect left there: a tab of its own at the end instead
         format!("lab\t0\t0\t0\t{daneel}\thost-b\t4-4\t4"),
@@ -2408,6 +2528,12 @@ fn a_record_line_that_is_not_one_is_skipped() {
     assert_eq!(keys("lab:23.0"), "|main:build;");
     shows(&t.here, "lab:11.0", "SHOWS view host-b 5-5 5");
     assert_eq!(view_count(&t.here), 8, "with the one of _dnl_5");
+    assert!(
+        !t.here
+            .tmux(&["has-session", "-t", "=_dnl_7_28"])
+            .status
+            .success()
+    );
     assert!(!canary.exists());
     assert!(
         !t.here

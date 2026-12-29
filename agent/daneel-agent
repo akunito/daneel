@@ -949,7 +949,7 @@ view_on() {
 		set-hook -t "=$view:" client-attached "$attached" \; \
 		set-hook -t "=$view:" client-focus-in "if-shell -F '$VIEW_SEEN' 'set-option -p @claude idle'" \; \
 		set-hook -t "=$view:" client-session-changed "if-shell -F '#{e|>|:#{session_attached},1}' { run-shell -C \"switch-client -c '#{hook_client}' -t '\\$from'\" }" \; \
-		if-shell -F -t "=$view:" "$VIEW_SEEN" "set-option -p -t '%$4' @claude idle" \; \
+		if-shell -F -t "%$4" "$VIEW_SEEN" "set-option -p -t '%$4' @claude idle" \; \
 		if-shell -F "$pk" '' "select-pane -t '%$4'" \; \
 		if-shell -F "$ro" "$LOOK" \; \
 		attach-session -E -f "$flags" -t "=$view"
@@ -1167,7 +1167,8 @@ view() {
 		# the agent), a leading `-` (an option to bind-key) (audit, measured on 3.8a)
 		case $stop in ?????????????????* | -*) fail bad_key 2 ;; esac
 		# the x keeps a newline at the end, which $( ) would take away (audit)
-		[ "$(printf '%s' "$stop" | LC_ALL=C tr -d 'A-Za-z0-9^[]\\-'; printf x)" = x ] || fail bad_key 2
+		# && and not ;: a tr that fails prints nothing, and every name would pass (audit: busybox without its tr applet)
+		odd=$(printf '%s' "$stop" | LC_ALL=C tr -d 'A-Za-z0-9^[]\\-' && printf x) && [ "$odd" = x ] || fail bad_key 2
 		# tmux reads key names in any case, and 0x.. as a code (re-audit, measured): checked in lower case, codes refused, and any name that
 		# ends in `[` (an Escape by another name, or one no keyboard sends)
 		case $(printf '%s' "$stop" | LC_ALL=C tr '[:upper:]' '[:lower:]') in any | *mouse* | *wheel* | *drag* | escape | 0x* | *'[') fail bad_key 2 ;; esac
@@ -2752,7 +2753,7 @@ save_filter_verb() {
 			n = split(ENVIRON["OWN"], o, "\n")
 			for (i = 1; i <= n; i++) mine[o[i]] = 1
 		}
-		function viewed(s) { return s ~ /^_dnl_[0-9]+(_2[4-7])?_?$/ || s == "__bootstrap" }
+		function viewed(s) { return s ~ /^_dnl_[0-9]+(_2[4-9]|_3[01])?_?$/ || s == "__bootstrap" }
 		$1 == "pane" && viewed($2) { next }
 		$1 == "window" && viewed($2) { next }
 		$1 == "pane" && (($2 "\t" $3 "\t" $6) in pane) {
@@ -3052,7 +3053,12 @@ restore_line_ok() {
 	[ -z "$extra" ] || return 1
 	# View only: none in a record of before (0, a view to type into, as it was); anything else is no line of ours
 	case $ro in '') ro=0 ;; 0 | 1) ;; *) return 1 ;; esac
-	case $s in '#' | '' | *[!A-Za-z0-9_@%+,=-]*) return 1 ;; esac
+	# a session's name as tmux keeps it, a blank and bytes past ASCII too (audit: `my work` and `café` were refused, and their view tabs, in
+	# no save, lost); the rest of ASCII's punctuation stays out (a trailing ; ends a command in tmux's lists, measured)
+	case $s in '#' | '') return 1 ;; esac
+	odd=$(printf '%s' "$s" | LC_ALL=C tr -d 'A-Za-z0-9_@%+,=\040\200-\377-' && printf x) && [ "$odd" = x ] || return 1
+	# a view's own session, in a record of before that kept its sinks of Peek (_28 to _31): a tab there would run unseen (audit)
+	if view_session "$s"; then return 1; fi
 	case $w$p in '' | *[!0-9]*) return 1 ;; esac
 	case $w in '') return 1 ;; esac
 	case $p in '') return 1 ;; esac
@@ -3146,8 +3152,8 @@ restore_placeholder() {
 	return 1
 }
 
-# A view's session: `_dnl_N`, a sink of a read-only one `_dnl_N_24` to `_27`, either with `_` while it ends, `__bootstrap`. The awk of
-# save_filter_verb says the same (`viewed`).
+# A view's session: `_dnl_N`, a sink of a read-only one `_dnl_N_24` to `_27` and of Peek's typing client `_28` to `_31`, either with `_`
+# while it ends, `__bootstrap`. The awk of save_filter_verb says the same (`viewed`).
 view_session() {
 	case $1 in
 	__bootstrap) return 0 ;;
@@ -3156,7 +3162,7 @@ view_session() {
 	esac
 	n=${1#_dnl_}
 	n=${n%_}
-	case $n in *_2[4-7]) n=${n%_2[4-7]} ;; esac
+	case $n in *_2[4-9] | *_3[01]) n=${n%_??} ;; esac
 	case $n in '' | *[!0-9]*) return 1 ;; esac
 	return 0
 }
