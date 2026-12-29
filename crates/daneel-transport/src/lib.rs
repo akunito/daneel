@@ -22,9 +22,10 @@ pub use ssh::{
     close_moved as remote_close_moved, close_view, end_agent as remote_end_agent,
     group as remote_group, group_name_ok, history as remote_history, key_file,
     move_works as remote_move_works, offered_in, offered_key, paste as remote_paste, private_dir,
-    rename as remote_rename, restart_pane, retitle as remote_retitle, role as remote_role,
-    seen as remote_seen, sendable_command, unmark_moved as remote_unmark_moved,
-    unrename as remote_unrename, unseen as remote_unseen, view, view_number,
+    rename as remote_rename, restart_pane, restart_words_ok, retitle as remote_retitle,
+    role as remote_role, seen as remote_seen, sendable_command,
+    unmark_moved as remote_unmark_moved, unrename as remote_unrename, unseen as remote_unseen,
+    view, view_number,
 };
 
 use daneel_core::Error;

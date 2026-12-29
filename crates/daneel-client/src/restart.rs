@@ -922,12 +922,12 @@ pub struct Go<'a> {
 const BACK_MOST: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// The stop file: one line each time a restart stopped or came back changed, `EPOCH HOST PANE SESSION STEP`, 0600; while it is there every
-/// restart is refused (`daneel restart --clear` takes it away). No text of the conversation.
-fn stop(host: &str, pane: u32, session: &str, step: &str) {
+/// restart is refused (`daneel restart clear` takes it away). No text of the conversation. `false`: it could not be written.
+fn stop(host: &str, pane: u32, session: &str, step: &str) -> bool {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let Some(f) = crate::terminal::state_path(STOP_FILE) else {
-        return;
+        return false;
     };
     if let Some(d) = f.parent() {
         drop(std::fs::create_dir_all(d));
@@ -935,14 +935,34 @@ fn stop(host: &str, pane: u32, session: &str, step: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    if let Ok(mut o) = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
         .open(f)
-    {
-        drop(writeln!(o, "{now} {host} {pane} {session} {step}"));
+        .and_then(|mut o| writeln!(o, "{now} {host} {pane} {session} {step}"))
+        .is_ok()
+}
+
+/// Whether the stop file could be written now (its folder made, a file made and removed in it): checked before anything is ended, so that a
+/// stop is never one that cannot say so.
+fn stop_writable() -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Some(f) = crate::terminal::state_path(STOP_FILE) else {
+        return false;
+    };
+    let Some(d) = f.parent() else { return false };
+    if std::fs::create_dir_all(d).is_err() {
+        return false;
     }
+    let probe = d.join(format!(".{STOP_FILE}.{}", std::process::id()));
+    let made = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&probe)
+        .is_ok();
+    made && std::fs::remove_file(&probe).is_ok()
 }
 
 /// The lease as these words say it.
@@ -962,7 +982,12 @@ fn lease_said(l: &crate::move_here::Leased) -> String {
     }
 }
 
-/// The restart itself, each step said; `checks` passed just before. Nothing of the conversation is said.
+/// The shells whose `-c` the respawn's two scripts are written for (POSIX: `"$@"; exec "$0" -l`): a person's fish or csh would run them
+/// wrong after Claude is ended (the audit, M2), so the restart is refused before.
+const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"];
+
+/// The restart itself, each step said; `checks` passed just before. Nothing of the conversation is said. Every step that can refuse runs
+/// before the one TERM; after it a failure never sends another and writes the stop file (C).
 pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
     use crate::move_here::{Leased, lease_now};
     let mut steps: Vec<(&'static str, String)> = Vec::new();
@@ -971,11 +996,22 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         g.config.sync_command.as_deref(),
         g.config.open.sync_name(&g.host.name),
     ) else {
-        return refused(steps, "lease", "no sync program, or no hosts.<this machine>.sync_name: a strict resume cannot be asked".into());
+        return refused(
+            steps,
+            "lease",
+            "no sync program, or no hosts.<this machine>.sync_name: a strict resume cannot be asked".into(),
+        );
     };
     let Some(id) = daneel_proto::SessionId::parse(&g.session) else {
         return refused(steps, "lease", "not a Claude Code session id".into());
     };
+    if !stop_writable() {
+        return refused(
+            steps,
+            "stop file",
+            "the stop file could not be written: a stop after the end could not say so".into(),
+        );
+    }
     // D: the hub answers and the lease is ours, so that the strict resume can take it again
     let l = lease_now(sync, &id, holder);
     steps.push(("lease", lease_said(&l)));
@@ -1009,6 +1045,54 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             "tmux's default-shell is not a program here".into(),
         );
     };
+    let base = shell.rsplit('/').next().unwrap_or("");
+    if !SHELLS.contains(&base) {
+        return refused(
+            steps,
+            "shell",
+            format!("tmux's default-shell is {base}, not a POSIX shell the respawn is written for"),
+        );
+    }
+    // both argvs made and checked before the TERM (the audit, M3): the resume, and the shell that shows it when the release does not come
+    let resume = [
+        sync,
+        "wrap-strict",
+        "--resume",
+        id.as_str(),
+        "--model",
+        &g.model,
+        "--effort",
+        &g.effort,
+    ];
+    let said = format!(
+        "daneel: restart in place stopped (its lease was not released). To resume here: {}",
+        resume.join(" ")
+    );
+    let shown = [
+        shell.as_str(),
+        "-l",
+        "-i",
+        "-c",
+        r#"printf "%s\n" "$1"; exec "$0" -l"#,
+        shell.as_str(),
+        said.as_str(),
+    ];
+    let mut words: Vec<&str> = vec![
+        shell.as_str(),
+        "-l",
+        "-i",
+        "-c",
+        r#""$@"; exec "$0" -l"#,
+        shell.as_str(),
+    ];
+    words.extend_from_slice(&resume);
+    if !daneel_transport::restart_words_ok(&words) || !daneel_transport::restart_words_ok(&shown) {
+        return refused(
+            steps,
+            "words",
+            "the resume's words are not ones the pane can be given".into(),
+        );
+    }
     let nonce = crate::move_here::nonce();
     let ended = daneel_transport::remote_end_agent(
         g.config,
@@ -1021,7 +1105,11 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         Some(&[]),
     );
     let stopped = |mut steps: Vec<_>, step: &'static str, why: String| {
-        stop(&g.host.name, g.pane, &g.session, step);
+        let why = if stop(&g.host.name, g.pane, &g.session, step) {
+            why
+        } else {
+            format!("{why} (and the stop file could not be written)")
+        };
         steps.push((step, why.clone()));
         (steps, Outcome::Stopped(step, why))
     };
@@ -1042,35 +1130,6 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         // the TERM may have gone: what runs there is not known
         Err(e) => return stopped(steps, "end", e.message),
     }
-    let resume = [
-        sync,
-        "wrap-strict",
-        "--resume",
-        id.as_str(),
-        "--model",
-        &g.model,
-        "--effort",
-        &g.effort,
-    ];
-    // C: the pane is dead and nothing runs there; a shell with the command to resume, typed by nobody
-    let leave = |why: &str| {
-        let said = format!(
-            "daneel: restart in place stopped ({why}). To resume here: {}",
-            resume.join(" ")
-        );
-        let words = [
-            shell.as_str(),
-            "-l",
-            "-i",
-            "-c",
-            r#"printf '%s\n' "$1"; exec "$0" -l"#,
-            shell.as_str(),
-            said.as_str(),
-        ];
-        drop(daneel_transport::restart_pane(
-            g.config, g.host, &g.server, g.pane, &g.session, &nonce, &words,
-        ));
-    };
     // the push of its last turns: Move's rule, a release follows only a push that worked
     let start = std::time::Instant::now();
     loop {
@@ -1080,20 +1139,14 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             break;
         }
         if start.elapsed() >= crate::move_here::RELEASE_MOST {
-            leave("its lease was not released");
+            // C: nothing runs in the pane now; a shell with the command to resume, typed by nobody
+            drop(daneel_transport::restart_pane(
+                g.config, g.host, &g.server, g.pane, &g.session, &nonce, &shown,
+            ));
             return stopped(steps, "release", lease_said(&l));
         }
         std::thread::sleep(crate::move_here::RELEASE_STEP);
     }
-    let mut words: Vec<&str> = vec![
-        shell.as_str(),
-        "-l",
-        "-i",
-        "-c",
-        r#""$@"; exec "$0" -l"#,
-        shell.as_str(),
-    ];
-    words.extend_from_slice(&resume);
     match daneel_transport::restart_pane(
         g.config, g.host, &g.server, g.pane, &g.session, &nonce, &words,
     ) {
@@ -1101,13 +1154,20 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         Ok(Some(why)) => return stopped(steps, "respawn", why),
         Err(e) => return stopped(steps, "respawn", e.message),
     }
-    // the new Claude shows the conversation in the pane again, and holds its lease
+    // the new Claude shows the conversation in the pane again, and holds its lease: the pane's options at each look, cheap (the
+    // transcript is read once, at the end: the audit, L2)
     let start = std::time::Instant::now();
+    let format = pane_format();
+    let target = format!("%{}", g.pane);
     loop {
-        let f = gather(g.config, g.pane);
-        let back = f.pane.as_ref().is_some_and(|p| {
-            p.session == g.session && (p.command == "claude" || p.command == "bwrap")
-        });
+        let back = daneel_transport::local_tmux(
+            g.config,
+            &["display-message", "-p", "-t", &target, &format],
+            std::time::Duration::from_secs(2),
+        )
+        .as_deref()
+        .and_then(pane_said)
+        .is_some_and(|p| p.session == g.session && (p.command == "claude" || p.command == "bwrap"));
         if back && lease_now(sync, &id, holder) == Leased::Here {
             steps.push(("back", "the conversation runs again".into()));
             // F: what it was given, against what it had
@@ -1115,16 +1175,19 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             if !resumed_with(&g.session, &g.model, &g.effort) {
                 but.push("its model or effort flag did not reach Claude");
             }
-            if let Some(Ok(seen)) = &f.transcript
-                && seen.mode.as_deref() != Some(g.mode.as_str())
-            {
-                but.push("its permission mode is another one");
+            match gather(g.config, g.pane).transcript {
+                Some(Ok(seen)) if seen.mode.as_deref() == Some(g.mode.as_str()) => {}
+                Some(Ok(_)) => but.push("its permission mode is another one"),
+                _ => but.push("its permission mode could not be read"),
             }
             if but.is_empty() {
                 return (steps, Outcome::Restarted);
             }
-            stop(&g.host.name, g.pane, &g.session, "compare");
-            return (steps, Outcome::RestartedBut(but.join(", ")));
+            let mut why = but.join(", ");
+            if !stop(&g.host.name, g.pane, &g.session, "compare") {
+                why.push_str(" (and the stop file could not be written)");
+            }
+            return (steps, Outcome::RestartedBut(why));
         }
         if start.elapsed() >= BACK_MOST {
             return stopped(
@@ -1137,11 +1200,11 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
     }
 }
 
-/// Whether a process runs with `--resume SESSION --model MODEL --effort EFFORT` among its words (`ps -o args`, macOS's too): the flags reached
-/// the wrap and what it runs.
+/// Whether a process runs with `--resume SESSION --model MODEL --effort EFFORT` among its words (`ps -ww -o args`: BSD's ps cuts lines at
+/// about 80 columns without -ww when it writes to no terminal, procps takes it too): the flags reached the wrap and what it runs.
 fn resumed_with(session: &str, model: &str, effort: &str) -> bool {
     let Ok(f) = daneel_transport::run(
-        std::process::Command::new("ps").args(["-A", "-o", "args="]),
+        std::process::Command::new("ps").args(["-A", "-ww", "-o", "args="]),
         std::time::Duration::from_secs(5),
         8 << 20,
     ) else {

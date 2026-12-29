@@ -3769,7 +3769,7 @@ struct Asked {
 static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `ok`, then `check NAME<TAB>SAID`, `give FLAG<TAB>WORD`, `refused NAME` lines, on facts read now; `ERR changed` where the pane's
-/// conversation is not the one whose privacy was judged on the poll. It changes nothing (the restart itself is the next step).
+/// conversation is not the one whose privacy was judged on the poll. With `go` (the restart itself, `restart::go`) its `step` lines and its `outcome` follow.
 fn restart_checks(config: &Config, a: &Asked) -> String {
     let (pane, polled, window) = (a.pane, a.session.as_str(), a.window);
     let facts = crate::restart::gather(config, pane);
@@ -3837,16 +3837,34 @@ fn restart_checks(config: &Config, a: &Asked) -> String {
     out
 }
 
-/// `daneel restart clear`'s request after its header: `CALLER_PID CALLER_PANE`. From a person only (a shell's pane of this machine, or no pane:
-/// `daneel role`'s rule), never an agent's pane: the stop file goes, and restarts may be asked again. `ok cleared` or `ok none`.
-fn restart_clear_in(hosts: &[&Host], states: &[Mutex<State>], args: &str) -> &'static str {
+/// `daneel restart clear`'s request after its header: `CALLER_PID CALLER_PANE`. From a person only, never an agent's pane, by the kernel's word
+/// for who asks (the socket's peer pid), not by its environment (the audit, H1: an agent could drop $TMUX and $TMUX_PANE): from a pane, the
+/// asking process runs in that pane and the pane is a plain shell's (daneel role's rule); from no pane, the asking process runs in no pane
+/// of this machine's terminal server. The stop file goes: `ok cleared`, or `ok none`.
+fn restart_clear_in(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    args: &str,
+    asker: Option<u32>,
+) -> &'static str {
     let mut f = args.split(' ');
     let (Some(pid), Some(at), None) = (f.next(), f.next(), f.next()) else {
         return "ERR usage\n";
     };
-    if (pid, at) != ("-", "-") {
+    let Some(asker) = asker else {
+        return "ERR refused\n";
+    };
+    if (pid, at) == ("-", "-") {
+        if in_a_pane(config, asker) != Some(false) {
+            return "ERR refused\n";
+        }
+    } else {
         let caller = caller_in(pid, at);
-        if caller.is_none() || place(hosts, states, caller) != Place::Plain {
+        if caller.is_none()
+            || place(hosts, states, caller) != Place::Plain
+            || !caller.is_some_and(|(_, at)| asked_from_pane(config, at, Some(asker)))
+        {
             return "ERR refused\n";
         }
     }
@@ -3858,6 +3876,31 @@ fn restart_clear_in(hosts: &[&Host], states: &[Mutex<State>], args: &str) -> &'s
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "ok none\n",
         Err(_) => "ERR refused\n",
     }
+}
+
+/// Whether `asker` runs in a pane of this machine's terminal server: one of its ancestors (64 up) is a pane's first process. None: the
+/// server's panes could not be read (refused by the caller: not known is not no).
+fn in_a_pane(config: &Config, asker: u32) -> Option<bool> {
+    let firsts = daneel_transport::local_tmux(
+        config,
+        &["list-panes", "-a", "-F", "#{pane_pid}"],
+        Duration::from_secs(2),
+    )?;
+    let firsts: Vec<u32> = firsts
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect();
+    let mut p = asker;
+    for _ in 0..64 {
+        if firsts.contains(&p) {
+            return Some(true);
+        }
+        match daneel_sys::parent_pid(p) {
+            Some(up) if up > 1 && up != p => p = up,
+            _ => return Some(false),
+        }
+    }
+    Some(true)
 }
 
 /// `daneel restart clear`: `true` the stop file was there and is gone.
@@ -3902,7 +3945,10 @@ pub struct RestartSaid {
 }
 
 /// The longest a restart takes in the service: the checks, the lease, the end (20 s), the release (150 s), the new Claude (90 s).
-const RESTART_MOST: Duration = Duration::from_secs(330);
+// the checks (a transcript read whole), the lease (10 s), the works (10 s), the end (20 s and its margin, 20 s), the release (150 s, its last
+// ask 10 s more), the respawn (10 s), the new Claude (90 s, each look 2 s), the lease and ps again (15 s), and a margin: 420 s, by the
+// constants (the audit, M1: 330 was under that sum). Past it the client says the restart may still be going on.
+const RESTART_MOST: Duration = Duration::from_secs(420);
 
 pub fn restart_now(
     config: &Config,
@@ -3931,7 +3977,24 @@ pub fn restart_now(
             Duration::from_secs(30)
         },
     )
-    .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
+    .map_err(|e| {
+        if go
+            && matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            )
+        {
+            Error::new(
+                Code::RestartStopped,
+                format!(
+                    "no answer within {} s: the restart may still be going on; look at the pane",
+                    RESTART_MOST.as_secs()
+                ),
+            )
+        } else {
+            Error::new(Code::NoService, format!("no service answers: {e}"))
+        }
+    })?;
     let said = String::from_utf8_lossy(&said);
     let who = |why: &str| Error::new(Code::NotRestarter, why.to_owned());
     match said.lines().next().unwrap_or("") {
@@ -4595,7 +4658,8 @@ fn answer(
             && g.starts_with(&format!("{} ", request("restart-clear", config).trim_end())) =>
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
-            return peer.write_all(restart_clear_in(hosts, states, rest).as_bytes());
+            let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
+            return peer.write_all(restart_clear_in(config, hosts, states, rest, asker).as_bytes());
         }
         // `daneel restart`: the checks of a restart in place (restart_in); the asker as the kernel says it, as for review
         g if g.ends_with('\n')

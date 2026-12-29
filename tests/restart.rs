@@ -89,18 +89,36 @@ fn restart_in_pane(
     args: &[&str],
     extra: &str,
 ) -> (Option<i32>, Value, String) {
+    in_pane(
+        l,
+        pane,
+        r#"TMUX="$TMUX" TMUX_PANE="$TMUX_PANE""#,
+        args,
+        extra,
+    )
+}
+
+/// `daneel --json restart ARGS EXTRA` run in `pane`, with `tmux_env` for its $TMUX and $TMUX_PANE (empty ones: as an agent that drops them).
+fn in_pane(
+    l: &Lab,
+    pane: &str,
+    tmux_env: &str,
+    args: &[&str],
+    extra: &str,
+) -> (Option<i32>, Value, String) {
     let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (out, rc) = (
         l.h.path(&format!("restart-{n}.out")),
         l.h.path(&format!("restart-{n}.rc")),
     );
     let cmd = format!(
-        "cd /; env -i TMUX=\"$TMUX\" TMUX_PANE=\"$TMUX_PANE\" PATH={path} HOME={home} XDG_CONFIG_HOME={home}/c XDG_STATE_HOME={home}/state XDG_RUNTIME_DIR={run} TMUX_TMPDIR={run} CLAUDE_CONFIG_DIR={home}/.claude {bin} --json restart {args} {extra} >{out} 2>&1; echo $? >{rc}.tmp; mv {rc}.tmp {rc}; exec sleep 600",
+        "cd /; env -i {tmux_env} PATH={path} HOME={home} XDG_CONFIG_HOME={home}/c XDG_STATE_HOME={home}/state XDG_RUNTIME_DIR={run} TMUX_TMPDIR={run} CLAUDE_CONFIG_DIR={home}/.claude {bin} --json restart {args} {extra} >{out} 2>&1; echo $? >{rc}.tmp; mv {rc}.tmp {rc}; exec sleep 600",
         path = q(&l.h.client_path().to_string_lossy()),
         home = q(&l.h.path("").to_string_lossy()),
         run = q(&l.h.runtime().to_string_lossy()),
         bin = q(env!("CARGO_BIN_EXE_daneel")),
         args = args.iter().map(|a| q(a)).collect::<Vec<_>>().join(" "),
+        tmux_env = tmux_env,
         out = q(&out.to_string_lossy()),
         rc = q(&rc.to_string_lossy()),
     );
@@ -633,6 +651,27 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     );
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &number(&target)]);
     assert_eq!((rc, refused(&v)), (Some(7), Some("stopped")), "{v}");
+    // the stop file is a person's to take away: the lead's pane (an agent's, here), with its $TMUX and $TMUX_PANE dropped, is refused by
+    // the kernel's word for who asks; from outside tmux it goes
+    let (rc, v, _) = in_pane(&l, &lead, "TMUX= TMUX_PANE=", &["clear"], "");
+    assert_eq!((rc, code(&v)), (Some(7), Some("refused")), "{v}");
+    let (rc, v, _) = in_pane(
+        &l,
+        &lead,
+        r#"TMUX="$TMUX" TMUX_PANE="$TMUX_PANE""#,
+        &["clear"],
+        "",
+    );
+    assert_eq!((rc, code(&v)), (Some(7), Some("refused")), "{v}");
+    assert!(l.h.path("state/daneel/restart-stopped").exists());
+    let o = l
+        .daneel(&["--json", "restart", "clear"])
+        .output()
+        .expect("spawn");
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(!l.h.path("state/daneel/restart-stopped").exists());
+    let mode = std::fs::metadata(l.h.path("state/daneel")).map(|m| m.is_dir());
+    assert_eq!(mode.ok(), Some(true));
 }
 
 /// The stand-in Claude (the lab's fake agent: bash under the name claude, as tmux and ps name it) at a free prompt; `ends`: its TERM ends

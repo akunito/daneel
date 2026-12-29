@@ -2112,12 +2112,14 @@ unmark_moved_on() {
 	exit 0
 }
 # restart-pane SERVER PANE SESSION NONCE WORD...: a restart in place that ended Claude here with end-agent (its mark NONCE) starts the same
-# conversation again in the same pane: respawn-pane with WORD... as its argv (no shell, no format: several words, measured on 3.8a; a word
-# that ends with `;` would end tmux's command there, so it is refused, as one with a newline), only where the mark is that restart's, the
-# session id empty or that id, and the pane dead. respawn-pane without -k refuses a pane that runs (tmux's own check, in the same call as the
-# server's): one brought back meanwhile is never replaced. Then the mark goes and remain-on-exit is the pane's own again. `OK respawned`,
-# `NO not_ours` (another mark or none: left), `NO not_that_session`, `NO running` (the pane runs: left, its mark given back), `NO refused`
-# (tmux refused the respawn: left, its mark kept for the person to see).
+# conversation again in the same pane, with WORD... as its argv (no shell between them; the first an absolute path, so never an option of
+# respawn-pane's; none with a line break, a single quote, or ending with `;`), only where the mark is that restart's and the session id
+# empty or that id. A dead pane: respawn-pane without -k, which tmux refuses for a pane that runs (one brought back meanwhile is never
+# replaced). A pane whose shell outlived its Claude (a tab's `zsh -l -i -c 'claude; exec zsh -l'`, and what a restart leaves: the audit's
+# H2): only that shell, idle (no process under it, as close-moved's rule) and nobody at it (end-agent's rule), respawned with -k in the call
+# that checks the mark and the shell's pid again. Then the mark goes and remain-on-exit is the pane's own again. `OK respawned`, `NO not_ours`
+# (another mark or none: left), `NO not_that_session`, `NO running` (anything else runs there: left, its mark given back), `NO changed`
+# (the pane changed between the look and the call: left, its mark given back).
 restart_pane_verb() {
 	[ $# -ge 5 ] && [ $# -le 20 ] || fail bad_pane 2
 	case $1 in '' | *[!0-9-]*) fail bad_server 2 ;; esac
@@ -2125,6 +2127,7 @@ restart_pane_verb() {
 	uuid_ok "$3"
 	case $4 in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
 	[ ${#4} -ge 8 ] && [ ${#4} -le 32 ] || fail bad_nonce 2
+	case $5 in /*) ;; *) fail bad_word 2 ;; esac
 	NL='
 '
 	CR=$(printf '\r')
@@ -2132,7 +2135,7 @@ restart_pane_verb() {
 	for w; do
 		i=$((i + 1))
 		[ "$i" -gt 4 ] || continue
-		case $w in '' | *";" | *"$NL"* | *"$CR"*) fail bad_word 2 ;; esac
+		case $w in '' | *";" | *"$NL"* | *"$CR"* | *"'"*) fail bad_word 2 ;; esac
 		[ ${#w} -le 4096 ] || fail bad_word 2
 	done
 	limits
@@ -2150,12 +2153,27 @@ restart_pane_on() {
 	nonce_=$6
 	shift 6
 	found=$(tq_both -N -u "$sock1" "$sock2" display-message -p '#{pid}-#{start_time}' \; \
-		list-panes -a -f "#{==:#{pane_id},%$pane}" -F 'p#{pane_dead}|#{@claude_session}|#{@daneel_moving}')
+		list-panes -a -f "#{==:#{pane_id},%$pane}" -F 'p#{pane_dead}|#{pane_pid}|#{window_id}|#{s/[^A-Za-z0-9._+-]/_/:pane_current_command}|#{@claude_session}|#{@daneel_moving}' \; \
+		list-clients -F 'c#{client_readonly}|#{client_activity}|#{window_id}')
 	rc=$?
 	mark_found || return 1
-	line=${found_rest%%"$NL"*}
-	case $line in p*) line=${line#p} ;; *) exit 21 ;; esac
+	now=$(date +%s)
+	line=
+	at=
+	rest=$found_rest
+	while [ -n "$rest" ]; do
+		l=${rest%%"$NL"*}
+		case $rest in *"$NL"*) rest=${rest#*"$NL"} ;; *) rest= ;; esac
+		case $l in p*) [ -z "$line" ] && line=${l#p} ;; c*) at="$at ${l#c}" ;; esac
+	done
+	[ -n "$line" ] || exit 21
 	dead=${line%%|*}
+	line=${line#*|}
+	ppid_=${line%%|*}
+	line=${line#*|}
+	win=${line%%|*}
+	line=${line#*|}
+	cmd=${line%%|*}
 	line=${line#*|}
 	session_=${line%%|*}
 	moving=${line#*|}
@@ -2167,15 +2185,58 @@ restart_pane_on() {
 		printf 'NO not_that_session\n'
 		exit 0
 	fi
-	if [ "$dead" != 1 ]; then
+	if [ "$dead" = 1 ]; then
+		found=$(tq_both -N -u "$sock1" "$sock2" display-message -p '#{pid}-#{start_time}' \; respawn-pane -t "%$pane" "$@" 2>&1)
+		rc=$?
+		mark_found || return 1
+		[ "$rc" = 0 ] || { printf 'NO refused\n'; exit 0; }
+		end_restore "$sock1" "$sock2" "$pane" "$own"
+		printf 'OK respawned\n'
+		exit 0
+	fi
+	# the shell that outlived its Claude, and only it: a shell by its name, nothing under it, nobody at its window
+	busy=
+	case ${cmd#-} in sh | bash | zsh | dash | ksh | mksh | ash) ;; *) busy=1 ;; esac
+	if [ -z "$busy" ]; then
+		# shellcheck disable=SC2086 # $limit is a command and its arguments
+		kids=$({ $limit ps -A -o ppid= && echo ok; } 2>/dev/null | awk -v p="$ppid_" '$0 == "ok" { ok = 1; next } $1 == p { n++ } END { if (ok) print n + 0 }')
+		[ "$kids" = 0 ] || busy=1
+	fi
+	for c in $at; do
+		ro=${c%%|*}
+		c=${c#*|}
+		act=${c%%|*}
+		cw=${c#*|}
+		case $act in '' | *[!0-9]*) continue ;; esac
+		[ "$cw" = "$win" ] && [ "$ro" != 1 ] && [ $((now - act)) -lt 60 ] && busy=1
+	done
+	if [ -n "$busy" ]; then
 		end_restore "$sock1" "$sock2" "$pane" "$own"
 		printf 'NO running\n'
 		exit 0
 	fi
-	found=$(tq_both -N -u "$sock1" "$sock2" display-message -p '#{pid}-#{start_time}' \; respawn-pane -t "%$pane" "$@" 2>&1)
+	# the words single-quoted for tmux's own parser (no word holds a quote, so nothing in them is read: no $, ~, #, {, ;)
+	q_=
+	for w; do q_="$q_ '$w'"; done
+	found=$(tq_both -N -u "$sock1" "$sock2" display-message -p '#{pid}-#{start_time}' \; \
+		if-shell -F -t "%$pane" "#{&&:#{==:#{pane_id},%$pane},#{&&:#{==:#{pid}-#{start_time},$server},#{&&:#{==:#{pane_pid},$ppid_},#{==:#{@daneel_moving},$moving}}}}" \
+		"respawn-pane -k -t %$pane$q_" \; \
+		display-message -p -t "%$pane" 'n#{pane_pid}' 2>&1)
 	rc=$?
 	mark_found || return 1
-	[ "$rc" = 0 ] || { printf 'NO refused\n'; exit 0; }
+	newpid=
+	rest=$found_rest
+	while [ -n "$rest" ]; do
+		l=${rest%%"$NL"*}
+		case $rest in *"$NL"*) rest=${rest#*"$NL"} ;; *) rest= ;; esac
+		case $l in n[0-9]*) newpid=${l#n} ;; esac
+	done
+	case $newpid in '' | *[!0-9]*) printf 'NO refused\n'; exit 0 ;; esac
+	if [ "$newpid" = "$ppid_" ]; then
+		end_restore "$sock1" "$sock2" "$pane" "$own"
+		printf 'NO changed\n'
+		exit 0
+	fi
 	end_restore "$sock1" "$sock2" "$pane" "$own"
 	printf 'OK respawned\n'
 	exit 0

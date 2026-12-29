@@ -1235,6 +1235,15 @@ pub fn end_agent(
     }
 }
 
+/// restart-pane's rule for its words, the agent's own: 1 to 16, the first an absolute path (never an option of respawn-pane's), none empty,
+/// none that ends with `;` or holds a line break or a single quote, 4096 bytes at most each. Checked before anything is ended.
+pub fn restart_words_ok(words: &[&str]) -> bool {
+    let bad = |w: &&str| {
+        w.is_empty() || w.ends_with(';') || w.contains(['\n', '\r', '\'']) || w.len() > 4096
+    };
+    !words.is_empty() && words.len() <= 16 && words[0].starts_with('/') && !words.iter().any(bad)
+}
+
 /// Restart in place: `daneel-agent restart-pane SERVER PANE SESSION NONCE WORD...`, the pane end-agent left dead respawned with `words` as its
 /// argv. `Ok(None)`: respawned; `Ok(Some(id))`: the agent's `NO id` (not_ours, not_that_session, running, refused: left). The words' rule is
 /// the agent's, checked here first: 1 to 16, none empty, none that ends with `;` or holds a line break, 4096 bytes at most.
@@ -1247,13 +1256,7 @@ pub fn restart_pane(
     nonce: &str,
     words: &[&str],
 ) -> Result<Option<String>, Error> {
-    let bad =
-        |w: &&str| w.is_empty() || w.ends_with(';') || w.contains(['\n', '\r']) || w.len() > 4096;
-    if !move_words_ok(server, session, nonce)
-        || words.is_empty()
-        || words.len() > 16
-        || words.iter().any(bad)
-    {
+    if !move_words_ok(server, session, nonce) || !restart_words_ok(words) {
         return Err(Error::new(Code::Usage, "not a restart's words"));
     }
     let p = pane.to_string();
