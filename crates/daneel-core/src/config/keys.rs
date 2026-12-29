@@ -44,6 +44,10 @@ pub enum Kind {
     Groups,
     /// The sync program's word for a machine, as its lease line names the holder (`config::valid_holder`).
     Holder,
+    /// A role's mark (`config::valid_mark`): one or two cells.
+    Mark,
+    /// A sentence told to a session (`config::valid_role_text`): 1 to 1000 characters, the review text's rule.
+    Text,
 }
 
 /// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
@@ -135,8 +139,8 @@ const fn key(
 
 use Apply::{Open, Reload, Restart, Tmux};
 use Kind::{
-    Bool, Colour, Conversation, Enum, Groups, Holder, Hours, Int, Keys, Label, Milli, Name, Names,
-    Path, Paths, PrefixKey, Program, Size, Url, Words,
+    Bool, Colour, Conversation, Enum, Groups, Holder, Hours, Int, Keys, Label, Mark, Milli, Name,
+    Names, Path, Paths, PrefixKey, Program, Size, Text, Url, Words,
 };
 use Scope::{Local, Machine, Shared};
 
@@ -808,6 +812,51 @@ pub const ALL: &[Key] = &[
         Local,
         Reload,
         &daneel_i18n::keys::ASKS_PRIVATE_GROUPS,
+    ),
+    key(
+        "roles.<name>.mark",
+        Mark,
+        None,
+        Some(&daneel_i18n::keys::ROLES_NAME_MARK_UNSET),
+        Shared,
+        Reload,
+        &daneel_i18n::keys::ROLES_NAME_MARK,
+    ),
+    key(
+        "roles.<name>.holders",
+        Enum(&["one", "many"]),
+        Some("\"many\""),
+        None,
+        Shared,
+        Reload,
+        &daneel_i18n::keys::ROLES_NAME_HOLDERS,
+    ),
+    key(
+        "roles.<name>.gained",
+        Text,
+        None,
+        Some(&daneel_i18n::keys::ROLES_NAME_GAINED_UNSET),
+        Shared,
+        Reload,
+        &daneel_i18n::keys::ROLES_NAME_GAINED,
+    ),
+    key(
+        "roles.<name>.lost",
+        Text,
+        None,
+        Some(&daneel_i18n::keys::ROLES_NAME_LOST_UNSET),
+        Shared,
+        Reload,
+        &daneel_i18n::keys::ROLES_NAME_LOST,
+    ),
+    key(
+        "roles.<name>.hold",
+        Bool,
+        Some("false"),
+        None,
+        Shared,
+        Reload,
+        &daneel_i18n::keys::ROLES_NAME_HOLD,
     ),
     key(
         "log.level",
@@ -1736,7 +1785,9 @@ mod tests {
                 | Kind::Keys
                 | Kind::Url
                 | Kind::Conversation
-                | Kind::Holder => d.starts_with('"') && d.ends_with('"') && d.len() > 2,
+                | Kind::Holder
+                | Kind::Mark
+                | Kind::Text => d.starts_with('"') && d.ends_with('"') && d.len() > 2,
                 Kind::PrefixKey => crate::keymap::tmux_key(d.trim_matches('"')).is_ok(),
             };
             assert!(ok, "{}: default {d} is not a {:?}", k.name, k.kind);
@@ -1761,6 +1812,7 @@ mod tests {
                 "tailscale",
                 "inbox",
                 "asks",
+                "roles",
                 "log",
                 "stale",
                 "counts",

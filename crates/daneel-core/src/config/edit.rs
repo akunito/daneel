@@ -266,6 +266,8 @@ pub fn typed(key: &str, text: &str) -> Value {
             | Kind::Url
             | Kind::Conversation
             | Kind::Holder
+            | Kind::Mark
+            | Kind::Text
             | Kind::Hours
             | Kind::Colour
             | Kind::Size(..)

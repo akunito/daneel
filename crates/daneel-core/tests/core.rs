@@ -144,6 +144,95 @@ fn private_groups_are_a_setting() {
     assert!(!daneel_core::config::valid_group(&"a".repeat(25)));
 }
 
+/// roles.<name>: a table a role, its name a group name, sorted by name; mark, holders, texts and hold checked, refused never cleaned.
+#[test]
+fn roles_are_a_setting() {
+    use daneel_core::config::{RoleDef, valid_mark, valid_role_text};
+    assert!(cfg("{}").expect("valid").roles.is_empty());
+    let c = cfg(r#"{"roles":{"held":{"mark":"P","hold":true},"lead":{"holders":"one","gained":"You lead now."},"my role":{"mark":"仕"}}}"#)
+        .expect("valid");
+    assert_eq!(
+        c.roles,
+        [
+            RoleDef {
+                name: "held".into(),
+                mark: "P".into(),
+                one: false,
+                gained: None,
+                lost: None,
+                hold: true,
+            },
+            RoleDef {
+                name: "lead".into(),
+                mark: "l".into(),
+                one: true,
+                gained: Some("You lead now.".into()),
+                lost: None,
+                hold: false,
+            },
+            RoleDef {
+                name: "my role".into(),
+                mark: "仕".into(),
+                one: false,
+                gained: None,
+                lost: None,
+                hold: false,
+            },
+        ]
+    );
+    // no text: the fixed sentence, the name in it and nothing else
+    assert_eq!(
+        c.roles[1].lost_text(),
+        "The person took the role lead from this session in Daneel."
+    );
+    assert_eq!(
+        c.roles[0].gained_text(),
+        "The person gave this session the role held in Daneel."
+    );
+    for (bad, path) in [
+        (r##"{"roles":{"a#b":{}}}"##, "roles.\"a#b\""),
+        (r#"{"roles":{" lead":{}}}"#, "roles.\" lead\""),
+        (r#"{"roles":{"lead;":{}}}"#, "roles.\"lead;\""),
+        (
+            r#"{"roles":{"aaaaaaaaaaaaaaaaaaaaaaaaa":{}}}"#,
+            "roles.aaaaaaaaaaaaaaaaaaaaaaaaa",
+        ),
+        (r#"{"roles":{"a":{"mark":"abc"}}}"#, "roles.a.mark"),
+        (r#"{"roles":{"a":{"mark":"仕仕"}}}"#, "roles.a.mark"),
+        (r##"{"roles":{"a":{"mark":"#"}}}"##, "roles.a.mark"),
+        (r#"{"roles":{"a":{"mark":" "}}}"#, "roles.a.mark"),
+        (r#"{"roles":{"a":{"mark":""}}}"#, "roles.a.mark"),
+        (r#"{"roles":{"a":{},"b":{"mark":"a"}}}"#, "roles.b.mark"),
+        (r#"{"roles":{"a":{"holders":"two"}}}"#, "roles.a.holders"),
+        (r#"{"roles":{"a":{"gained":""}}}"#, "roles.a.gained"),
+        (
+            r#"{"roles":{"a":{"gained":"two\nlines"}}}"#,
+            "roles.a.gained",
+        ),
+        (r#"{"roles":{"a":{"lost":" lead"}}}"#, "roles.a.lost"),
+        (r#"{"roles":{"a":{"lost":"a  b"}}}"#, "roles.a.lost"),
+        (
+            r#"{"roles":{"a":{"lost":"zero\u200bwidth"}}}"#,
+            "roles.a.lost",
+        ),
+        (r#"{"roles":{"a":{"hold":"yes"}}}"#, "roles.a.hold"),
+        (r#"{"roles":{"a":{"colour":"red"}}}"#, "roles.a.colour"),
+    ] {
+        let e = cfg(bad).expect_err(bad);
+        assert_eq!(e.path.as_deref(), Some(path), "{bad}: {e:?}");
+    }
+    let many: String = (0..17)
+        .map(|i| format!(r#""r{i:02}":{{"mark":"{}"}}"#, char::from(b'A' + i)))
+        .collect::<Vec<_>>()
+        .join(",");
+    assert!(
+        cfg(&format!(r#"{{"roles":{{{many}}}}}"#)).is_err(),
+        "17 roles"
+    );
+    assert!(valid_mark("C") && valid_mark("C1") && valid_mark("★") && !valid_mark("C12"));
+    assert!(valid_role_text(&"a".repeat(1000)) && !valid_role_text(&"a".repeat(1001)));
+}
+
 /// notify.toast.*_s (board 23): board 23's times by default, seconds that need not be whole, 0.5 to 10.
 #[test]
 fn toast_times_are_settings() {
@@ -343,8 +432,17 @@ fn the_defaults_are_these() {
             continue;
         };
         let key = k.name.replace("<name>", "host-a");
+        // a key of roles.<name> makes the role: the base then has it, with nothing set
+        let (start, base) = if key.starts_with("roles.") {
+            (
+                "[hosts.host-a]\n[roles.host-a]\n",
+                cfg(r#"{"hosts":{"host-a":{}},"roles":{"host-a":{}}}"#).expect("valid"),
+            )
+        } else {
+            ("[hosts.host-a]\n", base.clone())
+        };
         let text = daneel_toml::set(
-            "[hosts.host-a]\n",
+            start,
             &key.split('.').collect::<Vec<_>>(),
             &daneel_toml::parse_value(value).expect("a value"),
         )

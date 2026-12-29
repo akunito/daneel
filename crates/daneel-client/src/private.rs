@@ -534,7 +534,7 @@ pub(crate) fn group_private(groups: &[String], group: Option<&str>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn pane(window: u32, pane_id: u32, claude: &str, opencode: &str) -> Pane {

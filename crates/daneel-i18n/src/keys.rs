@@ -178,6 +178,22 @@ crate::texts! {
     ASKS_REVIEWER_UNSET = "none: no review is kept";
     /// settings: the groups whose panes' asks the reviewer does not see (daneel asks says only how many)
     ASKS_PRIVATE_GROUPS = "the groups (as daneel group names them) whose panes' asks the reviewer, and a caller outside tmux, does not see: daneel asks says only how many; a tab is made private by its menu too";
+    /// settings, roles: the role's mark on the pill and the panel's row
+    ROLES_NAME_MARK = "the role's mark on the pill and on the panel's row: one or two cells, printable, no blank, # or %";
+    /// settings: what an unset roles.<name>.mark amounts to
+    ROLES_NAME_MARK_UNSET = "the name's first character";
+    /// settings, roles: one holder over every machine, or many
+    ROLES_NAME_HOLDERS = "one: a single session holds it over every machine, the newest assignment wins; many: any number of sessions";
+    /// settings, roles: what the session is told at its next prompt when it gets the role
+    ROLES_NAME_GAINED = "what the session is told at its next prompt when it gets the role (this machine's own text, never sent to another machine)";
+    /// settings: what an unset roles.<name>.gained amounts to
+    ROLES_NAME_GAINED_UNSET = "The person gave this session the role NAME in Daneel.";
+    /// settings, roles: what the session is told at its next prompt when the role is taken from it
+    ROLES_NAME_LOST = "what the session is told at its next prompt when the role is taken from it (this machine's own text)";
+    /// settings: what an unset roles.<name>.lost amounts to
+    ROLES_NAME_LOST_UNSET = "The person took the role NAME from this session in Daneel.";
+    /// settings, roles: true: while on, the session gets only what a person types
+    ROLES_NAME_HOLD = "true: while the role is on, Daneel types nothing into the session and its prompt hook refuses every prompt no person typed (other sessions' messages, scheduled prompts, task notifications)";
     /// settings, log: how much the service logs
     LOG_LEVEL = "how much the service logs", "cuánto registra el servicio", "jak dużo loguje usługa";
     /// settings, stale: a host silent this long is off (·); until then what it said holds (◐)

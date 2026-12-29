@@ -95,6 +95,11 @@ usage: daneel [--json] [--config FILE] COMMAND
                           (none: toggle). on from anyone; off and toggle only from a shell's pane of this machine, else exit 7.
                           private list: every mark, as private off MARK takes it (a shell's pane only; a conversation's mark ends
                           after 90 days unseen). asks.private_groups: by group
+  role [list]             who holds each role of roles.<name> (--json too), from the running service; from anyone
+  role HOST SERVER PANE ROLE on|off  that pane's conversation gets the role, or loses it; kept by conversation (a restart of
+                          Daneel, tmux or the session keeps it) and put on the pane (@daneel_roles: names, on or off, stamps). A role
+                          of one holder ends the older holder. role @WINDOW ROLE on|off: that tab's active pane (the tab menu). From a
+                          shell's pane of this machine or none (the menu), never an agent's: exit 7
   review HOST PANE TEXT   a note on that open ask (PANE as asks says it), shown beside it in asks and the panel, from the pane of the
                           conversation asks.reviewer names only; at most 200 characters, no control or invisible one; it ends with its ask.
                           Never an answer: it goes to no pane. Exit 5 not the reviewer, 6 no such open ask
@@ -763,6 +768,16 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["private", window, how @ ("on" | "off")] => private_tab(a, window, how),
         #[cfg(feature = "client")]
         ["private", window] => private_tab(a, window, "toggle"),
+        #[cfg(feature = "client")]
+        ["role"] | ["role", "list"] => role_list(a),
+        #[cfg(feature = "client")]
+        ["role", host, server, pane, role, how @ ("on" | "off")] => {
+            role_pane(a, host, server, pane, role, *how == "on")
+        }
+        #[cfg(feature = "client")]
+        ["role", window, role, how @ ("on" | "off")] if window.starts_with('@') => {
+            role_tab(a, window, role, *how == "on")
+        }
         #[cfg(feature = "client")]
         ["client", "reload"] => client_reload(a),
         #[cfg(feature = "client")]
@@ -2859,6 +2874,8 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::Names => "a list of hosts.<name>, each once · ".to_owned(),
         Kind::Conversation => "a conversation id or none · ".to_owned(),
         Kind::Groups => "a list of group names, each once · ".to_owned(),
+        Kind::Mark => "one or two cells, printable, no blank, # or % · ".to_owned(),
+        Kind::Text => "1 to 1000 characters, one line · ".to_owned(),
         Kind::Holder => {
             "1 to 32 of A-Z, a-z, 0-9, _ and -, the sync program's word for that machine · "
                 .to_owned()
@@ -3861,6 +3878,147 @@ fn private_forget(a: &Args, mark: &str) -> Result<Output, Error> {
     Ok(Output::ok(
         format!("{mark} taken off\n"),
         Value::object([("mark", Value::from(mark)), ("private", Value::from("off"))]),
+    ))
+}
+
+/// `daneel role`: each configured role, its mark, and who holds it (newest first), as the running service knows it.
+#[cfg(feature = "client")]
+fn role_list(a: &Args) -> Result<Output, Error> {
+    let c = load(a)?;
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let held = daneel_client::role_list_now(&c, &runtime)?;
+    let mut text = String::new();
+    let mut roles = Vec::with_capacity(c.roles.len());
+    for d in &c.roles {
+        let mine: Vec<&daneel_client::Holder> = held.iter().filter(|h| h.role == d.name).collect();
+        let kind = if d.one { "one holder" } else { "many" };
+        if mine.is_empty() {
+            text.push_str(&format!("{} ({}, {kind}): nobody\n", d.name, d.mark));
+        }
+        for h in &mine {
+            let at = h.at.as_ref().map_or_else(
+                || "not shown by any poll".to_owned(),
+                |(host, server, pane)| format!("{host} {server} {pane}"),
+            );
+            text.push_str(&format!(
+                "{} ({}, {kind}): {} {at}\n",
+                d.name, d.mark, h.conversation
+            ));
+        }
+        let json: Vec<Value> = mine
+            .iter()
+            .map(|h| {
+                let (host, server, pane) = h.at.as_ref().map_or(
+                    (Value::Null, Value::Null, Value::Null),
+                    |(host, server, pane)| {
+                        (
+                            Value::from(host.as_str()),
+                            Value::from(server.as_str()),
+                            Value::Int(i64::from(*pane)),
+                        )
+                    },
+                );
+                Value::object([
+                    ("conversation", Value::from(h.conversation.as_str())),
+                    ("since_ms", Value::Int(h.since as i64)),
+                    ("host", host),
+                    ("server", server),
+                    ("pane", pane),
+                ])
+            })
+            .collect();
+        roles.push(Value::object([
+            ("role", Value::from(d.name.as_str())),
+            ("mark", Value::from(d.mark.as_str())),
+            ("holders", Value::from(if d.one { "one" } else { "many" })),
+            ("hold", Value::Bool(d.hold)),
+            ("held_by", Value::from(json)),
+        ]));
+    }
+    Ok(Output::ok(
+        text,
+        Value::object([("roles", Value::from(roles))]),
+    ))
+}
+
+/// `daneel role HOST SERVER PANE ROLE on|off`.
+#[cfg(feature = "client")]
+fn role_pane(
+    a: &Args,
+    host: &str,
+    server: &str,
+    pane: &str,
+    role: &str,
+    on: bool,
+) -> Result<Output, Error> {
+    let c = load(a)?;
+    if !c.enabled_hosts().any(|h| h.name == host) {
+        return Err(usage(format!("no host {host:?} in the configuration")));
+    }
+    server_id(server)?;
+    let pane = pane_number(pane)?;
+    role_set(&c, host, server, pane, role, on)
+}
+
+/// `daneel role @WINDOW ROLE on|off`: the pane that tab shows (tab_pane), as the tab menu's Role ▸ sends it; said as a toast to the client
+/// that chose it, its machine's label first, as `daneel private @WINDOW` does.
+#[cfg(feature = "client")]
+fn role_tab(a: &Args, window: &str, role: &str, on: bool) -> Result<Output, Error> {
+    let c = load(a)?;
+    let done = daneel_client::own::tab_pane(&c, window)
+        .map_err(usage)
+        .and_then(|(name, server, pane)| {
+            let machine = c
+                .enabled_hosts()
+                .find(|h| h.name == name)
+                .map_or(name.as_str(), |h| h.label());
+            role_set(&c, &name, &server, pane, role, on).map(|out| {
+                let said = if on { "role on" } else { "role off" };
+                (out, format!("{machine} · {role} · {said}"))
+            })
+        });
+    if let Some(client) = daneel_client::own::whose(&c) {
+        use daneel_client::toast::Kind;
+        let (kind, said) = match &done {
+            Ok((_, said)) => (Kind::Result, said.as_str()),
+            Err(e) => (Kind::Failure, e.message.as_str()),
+        };
+        daneel_client::own::tell(&c, &client, kind, "role", said);
+    }
+    done.map(|(out, _)| out)
+}
+
+/// What `daneel role` asks the running service, as the caller (`$TMUX`, `$TMUX_PANE`).
+#[cfg(feature = "client")]
+fn role_set(
+    c: &config::Config,
+    host: &str,
+    server: &str,
+    pane: u32,
+    role: &str,
+    on: bool,
+) -> Result<Output, Error> {
+    if !c.roles.iter().any(|d| d.name == role) {
+        return Err(usage(format!(
+            "no role {role:?} in the configuration (roles.<name>)"
+        )));
+    }
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let var = |k: &str| std::env::var(k).ok();
+    let caller = daneel_client::role_caller(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
+    daneel_client::role_now(c, &runtime, caller, (host, server, pane), role, on)?;
+    let word = if on { "on" } else { "off" };
+    Ok(Output::ok(
+        format!("{host} {server} {pane} {role} {word}\n"),
+        Value::object([
+            ("host", Value::from(host)),
+            ("server", Value::from(server)),
+            ("pane", Value::Int(i64::from(pane))),
+            ("role", Value::from(role)),
+            ("on", Value::Bool(on)),
+        ]),
     ))
 }
 

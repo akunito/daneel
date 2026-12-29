@@ -39,6 +39,8 @@ pub struct Config {
     /// `asks.private_groups`: the groups (`@daneel_group`) whose panes' asks are withheld from the reviewer and from a caller that cannot say
     /// which pane it is; a pane can be private by a mark too (the service's state file). Each once, by `valid_group`.
     pub asks_private_groups: Vec<String>,
+    /// `roles.<name>`: the roles a session may be given, sorted by name; at most ROLES_MOST.
+    pub roles: Vec<RoleDef>,
     pub log_level: Level,
     /// The local tmux server's socket; where tmux would look when unset.
     pub tmux_socket: Option<String>,
@@ -628,6 +630,8 @@ fn build(tree: &Value) -> Result<Config, Error> {
         Some(v) => return Err(wrong(&a.at("private_groups"), "a list of group names", v)),
     };
 
+    let roles = roles(&t.table("roles")?)?;
+
     let l = t.table("log")?;
     l.only(&keys::under("log"))?;
     let log_level = match l.str("level")? {
@@ -1011,6 +1015,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         inbox,
         asks_reviewer,
         asks_private_groups,
+        roles,
         log_level,
         tmux_socket,
         tmux_push,
@@ -1258,6 +1263,166 @@ pub fn valid_label(s: &str) -> bool {
     (1..=12).contains(&cols)
         && !s.starts_with(char::is_whitespace)
         && !s.ends_with(char::is_whitespace)
+}
+
+/// A role of `roles.<name>`: its name is the table's key (`valid_group`'s rule), and only the name, on or off and a stamp ever
+/// cross the wire or sit on a pane: the texts are this machine's own, told to a session by its own prompt hook.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RoleDef {
+    pub name: String,
+    /// `roles.<name>.mark`: one or two cells (`valid_mark`); unset, the name's first character.
+    pub mark: String,
+    /// `roles.<name>.holders = "one"`: a single session holds it over every machine.
+    pub one: bool,
+    /// `roles.<name>.gained`; none: `role_gained`'s sentence.
+    pub gained: Option<String>,
+    /// `roles.<name>.lost`; none: `role_lost`'s sentence.
+    pub lost: Option<String>,
+    /// `roles.<name>.hold`: Daneel types nothing into the session and its hook lets only a person's prompt through.
+    pub hold: bool,
+}
+
+/// Roles at most: each is a menu line and a pass over every pane's roles.
+pub const ROLES_MOST: usize = 16;
+/// A role's text at most, in characters.
+pub const ROLE_TEXT_MOST: usize = 1000;
+
+impl RoleDef {
+    /// What the session is told when it gets the role.
+    pub fn gained_text(&self) -> String {
+        self.gained
+            .clone()
+            .unwrap_or_else(|| role_gained(&self.name))
+    }
+
+    /// What the session is told when the role is taken from it.
+    pub fn lost_text(&self) -> String {
+        self.lost.clone().unwrap_or_else(|| role_lost(&self.name))
+    }
+}
+
+/// The sentence for a role this machine has no text of: never a text from the wire or a pane.
+pub fn role_gained(name: &str) -> String {
+    format!("The person gave this session the role {name} in Daneel.")
+}
+
+/// The sentence for a role taken off that this machine has no text of.
+pub fn role_lost(name: &str) -> String {
+    format!("The person took the role {name} from this session in Daneel.")
+}
+
+fn roles(r: &Table) -> Result<Vec<RoleDef>, Error> {
+    let mut out: Vec<RoleDef> = Vec::with_capacity(r.entries.len());
+    for (name, v) in r.entries {
+        let path = key_text(&["roles", name]);
+        if !valid_role_name(name) {
+            return Err(invalid(
+                &path,
+                "a role's name is a group name that does not end with ;: 1 to 24 characters, no blank at an end, no control or invisible character, # or %",
+            ));
+        }
+        let t = Table::new(v, &path)?;
+        t.only(&keys::under("roles.<name>"))?;
+        let mark = match t.str("mark")? {
+            Some(m) if valid_mark(m) => m.to_owned(),
+            Some(_) => {
+                return Err(invalid(
+                    &format!("{path}.mark"),
+                    "must be one or two cells, printable, no blank, # or %",
+                ));
+            }
+            // the name's first character, where that is a mark by itself
+            None => match name.chars().next().map(String::from) {
+                Some(m) if valid_mark(&m) => m,
+                _ => {
+                    return Err(invalid(
+                        &format!("{path}.mark"),
+                        "is needed: the name's first character is no mark by itself",
+                    ));
+                }
+            },
+        };
+        let one = match t.str("holders")? {
+            None | Some("many") => false,
+            Some("one") => true,
+            Some(_) => return Err(invalid(&format!("{path}.holders"), "must be one or many")),
+        };
+        let text = |k: &str| -> Result<Option<String>, Error> {
+            match t.str(k)? {
+                None => Ok(None),
+                Some(x) if valid_role_text(x) => Ok(Some(x.to_owned())),
+                Some(_) => Err(invalid(
+                    &format!("{path}.{k}"),
+                    "must be 1 to 1000 characters on one line: no control, format or invisible character, no blank at an end, no two spaces in a row",
+                )),
+            }
+        };
+        let gained = text("gained")?;
+        let lost = text("lost")?;
+        let hold = t.bool("hold")?.unwrap_or(false);
+        if out.iter().any(|o| o.mark == mark) {
+            return Err(invalid(
+                &format!("{path}.mark"),
+                "is another role's mark too",
+            ));
+        }
+        out.push(RoleDef {
+            name: name.clone(),
+            mark,
+            one,
+            gained,
+            lost,
+            hold,
+        });
+    }
+    if out.len() > ROLES_MOST {
+        return Err(invalid("roles", "has more than 16 roles"));
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// A role's name: a group name (`valid_group`) that does not end with `;`. Measured on tmux 3.8a: an argv word that ends with `;` is a command
+/// separator, `set-option -p -t m:0 @x 'c:a%1+evil;'` stored `c:a%1+evil` and ended the command there (`\;` keeps a `;`); a pane's
+/// `@daneel_roles` ends with its last role's name.
+pub fn valid_role_name(name: &str) -> bool {
+    valid_group(name) && !name.ends_with(';')
+}
+
+/// A role's mark: one or two cells (a character from U+1100 on counts two, as `valid_label`), printable, no blank, `#` or `%`.
+pub fn valid_mark(s: &str) -> bool {
+    let mut cols = 0;
+    for c in s.chars() {
+        if c.is_control() || c.is_whitespace() || unseen(c) || matches!(c, '#' | '%') {
+            return false;
+        }
+        cols += if c < '\u{1100}' { 1 } else { 2 };
+    }
+    (1..=2).contains(&cols)
+}
+
+/// A role's text (gained, lost): 1 to ROLE_TEXT_MOST characters by the review text's rule (daneel_proto's `order::text_rule`, no blank at an
+/// end, no space but U+0020 and never two in a row, no filler that draws as nothing). Refused, never cleaned.
+pub fn valid_role_text(s: &str) -> bool {
+    let n = s.chars().count();
+    (1..=ROLE_TEXT_MOST).contains(&n)
+        && daneel_proto::order::text_rule(s, true)
+        && !s.starts_with(char::is_whitespace)
+        && !s.ends_with(char::is_whitespace)
+        && !s.contains("  ")
+        && !s.chars().any(|c| {
+            (c.is_whitespace() && c != ' ')
+                || matches!(
+                    c,
+                    '\u{34f}'
+                        | '\u{115f}'
+                        | '\u{1160}'
+                        | '\u{3164}'
+                        | '\u{ffa0}'
+                        | '\u{17b4}'
+                        | '\u{17b5}'
+                )
+        })
 }
 
 /// The one rule for a group's name (`@daneel_group`, `daneel group`, asks.private_groups). No `#` (a format) and no `%` (strftime, where the

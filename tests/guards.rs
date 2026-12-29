@@ -1569,6 +1569,143 @@ fn reads_only(body: &str) -> Result<(), String> {
     }
 }
 
+/// Roles (roles.rs, the service's role_in, role_list, see_roles, save_roles, write_roles, role_caller, role_now, role_list_now, role_refused, the CLI's role_list,
+/// role_pane, role_set, role_tab) never type, paste or send into a pane: roles.rs runs nothing at all, and the one function that writes a
+/// pane, `roles_onto_panes`, calls the local tmux once with `set-option` and its flags as its only words (its value one word of the argv). A
+/// planted line that types into a pane is found, in each of them.
+#[test]
+fn roles_never_type_into_a_pane() {
+    let repo = PathBuf::from(REPO);
+    let read = |f: &str| std::fs::read_to_string(repo.join(f)).expect(f);
+    let roles = read("crates/daneel-client/src/roles.rs");
+    assert!(
+        roles.contains("pub(crate) fn merge("),
+        "not the roles' file"
+    );
+    let service = read("crates/daneel-client/src/service.rs");
+    let cli = read("crates/daneel-cli/src/main.rs");
+    let mut scanned = vec![("roles.rs", roles.clone())];
+    for (file, text, name) in [
+        ("service.rs", &service, "role_in"),
+        ("service.rs", &service, "role_list"),
+        ("service.rs", &service, "see_roles"),
+        ("service.rs", &service, "save_roles"),
+        ("service.rs", &service, "role_now"),
+        ("service.rs", &service, "role_list_now"),
+        ("service.rs", &service, "role_refused"),
+        ("service.rs", &service, "write_roles"),
+        ("service.rs", &service, "role_caller"),
+        ("main.rs", &cli, "role_list"),
+        ("main.rs", &cli, "role_pane"),
+        ("main.rs", &cli, "role_set"),
+    ] {
+        let body = fn_body(text, name);
+        assert!(body.lines().count() > 4, "{file}: no fn {name}: {body:?}");
+        assert!(
+            next_is_an_item(text, body),
+            "{file}: fn {name} cut early: {body}"
+        );
+        scanned.push((name, body.to_owned()));
+    }
+    // the tab menu's arm reads the tab and tells the client, as private_tab does: those three calls let through
+    let let_through = |body: &str| {
+        let mut b = body.to_owned();
+        for allowed in [
+            "daneel_client::own::tab_pane(",
+            "daneel_client::own::whose(",
+            "daneel_client::own::tell(",
+        ] {
+            b = b.replace(allowed, "");
+        }
+        b
+    };
+    let tab = fn_body(&cli, "role_tab");
+    assert!(
+        tab.lines().count() > 5 && next_is_an_item(&cli, tab),
+        "main.rs: fn role_tab: {tab:?}"
+    );
+    scanned.push(("role_tab", let_through(tab)));
+    let found: Vec<String> = scanned
+        .iter()
+        .flat_map(|(what, text)| {
+            pane_writes(text)
+                .into_iter()
+                .map(move |l| format!("{what}: {l}"))
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "the roles name what acts on a pane: {found:#?}"
+    );
+    // the writer: one call of the local tmux, and only set-option's words in its string literals
+    let onto = fn_body(&service, "roles_onto_panes");
+    assert!(
+        onto.lines().count() > 5 && next_is_an_item(&service, onto),
+        "service.rs: fn roles_onto_panes: {onto:?}"
+    );
+    let call = format!(
+        "{}::local_{}(config, &args, ",
+        ["daneel_", "transport"].concat(),
+        ["tm", "ux"].concat()
+    );
+    let writer = |body: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        if body.matches(call.as_str()).count() != 1 {
+            out.push(format!("not one call of the local terminal server: {body}"));
+        }
+        out.extend(pane_writes(&body.replace(call.as_str(), "")));
+        let mut rest = body;
+        while let Some(a) = rest.find('"') {
+            let Some(b) = rest[a + 1..].find('"') else {
+                break;
+            };
+            let literal = &rest[a + 1..a + 1 + b];
+            if !["set-option", "-p", "-pu", "-t", ";", "%{p}"].contains(&literal) {
+                out.push(format!("a word that is not set-option's: {literal:?}"));
+            }
+            rest = &rest[a + b + 2..];
+        }
+        out
+    };
+    assert_eq!(writer(onto), Vec::<String>::new());
+    // planted: another command's word, a second call, and a paste, are each found
+    for planted in [
+        onto.replacen(
+            "\"set-option\", \"-p\"",
+            &format!("\"{}\", \"-l\"", ["sen", "d-keys"].concat()),
+            1,
+        ),
+        onto.replacen(
+            "    if panes.is_empty()",
+            &format!("    {call}&[], d);\n    if panes.is_empty()"),
+            1,
+        ),
+        onto.replacen(
+            "    if panes.is_empty()",
+            &format!(
+                "    crate::own::{}to(config, p, v);\n    if panes.is_empty()",
+                ["pas", "te_"].concat()
+            ),
+            1,
+        ),
+    ] {
+        assert_ne!(planted, onto);
+        assert!(!writer(&planted).is_empty(), "{planted}");
+    }
+    let planted = format!(
+        "fn role_in(\n    x,\n) {{\n    run(&[\"{}\", p, \"y\"]);\n    \"ok on\"\n}}\n\nfn after() {{}}\n",
+        ["sen", "d-keys"].concat()
+    );
+    let body = fn_body(&planted, "role_in");
+    assert!(next_is_an_item(&planted, body));
+    assert_eq!(pane_writes(body).len(), 1, "{body}");
+    let planted = format!(
+        "{tab}\n    daneel_client::own::{}to(&c, p, t);",
+        ["pas", "te_"].concat()
+    );
+    assert_eq!(pane_writes(&let_through(&planted)).len(), 1, "{planted}");
+}
+
 /// The ask inbox only watches (the hard limit of the feature): no agent answers another's prompt through it. Its own file names nothing
 /// that would act on a pane, and neither do the service's `keep_asks` nor the CLI's `asks` and `wait`; nor the review's path: the service's
 /// `review_in` and `review_now`, the CLI's `review` (a review is kept in the inbox's memory and file, and reaches no pane). Negative: each

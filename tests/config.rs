@@ -691,7 +691,11 @@ fn the_documented_keys_are_these() {
     }
     tables.sort();
     tables.dedup();
-    for t in tables.iter().filter(|t| **t != ["hosts"]) {
+    // under hosts and roles a key is a name of its own (a host, a role)
+    for t in tables
+        .iter()
+        .filter(|t| **t != ["hosts"] && **t != ["roles"])
+    {
         let mut tree = r#"{"zz":1}"#.to_owned();
         for k in t.iter().rev() {
             tree = format!(r#"{{"{}":{tree}}}"#, k.replace("<name>", "host-a"));
