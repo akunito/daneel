@@ -1241,7 +1241,8 @@ pub fn restart_words_ok(words: &[&str]) -> bool {
     let bad = |w: &&str| {
         w.is_empty() || w.ends_with(';') || w.contains(['\n', '\r', '\'', '#']) || w.len() > 4096
     };
-    // tmux's command message holds about 16 KiB: past it the respawn would be refused only after the TERM
+    // past tmux's limit the respawn would be refused only after the TERM: on 3.8a a respawn-pane with one word of 16000 bytes is taken, one of
+    // 17000 says `command too long` (measured 2026-12-29); 8192 for all the words, each with its quotes and space
     !words.is_empty()
         && words.len() <= 16
         && words[0].starts_with('/')
@@ -1251,7 +1252,7 @@ pub fn restart_words_ok(words: &[&str]) -> bool {
 
 /// Restart in place: `daneel-agent restart-pane SERVER PANE SESSION NONCE WORD...`, the pane end-agent left dead respawned with `words` as its
 /// argv. `Ok(None)`: respawned; `Ok(Some(id))`: the agent's `NO id` (not_ours, not_that_session, running, changed, refused: left). The words'
-/// rule is `restart_words_ok`, checked here first.
+/// rule is `restart_words_ok` (with their total), checked here first.
 pub fn restart_pane(
     config: &Config,
     host: &Host,

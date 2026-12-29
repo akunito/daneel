@@ -2626,7 +2626,7 @@ fn asker_place(
             "list-panes",
             "-a",
             "-F",
-            "#{pid} #{pane_pid} #{pane_id} #{pane_tty}",
+            "#{pid} #{pane_pid} #{pane_id} #{pane_tty} #{pane_dead}",
         ],
         Duration::from_secs(2),
     ) else {
@@ -2640,6 +2640,10 @@ fn asker_place(
             let first = w.next()?.parse().ok()?;
             let pane = w.next()?.strip_prefix('%')?.parse().ok()?;
             let tty = w.next().unwrap_or("");
+            // a dead pane keeps its first process's pid in the list, which another process may have now
+            if w.next() == Some("1") {
+                return None;
+            }
             Some((
                 server,
                 first,

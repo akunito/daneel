@@ -112,9 +112,20 @@ impl Lab {
             By::Menu(_) => {
                 self.h.tmux("host-c", &["run-shell", "-b", &cmd]);
             }
+            // the command waits until the job that started it is gone, so that its parent is no longer a job of the server when it asks (a
+            // race under load otherwise: the re-audit); the pane's orphan below has the pane's terminal either way
             By::Gone(_) => {
-                self.h
-                    .tmux("host-c", &["run-shell", "-b", &format!("( ( {cmd} ) & )")]);
+                let script = self.h.path(&format!("as-{n}.sh"));
+                std::fs::write(
+                    &script,
+                    format!("while kill -0 \"$1\" 2>/dev/null; do sleep 0.05; done\n{cmd}\n"),
+                )
+                .expect("write");
+                let job = format!(
+                    "sh -c 'sh \"$0\" $$ & exit 0' {}",
+                    q(&script.to_string_lossy())
+                );
+                self.h.tmux("host-c", &["run-shell", "-b", &job]);
             }
             // typed in the pane (its process respawned: the pane keeps its id and options); orphaned: left by its parents at once, as `(cmd &)`
             By::Pane(pane, _, orphan) => {

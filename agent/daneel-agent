@@ -2115,8 +2115,9 @@ unmark_moved_on() {
 # conversation again in the same pane, with WORD... as its argv (no shell between them; the first an absolute path, so never an option of
 # respawn-pane's; none with a line break, a single quote or a `#` (whether if-shell expands formats in its command is not measured), or
 # ending with `;`), only where the mark is that restart's and the session id
-# empty or that id. A dead pane: respawn-pane without -k, which tmux refuses for a pane that runs (one brought back meanwhile is never
-# replaced). A pane whose shell outlived its Claude (a tab's `zsh -l -i -c 'claude; exec zsh -l'`, and what a restart leaves: the audit's
+# empty or that id. A dead pane: respawn-pane without -k, which tmux refuses for a pane that runs (one brought back meanwhile is not
+# replaced by this call; the restart asks again for 5 s on `running`, and a pane brought back to an idle shell under the same mark is then
+# respawned by the rule below). A pane whose shell outlived its Claude (a tab's `zsh -l -i -c 'claude; exec zsh -l'`, and what a restart leaves: the audit's
 # H2): only that shell, idle (no process under it, as close-moved's rule) and nobody at it (end-agent's rule), respawned with -k in the call
 # that checks the mark and the shell's pid again. Then the mark goes and remain-on-exit is the pane's own again. `OK respawned`, `NO not_ours`
 # (another mark or none: left), `NO not_that_session`, `NO running` (anything else runs there: left, its mark given back), `NO changed`

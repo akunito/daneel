@@ -75,13 +75,16 @@ in
           tmux
           pkgs.openssh
           pkgs.coreutils
+          # ps: who asks the service (its terminal), restart in place's look at the flags its Claude was given, the agent's count of an idle
+          # shell's children; without it each fails closed (a menu's Role refused, every restart "restarted, but")
+          pkgs.procps
         ]
         # board 47's desktop notification: notify-send shows it, busctl closes it (from the same nixpkgs; Linux only)
         ++ lib.optionals pkgs.stdenv.isLinux [
           pkgs.libnotify
           pkgs.systemd
         ];
-        defaultText = lib.literalMD "tmux, OpenSSH and coreutils; on Linux libnotify and systemd (notify-send, busctl)";
+        defaultText = lib.literalMD "tmux, OpenSSH, coreutils and procps; on Linux libnotify and systemd (notify-send, busctl)";
         description = "Programs the service can run. A ProxyCommand of the ssh configuration may need more.";
       };
     };
