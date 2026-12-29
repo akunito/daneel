@@ -1908,7 +1908,7 @@ end_on() {
 		t=${t%%:*}
 		case $m_nonce in '' | *[!0-9a-z]*) printf 'NO moving\n'; exit 0 ;; esac
 		[ ${#m_nonce} -ge 8 ] && [ ${#m_nonce} -le 32 ] || { printf 'NO moving\n'; exit 0; }
-		case $t in '' | *[!0-9]*) printf 'NO moving\n'; exit 0 ;; esac
+		case $t in '' | 0* | *[!0-9]*) printf 'NO moving\n'; exit 0 ;; esac
 		[ ${#t} -le 12 ] && [ $((now - t)) -gt 300 ] || { printf 'NO moving\n'; exit 0; }
 		own=${moving#*:*:}
 		case $own in on | off | failed | key | failed-key) ;; -) own= ;; *) printf 'NO moving\n'; exit 0 ;; esac
@@ -2398,18 +2398,19 @@ prompt_hook_verb() {
 		# the prompt's first 2000 characters as one JSON string: nothing of it can break a line here
 		# a Stop's record (restart in place), checked here and not by a shell pattern (busybox's took `[!…[\]-]` for no class: audit): each
 		# word 1 to 64 of A-Z a-z 0-9 . _ - [ ], the counts those of lists, the window a whole number; anything else, and anything missing, is
-		# `-`, no record. The prompt's id the same. jq failing (not JSON) leaves no record either.
-		ph_got=$(printf '%s' "$ph_in" | jq -r 'def w: type == "string" and test("^[A-Za-z0-9._\\[\\]-]{1,64}$");
+		# `-`, no record (`\z`, not `$`: jq's `$` also takes a word before a final newline, measured). The prompt's id the same. jq failing
+		# (not JSON) leaves no record either.
+		ph_got=$(printf '%s' "$ph_in" | jq -r 'def w: type == "string" and test("^[A-Za-z0-9._\\[\\]-]{1,64}\\z");
 			def ws: if w then . else null end;
 			def list: if type == "array" then length else null end;
 			(if type == "object" then . else {} end) as $p
 			| [($p.prompt_id | ws), ($p.model | ws), ($p.effort | if type == "object" then .level else null end | ws), ($p.permission_mode | ws),
 				($p.background_tasks | list), ($p.session_crons | list),
 				($p.context_window | if type == "object" then .context_window_size else null end
-					| if type == "number" and . >= 0 and . == floor then . else null end)] as $r
-			| [($p.hook_event_name | if type == "string" and test("^[A-Za-z]{1,32}$") then . else "" end),
-				($p.session_id | if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$") then . else "" end),
-				($p.source | if type == "string" and test("^[a-z]{1,16}$") then . else "" end), ($p.prompt_id | ws) // "-",
+					| if type == "number" and (tostring | test("^[0-9]{1,12}\\z")) then . else null end)] as $r
+			| [($p.hook_event_name | if type == "string" and test("^[A-Za-z]{1,32}\\z") then . else "" end),
+				($p.session_id | if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\\z") then . else "" end),
+				($p.source | if type == "string" and test("^[a-z]{1,16}\\z") then . else "" end), ($p.prompt_id | ws) // "-",
 				(if ($r | all(. != null)) then ($r | map(tostring) | join(" ")) else "-" end),
 				(($p.prompt // "") | tostring | .[0:2000] | tojson)] | map(tostring) | join("\u001f")' 2>/dev/null) ||
 			{
@@ -2446,6 +2447,8 @@ prompt_hook_verb() {
 		case $ph_session in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*) exit 1 ;; esac
 		[ ${#ph_session} -le 64 ]
 	); then
+		# a turn's end with no session to bind it to leaves no record of before either
+		[ "$ph_event" != Stop ] || tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_stop >/dev/null
 		exit 0
 	fi
 	if [ "$ph_event" = SessionStart ]; then

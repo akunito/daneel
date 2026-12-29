@@ -5203,7 +5203,8 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
         format!("oth:{}:off", now - 301),
         format!("OTHER001:{}:off", now - 301),
         "other001:x1:off".to_owned(),
-        "other001:9999999999999999:off".to_owned(),
+        "other001:18446744073709551916:off".to_owned(),
+        format!("other001:0{}:off", now - 301),
     ] {
         s.ok(&[
             "set-option",
@@ -5303,13 +5304,13 @@ fn move_works_counts_what_ends_with_claude_and_a_new_one_refuses_the_end() {
     let stand = daneel_lab::as_agent_in(
         &dir,
         &format!(
-            "cd '{}'; k=; trap 'kill $k; exit 0' TERM; sleep 600 & k=$!\n\
+            "cd '{}'; k=; trap 'kill $k; exit 0' TERM; sleep 600 & k=$!; mkfifo idle; exec 9<>idle\n\
              while :; do\n\
              if [ -e work ]; then set -m; sleep 600 >tasks/b$RANDOM.output & set +m; k=\"$k $!\"; last=$!; rm work; fi\n\
              if [ -e argv ]; then set -m; sh -c 'while :; do sleep 0.2; done' /x/shell-snapshots/snapshot-1.sh >/dev/null & set +m; k=\"$k $!\"; last=$!; rm argv; fi\n\
              if [ -e hook ]; then set -m; sleep 600 >/dev/null & set +m; k=\"$k $!\"; last=$!; rm hook; fi\n\
              if [ -e less ]; then kill $last; wait $last; rm less; fi\n\
-             sleep 0.05; done 2>/dev/null",
+             read -r -t 0.05 -u 9 _; done 2>/dev/null",
             dir.display()
         ),
     );
@@ -5612,7 +5613,7 @@ fn the_moves_guards_refuse_someone_at_it_two_claudes_and_a_busy_shell() {
     std::fs::write(
         &inner,
         format!(
-            "#!/bin/sh\ntrap 'echo term > \"{}\"; exit 0' TERM\nwhile :; do sleep 0.1; done\n",
+            "#!/bin/sh\nsleep 3600 &\nz=$!\ntrap 'echo term > \"{}\"; kill $z; exit 0' TERM\nwhile :; do wait $z; done\n",
             got.display()
         ),
     )
@@ -6290,11 +6291,12 @@ fn prompt_hook_records_a_stop_for_restart() {
         ("acceptEdits", "accept edits"),
         ("1000000", r#""big""#),
         ("1000000", "1.5"),
+        ("1000000", "1e3"),
     ]
     .iter()
     .map(|(a, b)| full.replacen(a, b, 1))
     .collect();
-    for m in ["x;kill-server", "#{pane_id}", "\\u001fx", "é"] {
+    for m in ["x;kill-server", "#{pane_id}", "\\u001fx", "é", "ab\\n"] {
         bad.push(full.replacen("claude-opus-5-6[1m]", m, 1));
     }
     bad.push(full.replacen("claude-opus-5-6[1m]", &"a".repeat(65), 1));
