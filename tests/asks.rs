@@ -2147,7 +2147,7 @@ fn a_wait_right_after_a_prompt_never_takes_last_turns_done() {
     assert!((1..=2).contains(&after), "{after} polls after the set");
 }
 
-/// Least data: with panel.ask_text off the service asks no host for `snapshot5`, though its agent offers it, so no question's text leaves that
+/// Least data: with panel.ask_text off the service asks no host for `snapshot5` or `snapshot7`, though its agent offers them, so no question's text leaves that
 /// host; on, it asks it. A change of the setting counts from the next poll, with no restart. The stand-in is the service's ssh program, which
 /// writes down each call's words.
 #[test]
@@ -2199,20 +2199,24 @@ fn questions_are_asked_for_only_with_the_setting() {
         );
     };
     let _service = l.service();
-    settled(0, "snapshot4");
+    // the repo's agent offers the roles' snapshots: snapshot6 without the question, snapshot7 with it
+    settled(0, "snapshot6");
     let a = asked();
-    assert!(!a.iter().any(|v| v == "snapshot5"), "{a:?}");
+    assert!(
+        !a.iter().any(|v| v == "snapshot5" || v == "snapshot7"),
+        "{a:?}"
+    );
     write(&on);
-    settled(a.len(), "snapshot5");
+    settled(a.len(), "snapshot7");
     let n = asked().len();
     write(&off);
-    settled(n, "snapshot4");
+    settled(n, "snapshot6");
     // one that does not load asks for none
     write(&on);
-    settled(asked().len(), "snapshot5");
+    settled(asked().len(), "snapshot7");
     let n = asked().len();
     write("{");
-    settled(n, "snapshot4");
+    settled(n, "snapshot6");
 }
 
 /// End to end through the lab (real sshd, the repo's agent, the service): a pane asks with a question that holds a token. With
