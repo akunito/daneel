@@ -3,8 +3,8 @@
 # Wire format: crates/daneel-proto. These verbs never start a tmux server, and all but `new`, `seen`, `rename`, `unseen`, `retitle`, `unrename`,
 # `group`, `end-agent`, `close-moved`, `unmark-moved` and `paste` never change one.
 #   daneel-agent hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | snapshot6 | snapshot7 | usage | usage2 [NONCE]
-#   daneel-agent prompt-hook          Claude Code's UserPromptSubmit and SessionStart hook (payload on stdin): tells the session its roles, and
-#                                     while one that holds is on refuses what no person typed; always exit 0 (prompt_hook_verb). Over the
+#   daneel-agent prompt-hook          Claude Code's UserPromptSubmit, SessionStart and Stop hook (payload on stdin): tells the session its roles,
+#                                     while one that holds is on refuses what no person typed, and keeps a turn's record; always exit 0 (prompt_hook_verb). Over the
 #                                     user's own login only: never on the forced key's list
 #   daneel-agent view SERVER PANE     shows the pane's window in this terminal; SERVER is `<pid>-<start time>`, so that it is never another pane with the
 #                                     same number. Exit status: 0 the window is gone or the client was detached, 20 another server by now, 21 no such
@@ -1899,12 +1899,17 @@ end_on() {
 	case $state in idle | done) ;; '') printf 'NO no_state\n'; exit 0 ;; blocked*) printf 'NO asking\n'; exit 0 ;; *) printf 'NO working\n'; exit 0 ;; esac
 	# another move's mark, unless older than a move's longest path (5 min). Taken over, its own OLD is the pane's own remain-on-exit, not the
 	# value found now, which is the on that move set (hunt: a second move gave the pane back as on); an OLD that is none of the words refuses.
+	# Only a mark in the shape the agent writes is taken over (NONCE of 8 to 32 of 0-9 a-z, EPOCH digits, OLD): it goes into the marking
+	# call's condition whole, and a garbage time is no stale move (audit).
 	if [ -n "$moving" ]; then
+		case $moving in *:*:*) ;; *) printf 'NO moving\n'; exit 0 ;; esac
+		m_nonce=${moving%%:*}
 		t=${moving#*:}
 		t=${t%%:*}
-		case $t in '' | *[!0-9]*) t=0 ;; esac
-		[ $((now - t)) -gt 300 ] || { printf 'NO moving\n'; exit 0; }
-		case $moving in *:*:*) ;; *) printf 'NO moving\n'; exit 0 ;; esac
+		case $m_nonce in '' | *[!0-9a-z]*) printf 'NO moving\n'; exit 0 ;; esac
+		[ ${#m_nonce} -ge 8 ] && [ ${#m_nonce} -le 32 ] || { printf 'NO moving\n'; exit 0; }
+		case $t in '' | *[!0-9]*) printf 'NO moving\n'; exit 0 ;; esac
+		[ ${#t} -le 12 ] && [ $((now - t)) -gt 300 ] || { printf 'NO moving\n'; exit 0; }
 		own=${moving#*:*:}
 		case $own in on | off | failed | key | failed-key) ;; -) own= ;; *) printf 'NO moving\n'; exit 0 ;; esac
 	fi
@@ -2352,7 +2357,7 @@ unrename_on() {
 	exit 0
 }
 
-# prompt-hook: Claude Code's UserPromptSubmit and SessionStart hook (the person wires it: docs/configuration.md, Roles). Over the person's own
+# prompt-hook: Claude Code's UserPromptSubmit, SessionStart and Stop hook (the person wires it: docs/configuration.md, Roles). Over the person's own
 # login only, never on the forced key's list. What it reads of the pane (@daneel_roles) is names, signs and times only, which anything that
 # can set a pane option may have written: no text from there reaches the session but a role's name by the group rule, in a fixed sentence;
 # the texts come from this machine's own service, in a file of the person's (role-texts, 0600, written from its configuration), and a name
@@ -2360,36 +2365,16 @@ unrename_on() {
 # a call): exit 0 and nothing printed, the prompt passes. Only a pane known to hold (`!NAME` for this session) refuses, and then only the
 # two marked kinds and what no key of a person came before (key age over 2 s: measured, a typed prompt's is 0.1 to 1.0 s, through an outer
 # server's client too, send-keys' 5.8 s and more, a notification's 8.9 s and more).
-# A word of a Stop's record: 1 to 64 of A-Z a-z 0-9 . _ - [ ] (a model's word may end in a suffix in brackets), nothing else.
-word_ok() {
-	(
-		LC_ALL=C
-		case $1 in '' | *[!A-Za-z0-9._[\]-]*) exit 1 ;; esac
-		[ ${#1} -le 64 ]
-	)
-}
-
 # A Stop's record on its pane, `@daneel_stop` = `1 EPOCH SESSION PROMPT_ID MODEL EFFORT MODE BACKGROUND CRONS WINDOW` (restart in place reads
-# it: what a resume does not keep, and what must not be running), from the payload's own fields only (measured on 2.1.354: Stop has
-# model, effort.level, permission_mode, background_tasks, session_crons, context_window). One field missing or not a word, a count or a
-# window not a number: no record at all (the reader then refuses), never a guess. Without jq there are no fields: no record.
+# it: what a resume does not keep, and what must not be running), from the payload's own fields only, checked in jq (measured on 2.1.354:
+# Stop has model, effort.level, permission_mode, background_tasks, session_crons, context_window). One field missing or not as it must be: no
+# record at all (the reader then refuses), never a guess. Without jq there are no fields: no record.
 # shellcheck disable=SC2329 # prompt_hook_verb runs it
 stop_record() {
-	set -f
-	# shellcheck disable=SC2086 # the record's words, split on purpose
-	set -- $ph_stop
-	set +f
-	sr_ok=1
-	[ $# -eq 7 ] || sr_ok=
-	# `-` is the field that was not there (jq's `//`), never a value
-	for w in "$@"; do if [ "$w" = - ] || ! word_ok "$w"; then sr_ok=; fi; done
-	if [ -n "$sr_ok" ]; then
-		case $5$6$7 in *[!0-9]*) sr_ok= ;; esac
-	fi
-	if [ -n "$sr_ok" ]; then
-		tq_quiet -N -S "$ph_sock" set-option -p -t "$ph_pane" @daneel_stop "1 $(date +%s) $ph_session $*" >/dev/null
-	else
+	if [ "$ph_stop" = - ]; then
 		tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_stop >/dev/null
+	else
+		tq_quiet -N -S "$ph_sock" set-option -p -t "$ph_pane" @daneel_stop "1 $(date +%s) $ph_session $ph_stop" >/dev/null
 	fi
 }
 
@@ -2411,11 +2396,26 @@ prompt_hook_verb() {
 '
 	if [ -n "$ph_jq" ]; then
 		# the prompt's first 2000 characters as one JSON string: nothing of it can break a line here
-		# a Stop's record fields too (restart in place): a field that is not there is `-`, never a count of 0
-		ph_got=$(printf '%s' "$ph_in" | jq -r '[.hook_event_name // "", .session_id // "", .source // "", .prompt_id // "-", .model // "-",
-			(.effort.level? // "-"), .permission_mode // "-", (if has("background_tasks") then (.background_tasks | length) else "-" end),
-			(if has("session_crons") then (.session_crons | length) else "-" end), (.context_window.context_window_size? // "-"),
-			((.prompt // "") | .[0:2000] | tojson)] | map(tostring) | join("\u001f")' 2>/dev/null) || exit 0
+		# a Stop's record (restart in place), checked here and not by a shell pattern (busybox's took `[!…[\]-]` for no class: audit): each
+		# word 1 to 64 of A-Z a-z 0-9 . _ - [ ], the counts those of lists, the window a whole number; anything else, and anything missing, is
+		# `-`, no record. The prompt's id the same. jq failing (not JSON) leaves no record either.
+		ph_got=$(printf '%s' "$ph_in" | jq -r 'def w: type == "string" and test("^[A-Za-z0-9._\\[\\]-]{1,64}$");
+			def ws: if w then . else null end;
+			def list: if type == "array" then length else null end;
+			(if type == "object" then . else {} end) as $p
+			| [($p.prompt_id | ws), ($p.model | ws), ($p.effort | if type == "object" then .level else null end | ws), ($p.permission_mode | ws),
+				($p.background_tasks | list), ($p.session_crons | list),
+				($p.context_window | if type == "object" then .context_window_size else null end
+					| if type == "number" and . >= 0 and . == floor then . else null end)] as $r
+			| [($p.hook_event_name | if type == "string" and test("^[A-Za-z]{1,32}$") then . else "" end),
+				($p.session_id | if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$") then . else "" end),
+				($p.source | if type == "string" and test("^[a-z]{1,16}$") then . else "" end), ($p.prompt_id | ws) // "-",
+				(if ($r | all(. != null)) then ($r | map(tostring) | join(" ")) else "-" end),
+				(($p.prompt // "") | tostring | .[0:2000] | tojson)] | map(tostring) | join("\u001f")' 2>/dev/null) ||
+			{
+				tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_stop >/dev/null
+				exit 0
+			}
 		# split here, not by read from a here-document: one would take a JSON `\\` for an escape
 		ph_event=${ph_got%%"$US"*}
 		ph_got=${ph_got#*"$US"}
@@ -2423,19 +2423,18 @@ prompt_hook_verb() {
 		ph_got=${ph_got#*"$US"}
 		ph_source=${ph_got%%"$US"*}
 		ph_got=${ph_got#*"$US"}
-		ph_stop=
-		for _ in 1 2 3 4 5 6 7; do
-			ph_stop="$ph_stop ${ph_got%%"$US"*}"
-			ph_got=${ph_got#*"$US"}
-		done
-		ph_text=$ph_got
+		ph_pid=${ph_got%%"$US"*}
+		ph_got=${ph_got#*"$US"}
+		ph_stop=${ph_got%%"$US"*}
+		ph_text=${ph_got#*"$US"}
 	else
 		# no jq: only what a hold needs, from the payload as it is. Inside a JSON string a `"` is always `\"`, so `"prompt":"<task-` is the
 		# key itself, never a prompt's words (with or without the blank Claude Code may put after the colon)
 		ph_event=$(json_word hook_event_name)
 		ph_session=$(json_word session_id)
 		ph_source=$(json_word source)
-		ph_stop=
+		ph_pid=-
+		ph_stop=-
 		ph_text=
 		case $ph_in in
 		*'"prompt":"<task-notification>'* | *'"prompt": "<task-notification>'*) ph_text='"<task-notification>' ;;
@@ -2460,14 +2459,11 @@ prompt_hook_verb() {
 		exit 0
 	fi
 	[ "$ph_event" = UserPromptSubmit ] || exit 0
-	# the prompt's id, so that a turn's record can be told from one of before (restart in place: a record of another prompt is stale)
-	set -f
-	# shellcheck disable=SC2086 # the record's words, split on purpose
-	set -- $ph_stop
-	set +f
-	ph_pid=${1-}
-	if word_ok "$ph_pid"; then
-		tq_quiet -N -S "$ph_sock" set-option -p -t "$ph_pane" @daneel_prompt "$ph_pid" >/dev/null
+	# the session and the prompt's id, so that a turn's record can be told from one of before or of another conversation (restart in place
+	# takes a record only where its session, this one's and @claude_session agree and its prompt is the last): a held prompt too, which has
+	# no turn and so leaves the record of before stale
+	if [ "$ph_pid" != - ]; then
+		tq_quiet -N -S "$ph_sock" set-option -p -t "$ph_pane" @daneel_prompt "$ph_session $ph_pid" >/dev/null
 	else
 		tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_prompt >/dev/null
 	fi

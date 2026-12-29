@@ -5195,6 +5195,24 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
         &format!("other001:{}:maybe", now - 301),
     ]);
     assert_eq!(end(&p1, SID), (Some(0), "NO moving\n".into()));
+    // and one not in the shape the agent writes: two fields, a short or odd nonce, a time that is no number (no stale move, audit)
+    for odd in [
+        format!("other001:{}", now - 301),
+        format!("oth:{}:off", now - 301),
+        format!("OTHER001:{}:off", now - 301),
+        "other001:x1:off".to_owned(),
+        "other001:9999999999999999:off".to_owned(),
+    ] {
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{p1}"),
+            "@daneel_moving",
+            &odd,
+        ]);
+        assert_eq!(end(&p1, SID), (Some(0), "NO moving\n".into()), "{odd}");
+    }
     s.ok(&[
         "set-option",
         "-p",
@@ -6187,8 +6205,9 @@ fn hook_in(
 }
 
 /// A Stop's record for restart in place: `@daneel_stop` on its own pane, from the payload's own fields (2.1.354's Stop has them all: measured),
-/// and each prompt's id in `@daneel_prompt`; a field missing (`background_tasks` gone is not a count of 0) or one that is not a word leaves no
-/// record at all, a new conversation (SessionStart startup, clear) takes both away and resume keeps them, and without jq nothing is recorded.
+/// and each prompt's session and id in `@daneel_prompt`. A field missing (`background_tasks` gone is not a count of 0), of the wrong type, or
+/// not a word leaves no record at all, so does a payload that is no JSON; a prompt with no id leaves none on the pane; a new conversation
+/// (SessionStart startup, clear) takes both away and resume keeps them; without jq nothing is recorded.
 #[test]
 fn prompt_hook_records_a_stop_for_restart() {
     if !tmux_present() {
@@ -6204,92 +6223,95 @@ fn prompt_hook_records_a_stop_for_restart() {
             .trim_end()
             .to_owned()
     };
+    let h = |input: &str| hook_in(&s, &pane, &state, &path, input);
+    let quiet = (Some(0), String::new());
     let stop = |rest: &str| {
         format!(
             r#"{{"session_id":"s-1","transcript_path":"/x/t.jsonl","cwd":"/x","prompt_id":"p-7","hook_event_name":"Stop",{rest}}}"#
         )
     };
     let full = r#""permission_mode":"acceptEdits","effort":{"level":"low"},"model":"claude-opus-5-6[1m]","background_tasks":[],"session_crons":[{"id":"c1"}],"context_window":{"context_window_size":1000000}"#;
-    let quiet = (Some(0), String::new());
-    assert_eq!(hook_in(&s, &pane, &state, &path, &stop(full)), quiet);
+    assert_eq!(h(&stop(full)), quiet);
     let rec = opt("@daneel_stop");
     let w: Vec<&str> = rec.split(' ').collect();
     assert_eq!(w.len(), 10, "{rec}");
-    assert_eq!(
-        (w[0], &w[2..]),
-        (
-            "1",
-            &[
-                "s-1",
-                "p-7",
-                "claude-opus-5-6[1m]",
-                "low",
-                "acceptEdits",
-                "0",
-                "1",
-                "1000000"
-            ][..]
-        ),
-        "{rec}"
-    );
+    let want = [
+        "s-1",
+        "p-7",
+        "claude-opus-5-6[1m]",
+        "low",
+        "acceptEdits",
+        "0",
+        "1",
+        "1000000",
+    ];
+    assert_eq!((w[0], &w[2..]), ("1", &want[..]), "{rec}");
     assert!(
         w[1].parse::<u64>().is_ok_and(|t| t > 1_700_000_000),
         "{rec}"
     );
-    // a prompt's id; a SessionStart resume keeps both, startup takes both away
-    let mut p = payload("UserPromptSubmit", "", "hi");
-    p = p.replacen(
+    // a prompt's session and id; SessionStart resume keeps both, startup and clear take both away
+    let typed = payload("UserPromptSubmit", "", "hi").replacen(
         r#""hook_event_name""#,
         r#""prompt_id":"p-8","hook_event_name""#,
         1,
     );
-    assert_eq!(hook_in(&s, &pane, &state, &path, &p), quiet);
-    assert_eq!(opt("@daneel_prompt"), "p-8");
-    assert_eq!(
-        hook_in(
-            &s,
-            &pane,
-            &state,
-            &path,
-            &payload("SessionStart", "resume", "")
-        ),
-        quiet
-    );
+    assert_eq!(h(&typed), quiet);
+    assert_eq!(opt("@daneel_prompt"), "s-1 p-8");
+    assert_eq!(h(&payload("SessionStart", "resume", "")), quiet);
     assert_eq!(
         (opt("@daneel_prompt"), opt("@daneel_stop")),
-        ("p-8".to_owned(), rec.clone())
+        ("s-1 p-8".to_owned(), rec.clone())
     );
-    assert_eq!(
-        hook_in(
-            &s,
-            &pane,
-            &state,
-            &path,
-            &payload("SessionStart", "startup", "")
-        ),
-        quiet
-    );
-    assert_eq!(
-        (opt("@daneel_prompt"), opt("@daneel_stop")),
-        (String::new(), String::new())
-    );
-    // a field gone, or not a word: no record, the one before taken away too
-    for bad in [
-        full.replacen(r#""background_tasks":[],"#, "", 1),
-        full.replacen(r#""effort":{"level":"low"},"#, "", 1),
-        full.replacen("acceptEdits", "accept edits", 1),
-        full.replacen("claude-opus-5-6[1m]", "x;kill-server", 1),
-        full.replacen("1000000", r#""big""#, 1),
-    ] {
-        assert_eq!(hook_in(&s, &pane, &state, &path, &stop(full)), quiet);
-        assert!(!opt("@daneel_stop").is_empty());
+    for source in ["startup", "clear"] {
+        assert_eq!((h(&typed), h(&stop(full))), (quiet.clone(), quiet.clone()));
+        assert_eq!(h(&payload("SessionStart", source, "")), quiet);
         assert_eq!(
-            hook_in(&s, &pane, &state, &path, &stop(&bad)),
-            quiet,
-            "{bad}"
+            (opt("@daneel_prompt"), opt("@daneel_stop")),
+            (String::new(), String::new()),
+            "{source}"
         );
-        assert_eq!(opt("@daneel_stop"), "", "{bad}");
     }
+    // a prompt with no id: none on the pane, never the missing marker
+    assert_eq!(h(&typed), quiet);
+    assert_eq!(h(&payload("UserPromptSubmit", "", "hi")), quiet);
+    assert_eq!(opt("@daneel_prompt"), "");
+    // a field gone, of the wrong type, or not a word: no record, the one before taken away too
+    let mut bad: Vec<String> = [
+        (r#""background_tasks":[],"#, ""),
+        (r#","session_crons":[{"id":"c1"}]"#, ""),
+        (r#""effort":{"level":"low"},"#, ""),
+        (r#""background_tasks":[]"#, r#""background_tasks":null"#),
+        (r#""background_tasks":[]"#, r#""background_tasks":{}"#),
+        (r#""background_tasks":[]"#, r#""background_tasks":true"#),
+        (r#""effort":{"level":"low"}"#, r#""effort":"low""#),
+        ("acceptEdits", "accept edits"),
+        ("1000000", r#""big""#),
+        ("1000000", "1.5"),
+    ]
+    .iter()
+    .map(|(a, b)| full.replacen(a, b, 1))
+    .collect();
+    for m in ["x;kill-server", "#{pane_id}", "\\u001fx", "é"] {
+        bad.push(full.replacen("claude-opus-5-6[1m]", m, 1));
+    }
+    bad.push(full.replacen("claude-opus-5-6[1m]", &"a".repeat(65), 1));
+    for b in &bad {
+        assert_eq!(h(&stop(full)), quiet);
+        assert!(!opt("@daneel_stop").is_empty());
+        assert_eq!(h(&stop(b)), quiet, "{b}");
+        assert_eq!(opt("@daneel_stop"), "", "{b}");
+    }
+    // a Stop with no prompt id, and a payload that is no JSON: no record
+    assert_eq!(h(&stop(full)), quiet);
+    assert_eq!(
+        h(&stop(full).replacen(r#""prompt_id":"p-7","#, "", 1)),
+        quiet
+    );
+    assert_eq!(opt("@daneel_stop"), "");
+    assert_eq!(h(&stop(full)), quiet);
+    assert_eq!(h("{not json"), quiet);
+    assert_eq!(opt("@daneel_stop"), "");
     // without jq: no record
     let bin = s.root().join("nojq");
     std::fs::create_dir_all(&bin).expect("mkdir");
@@ -6298,7 +6320,7 @@ fn prompt_hook_records_a_stop_for_restart() {
             std::os::unix::fs::symlink(&w, bin.join(t)).expect("ln");
         }
     }
-    assert_eq!(hook_in(&s, &pane, &state, &path, &stop(full)), quiet);
+    assert_eq!(h(&stop(full)), quiet);
     assert_eq!(
         hook_in(&s, &pane, &state, bin.as_os_str(), &stop(full)),
         quiet
