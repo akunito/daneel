@@ -5182,14 +5182,34 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
         &format!("other001:{now}:-"),
     ]);
     assert_eq!(end(&p1, SID), (Some(0), "NO moving\n".into()));
-    // a mark older than five minutes is no move any more (its negative: the fresh one above)
+    // a mark older than five minutes is no move any more (its negative: the fresh one above); the move that left it had set remain-on-exit
+    // on over the pane's own off, which its mark keeps: that off is the pane's own, never the on found now (hunt: a second move gave the
+    // pane back as on)
+    // a stale mark whose kept value is none of remain-on-exit's: no takeover, nothing to give back would be sure
     s.ok(&[
         "set-option",
         "-p",
         "-t",
         &format!("%{p1}"),
         "@daneel_moving",
-        &format!("other001:{}:-", now - 301),
+        &format!("other001:{}:maybe", now - 301),
+    ]);
+    assert_eq!(end(&p1, SID), (Some(0), "NO moving\n".into()));
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@daneel_moving",
+        &format!("other001:{}:off", now - 301),
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "remain-on-exit",
+        "on",
     ]);
     assert_eq!(
         mark(s.sock(), &["end-agent", "1-1", &p1, SID, "nonce0001", "2"]),
@@ -5209,7 +5229,8 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
         "1"
     );
     assert!(
-        opt(&p1, "@daneel_moving").starts_with("nonce0001:"),
+        opt(&p1, "@daneel_moving").starts_with("nonce0001:")
+            && opt(&p1, "@daneel_moving").ends_with(":off"),
         "{}",
         opt(&p1, "@daneel_moving")
     );

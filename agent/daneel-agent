@@ -1897,12 +1897,16 @@ end_on() {
 	moving=${line#*|}
 	[ "$session_" = "$sid" ] || { printf 'NO not_that_session\n'; exit 0; }
 	case $state in idle | done) ;; '') printf 'NO no_state\n'; exit 0 ;; blocked*) printf 'NO asking\n'; exit 0 ;; *) printf 'NO working\n'; exit 0 ;; esac
-	# another move's mark, unless older than a move's longest path (5 min)
+	# another move's mark, unless older than a move's longest path (5 min). Taken over, its own OLD is the pane's own remain-on-exit, not the
+	# value found now, which is the on that move set (hunt: a second move gave the pane back as on); an OLD that is none of the words refuses.
 	if [ -n "$moving" ]; then
 		t=${moving#*:}
 		t=${t%%:*}
 		case $t in '' | *[!0-9]*) t=0 ;; esac
 		[ $((now - t)) -gt 300 ] || { printf 'NO moving\n'; exit 0; }
+		case $moving in *:*:*) ;; *) printf 'NO moving\n'; exit 0 ;; esac
+		own=${moving#*:*:}
+		case $own in on | off | failed | key | failed-key) ;; -) own= ;; *) printf 'NO moving\n'; exit 0 ;; esac
 	fi
 	pid=$(claude_of "$ppid_")
 	case $pid in '') printf 'NO no_agent\n'; exit 0 ;; two) printf 'NO two_agents\n'; exit 0 ;; esac
