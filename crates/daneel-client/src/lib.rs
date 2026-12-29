@@ -52,6 +52,7 @@ pub mod prefix_keys;
 mod private;
 mod pulse;
 pub mod remote;
+pub mod restart;
 mod roles;
 pub use roles::{HeldPrompt, held_prompts};
 pub mod select;
