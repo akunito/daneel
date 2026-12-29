@@ -1289,18 +1289,120 @@ pub struct Listing {
     pub notice: Option<String>,
 }
 
-/// What `group ls` says of each tab beyond its name: its machine (a view's, else this one's) and its state as its pill says it.
-const TAB_FACTS: &str = "#{window_id}\t#{@daneel_host}\t#{E:@daneel_tab_state}";
+/// What `group ls` says of each tab beyond its name: its machine (a view's, else this one's), its state as its pill says it, and a view's
+/// target (`HOST/SERVER/PANE`) where its active pane is the view, as its pill and the door take it (a tab whose view has ended keeps the
+/// options, and hid the tab there, an ask included: audit), by which the tab it shows there is listed once.
+fn tab_facts() -> String {
+    format!(
+        "#{{window_id}}\t#{{@daneel_host}}\t#{{E:@daneel_tab_state}}\t#{{?{},#{{@daneel_target}},}}",
+        crate::own::VIEW_PANE
+    )
+}
 
-/// The states a group's counts are of, in the bar's order.
+/// The states a group's counts are of, in the bar's order: also the order of need, the first the most.
 const COUNTED: [&str; 5] = ["ask", "error", "done", "busy", "idle"];
 
-/// The groups of this server in the order of their first tabs (sessions by name, tabs by index); a linked window once.
-pub fn list(config: &Config) -> Result<Listing, Error> {
+/// The word a pane of another machine counts as, as a pill says it; "" for none.
+fn counted_word(s: Option<daneel_core::state::AgentState>) -> &'static str {
+    use daneel_core::state::AgentState as S;
+    match s {
+        Some(S::Blocked(_)) => "ask",
+        Some(S::Error) => "error",
+        Some(S::Done) => "done",
+        Some(S::Working) => "busy",
+        Some(S::Idle) => "idle",
+        None => "",
+    }
+}
+
+/// Another machine's tab in a group, as this machine's service lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FarTab {
+    pub group: String,
+    pub host: String,
+    /// The machine as shown (its alias, or its name).
+    pub label: String,
+    /// `HOST/SERVER/PANE` of its first pane listed.
+    pub key: String,
+    pub session: String,
+    pub index: i64,
+    pub name: String,
+    /// The word of its pane that needs you most (COUNTED's order), as its tab there says it; "" for none.
+    pub state: &'static str,
+}
+
+/// The groups' tabs on the other machines of the configuration that the service lists and still believes (`HostPanes::counts`), in its
+/// order, one a tab (far.rs `tab_of`), by a name the bar's rule takes; a tab that a view tab here of the same group shows (`views`: their
+/// targets, whichever of its panes, and their groups here) is left out, as that view's tab is listed in it here.
+pub(crate) fn far_tabs(
+    config: &Config,
+    hosts: &[crate::panel::HostPanes],
+    views: &[(&str, &str)],
+) -> Vec<FarTab> {
+    use crate::bar_menu::far::tab_of;
+    let mut out = Vec::new();
+    for h in hosts {
+        let (Some(s), Some(conf)) = (
+            h.server,
+            config
+                .enabled_hosts()
+                .find(|c| c.name == h.name && !c.local),
+        ) else {
+            continue;
+        };
+        if !h.counts() {
+            continue;
+        }
+        let server = format!("{}-{}", s.pid, s.start_time);
+        let viewed: Vec<(i64, &str)> = views
+            .iter()
+            .filter_map(|(v, g)| Some((crate::remote::key_parts(v)?, *g)))
+            .filter(|((host, srv, _), _)| *host == h.name && *srv == server)
+            .filter_map(|((_, _, pane), g)| {
+                let p = h.panes.iter().find(|p| p.pane_id == i64::from(pane))?;
+                Some((tab_of(p), g))
+            })
+            .collect();
+        let mut taken: Vec<i64> = Vec::new();
+        for p in &h.panes {
+            let Some(group) = p.group.as_deref().filter(|g| name_ok(g)) else {
+                continue;
+            };
+            let tab = tab_of(p);
+            if taken.contains(&tab) || viewed.contains(&(tab, group)) {
+                continue;
+            }
+            taken.push(tab);
+            let state = h
+                .panes
+                .iter()
+                .filter(|q| tab_of(q) == tab)
+                .map(|q| counted_word(q.state))
+                .min_by_key(|w| COUNTED.iter().position(|c| c == w).unwrap_or(COUNTED.len()))
+                .unwrap_or("");
+            out.push(FarTab {
+                group: group.to_owned(),
+                host: h.name.clone(),
+                label: conf.label().to_owned(),
+                key: format!("{}/{server}/{}", h.name, p.pane_id),
+                session: p.session.clone(),
+                index: p.window,
+                name: p.window_name.clone(),
+                state,
+            });
+        }
+    }
+    out
+}
+
+/// The groups of this server in the order of their first tabs (sessions by name, tabs by index); a linked window once. Then each group's
+/// tabs on other machines as this machine's service lists them (`far_tabs`), and the groups that only other machines have, after this
+/// server's, with no colour of the bar here (`slot` null). Without the service's listing `far_checked` says that nothing of theirs is known.
+pub fn list(config: &Config, runtime: Option<&std::path::Path>) -> Result<Listing, Error> {
     let (listed, values) = read(config)?;
     let facts = tmux(
         config,
-        &["list-windows", "-a", "-f", NOT_A_VIEW, "-F", TAB_FACTS],
+        &["list-windows", "-a", "-f", NOT_A_VIEW, "-F", &tab_facts()],
     )?;
     let here = config
         .self_name
@@ -1308,15 +1410,22 @@ pub fn list(config: &Config) -> Result<Listing, Error> {
         .unwrap_or_else(daneel_sys::hostname);
     // the bar writes the states; without it every tab would say none, and the counts would be zeros that mean nothing
     let known = crate::bar_menu::door::states_known(config);
-    let by_id: BTreeMap<&str, (&str, &str)> = facts
+    let by_id: BTreeMap<&str, (&str, &str, &str)> = facts
         .lines()
         .filter_map(|l| {
-            let mut f = l.splitn(3, '\t');
-            Some((f.next()?, (f.next().unwrap_or(""), f.next().unwrap_or(""))))
+            let mut f = l.splitn(4, '\t');
+            Some((
+                f.next()?,
+                (
+                    f.next().unwrap_or(""),
+                    f.next().unwrap_or(""),
+                    f.next().unwrap_or(""),
+                ),
+            ))
         })
         .collect();
     let fact = |id: &str| -> (String, String) {
-        let (host, state) = by_id.get(id).copied().unwrap_or(("", ""));
+        let (host, state, _) = by_id.get(id).copied().unwrap_or(("", "", ""));
         let host = if host.is_empty() { here.as_str() } else { host };
         (host.to_owned(), state.to_owned())
     };
@@ -1334,6 +1443,29 @@ pub fn list(config: &Config) -> Result<Listing, Error> {
             groups[at].1.push(r);
         }
     }
+    let far_configured = config.enabled_hosts().any(|h| !h.local);
+    let hosts = if far_configured {
+        crate::bar_menu::far_hosts(config, runtime)
+    } else {
+        None
+    };
+    // the views here of this server's groups' tabs: the tab each shows there is listed once, as the view's tab
+    let views: Vec<(&str, &str)> = groups
+        .iter()
+        .flat_map(|g| g.1.iter().map(move |w| (g.0, w)))
+        .filter_map(|(name, w)| Some((by_id.get(w.window.id)?.2, name)))
+        .filter(|(t, _)| !t.is_empty())
+        .collect();
+    let far = hosts
+        .as_deref()
+        .map(|h| far_tabs(config, h, &views))
+        .unwrap_or_default();
+    let not_reached: Vec<Value> = hosts
+        .iter()
+        .flatten()
+        .filter(|h| !h.counts() && config.enabled_hosts().any(|c| c.name == h.name && !c.local))
+        .map(|h| Value::from(h.name.as_str()))
+        .collect();
     let (looks, notice) = match path() {
         Some(file) => {
             let (looks, problem) = load(&file);
@@ -1390,13 +1522,11 @@ pub fn list(config: &Config) -> Result<Listing, Error> {
                 o
             })
             .collect::<Vec<_>>();
-        let counts = Value::Object(
-            COUNTED
-                .iter()
-                .zip(counts)
-                .map(|(s, n)| ((*s).to_owned(), Value::Int(n)))
-                .collect(),
-        );
+        let mut windows = windows;
+        for t in far.iter().filter(|t| t.group == *name) {
+            windows.push(far_json(t, &mut text, &mut counts, &mut machines));
+        }
+        let counts = counted_json(counts);
         data.push(Value::object([
             ("name", Value::from(*name)),
             ("slot", Value::from(i64::from(slot))),
@@ -1409,14 +1539,100 @@ pub fn list(config: &Config) -> Result<Listing, Error> {
             ("counts", counts),
         ]));
     }
+    // the groups that only other machines have, in the order the service lists their first tabs
+    let mut only_far: Vec<&str> = Vec::new();
+    for t in &far {
+        if !names.contains(&t.group.as_str()) && !only_far.contains(&t.group.as_str()) {
+            only_far.push(&t.group);
+        }
+    }
+    for name in only_far {
+        let look = looks.of(name);
+        let _ = writeln!(text, "{name}  on other machines");
+        let mut machines: Vec<String> = Vec::new();
+        let mut counts = [0i64; COUNTED.len()];
+        let windows: Vec<Value> = far
+            .iter()
+            .filter(|t| t.group == name)
+            .map(|t| far_json(t, &mut text, &mut counts, &mut machines))
+            .collect();
+        data.push(Value::object([
+            ("name", Value::from(name)),
+            ("slot", Value::Null),
+            ("folded", Value::from(look.folded)),
+            ("windows", Value::from(windows)),
+            (
+                "machines",
+                Value::Array(machines.into_iter().map(Value::from).collect()),
+            ),
+            ("counts", counted_json(counts)),
+        ]));
+    }
+    if far_configured && hosts.is_none() {
+        let _ = writeln!(
+            text,
+            "other machines not checked: no listing from the service"
+        );
+    }
+    if !not_reached.is_empty() {
+        let names: Vec<&str> = not_reached.iter().filter_map(Value::as_str).collect();
+        let _ = writeln!(
+            text,
+            "not reached now, their tabs left out: {}",
+            names.join(", ")
+        );
+    }
     Ok(Listing {
         text,
         data: Value::object([
             ("states_known", Value::Bool(known)),
+            (
+                "far_checked",
+                Value::Bool(!far_configured || hosts.is_some()),
+            ),
+            ("not_reached", Value::Array(not_reached)),
             ("groups", Value::from(data)),
         ]),
         notice,
     })
+}
+
+/// A group's counts, in COUNTED's order.
+fn counted_json(counts: [i64; COUNTED.len()]) -> Value {
+    Value::Object(
+        COUNTED
+            .iter()
+            .zip(counts)
+            .map(|(s, n)| ((*s).to_owned(), Value::Int(n)))
+            .collect(),
+    )
+}
+
+/// Another machine's tab in `group ls`: its line, its JSON, counted and its machine added. Its `id` is null (no tab of this server) and
+/// `key` says which it is there.
+fn far_json(
+    t: &FarTab,
+    text: &mut String,
+    counts: &mut [i64; COUNTED.len()],
+    machines: &mut Vec<String>,
+) -> Value {
+    let _ = writeln!(text, "  {}  {}:{}  {}", t.label, t.session, t.index, t.name);
+    if let Some(at) = COUNTED.iter().position(|s| *s == t.state) {
+        counts[at] += 1;
+    }
+    if !machines.contains(&t.host) {
+        machines.push(t.host.clone());
+    }
+    Value::object([
+        ("id", Value::Null),
+        ("key", Value::from(t.key.as_str())),
+        ("index", Value::Int(t.index)),
+        ("name", Value::from(t.name.as_str())),
+        ("session", Value::from(t.session.as_str())),
+        ("machine", Value::from(t.host.as_str())),
+        ("label", Value::from(t.label.as_str())),
+        ("state", Value::from(t.state)),
+    ])
 }
 
 /// The group a pane's JSON ends with, `None` to keep what it has. This machine's panes: what its tmux holds now (a cached report is up to a
@@ -1682,6 +1898,61 @@ pub fn auto_looks(names: &[&str]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    /// host-b's tab 5 holds pane 10 (working) and pane 11 (asks), in web; its tab 6, pane 12, done, in api; host-c's listing is no longer
+    /// believed; host-a is this machine.
+    fn listing() -> Vec<crate::panel::HostPanes> {
+        use crate::bar_menu::far::tests::host;
+        use daneel_core::state::{AgentState, Block};
+        let mut b = host(
+            "host-b",
+            Some((1, 2)),
+            &[
+                (10, 5, Some("web")),
+                (11, 5, Some("web")),
+                (12, 6, Some("api")),
+            ],
+        );
+        b.panes[0].state = Some(AgentState::Working);
+        b.panes[1].state = Some(AgentState::Blocked(Block::Question));
+        b.panes[2].state = Some(AgentState::Done);
+        let mut c = host("host-c", Some((3, 4)), &[(3, 1, Some("web"))]);
+        c.health = crate::panel::Health::Unknown;
+        vec![host("host-a", Some((1, 2)), &[(1, 1, Some("web"))]), b, c]
+    }
+
+    /// Other machines' tabs of the groups, one a tab with the word of its pane that needs you most, only of machines the service still
+    /// believes and not this one; a tab a view here shows is left out of that view's group only. Negatives: with the first pane's word, tab 5
+    /// said busy; with the views taken whatever their group, tab 5 was left out of web by a view that is in api here.
+    #[test]
+    fn other_machines_tabs_are_listed_once_each_by_their_most_urgent_pane() {
+        let c = crate::bar_menu::far::tests::config();
+        let h = listing();
+        let got: Vec<(String, String, &str)> = super::far_tabs(&c, &h, &[])
+            .into_iter()
+            .map(|t| (t.group, t.key, t.state))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("web".to_owned(), "host-b/1-2/10".to_owned(), "ask"),
+                ("api".to_owned(), "host-b/1-2/12".to_owned(), "done"),
+            ]
+        );
+        let web = |views: &[(&str, &str)]| {
+            super::far_tabs(&c, &h, views)
+                .into_iter()
+                .filter(|t| t.group == "web")
+                .count()
+        };
+        assert_eq!(web(&[("host-b/1-2/11", "web")]), 0, "a view's tab twice");
+        assert_eq!(
+            web(&[("host-b/1-2/11", "api")]),
+            1,
+            "a view of another group here"
+        );
+        assert_eq!(web(&[("host-b/9-9/11", "web")]), 1, "another server's");
+    }
+
     /// This machine's pane: always the live group, whatever its cached report said; another machine's: what it said stands (a group or
     /// null), and a view tab here only fills in where it said nothing.
     #[test]

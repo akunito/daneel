@@ -2067,14 +2067,36 @@ pub fn peek_tab(config: &Config, window: &str) -> Result<(), &'static str> {
     peek_later(config, found, &server, pane.into(), &title)
 }
 
-/// What a tab of this tmux shows, for `daneel snooze @WINDOW` (the tab menu gives ids only): its host, server (PID-START) and pane; for a tab
-/// of another machine's, from `@daneel_target`.
+/// What a tab of this tmux shows, for `daneel snooze @WINDOW` and the others that take a tab by id: its host, server (PID-START) and pane;
+/// for a tab of another machine's, from `@daneel_target` whichever of its panes is active (the menus' Snooze takes `tab_pane_shown`).
 pub fn tab_pane(config: &Config, window: &str) -> Result<(String, String, u32), &'static str> {
+    tab_pane_with(config, window, false)
+}
+
+/// `tab_pane`, the other machine's only where the tab's active pane is its view, as `seen_tab` takes it: a pane of here split off in a
+/// view's tab, or the view's pane started again as one of here, has the window's options too, and is this machine's (audit: Snooze over such
+/// a tab snoozed the pane there, and the door snoozed it a second time).
+pub fn tab_pane_shown(
+    config: &Config,
+    window: &str,
+) -> Result<(String, String, u32), &'static str> {
+    tab_pane_with(config, window, true)
+}
+
+fn tab_pane_with(
+    config: &Config,
+    window: &str,
+    shown: bool,
+) -> Result<(String, String, u32), &'static str> {
     let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
     if !window.strip_prefix('@').is_some_and(digits) {
         return Err("WINDOW is @ and its number");
     }
-    let fmt = format!("#{{pid}}-#{{start_time}}\t#{{pane_id}}\t#{{{TARGET}}}");
+    let fmt = if shown {
+        format!("#{{pid}}-#{{start_time}}\t#{{pane_id}}\t#{{?{VIEW_PANE},#{{{TARGET}}},}}")
+    } else {
+        format!("#{{pid}}-#{{start_time}}\t#{{pane_id}}\t#{{{TARGET}}}")
+    };
     let at = local_tmux(
         config,
         &["display-message", "-p", "-t", window, &fmt],

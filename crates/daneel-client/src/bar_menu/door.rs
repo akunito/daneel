@@ -20,6 +20,7 @@
 //! the service's listing nothing of theirs is known: this machine's part is done all the same, and the answer says the others were not
 //! checked (`far_checked`), as nothing is split by it (a rename, which would split the group, refuses then: far.rs `everywhere`).
 
+use super::far::tab_of;
 use super::{Tab, Verb, holds};
 use daneel_core::config::Config;
 use daneel_core::{Code, Error};
@@ -97,7 +98,7 @@ const NONE_ELSEWHERE: Elsewhere = Elsewhere {
 };
 
 /// Why an unchecked one is left, or the door says it checked none.
-const UNCHECKED: &str = "the service does not answer: other machines were not checked";
+const UNCHECKED: &str = "no listing from the service: other machines were not checked";
 
 /// Whether `act` holds for that pane of another machine, as the service lists it: Mark seen a done one, Snooze one that asks and is not
 /// snoozed (the bar's rules for a remote pill).
@@ -108,11 +109,6 @@ fn holds_far(act: Act, p: &crate::panel::PaneRow) -> bool {
         Act::Snooze => matches!(p.state, Some(S::Blocked(_))) && p.snoozed == 0,
         _ => false,
     }
-}
-
-/// A tab there: its window (`PaneRow::tab`); a service that sends no tab makes each pane one.
-fn tab_of(p: &crate::panel::PaneRow) -> i64 {
-    if p.tab >= 0 { p.tab } else { -1 - p.pane_id }
 }
 
 /// The machine, server and tab there of a key, as `hosts` lists it.
@@ -217,14 +213,24 @@ fn elsewhere(
     }
 }
 
-/// The panes that this machine's view tabs among `sessions` show, as keys.
+/// The panes that this machine's view tabs among `sessions` show, as keys: only where the tab's active pane is its view, as own.rs
+/// `seen_tab` takes the target (a tab whose view has ended beside a pane of here keeps the options, acts here, and hid the tab there:
+/// audit).
 fn viewed(config: &Config, sessions: &[(String, Vec<Tab>)]) -> Vec<String> {
+    let fmt = format!("#{{?{},#{{@daneel_target}},}}", crate::own::VIEW_PANE);
     sessions
         .iter()
         .flat_map(|(_, tabs)| tabs)
         .filter(|t| !t.machine.is_empty())
-        .filter_map(|t| crate::own::tab_pane(config, &format!("@{}", t.id)).ok())
-        .map(|(host, server, pane)| format!("{host}/{server}/{pane}"))
+        .filter_map(|t| {
+            local_tmux(
+                config,
+                &["display-message", "-p", "-t", &format!("@{}", t.id), &fmt],
+                DEADLINE,
+            )
+        })
+        .map(|k| k.trim_end_matches('\n').to_owned())
+        .filter(|k| crate::remote::key_parts(k).is_some())
         .collect()
 }
 

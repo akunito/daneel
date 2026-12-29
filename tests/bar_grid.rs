@@ -5557,6 +5557,121 @@ fn the_door_counts_a_viewed_session_once_and_says_when_other_machines_are_unchec
             .trim(),
         "idle"
     );
+    // a pane of here split off in the view's tab, active and asking, while host-b's tab asks too: Snooze takes each once, this machine's
+    // pane by the tab here (its active pane is no view) and host-b's by the door
+    d.here(&["split-window", "-t", &view, "exec sleep 1000"]);
+    let split = d.here(&["display-message", "-p", "-t", &view, "#{pane_id}"]);
+    let split = split.trim().to_owned();
+    d.here(&["set-option", "-p", "-t", &split, "@claude", "ask"]);
+    d.lab.set_state("host-b", "ask");
+    d.lab.wait("the service lists host-b asking", |v| {
+        v.get("hosts")
+            .and_then(|h| h.as_array())
+            .unwrap_or_default()
+            .iter()
+            .filter(|h| h.get("host").and_then(|n| n.as_str()) == Some("host-b"))
+            .any(|h| h.to_string().contains(r#""state":"blocked""#))
+    });
+    // and this machine's split asking: the service snoozes only a pane its listing has
+    let split_id: i64 = split.trim_start_matches('%').parse().expect("a pane id");
+    d.lab.wait("the service lists the split here asking", |v| {
+        v.get("hosts")
+            .and_then(|h| h.as_array())
+            .unwrap_or_default()
+            .iter()
+            .filter(|h| h.get("host").and_then(|n| n.as_str()) == Some("here"))
+            .flat_map(|h| {
+                h.get("panes")
+                    .and_then(|p| p.as_array())
+                    .unwrap_or_default()
+            })
+            .any(|p| {
+                p.get("pane_id").and_then(|n| n.as_i64()) == Some(split_id)
+                    && p.get("state").and_then(|s| s.as_str()) == Some("blocked")
+            })
+    });
+    daneel_lab::until(
+        "the view's tab says its split asks",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(20),
+        || {
+            let t = d.here(&[
+                "display-message",
+                "-p",
+                "-t",
+                &view,
+                "#{E:@daneel_tab_state}",
+            ]);
+            if t.trim() == "ask" { Ok(()) } else { Err(t) }
+        },
+    );
+    let (ok, v) = far_door(&d, &["group", "snooze", "web"]);
+    assert!(ok, "{v}");
+    let snoozed = |v: &daneel_json::Value| -> Vec<String> {
+        let mut out = Vec::new();
+        for h in v
+            .get("hosts")
+            .and_then(|h| h.as_array())
+            .into_iter()
+            .flatten()
+        {
+            for p in h
+                .get("panes")
+                .and_then(|p| p.as_array())
+                .into_iter()
+                .flatten()
+            {
+                if p.get("snoozed").and_then(|z| z.as_i64()).unwrap_or(0) > 0 {
+                    let host = h.get("host").and_then(|n| n.as_str()).unwrap_or("");
+                    let pane = p.get("pane_id").and_then(|n| n.as_i64()).unwrap_or(-1);
+                    out.push(format!("{host} %{pane}"));
+                }
+            }
+        }
+        out.sort();
+        out
+    };
+    let want = vec![format!("here {split}"), "host-b %0".to_owned()];
+    let door = v.to_string();
+    d.lab.wait(
+        &format!("this machine's split and host-b's tab snoozed, the door said {door}"),
+        |v| snoozed(v) == want,
+    );
+    // the split goes: the view's pane is the active one again
+    d.here(&["kill-pane", "-t", &split]);
+    // the view's pane started again as one of here (a respawn keeps the window's options, which the bar's unview hook clears only when the
+    // view's pane is gone): host-b's tab is the door's again, done there and marked seen there
+    d.here(&["respawn-pane", "-k", "-t", &view, "exec sleep 1000"]);
+    let still = d.here(&["show-options", "-wqv", "-t", &view, "@daneel_target"]);
+    assert!(
+        !still.trim().is_empty(),
+        "the options went with the view: nothing is tested"
+    );
+    d.lab.set_state("host-b", "done");
+    d.lab.wait("the service lists host-b done", |v| {
+        v.get("hosts")
+            .and_then(|h| h.as_array())
+            .unwrap_or_default()
+            .iter()
+            .filter(|h| h.get("host").and_then(|n| n.as_str()) == Some("host-b"))
+            .any(|h| h.to_string().contains(r#""state":"done""#))
+    });
+    let (ok, v) = far_door(&d, &["group", "seen", "web"]);
+    assert!(ok, "{v}");
+    assert!(
+        far_tabs_said(&v).contains(&"host-b main:0 dbx:done".to_owned()),
+        "{v}"
+    );
+    assert_eq!(
+        d.lab
+            .h
+            .tmux(
+                "host-b",
+                &["show-options", "-pv", "-t", "main:0", "@claude"]
+            )
+            .trim(),
+        "idle"
+    );
     // the service ends once the view's tab is seen here too: a done one would be marked again, and its agent says there is nothing to see
     daneel_lab::until(
         "the view's tab no longer done",
@@ -5578,7 +5693,7 @@ fn the_door_counts_a_viewed_session_once_and_says_when_other_machines_are_unchec
     let text = far_door_text(&d, &["group", "seen", "web"]);
     assert!(
         text.lines()
-            .any(|l| l == "the service does not answer: other machines were not checked"),
+            .any(|l| l == "no listing from the service: other machines were not checked"),
         "{text}"
     );
     let (ok, v) = far_door(&d, &["group", "seen", "web"]);
@@ -5592,7 +5707,7 @@ fn the_door_counts_a_viewed_session_once_and_says_when_other_machines_are_unchec
     assert!(!ok);
     assert!(
         v.to_string()
-            .contains("no tab is in a group \\\"nowhere\\\" here; the service does not answer"),
+            .contains("no tab is in a group \\\"nowhere\\\" here; no listing from the service"),
         "{v}"
     );
 }
@@ -5649,5 +5764,160 @@ fn the_doors_selection_reaches_a_chosen_remote_pill() {
             )
             .trim(),
         "idle"
+    );
+}
+
+/// `group ls --json` lists each group's tabs on other machines too, as this machine's service lists them, with their machine and state
+/// counted, and a group that only another machine has after this server's, with no colour of the bar here; without the service it says
+/// nothing of theirs is known. Negatives: with no other machines read, web's machines were this one alone and api was missing; with
+/// far_checked always true, the stopped service's answer said true.
+#[test]
+fn the_groups_list_names_their_tabs_on_other_machines() {
+    let Some((d, svc)) = far("grplsfar") else {
+        return;
+    };
+    d.shows("dbx");
+    far_job(&d, "hjob", "done", "web");
+    d.lab.set_state("host-b", "ask");
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "api"],
+    );
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "web"],
+    );
+    d.lab.wait("the service lists both machines' groups", |v| {
+        let hosts = v
+            .get("hosts")
+            .and_then(|h| h.as_array())
+            .unwrap_or_default();
+        let has = |host: &str, group: &str| {
+            hosts.iter().any(|h| {
+                h.get("host").and_then(|n| n.as_str()) == Some(host)
+                    && h.to_string().contains(&format!(r#""group":"{group}""#))
+            })
+        };
+        has("host-a", "api") && has("host-b", "web")
+    });
+    let (ok, v) = far_door(&d, &["group", "ls"]);
+    assert!(ok, "{v}");
+    assert_eq!(
+        v.get("far_checked").and_then(|b| b.as_bool()),
+        Some(true),
+        "{v}"
+    );
+    let groups = v
+        .get("groups")
+        .and_then(|g| g.as_array())
+        .unwrap_or_default();
+    let group = |name: &str| {
+        groups
+            .iter()
+            .find(|g| g.get("name").and_then(|n| n.as_str()) == Some(name))
+            .unwrap_or_else(|| panic!("no group {name}: {v}"))
+    };
+    let said = |g: &daneel_json::Value| -> Vec<String> {
+        g.get("windows")
+            .and_then(|w| w.as_array())
+            .unwrap_or_default()
+            .iter()
+            .map(|w| {
+                format!(
+                    "{} {} {}",
+                    w.get("machine").and_then(|m| m.as_str()).unwrap_or(""),
+                    w.get("name").and_then(|m| m.as_str()).unwrap_or(""),
+                    w.get("state").and_then(|m| m.as_str()).unwrap_or("")
+                )
+            })
+            .collect()
+    };
+    let web = group("web");
+    assert_eq!(said(web), ["here hjob done", "host-b dbx ask"], "{v}");
+    assert_eq!(
+        web.get("machines").map(ToString::to_string).as_deref(),
+        Some(r#"["here","host-b"]"#),
+        "{v}"
+    );
+    let counts = web
+        .get("counts")
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    assert!(
+        counts.contains(r#""ask":1"#) && counts.contains(r#""done":1"#),
+        "{counts}"
+    );
+    let api = group("api");
+    assert_eq!(said(api), ["host-a logs busy"], "{v}");
+    assert!(
+        api.get("slot")
+            .is_some_and(|s| *s == daneel_json::Value::Null),
+        "{v}"
+    );
+    // a view here of host-b's tab, in web: that tab is listed once, as the view's tab; once the view has ended (its pane is one of here now,
+    // the options left), the tab there is listed again
+    let (server, pane) = d.far_key();
+    d.here(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:",
+        "-n",
+        "vtab",
+        "exec sleep 1000",
+    ]);
+    daneel_lab::view_tab(
+        |a| d.here(a),
+        "main:vtab",
+        &format!("host-b/{server}/{pane}"),
+    );
+    let id = d.here(&["display-message", "-p", "-t", "main:vtab", "#{window_id}"]);
+    let o = door_output(&mut d.lab.daneel(&["group", "set", "web", id.trim()]));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let host_b = |v: &daneel_json::Value| -> Vec<bool> {
+        let groups = v
+            .get("groups")
+            .and_then(|g| g.as_array())
+            .unwrap_or_default();
+        groups
+            .iter()
+            .filter(|g| g.get("name").and_then(|n| n.as_str()) == Some("web"))
+            .flat_map(|g| {
+                g.get("windows")
+                    .and_then(|w| w.as_array())
+                    .unwrap_or_default()
+            })
+            .filter(|w| w.get("machine").and_then(|m| m.as_str()) == Some("host-b"))
+            .map(|w| w.get("key").is_some())
+            .collect()
+    };
+    let (_, v) = far_door(&d, &["group", "ls"]);
+    assert_eq!(host_b(&v), [false], "the view's tab alone: {v}");
+    d.here(&["respawn-pane", "-k", "-t", "main:vtab", "exec sleep 1000"]);
+    let (_, v) = far_door(&d, &["group", "ls"]);
+    assert_eq!(
+        host_b(&v),
+        [false, true],
+        "the ended view's tab, and the tab there: {v}"
+    );
+    // the service ends: nothing of other machines is known
+    drop(svc);
+    let (ok, v) = far_door(&d, &["group", "ls"]);
+    assert!(ok, "{v}");
+    assert_eq!(
+        v.get("far_checked").and_then(|b| b.as_bool()),
+        Some(false),
+        "{v}"
+    );
+    let groups = v
+        .get("groups")
+        .and_then(|g| g.as_array())
+        .unwrap_or_default();
+    assert_eq!(groups.len(), 1, "{v}");
+    let text = far_door_text(&d, &["group", "ls"]);
+    assert!(
+        text.lines()
+            .any(|l| l == "other machines not checked: no listing from the service"),
+        "{text}"
     );
 }

@@ -51,7 +51,7 @@ fn installed() {
     });
 }
 
-pub(in crate::bar_menu) fn config() -> Config {
+pub(crate) fn config() -> Config {
     daneel_core::config::from_value(
         daneel_json::parse(
             r#"{"hosts":{"host-a":{},"host-b":{"alias":"bee"},"host-c":{},"host-d":{},"host-e":{},"host-f":{},"host-g":{},"host-h":{},"host-i":{},"host-old":{},"host-oldif":{},"host-s":{"deliver":"streamed"}},"self":{"name":"host-a"}}"#,
@@ -328,7 +328,7 @@ fn mark_seen_leaves_a_machine_at_its_first_failure() {
     );
 }
 
-pub(in crate::bar_menu) fn host(
+pub(crate) fn host(
     name: &str,
     server: Option<(i64, i64)>,
     panes: &[(i64, i64, Option<&str>)],

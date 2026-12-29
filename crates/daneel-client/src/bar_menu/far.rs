@@ -355,6 +355,11 @@ fn said_first(what: &str, here: &Here, far: &[One], first: Option<&str>) -> (boo
     )
 }
 
+/// A tab there: its window (`PaneRow::tab`); a service that sends no tab makes each pane one (never a window's number: those are 0 or more).
+pub(crate) fn tab_of(p: &crate::panel::PaneRow) -> i64 {
+    if p.tab >= 0 { p.tab } else { -1 - p.pane_id }
+}
+
 /// Another machine's tabs in a group, as the service lists them: its label and one key a tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct There {
@@ -560,4 +565,4 @@ pub fn panel_group(
 
 #[cfg(test)]
 #[path = "far_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;

@@ -36,7 +36,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   group clear [WINDOW…]   take the tabs out of their groups
   group rename NAME NEW   the group's tabs under another name, its colour and fold with them
   group swap WINDOW WINDOW  two tabs of one group (or of none) take each other's place
-  group ls                the groups of this tmux and their tabs (--json too)
+  group ls                the groups of this tmux and their tabs, and their tabs on other machines (--json too)
   group send NAME --dry-run  who would get the text on stdin, and why not the others: a plan only, sending is not built (--json too);
                           select send CLIENT SESSION --dry-run: the same for the tabs that client has chosen
   group colour NAME SLOT  the group's colour on this desktop: 1 to 8, or 0 automatic
@@ -2067,7 +2067,7 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
             Ok(Output::ok(d.text, d.data))
         }
         ["ls"] => {
-            let l = group::list(&load(a)?)?;
+            let l = group::list(&load(a)?, runtime().as_deref())?;
             if let Some(n) = l.notice {
                 // Nothing is left to report a failure to.
                 let _ = writeln!(std::io::stderr(), "daneel: {n}");
