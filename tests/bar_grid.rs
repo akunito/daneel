@@ -6227,6 +6227,75 @@ fn a_view_tabs_own_items_take_the_pane_it_shows() {
     menu("Unsnooze", "Snooze 15 m");
 }
 
+/// `group set NAME --select` over a selection of one machine that does not answer (host-b's tmux stopped) does nothing and says so: the
+/// exit is an error of that kind, as the door's other verbs end where nothing was done. Always host_timeout: the agent's own 4 s kill and the
+/// client's 5 s deadline both map to it, and ssh's ConnectTimeout (10 s) is past the deadline (audit, from the code). Without the service's listing, `group clear
+/// --select` still asks host-b's machine (far_group goes there itself), and says it did so without knowing the groups there
+/// (`far_checked` false). Negatives: with the error exit taken out, the set exited 0 with nothing done; with the no-listing words those of
+/// the door's other verbs, the answer said the machines were not checked.
+#[test]
+fn the_doors_selection_on_a_stopped_machine_fails_and_without_the_service_still_asks_it() {
+    let Some((d, svc)) = far("doorgrp2") else {
+        return;
+    };
+    d.out
+        .ok(&["resize-window", "-t", "lab:0", "-x", "200", "-y", "40"]);
+    d.remote_id();
+    screen_once(&d.out, |t| t.contains("dbx") && t.contains("logs"));
+    d.ctrl_at(d.at("dbx"), "dbx");
+    d.until(&["display-message", "-p", "#{DANEEL_SEL}"], |t| {
+        t.contains("~host-b/")
+    });
+    let client = d.here(&["list-clients", "-F", "#{client_name}"]);
+    let frozen = Thaw(Some(d.lab.h.freeze_tmux("host-b")));
+    let (ok, v) = far_door_from(
+        &d,
+        &["group", "set", "api", "--select"],
+        Some(client.trim()),
+    );
+    drop(frozen);
+    assert!(!ok, "{v}");
+    let code = v
+        .get("error")
+        .and_then(|e| e.get("code"))
+        .and_then(|c| c.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(code, "host_timeout", "{v}");
+    drop(svc);
+    let o = door_output(
+        d.lab
+            .daneel(&["group", "clear", "--select"])
+            .env(
+                "TMUX",
+                format!(
+                    "{},{},0",
+                    d.lab.h.path("here/tmux").display(),
+                    d.here(&["display-message", "-p", "#{pid}"]).trim()
+                ),
+            )
+            .env("DANEEL_CLIENT", client.trim()),
+    );
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        o.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        text.lines().any(|l| l == "host-b  out of its group")
+            && text.contains("other machines were asked without knowing their groups"),
+        "{text}"
+    );
+    let (ok, v) = far_door_from(&d, &["group", "clear", "--select"], Some(client.trim()));
+    assert!(ok, "{v}");
+    assert_eq!(
+        v.get("far_checked").and_then(|b| b.as_bool()),
+        Some(false),
+        "{v}"
+    );
+}
+
 /// `group ls --json` lists each group's tabs on other machines too, as this machine's service lists them, with their machine and state
 /// counted, and a group that only another machine has after this server's, with no colour of the bar here; without the service it says
 /// nothing of theirs is known. Negatives: with no other machines read, web's machines were this one alone and api was missing; with
