@@ -3682,10 +3682,12 @@ fn restart_in(
     toasting: &Toasting,
     args: &str,
     asker: Option<u32>,
-) -> Result<(u32, String, u32), String> {
+) -> Result<Asked, String> {
     let f: Vec<&str> = args.split(' ').collect();
-    let [host, pane, pid, at] = f[..] else {
-        return Err("ERR usage\n".into());
+    let (host, pane, pid, at, go) = match f[..] {
+        [host, pane, pid, at] => (host, pane, pid, at, false),
+        [host, pane, pid, at, "go"] => (host, pane, pid, at, true),
+        _ => return Err("ERR usage\n".into()),
     };
     let Ok(pane) = pane.parse::<u32>() else {
         return Err("ERR usage\n".into());
@@ -3740,7 +3742,26 @@ fn restart_in(
     if private {
         return Err("ERR private\n".into());
     }
-    Ok((pane, p.claude_session, p.window_id))
+    Ok(Asked {
+        pane,
+        session: p.claude_session,
+        window: p.window_id,
+        server: format!("{}-{}", server.0, server.1),
+        host: hosts[local].clone(),
+        go,
+    })
+}
+
+/// What restart_in let through, for the thread.
+struct Asked {
+    pane: u32,
+    session: String,
+    window: u32,
+    /// `#{pid}-#{start_time}` of this machine's server in that poll.
+    server: String,
+    host: Host,
+    /// The restart itself, not only its checks.
+    go: bool,
 }
 
 /// One restart's checks at a time: a transcript of days is read whole, and the socket's loop answers one peer at a time, so they run on a
@@ -3749,7 +3770,8 @@ static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 /// `ok`, then `check NAME<TAB>SAID`, `give FLAG<TAB>WORD`, `refused NAME` lines, on facts read now; `ERR changed` where the pane's
 /// conversation is not the one whose privacy was judged on the poll. It changes nothing (the restart itself is the next step).
-fn restart_checks(config: &Config, pane: u32, polled: &str, window: u32) -> String {
+fn restart_checks(config: &Config, a: &Asked) -> String {
+    let (pane, polled, window) = (a.pane, a.session.as_str(), a.window);
     let facts = crate::restart::gather(config, pane);
     // the conversation and the window whose privacy was judged (a pane joined into a private tab keeps its conversation)
     if facts
@@ -3769,8 +3791,103 @@ fn restart_checks(config: &Config, pane: u32, polled: &str, window: u32) -> Stri
     }
     if let Some(r) = d.refused {
         out.push_str(&format!("refused {r}\n"));
+        return out;
+    }
+    if !a.go {
+        return out;
+    }
+    let word = |flag: &str| {
+        d.give
+            .iter()
+            .find(|(f, _)| *f == flag)
+            .map(|(_, w)| w.clone())
+    };
+    let (Some(model), Some(effort), Some(mode)) =
+        (word("--model"), word("--effort"), d.mode.clone())
+    else {
+        out.push_str("refused give\n");
+        return out;
+    };
+    let g = crate::restart::Go {
+        config,
+        host: &a.host,
+        server: a.server.clone(),
+        pane,
+        session: a.session.clone(),
+        model,
+        effort,
+        mode,
+    };
+    let (steps, outcome) = crate::restart::go(&g);
+    for (name, said) in &steps {
+        out.push_str(&format!("step {name}\t{said}\n"));
+    }
+    match outcome {
+        crate::restart::Outcome::Restarted => out.push_str("outcome restarted\t\n"),
+        crate::restart::Outcome::RestartedBut(why) => {
+            out.push_str(&format!("outcome restarted_but\t{why}\n"))
+        }
+        crate::restart::Outcome::Refused(step, why) => {
+            out.push_str(&format!("outcome refused\t{step}: {why}\n"))
+        }
+        crate::restart::Outcome::Stopped(step, why) => {
+            out.push_str(&format!("outcome stopped\t{step}: {why}\n"))
+        }
     }
     out
+}
+
+/// `daneel restart clear`'s request after its header: `CALLER_PID CALLER_PANE`. From a person only (a shell's pane of this machine, or no pane:
+/// `daneel role`'s rule), never an agent's pane: the stop file goes, and restarts may be asked again. `ok cleared` or `ok none`.
+fn restart_clear_in(hosts: &[&Host], states: &[Mutex<State>], args: &str) -> &'static str {
+    let mut f = args.split(' ');
+    let (Some(pid), Some(at), None) = (f.next(), f.next(), f.next()) else {
+        return "ERR usage\n";
+    };
+    if (pid, at) != ("-", "-") {
+        let caller = caller_in(pid, at);
+        if caller.is_none() || place(hosts, states, caller) != Place::Plain {
+            return "ERR refused\n";
+        }
+    }
+    let Some(file) = crate::terminal::state_path(crate::restart::STOP_FILE) else {
+        return "ERR refused\n";
+    };
+    match std::fs::remove_file(file) {
+        Ok(()) => "ok cleared\n",
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "ok none\n",
+        Err(_) => "ERR refused\n",
+    }
+}
+
+/// `daneel restart clear`: `true` the stop file was there and is gone.
+pub fn restart_clear_now(
+    config: &Config,
+    runtime: &Path,
+    caller: Option<(u32, u32)>,
+) -> Result<bool, Error> {
+    let (pid, at) = caller.map_or_else(
+        || ("-".to_owned(), "-".to_owned()),
+        |(p, a)| (p.to_string(), a.to_string()),
+    );
+    let line = format!(
+        "{} {pid} {at}\n",
+        request("restart-clear", config).trim_end()
+    );
+    let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
+        .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
+    match said.as_slice() {
+        b"ok cleared\n" => Ok(true),
+        b"ok none\n" => Ok(false),
+        b"ERR refused\n" => Err(Error::new(
+            Code::Refused,
+            "only a person takes the stop file away: from a shell's pane of this machine, or outside tmux",
+        )),
+        _ => Err(Error::new(
+            Code::NoService,
+            "the service does not take it: restart it (it is older, or its configuration changed)",
+        )),
+    }
 }
 
 /// What `daneel restart --dry-run` hears: each check and what it said, what a resume would be given, the first refusal.
@@ -3778,7 +3895,14 @@ pub struct RestartSaid {
     pub checks: Vec<(String, String)>,
     pub give: Vec<(String, String)>,
     pub refused: Option<String>,
+    /// The restart's steps (`go` only), each with what it said.
+    pub steps: Vec<(String, String)>,
+    /// `restarted`, `restarted_but`, `refused` or `stopped`, and its words (`go` only).
+    pub outcome: Option<(String, String)>,
 }
+
+/// The longest a restart takes in the service: the checks, the lease, the end (20 s), the release (150 s), the new Claude (90 s).
+const RESTART_MOST: Duration = Duration::from_secs(330);
 
 pub fn restart_now(
     config: &Config,
@@ -3786,18 +3910,28 @@ pub fn restart_now(
     host: &str,
     pane: u32,
     caller: Option<(u32, u32)>,
+    go: bool,
 ) -> Result<RestartSaid, Error> {
     let (pid, at) = caller.map_or_else(
         || ("-".to_owned(), "-".to_owned()),
         |(p, a)| (p.to_string(), a.to_string()),
     );
     let line = format!(
-        "{} {host} {pane} {pid} {at}\n",
-        request("restart", config).trim_end()
+        "{} {host} {pane} {pid} {at}{}\n",
+        request("restart", config).trim_end(),
+        if go { " go" } else { "" }
     );
-    // a transcript of days is read whole: seconds, not a poll's time
-    let said = ask_line(&line, runtime, Duration::from_secs(30))
-        .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
+    // a transcript of days is read whole: seconds, not a poll's time; a restart minutes
+    let said = ask_line(
+        &line,
+        runtime,
+        if go {
+            RESTART_MOST
+        } else {
+            Duration::from_secs(30)
+        },
+    )
+    .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
     let said = String::from_utf8_lossy(&said);
     let who = |why: &str| Error::new(Code::NotRestarter, why.to_owned());
     match said.lines().next().unwrap_or("") {
@@ -3878,8 +4012,20 @@ pub fn restart_now(
         checks: Vec::new(),
         give: Vec::new(),
         refused: None,
+        steps: Vec::new(),
+        outcome: None,
     };
     for l in said.lines().skip(1) {
+        if let Some(c) = l.strip_prefix("step ") {
+            let (n, v) = c.split_once('\t').unwrap_or((c, ""));
+            r.steps.push((n.to_owned(), v.to_owned()));
+            continue;
+        }
+        if let Some(c) = l.strip_prefix("outcome ") {
+            let (n, v) = c.split_once('\t').unwrap_or((c, ""));
+            r.outcome = Some((n.to_owned(), v.to_owned()));
+            continue;
+        }
         if let Some(c) = l.strip_prefix("check ") {
             let (n, v) = c.split_once('\t').unwrap_or((c, ""));
             r.checks.push((n.to_owned(), v.to_owned()));
@@ -4444,17 +4590,23 @@ fn answer(
             let cut = *lock(&toasting.cut);
             return peer.write_all(cut.to_wire().as_bytes());
         }
+        // `daneel restart clear`: the stop file away, from a person only
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("restart-clear", config).trim_end())) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            return peer.write_all(restart_clear_in(hosts, states, rest).as_bytes());
+        }
         // `daneel restart`: the checks of a restart in place (restart_in); the asker as the kernel says it, as for review
         g if g.ends_with('\n')
             && g.starts_with(&format!("{} ", request("restart", config).trim_end())) =>
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
             let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
-            let (pane, polled, window) =
-                match restart_in(config, hosts, states, toasting, rest, asker) {
-                    Ok(go) => go,
-                    Err(said) => return peer.write_all(said.as_bytes()),
-                };
+            let asked = match restart_in(config, hosts, states, toasting, rest, asker) {
+                Ok(a) => a,
+                Err(said) => return peer.write_all(said.as_bytes()),
+            };
             // what can fail before the flag is taken: a flag taken and left would refuse every later restart until the service restarts
             peer.set_write_timeout(Some(Duration::from_secs(30)))?;
             let mut told = peer.try_clone()?;
@@ -4473,7 +4625,7 @@ fn answer(
                         }
                     }
                     let _free = Free;
-                    let said = restart_checks(&config, pane, &polled, window);
+                    let said = restart_checks(&config, &asked);
                     drop(peer.write_all(said.as_bytes()));
                 });
             if spawned.is_err() {

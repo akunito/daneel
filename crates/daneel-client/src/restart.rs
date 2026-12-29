@@ -562,6 +562,8 @@ pub struct Decision {
     pub checks: Vec<(&'static str, String)>,
     pub give: Vec<(&'static str, String)>,
     pub refused: Option<&'static str>,
+    /// The permission mode the resume must come back with (a resume keeps it by itself: measured), for the compare after it.
+    pub mode: Option<String>,
 }
 
 /// A model's word without a suffix in brackets.
@@ -766,6 +768,7 @@ pub fn decide(f: &Facts) -> Decision {
         if let Ok(e) = effort {
             d.give.push(("--effort", e));
         }
+        d.mode = mode.ok();
     }
     d
 }
@@ -887,6 +890,267 @@ pub fn read_session(path: &std::path::Path) -> Result<Seen, Unreadable> {
         Err(_) => return Err(Unreadable::Io),
     }
     Ok(rd.finish())
+}
+
+/// How a restart that was allowed ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The same conversation runs in the pane again, with what it had.
+    Restarted,
+    /// It runs again, but this differs (the stop file is written).
+    RestartedBut(String),
+    /// Refused before anything was done: the pane is as it was.
+    Refused(&'static str, String),
+    /// Stopped after Claude was ended, at this step: never a second TERM; the stop file is written, the person looks.
+    Stopped(&'static str, String),
+}
+
+/// What the go path needs that the checks found: the conversation and what the resume gets back.
+pub struct Go<'a> {
+    pub config: &'a daneel_core::config::Config,
+    pub host: &'a daneel_core::config::Host,
+    /// `#{pid}-#{start_time}` of this machine's server, as the poll saw it.
+    pub server: String,
+    pub pane: u32,
+    pub session: String,
+    pub model: String,
+    pub effort: String,
+    pub mode: String,
+}
+
+/// How long the new Claude has to show the conversation in the pane again (Move's tab gets as long).
+const BACK_MOST: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// The stop file: one line each time a restart stopped or came back changed, `EPOCH HOST PANE SESSION STEP`, 0600; while it is there every
+/// restart is refused (`daneel restart --clear` takes it away). No text of the conversation.
+fn stop(host: &str, pane: u32, session: &str, step: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let Some(f) = crate::terminal::state_path(STOP_FILE) else {
+        return;
+    };
+    if let Some(d) = f.parent() {
+        drop(std::fs::create_dir_all(d));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Ok(mut o) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(f)
+    {
+        drop(writeln!(o, "{now} {host} {pane} {session} {step}"));
+    }
+}
+
+/// The lease as these words say it.
+fn lease_said(l: &crate::move_here::Leased) -> String {
+    use crate::move_here::Leased;
+    match l {
+        Leased::Here => "this machine holds it".into(),
+        Leased::Held => "held, not free here".into(),
+        Leased::Released => "released".into(),
+        Leased::Expired => "expired: the hub may not have its last turns".into(),
+        Leased::None => "the hub has no lease of it: the sync program does not keep it".into(),
+        Leased::Other(who) => format!("another machine's ({who})"),
+        Leased::NoAnswer => "the hub did not answer".into(),
+        Leased::NoCommand => "the sync program has no lease command".into(),
+        Leased::NotAnId => "the sync program refused the id".into(),
+        Leased::Failed => "the sync program's lease failed".into(),
+    }
+}
+
+/// The restart itself, each step said; `checks` passed just before. Nothing of the conversation is said.
+pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
+    use crate::move_here::{Leased, lease_now};
+    let mut steps: Vec<(&'static str, String)> = Vec::new();
+    let refused = |steps: Vec<_>, step, why: String| (steps, Outcome::Refused(step, why));
+    let (Some(sync), Some(holder)) = (
+        g.config.sync_command.as_deref(),
+        g.config.open.sync_name(&g.host.name),
+    ) else {
+        return refused(steps, "lease", "no sync program, or no hosts.<this machine>.sync_name: a strict resume cannot be asked".into());
+    };
+    let Some(id) = daneel_proto::SessionId::parse(&g.session) else {
+        return refused(steps, "lease", "not a Claude Code session id".into());
+    };
+    // D: the hub answers and the lease is ours, so that the strict resume can take it again
+    let l = lease_now(sync, &id, holder);
+    steps.push(("lease", lease_said(&l)));
+    if l != Leased::Here {
+        return refused(steps, "lease", lease_said(&l));
+    }
+    match daneel_transport::remote_move_works(
+        g.config,
+        g.host,
+        &g.server,
+        g.pane,
+        &g.session,
+        std::time::Duration::from_secs(10),
+    ) {
+        Ok(Some(w)) if w.is_empty() => steps.push(("works", "none".into())),
+        Ok(Some(w)) => return refused(steps, "works", format!("{} still run", w.len())),
+        Ok(None) => return refused(steps, "works", "cannot be counted".into()),
+        Err(e) => return refused(steps, "works", e.message),
+    }
+    let shell = daneel_transport::local_tmux(
+        g.config,
+        &["show-options", "-gv", "default-shell"],
+        std::time::Duration::from_secs(2),
+    )
+    .map(|s| s.trim().to_owned())
+    .filter(|s| s.starts_with('/') && std::fs::metadata(s).is_ok_and(|m| m.is_file()));
+    let Some(shell) = shell else {
+        return refused(
+            steps,
+            "shell",
+            "tmux's default-shell is not a program here".into(),
+        );
+    };
+    let nonce = crate::move_here::nonce();
+    let ended = daneel_transport::remote_end_agent(
+        g.config,
+        g.host,
+        &g.server,
+        g.pane,
+        &g.session,
+        &nonce,
+        crate::move_here::END_WAIT_S,
+        Some(&[]),
+    );
+    let stopped = |mut steps: Vec<_>, step: &'static str, why: String| {
+        stop(&g.host.name, g.pane, &g.session, step);
+        steps.push((step, why.clone()));
+        (steps, Outcome::Stopped(step, why))
+    };
+    match ended {
+        Ok(daneel_transport::MoveEnded::Ended) => steps.push(("end", "ended".into())),
+        // C: it still runs after its one TERM: left so, never a second one
+        Ok(daneel_transport::MoveEnded::NotEnded) => {
+            return stopped(
+                steps,
+                "end",
+                "Claude still runs after its one TERM: it is left as it is".into(),
+            );
+        }
+        Ok(daneel_transport::MoveEnded::Refused(why)) => return refused(steps, "end", why),
+        Ok(daneel_transport::MoveEnded::ServerChanged) => {
+            return refused(steps, "end", "the tmux server is another one".into());
+        }
+        // the TERM may have gone: what runs there is not known
+        Err(e) => return stopped(steps, "end", e.message),
+    }
+    let resume = [
+        sync,
+        "wrap-strict",
+        "--resume",
+        id.as_str(),
+        "--model",
+        &g.model,
+        "--effort",
+        &g.effort,
+    ];
+    // C: the pane is dead and nothing runs there; a shell with the command to resume, typed by nobody
+    let leave = |why: &str| {
+        let said = format!(
+            "daneel: restart in place stopped ({why}). To resume here: {}",
+            resume.join(" ")
+        );
+        let words = [
+            shell.as_str(),
+            "-l",
+            "-i",
+            "-c",
+            r#"printf '%s\n' "$1"; exec "$0" -l"#,
+            shell.as_str(),
+            said.as_str(),
+        ];
+        drop(daneel_transport::restart_pane(
+            g.config, g.host, &g.server, g.pane, &g.session, &nonce, &words,
+        ));
+    };
+    // the push of its last turns: Move's rule, a release follows only a push that worked
+    let start = std::time::Instant::now();
+    loop {
+        let l = lease_now(sync, &id, holder);
+        if l == Leased::Released {
+            steps.push(("release", "released".into()));
+            break;
+        }
+        if start.elapsed() >= crate::move_here::RELEASE_MOST {
+            leave("its lease was not released");
+            return stopped(steps, "release", lease_said(&l));
+        }
+        std::thread::sleep(crate::move_here::RELEASE_STEP);
+    }
+    let mut words: Vec<&str> = vec![
+        shell.as_str(),
+        "-l",
+        "-i",
+        "-c",
+        r#""$@"; exec "$0" -l"#,
+        shell.as_str(),
+    ];
+    words.extend_from_slice(&resume);
+    match daneel_transport::restart_pane(
+        g.config, g.host, &g.server, g.pane, &g.session, &nonce, &words,
+    ) {
+        Ok(None) => steps.push(("respawn", "the same pane".into())),
+        Ok(Some(why)) => return stopped(steps, "respawn", why),
+        Err(e) => return stopped(steps, "respawn", e.message),
+    }
+    // the new Claude shows the conversation in the pane again, and holds its lease
+    let start = std::time::Instant::now();
+    loop {
+        let f = gather(g.config, g.pane);
+        let back = f.pane.as_ref().is_some_and(|p| {
+            p.session == g.session && (p.command == "claude" || p.command == "bwrap")
+        });
+        if back && lease_now(sync, &id, holder) == Leased::Here {
+            steps.push(("back", "the conversation runs again".into()));
+            // F: what it was given, against what it had
+            let mut but = Vec::new();
+            if !resumed_with(&g.session, &g.model, &g.effort) {
+                but.push("its model or effort flag did not reach Claude");
+            }
+            if let Some(Ok(seen)) = &f.transcript
+                && seen.mode.as_deref() != Some(g.mode.as_str())
+            {
+                but.push("its permission mode is another one");
+            }
+            if but.is_empty() {
+                return (steps, Outcome::Restarted);
+            }
+            stop(&g.host.name, g.pane, &g.session, "compare");
+            return (steps, Outcome::RestartedBut(but.join(", ")));
+        }
+        if start.elapsed() >= BACK_MOST {
+            return stopped(
+                steps,
+                "back",
+                "the conversation did not show in the pane again in time".into(),
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// Whether a process runs with `--resume SESSION --model MODEL --effort EFFORT` among its words (`ps -o args`, macOS's too): the flags reached
+/// the wrap and what it runs.
+fn resumed_with(session: &str, model: &str, effort: &str) -> bool {
+    let Ok(f) = daneel_transport::run(
+        std::process::Command::new("ps").args(["-A", "-o", "args="]),
+        std::time::Duration::from_secs(5),
+        8 << 20,
+    ) else {
+        return false;
+    };
+    let want = format!("--resume {session} --model {model} --effort {effort}");
+    String::from_utf8_lossy(&f.stdout)
+        .lines()
+        .any(|l| l.contains(&want))
 }
 
 #[cfg(test)]

@@ -105,9 +105,11 @@ usage: daneel [--json] [--config FILE] COMMAND
   review HOST PANE TEXT   a note on that open ask (PANE as asks says it), shown beside it in asks and the panel, from the pane of the
                           conversation asks.reviewer names only; at most 200 characters, no control or invisible one; it ends with its ask.
                           Never an answer: it goes to no pane. Exit 5 not the reviewer, 6 no such open ask
-  restart HOST PANE --dry-run  whether this machine's idle Claude session in PANE could be ended and the same conversation resumed in the
-                          same pane, each check and what it said (no text of the conversation), from the pane of the role restart.by
-                          names only, never over its own pane. Changes nothing. Exit 7 not that pane or refused, 0 it could
+  restart HOST PANE [--dry-run]  this machine's idle Claude session in PANE ended and the same conversation resumed in the same pane
+                          (its model and effort given back), from the pane of the role restart.by names only, never over its own;
+                          --dry-run: each check and what it said, nothing done. No text of the conversation. Exit 0 restarted (or
+                          would be), 7 not that pane or refused, 3 stopped after the end or back changed (the stop file: a person looks)
+  restart clear           takes the stop file away, from a person only (a shell's pane, or outside tmux)
   new --on HOST FOLDER PROGRAM [--name NAME] [--dry-run]
                           a session on that host's tmux: PROGRAM (claude, opencode, codex, shell) in FOLDER (/… or a quoted ~/…; never made)
   fix HOST                what to do about a host a person must fix: its key, its login, its agent (changes nothing)
@@ -754,11 +756,9 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["review", host, pane, text] => review(a, host, pane, text),
         #[cfg(feature = "client")]
-        ["restart", host, pane] if a.dry_run => restart(a, host, pane),
+        ["restart", "clear"] if !a.dry_run => restart_clear(a),
         #[cfg(feature = "client")]
-        ["restart", _, _] => Err(usage(
-            "only daneel restart HOST PANE --dry-run in this build: it says whether a restart could be done",
-        )),
+        ["restart", host, pane] => restart(a, host, pane),
         #[cfg(feature = "client")]
         ["wait"] | ["wait", "asks"] => wait(a),
         #[cfg(feature = "client")]
@@ -3854,9 +3854,10 @@ fn restart(a: &Args, host: &str, pane: &str) -> Result<Output, Error> {
     let var = |k: &str| std::env::var(k).ok();
     let caller =
         daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
-    let r = daneel_client::restart_now(&config, &runtime, host, pane, caller)?;
+    let go = !a.dry_run;
+    let r = daneel_client::restart_now(&config, &runtime, host, pane, caller, go)?;
     let mut text = String::new();
-    for (name, said) in &r.checks {
+    for (name, said) in r.checks.iter().chain(&r.steps) {
         text.push_str(&format!("{name:<11} {said}\n"));
     }
     let pair = |l: &[(String, String)]| {
@@ -3876,35 +3877,107 @@ fn restart(a: &Args, host: &str, pane: &str) -> Result<Output, Error> {
         ("pane", Value::Int(i64::from(pane))),
         ("checks", pair(&r.checks)),
         ("give", pair(&r.give)),
+        ("steps", pair(&r.steps)),
         (
             "refused",
             r.refused.as_deref().map_or(Value::Null, Value::from),
         ),
+        (
+            "outcome",
+            r.outcome
+                .as_ref()
+                .map_or(Value::Null, |(o, _)| Value::from(o.as_str())),
+        ),
     ]);
-    match &r.refused {
-        Some(why) => {
-            // exit 7 with every check, in the text and beside the error in --json (an Err would carry its message alone)
-            text.push_str(&format!("refused: {why}\n"));
-            let e = Error::new(Code::RestartRefused, format!("refused by its check {why}"));
-            let mut env = envelope_err(&e);
-            if let Value::Object(o) = &mut env {
-                o.push(("data".to_owned(), json));
-            }
-            Ok(Output {
-                text,
-                json: env,
-                exit: e.code.exit(),
-            })
+    // a refusal or a stop: its exit with every check and step, in the text and beside the error in --json (an Err would carry its message alone)
+    let failed = |mut text: String, code: Code, why: String, json: Value| {
+        text.push_str(&format!("{why}\n"));
+        let e = Error::new(code, why);
+        let mut env = envelope_err(&e);
+        if let Value::Object(o) = &mut env {
+            o.push(("data".to_owned(), json));
         }
-        None => {
-            let give: Vec<String> = r.give.iter().map(|(f, w)| format!("{f} {w}")).collect();
+        Ok(Output {
+            text,
+            json: env,
+            exit: e.code.exit(),
+        })
+    };
+    if let Some(why) = &r.refused {
+        return failed(
+            text,
+            Code::RestartRefused,
+            format!("refused by its check {why}"),
+            json,
+        );
+    }
+    let give: Vec<String> = r.give.iter().map(|(f, w)| format!("{f} {w}")).collect();
+    match r.outcome.as_ref().map(|(o, w)| (o.as_str(), w.as_str())) {
+        None if !go => {
             text.push_str(&format!(
                 "would restart {host} {pane}: claude --resume with {}\n",
                 give.join(" ")
             ));
             Ok(Output::ok(text, json))
         }
+        Some(("restarted", _)) => {
+            text.push_str(&format!(
+                "restarted {host} {pane}: the same conversation, with {}\n",
+                give.join(" ")
+            ));
+            Ok(Output::ok(text, json))
+        }
+        Some(("refused", why)) => {
+            failed(text, Code::RestartRefused, format!("refused: {why}"), json)
+        }
+        Some(("restarted_but", why)) => failed(
+            text,
+            Code::RestartStopped,
+            format!(
+                "restarted, but {why}: the stop file is written (daneel restart clear once a person has looked)"
+            ),
+            json,
+        ),
+        Some(("stopped", why)) => failed(
+            text,
+            Code::RestartStopped,
+            format!(
+                "stopped at {why}: the stop file is written (daneel restart clear once a person has looked)"
+            ),
+            json,
+        ),
+        _ => Err(Error::new(
+            Code::NoService,
+            "the service said no outcome: restart it (it is older)",
+        )),
     }
+}
+
+/// `daneel restart clear`: the stop file away, from a person only (a shell's pane of this machine, or outside tmux).
+#[cfg(feature = "client")]
+fn restart_clear(a: &Args) -> Result<Output, Error> {
+    let config = load(a)?;
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let var = |k: &str| std::env::var(k).ok();
+    let caller =
+        daneel_client::asks::caller_from(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
+    // a pane whose $TMUX cannot be read is no person's: refused, as daneel role refuses it
+    if var("TMUX_PANE").is_some_and(|p| !p.is_empty()) && caller.is_none() {
+        return Err(Error::new(
+            Code::Refused,
+            "this pane's $TMUX and $TMUX_PANE cannot be read",
+        ));
+    }
+    let gone = daneel_client::restart_clear_now(&config, &runtime, caller)?;
+    Ok(Output::ok(
+        if gone {
+            "cleared: restarts may be asked again\n".to_owned()
+        } else {
+            "no stop file\n".to_owned()
+        },
+        Value::object([("cleared", Value::Bool(gone))]),
+    ))
 }
 
 /// `daneel review HOST PANE TEXT`: a review kept on that open ask by the running service, from the reviewer's pane (asks.reviewer) only; the

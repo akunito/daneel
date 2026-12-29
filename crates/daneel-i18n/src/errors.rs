@@ -49,6 +49,7 @@ crate::texts! {
     NOT_REVIEWER = "only the pane of the conversation that asks.reviewer names may review an ask";
     NO_ASK = "that pane has no open ask";
     NOT_RESTARTER = "only the pane of the confirmed holder of the role restart.by names may restart another session in place";
+    RESTART_STOPPED = "the restart stopped after Claude was ended, or came back changed: a person looks at the pane, then daneel restart clear";
     RESTART_REFUSED = "that session is not restarted in place now: one of its checks refuses it (daneel restart --dry-run says which)";
     PRIVATE_REFUSED = "only a shell's pane of this machine may take a private mark off or see the marks";
     WAITED_NOT_KNOWN = "what was waited on can no longer be known: its host stopped answering, its pane closed or its terminal server changed";

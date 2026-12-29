@@ -269,12 +269,27 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
         },
     );
     assert_eq!((rc, refused(&v)), (Some(7), Some("agent")), "{v}");
-    // without --dry-run, in this build: usage
+    // the restart itself from outside the lead's pane: refused before anything, the pane as it was
     let o = l
         .daneel(&["--json", "restart", "host-c", &t])
         .output()
         .expect("spawn");
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let v = envelope(&o.stdout);
+    assert_eq!(
+        (o.status.code(), code(&v)),
+        (Some(7), Some("not_restarter")),
+        "{v}"
+    );
+    // the stop file is a person's to take away: from outside tmux taken
+    let stopf = l.h.path("state/daneel/restart-stopped");
+    std::fs::create_dir_all(stopf.parent().expect("parent")).expect("state");
+    std::fs::write(&stopf, "1 host-c 2 s-1 end\n").expect("stop");
+    let o = l
+        .daneel(&["--json", "restart", "clear"])
+        .output()
+        .expect("spawn");
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(!stopf.exists());
     // each refusal, with its check, then put back
     set(&l, &target, "@claude", "busy");
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);

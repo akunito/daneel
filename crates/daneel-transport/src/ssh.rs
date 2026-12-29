@@ -1069,6 +1069,10 @@ fn change_run(
     input: Stdio,
     deadline: Duration,
 ) -> Result<Finished, Error> {
+    // this machine: its own agent, built in, on its own tmux, as the poll asks it (local::ask); never over ssh to itself
+    if host.local {
+        return crate::local::agent_change(config, args, input, deadline);
+    }
     if host.streamed {
         let m = "its agent is sent along with every call: to change a pane there it has to be installed there";
         return Err(Error::new(Code::AgentMissing, m).at(format!("hosts.{}", host.name)));
@@ -1223,6 +1227,45 @@ pub fn end_agent(
             .filter(|c| daneel_proto::is_token(c, 32))
         {
             Some(id) => Ok(MoveEnded::Refused(id.to_owned())),
+            None => Err(Error::new(
+                Code::AgentError,
+                "its agent said something else",
+            )),
+        },
+    }
+}
+
+/// Restart in place: `daneel-agent restart-pane SERVER PANE SESSION NONCE WORD...`, the pane end-agent left dead respawned with `words` as its
+/// argv. `Ok(None)`: respawned; `Ok(Some(id))`: the agent's `NO id` (not_ours, not_that_session, running, refused: left). The words' rule is
+/// the agent's, checked here first: 1 to 16, none empty, none that ends with `;` or holds a line break, 4096 bytes at most.
+pub fn restart_pane(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    session: &str,
+    nonce: &str,
+    words: &[&str],
+) -> Result<Option<String>, Error> {
+    let bad =
+        |w: &&str| w.is_empty() || w.ends_with(';') || w.contains(['\n', '\r']) || w.len() > 4096;
+    if !move_words_ok(server, session, nonce)
+        || words.is_empty()
+        || words.len() > 16
+        || words.iter().any(bad)
+    {
+        return Err(Error::new(Code::Usage, "not a restart's words"));
+    }
+    let p = pane.to_string();
+    let mut args = vec!["restart-pane", server, &p, session, nonce];
+    args.extend_from_slice(words);
+    match change(config, host, &args, Duration::from_secs(10))?.as_str() {
+        "OK respawned" => Ok(None),
+        l => match l
+            .strip_prefix("NO ")
+            .filter(|c| daneel_proto::is_token(c, 32))
+        {
+            Some(id) => Ok(Some(id.to_owned())),
             None => Err(Error::new(
                 Code::AgentError,
                 "its agent said something else",

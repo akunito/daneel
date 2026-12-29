@@ -90,6 +90,39 @@ pub fn socket_from(
 }
 
 /// Asks the built-in agent, so that nothing has to be installed and its version is always this one.
+/// A verb of this machine's own agent that changes something (end-agent, restart-pane, …), with ARGS as its words and `input` on its stdin:
+/// the same program and environment as `ask`, the whole answer back for `ssh::changed` to read as an installed agent's.
+pub(crate) fn agent_change(
+    config: &Config,
+    args: &[&str],
+    input: std::process::Stdio,
+    deadline: Duration,
+) -> Result<Finished, Error> {
+    let mut c = Command::new("/bin/sh");
+    c.args(["-c", agent(), "daneel-agent"])
+        .args(args)
+        .env(
+            "DANEEL_TMUX_SOCKET",
+            socket(config).unwrap_or_else(|| "/dev/null".into()),
+        )
+        .env(
+            "DANEEL_TMUX_TIMEOUT",
+            config.poll_timeout.as_secs().clamp(1, 4).to_string(),
+        )
+        .env_remove("TMUX");
+    match crate::run::run_with(&mut c, input, deadline, 4096) {
+        Ok(f) => Ok(f),
+        Err(RunError::Timeout) => Err(Error::new(
+            Code::HostTimeout,
+            "this machine's agent did not answer in time",
+        )),
+        Err(RunError::TooLarge) => Err(Error::new(Code::TooLarge, "its agent said too much")),
+        Err(RunError::Spawn(e) | RunError::Io(e)) => {
+            Err(Error::new(Code::Spawn, format!("cannot run /bin/sh: {e}")))
+        }
+    }
+}
+
 pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
     let nonce = nonce();
     let mut c = Command::new("/bin/sh");
