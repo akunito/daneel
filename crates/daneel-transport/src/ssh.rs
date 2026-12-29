@@ -1876,6 +1876,7 @@ mod offered_tests {
             ("OK pasted", daneel_proto::Pasted::Pasted),
             ("OK refused busy", daneel_proto::Pasted::Busy),
             ("OK refused not_agent", daneel_proto::Pasted::NotAgent),
+            ("OK refused held", daneel_proto::Pasted::Held),
             (
                 "OK refused no_bracketed_paste",
                 daneel_proto::Pasted::NoBracketedPaste,

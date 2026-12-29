@@ -1028,6 +1028,16 @@ pub fn serve(
         roles_retry: Mutex::default(),
         remote: Mutex::new(None),
     };
+    // the prompt hook's texts, from this configuration (a role taken out of it is told no more)
+    if let Some(f) = crate::terminal::state_path(crate::roles::TEXTS_FILE)
+        && let Err(e) = crate::asks::write_whole(&f, &crate::roles::texts(&config.roles))
+    {
+        lock(&log).event(
+            Level::Warn,
+            "roles.texts_failed",
+            &[("error", Value::Str(format!("{:?}", e.kind())))],
+        );
+    }
     let aside = lock(&toasting.roles).set_aside();
     match aside {
         Some(Ok(to)) => lock(&log).event(
@@ -2977,6 +2987,7 @@ fn roles_to_write(
     panes: &[Look],
 ) -> (u64, Vec<Option<String>>, Vec<usize>) {
     let hold = |r: &str| config.roles.iter().any(|d| d.hold && d.name == r);
+    let now_ms = crate::roles::stamp_now();
     // None: not to be written; a pane whose value the answer did not say is never written blind (audit of the second piece: the first poll
     // after a start, snapshot2's, unset what another machine had given while this service was down)
     let (generation, values) = {
@@ -2986,7 +2997,7 @@ fn roles_to_write(
             .map(|l| {
                 l.polled
                     .as_deref()
-                    .and_then(|v| roles.to_write(&l.conv, v, hold))
+                    .and_then(|v| roles.to_write(&config.roles, &l.conv, v, now_ms, hold))
             })
             .collect();
         (roles.generation(), values)
@@ -3246,11 +3257,12 @@ fn role_in(
             .iter()
             .filter_map(|q| {
                 let c = moved.iter().find(|c| c.holds(q))?;
-                // a person's change: written over what the last answer said (snapshot2's, none: as unset)
+                // a person's change: written over what the last answer said; one that said none (snapshot2's, at a start) is left to the
+                // next poll, which reads it first
                 Some(Look {
                     pane: q.pane_id,
                     conv: c.clone(),
-                    polled: Some(q.roles.clone().unwrap_or_default()),
+                    polled: q.roles.clone(),
                 })
             })
             .collect();

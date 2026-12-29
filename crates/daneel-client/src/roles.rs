@@ -17,6 +17,104 @@ use std::path::PathBuf;
 
 /// The file's name in the state folder.
 pub(crate) const FILE: &str = "roles";
+
+/// The texts the agent's prompt hook tells a session (`daneel-agent prompt-hook`), in the state folder beside `roles`: written whole, 0600, at
+/// every start of the service (a reload is a start), from this machine's configuration alone. The hook never takes a text from a pane.
+pub(crate) const TEXTS_FILE: &str = "role-texts";
+
+/// The folder of what the prompt hook refused while a role held its session: a file a Claude session (`SESSION`, then `SESSION.told` once the
+/// session was told how many), lines `KIND<TAB>UNIX<TAB>JSON` (`task`, `peer` or `other`; the prompt's first 2000 characters as one JSON
+/// string, or where the hook found no jq the payload itself), at most 50, 0600.
+pub(crate) const HELD_DIR: &str = "held";
+
+/// One prompt the hook held, for the person (`daneel role held`): untyped input, never shown to a session.
+#[derive(Debug, PartialEq, Eq)]
+pub struct HeldPrompt {
+    pub session: String,
+    /// `task` (a background task's result, lost to the session), `peer` (another session's message) or `other`.
+    pub kind: String,
+    pub at: i64,
+    pub text: String,
+    /// The session was told how many were held (the hold ended since).
+    pub told: bool,
+}
+
+/// What the hook held, oldest first; a file or line that is not as the hook writes it is left out.
+pub fn held_prompts() -> Vec<HeldPrompt> {
+    let Some(dir) = crate::terminal::state_path(HELD_DIR) else {
+        return Vec::new();
+    };
+    held_in(&dir)
+}
+
+fn held_in(dir: &std::path::Path) -> Vec<HeldPrompt> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let (session, told) = match name.strip_suffix(".told") {
+            Some(s) => (s, true),
+            None => (name, false),
+        };
+        if !crate::private::id_ok(session) {
+            continue;
+        }
+        // 50 lines of 2000 characters, each written as JSON (at most 12 bytes a character)
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() || m.len() > 2 << 20 {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(e.path()) else {
+            continue;
+        };
+        for l in text.lines() {
+            let mut f = l.splitn(3, '\t');
+            let (Some(kind), Some(at), Some(json)) = (f.next(), f.next(), f.next()) else {
+                continue;
+            };
+            if !matches!(kind, "task" | "peer" | "other") {
+                continue;
+            }
+            let (Ok(at), Ok(v)) = (at.parse::<i64>(), daneel_json::parse(json)) else {
+                continue;
+            };
+            // the hook's string, or without jq there the whole payload, whose prompt is taken
+            let Some(t) = v
+                .as_str()
+                .or_else(|| v.get("prompt").and_then(daneel_json::Value::as_str))
+            else {
+                continue;
+            };
+            out.push(HeldPrompt {
+                session: session.to_owned(),
+                kind: kind.to_owned(),
+                at,
+                text: t.chars().take(2000).collect(),
+                told,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.session.cmp(&b.session)));
+    out
+}
+
+/// That file: `daneel-role-texts 1`, then `NAME<TAB>GAINED<TAB>LOST` for every role (empty for none: the hook then says its fixed sentence).
+/// A name or a text never holds a tab or a line end (`valid_role_name`, `valid_role_text`).
+pub(crate) fn texts(defs: &[RoleDef]) -> String {
+    let mut s = String::from("daneel-role-texts 1\n");
+    for d in defs {
+        s.push_str(&d.name);
+        s.push('\t');
+        s.push_str(d.gained.as_deref().unwrap_or(""));
+        s.push('\t');
+        s.push_str(d.lost.as_deref().unwrap_or(""));
+        s.push('\n');
+    }
+    s
+}
 const HEADER: &str = "daneel-roles 1";
 /// Records kept at most: a new one past them is refused, never one dropped to make room.
 pub(crate) const MOST: usize = 512;
@@ -27,7 +125,7 @@ const BYTES_MOST: u64 = 128 * 1024;
 pub(crate) const EXPIRE_AFTER: i64 = 90 * 86_400;
 /// When a seen conversation's time is written again (as private.rs).
 const SEEN_STEP: i64 = 86_400;
-/// A pane's option, as `pane_value` writes it: `c:ID` or `o:ID`, then `%STAMP+NAME` or `%STAMP-NAME` a role. `%` is in no role's name
+/// A pane's option, as `to_write` writes it: `c:ID` or `o:ID`, then `%STAMP+NAME`, `%STAMP!NAME` (on, and it holds) or `%STAMP-NAME` a role. `%` is in no role's name
 /// (`valid_group`) and no id; the conversation goes first so that a new conversation in the same pane (`/clear`) never takes the old one's.
 pub(crate) const OPTION: &str = "@daneel_roles";
 /// A pane's value at most, in bytes: a value longer than this from a pane is not read.
@@ -530,6 +628,7 @@ impl Roles {
     /// taken), by role name; `None` when it has none (the option is unset). An on of a role that `hold`s (roles.<name>.hold) is `!NAME`: Daneel's
     /// own doors refuse a pane whose value has one by that value alone (docs/configuration.md, Roles), in their one condition,
     /// without knowing the configuration.
+    #[cfg(test)]
     pub(crate) fn pane_value(&self, conv: &Conv, hold: impl Fn(&str) -> bool) -> Option<String> {
         let mut rs: Vec<&Record> = self.list.iter().filter(|r| r.conv == *conv).collect();
         if rs.is_empty() {
@@ -549,16 +648,23 @@ impl Roles {
 
     /// What to write on a pane of `conv` whose value reads `polled` (`""`: unset): `None` while it is not behind the records, else the value
     /// (`Some(None)`: unset). Behind: a record of the conversation it lacks, holds older, holds on where the record is off at the same time,
-    /// or holds `+` where this machine's configuration holds (`hold`); a value of another conversation, or not ours. What is written never
-    /// takes an entry back: an entry this machine does not keep (a role it does not configure, a time too far ahead, a record it had no room
-    /// for) or keeps older is carried as it is, so two machines that cannot agree stop after one write each (audit of the second piece: two
-    /// services whose roles differ wrote each other's panes at every poll).
+    /// or holds `+` where this machine's configuration holds (`hold`); an entry of a configured role more than a day ahead of `now_ms`, which
+    /// no person's change could beat (re-audit: such an entry was carried for ever); a value of another conversation, or not ours. What is
+    /// written never takes an entry back: an entry this machine does not keep (a role it does not configure, a record it had no room for) or
+    /// keeps older is carried as it is, so two machines that cannot agree stop after one write each (audit: two services whose roles differ
+    /// wrote each other's panes at every poll). Records of a role no longer configured are not written. Over a value that is not ours this
+    /// writes the bare conversation, which reads as no roles: an unset would show the same value again where it is inherited from the
+    /// window, the session or the server (format_find), and be written at every poll. Past VALUE_MOST nothing is written.
     pub(crate) fn to_write(
         &self,
+        defs: &[RoleDef],
         conv: &Conv,
         polled: &str,
+        now_ms: u64,
         hold: impl Fn(&str) -> bool,
     ) -> Option<Option<String>> {
+        let configured = |r: &str| defs.iter().any(|d| d.name == r);
+        let ahead = now_ms.saturating_add(AHEAD_MOST);
         let theirs = if polled.is_empty() {
             Some(Vec::new())
         } else {
@@ -569,11 +675,19 @@ impl Roles {
         let mut behind = theirs.is_none();
         let theirs = theirs.unwrap_or_default();
         // (role, stamp, sign)
-        let mut out: Vec<(&str, u64, char)> = theirs
+        let mut out: Vec<(&str, u64, char)> = Vec::with_capacity(theirs.len() + 2);
+        for t in &theirs {
+            if configured(&t.role) && t.stamp > ahead {
+                behind = true;
+                continue;
+            }
+            out.push((t.role.as_str(), t.stamp, sign(t.on, t.held)));
+        }
+        for r in self
+            .list
             .iter()
-            .map(|t| (t.role.as_str(), t.stamp, sign(t.on, t.held)))
-            .collect();
-        for r in self.list.iter().filter(|r| r.conv == *conv) {
+            .filter(|r| r.conv == *conv && configured(&r.role))
+        {
             let held = r.on && hold(&r.role);
             let mine = (r.role.as_str(), r.stamp, sign(r.on, held));
             match out.iter_mut().find(|e| e.0 == r.role) {
@@ -595,9 +709,6 @@ impl Roles {
         if !behind {
             return None;
         }
-        if out.is_empty() {
-            return Some(None);
-        }
         out.sort_by(|a, b| a.0.cmp(b.0));
         let mut s = conv.text();
         for (role, stamp, sign) in &out {
@@ -606,12 +717,7 @@ impl Roles {
             s.push(*sign);
             s.push_str(role);
         }
-        // past what a reader takes with what is carried: this machine's records alone
-        Some(if s.len() <= VALUE_MOST {
-            Some(s)
-        } else {
-            self.pane_value(conv, hold)
-        })
+        (s.len() <= VALUE_MOST).then_some(Some(s))
     }
 
     /// The conversations a poll showed are seen at `now`; written again at most once a SEEN_STEP each.
@@ -814,68 +920,127 @@ mod tests {
         assert_eq!(r.merge_said(&d, &conv, &said, 3000, 0), Vec::<Conv>::new());
     }
 
+    /// What the hook held is read back by session, oldest first, told or not; a line or a file that is not the hook's is left out, and a
+    /// payload kept whole (no jq there) gives its prompt.
+    #[test]
+    fn the_held_prompts_are_read_back_for_the_person() {
+        let d = std::env::temp_dir().join(format!("daneel-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("s-1"),
+            "task\t20\t\"<task-notification> a\\nb\"\npeer\t10\t\"<cross-session-message>hi\"\nbad\t1\t\"x\"\nother\tx\t\"y\"\nother\t30\t{\"session_id\":\"s-1\",\"prompt\":\"cron tick\"}\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("s-2.told"), "other\t15\t\"later\"\n").unwrap();
+        std::fs::write(d.join("not an id"), "other\t1\t\"z\"\n").unwrap();
+        let got: Vec<(String, String, i64, String, bool)> = held_in(&d)
+            .into_iter()
+            .map(|h| (h.session, h.kind, h.at, h.text, h.told))
+            .collect();
+        let _ = std::fs::remove_dir_all(&d);
+        let row = |s: &str, k: &str, at, t: &str, told| {
+            (s.to_owned(), k.to_owned(), at, t.to_owned(), told)
+        };
+        assert_eq!(
+            got,
+            [
+                row("s-1", "peer", 10, "<cross-session-message>hi", false),
+                row("s-2", "other", 15, "later", true),
+                row("s-1", "task", 20, "<task-notification> a\nb", false),
+                row("s-1", "other", 30, "cron tick", false),
+            ]
+        );
+    }
+
     /// A pane is written only when it is behind the records, and what is written carries every entry this machine does not keep: two machines
     /// whose roles differ stop after one write each (audit: they wrote each other's panes at every poll).
     #[test]
     fn a_pane_is_written_only_when_behind_and_keeps_what_this_machine_does_not() {
         let d = defs();
         let no = |_: &str| false;
+        const N: u64 = 1000;
         let mut a = Roles::default();
         a.set(&d, &c("x"), "lead", true, 5, 0).unwrap();
+        let mut off = Roles::default();
+        off.set(&d, &c("x"), "lead", false, 5, 0).unwrap();
         // another machine's role (`paused`, not configured here) and lead as old as the record: nothing to write
-        assert_eq!(a.to_write(&c("x"), "c:x%5+lead%2+paused", no), None);
+        assert_eq!(a.to_write(&d, &c("x"), "c:x%5+lead%2+paused", N, no), None);
         // lead older there: written, paused carried
         assert_eq!(
-            a.to_write(&c("x"), "c:x%1+lead%2+paused", no),
+            a.to_write(&d, &c("x"), "c:x%1+lead%2+paused", N, no),
             Some(Some("c:x%5+lead%2+paused".to_owned()))
         );
         // lead missing there
         assert_eq!(
-            a.to_write(&c("x"), "c:x%2+paused", no),
+            a.to_write(&d, &c("x"), "c:x%2+paused", N, no),
             Some(Some("c:x%5+lead%2+paused".to_owned()))
         );
         assert_eq!(
-            a.to_write(&c("x"), "", no),
+            a.to_write(&d, &c("x"), "", N, no),
             Some(Some("c:x%5+lead".to_owned()))
         );
-        // newer there (a stamp this machine did not take, far ahead): kept, nothing written
-        assert_eq!(a.to_write(&c("x"), "c:x%900000000000+lead", no), None);
-        // at the same time an off wins: off there stays, on there is written off
-        assert_eq!(a.to_write(&c("x"), "c:x%5-lead", no), None);
-        let mut off = Roles::default();
-        off.set(&d, &c("x"), "lead", false, 5, 0).unwrap();
+        // newer there, within a day: kept, nothing written
+        assert_eq!(a.to_write(&d, &c("x"), "c:x%5000+lead", N, no), None);
+        // more than a day ahead, of a configured role: no person's change could beat it, so it is written over (re-audit); of a role this
+        // machine has not, it is carried
+        let far = N + AHEAD_MOST + 1;
         assert_eq!(
-            off.to_write(&c("x"), "c:x%5+lead", no),
+            a.to_write(&d, &c("x"), &format!("c:x%{far}!lead"), N, no),
+            Some(Some("c:x%5+lead".to_owned()))
+        );
+        assert_eq!(
+            off.to_write(&d, &c("x"), &format!("c:x%{far}+lead"), N, no),
+            Some(Some("c:x%5-lead".to_owned()))
+        );
+        assert_eq!(
+            Roles::default().to_write(&d, &c("x"), &format!("c:x%{far}+lead%{far}+paused"), N, no),
+            Some(Some(format!("c:x%{far}+paused")))
+        );
+        // at the same time an off wins: off there stays, on there is written off
+        assert_eq!(a.to_write(&d, &c("x"), "c:x%5-lead", N, no), None);
+        assert_eq!(
+            off.to_write(&d, &c("x"), "c:x%5+lead", N, no),
             Some(Some("c:x%5-lead".to_owned()))
         );
         // hold: a `+` where this configuration holds is written `!`; a `!` where it does not stays
         let hold = |r: &str| r == "lead";
         assert_eq!(
-            a.to_write(&c("x"), "c:x%5+lead", hold),
+            a.to_write(&d, &c("x"), "c:x%5+lead", N, hold),
             Some(Some("c:x%5!lead".to_owned()))
         );
-        assert_eq!(a.to_write(&c("x"), "c:x%5!lead", no), None);
-        assert_eq!(a.to_write(&c("x"), "c:x%5!lead", hold), None);
+        assert_eq!(a.to_write(&d, &c("x"), "c:x%5!lead", N, no), None);
+        assert_eq!(a.to_write(&d, &c("x"), "c:x%5!lead", N, hold), None);
         // a value of another conversation, or not ours: replaced, nothing of it carried
         assert_eq!(
-            a.to_write(&c("x"), "c:y%1+paused", no),
+            a.to_write(&d, &c("x"), "c:y%1+paused", N, no),
             Some(Some("c:x%5+lead".to_owned()))
         );
-        assert_eq!(a.to_write(&c("z"), "junk", no), Some(None));
-        assert_eq!(a.to_write(&c("z"), "", no), None);
+        // not ours, and nothing of this machine's: the bare conversation, which reads as no roles (an unset could show an inherited value
+        // again at every poll)
+        assert_eq!(
+            a.to_write(&d, &c("z"), "junk", N, no),
+            Some(Some("c:z".to_owned()))
+        );
+        assert_eq!(a.to_write(&d, &c("z"), "c:z", N, no), None);
+        // a role no longer configured: its record is not written
+        let mut gone = Roles::default();
+        gone.set(&d, &c("x"), "lead", true, 5, 0).unwrap();
+        assert_eq!(gone.to_write(&[], &c("x"), "", N, no), None);
+        assert_eq!(a.to_write(&d, &c("z"), "", N, no), None);
         // the other machine, which has paused too, reads what was written and finds nothing to write back
         let mut both = d.clone();
         both.push(def("paused", false));
         let mut b = Roles::default();
         b.set(&both, &c("x"), "paused", true, 2, 0).unwrap();
         let written = a
-            .to_write(&c("x"), "c:x%1+lead%2+paused", no)
+            .to_write(&d, &c("x"), "c:x%1+lead%2+paused", N, no)
             .unwrap()
             .unwrap();
         let (conv, said) = parse_value(&written).unwrap();
         b.merge_said(&both, &conv, &said, 10, 0);
-        assert_eq!(b.to_write(&c("x"), &written, no), None);
-        assert_eq!(a.to_write(&c("x"), &written, no), None);
+        assert_eq!(b.to_write(&both, &c("x"), &written, N, no), None);
+        assert_eq!(a.to_write(&d, &c("x"), &written, N, no), None);
     }
 
     #[test]

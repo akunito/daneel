@@ -53,6 +53,7 @@ mod private;
 mod pulse;
 pub mod remote;
 mod roles;
+pub use roles::{HeldPrompt, held_prompts};
 pub mod select;
 pub mod send_plan;
 mod service;

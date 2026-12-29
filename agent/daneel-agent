@@ -3,6 +3,9 @@
 # Wire format: crates/daneel-proto. These verbs never start a tmux server, and all but `new`, `seen`, `rename`, `unseen`, `retitle`, `unrename`,
 # `group`, `end-agent`, `close-moved`, `unmark-moved` and `paste` never change one.
 #   daneel-agent hello | snapshot | snapshot2 | snapshot3 | snapshot4 | snapshot5 | snapshot6 | snapshot7 | usage | usage2 [NONCE]
+#   daneel-agent prompt-hook          Claude Code's UserPromptSubmit and SessionStart hook (payload on stdin): tells the session its roles, and
+#                                     while one that holds is on refuses what no person typed; always exit 0 (prompt_hook_verb). Over the
+#                                     user's own login only: never on the forced key's list
 #   daneel-agent view SERVER PANE     shows the pane's window in this terminal; SERVER is `<pid>-<start time>`, so that it is never another pane with the
 #                                     same number. Exit status: 0 the window is gone or the client was detached, 20 another server by now, 21 no such
 #                                     pane, 22 no server answers, 1 its server ended. A third word `where`: the terminal's title says where the window
@@ -2344,6 +2347,285 @@ unrename_on() {
 	exit 0
 }
 
+# prompt-hook: Claude Code's UserPromptSubmit and SessionStart hook (the person wires it: docs/configuration.md, Roles). Over the person's own
+# login only, never on the forced key's list. What it reads of the pane (@daneel_roles) is names, signs and times only, which anything that
+# can set a pane option may have written: no text from there reaches the session but a role's name by the group rule, in a fixed sentence;
+# the texts come from this machine's own service, in a file of the person's (role-texts, 0600, written from its configuration), and a name
+# that file does not list is never told. Fails open and quiet: no tmux, no pane, an option or file it cannot read, no jq, a slow server (2 s
+# a call): exit 0 and nothing printed, the prompt passes. Only a pane known to hold (`!NAME` for this session) refuses, and then only the
+# two marked kinds and what no key of a person came before (key age over 2 s: measured, a typed prompt's is 0.1 to 1.0 s, through an outer
+# server's client too, send-keys' 5.8 s and more, a notification's 8.9 s and more).
+prompt_hook_verb() {
+	command -v tmux >/dev/null 2>&1 || exit 0
+	ph_jq=1
+	command -v jq >/dev/null 2>&1 || ph_jq=
+	ph_pane=${TMUX_PANE-}
+	case $ph_pane in %[0-9]*) ;; *) exit 0 ;; esac
+	case ${ph_pane#%} in *[!0-9]*) exit 0 ;; esac
+	ph_sock=${TMUX%%,*}
+	case $ph_sock in /*) ;; *) exit 0 ;; esac
+	limit=
+	if command -v timeout >/dev/null 2>&1; then limit="timeout -s KILL 2"; fi
+	ph_in=$(cat <&4)
+	TAB=$(printf '\t')
+	US=$(printf '\037')
+	NL='
+'
+	if [ -n "$ph_jq" ]; then
+		# the prompt's first 2000 characters as one JSON string: nothing of it can break a line here
+		ph_got=$(printf '%s' "$ph_in" | jq -r '[.hook_event_name // "", .session_id // "", .source // "", ((.prompt // "") | .[0:2000] | tojson)] | map(tostring) | join("\u001f")' 2>/dev/null) || exit 0
+		# split here, not by read from a here-document: one would take a JSON `\\` for an escape
+		ph_event=${ph_got%%"$US"*}
+		ph_got=${ph_got#*"$US"}
+		ph_session=${ph_got%%"$US"*}
+		ph_got=${ph_got#*"$US"}
+		ph_source=${ph_got%%"$US"*}
+		ph_text=${ph_got#*"$US"}
+	else
+		# no jq: only what a hold needs, from the payload as it is. Inside a JSON string a `"` is always `\"`, so `"prompt":"<task-` is the
+		# key itself, never a prompt's words (with or without the blank Claude Code may put after the colon)
+		ph_event=$(json_word hook_event_name)
+		ph_session=$(json_word session_id)
+		ph_source=$(json_word source)
+		ph_text=
+		case $ph_in in
+		*'"prompt":"<task-notification>'* | *'"prompt": "<task-notification>'*) ph_text='"<task-notification>' ;;
+		*'"prompt":"<cross-session-message'* | *'"prompt": "<cross-session-message'*) ph_text='"<cross-session-message' ;;
+		esac
+	fi
+	if ! (
+		LC_ALL=C
+		case $ph_session in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*) exit 1 ;; esac
+		[ ${#ph_session} -le 64 ]
+	); then
+		exit 0
+	fi
+	if [ "$ph_event" = SessionStart ]; then
+		# a fresh conversation in this pane is told its roles again
+		case $ph_source in startup | clear) tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_roles_told >/dev/null ;; esac
+		exit 0
+	fi
+	[ "$ph_event" = UserPromptSubmit ] || exit 0
+	ph_now=$(date +%s)
+	# a control character in either value becomes `%`, which the reading below refuses (an empty entry): all or nothing, as the client's
+	ctl=$(printf '[\001-\037\177]')
+	ph_r=$(tq_quiet -N -u -S "$ph_sock" display-message -p -t "$ph_pane" "v#{s/$ctl/%/:@daneel_roles}$US#{s/$ctl/%/:@daneel_roles_told}$US#{session_id}" \; \
+		list-clients -F "c#{session_id} #{client_activity}") || exit 0
+	ph_line=${ph_r%%"$NL"*}
+	case $ph_line in v*) ;; *) exit 0 ;; esac
+	ph_line=${ph_line#v}
+	ph_val=${ph_line%%"$US"*}
+	ph_line=${ph_line#*"$US"}
+	ph_told=${ph_line%%"$US"*}
+	ph_sid=${ph_line#*"$US"}
+	# the newest key of a client on this pane's session (none attached: no person typed through tmux)
+	ph_key=
+	ph_rest=${ph_r#*"$NL"}
+	[ "$ph_rest" != "$ph_r" ] || ph_rest=
+	set -f
+	ph_ifs=$IFS
+	IFS=$NL
+	for l in $ph_rest; do
+		case $l in "c$ph_sid "*) ;; *) continue ;; esac
+		a=${l##* }
+		case $a in '' | *[!0-9]*) continue ;; esac
+		if [ -z "$ph_key" ] || [ "$a" -gt "$ph_key" ]; then ph_key=$a; fi
+	done
+	IFS=$ph_ifs
+	set +f
+	# this session's roles on the pane: `c:SESSION%STAMP{+,!,-}NAME…`, names by the group rule (daneel-client roles.rs parse_value); a value of
+	# another conversation, or one that is not ours, says nothing
+	ph_on=
+	ph_hold=
+	case $ph_val in
+	"c:$ph_session%"*) role_entries "${ph_val#"c:$ph_session"}" || {
+		ph_on=
+		ph_hold=
+	} ;;
+	esac
+	# what it was told last: `c:SESSION%NAME%NAME…` (a name never holds `%`), as \037-separated names
+	ph_was=
+	case $ph_told in
+	"c:$ph_session%"*)
+		ph_w=${ph_told#"c:$ph_session%"}
+		while :; do
+			ph_was="$ph_was${ph_was:+$US}${ph_w%%\%*}"
+			case $ph_w in *%*) ph_w=${ph_w#*%} ;; *) break ;; esac
+		done
+		;;
+	esac
+	ph_state=${XDG_STATE_HOME:-}
+	case $ph_state in /*) ;; *) case ${HOME-} in /*) ph_state=$HOME/.local/state ;; *) ph_state= ;; esac ;; esac
+	ph_heldf=
+	[ -z "$ph_state" ] || ph_heldf=$ph_state/daneel/held/$ph_session
+	if [ -n "$ph_hold" ]; then
+		ph_kind=other
+		case $ph_text in '"<task-notification>'*) ph_kind=task ;; '"<cross-session-message'*) ph_kind=peer ;; esac
+		ph_refuse=1
+		if [ "$ph_kind" = other ] && [ -n "$ph_key" ] && [ $((ph_now - ph_key)) -le 2 ]; then ph_refuse=; fi
+		if [ -n "$ph_refuse" ]; then
+			# kept for the person (daneel role held): the first 2000 characters, at most 50, oldest out, this user's only
+			# without jq the payload as it came (one line of JSON; the reader takes its prompt), its first 100000 bytes
+			ph_kept=$ph_text
+			[ -n "$ph_jq" ] || ph_kept=$(printf '%s\n' "$ph_in" | head -n 1 | cut -b 1-100000)
+			if [ -n "$ph_heldf" ] && (umask 077 && mkdir -p "${ph_heldf%/*}") 2>/dev/null; then
+				(
+					umask 077
+					printf '%s\t%s\t%s\n' "$ph_kind" "$ph_now" "$ph_kept" >>"$ph_heldf" &&
+						tail -n 50 "$ph_heldf" >"$ph_heldf.n" && mv -f "$ph_heldf.n" "$ph_heldf"
+				) 2>/dev/null
+			fi
+			if [ -n "$ph_jq" ]; then
+				jq -nc --arg r "held: ${ph_hold%%"$US"*} is on in Daneel; a person's typed prompt passes" '{decision: "block", reason: $r}'
+			else
+				printf '%s\n' '{"decision":"block","reason":"held: a role that holds is on in Daneel; a person'"'"'s typed prompt passes"}'
+			fi
+			exit 0
+		fi
+	fi
+	# telling needs jq for its answer: without it nothing is told and nothing marked told
+	[ -n "$ph_jq" ] || exit 0
+	# what changed since the session was last told, by this machine's texts
+	ph_ctx=
+	ph_texts=
+	if [ -n "$ph_state" ]; then
+		ph_tf=$ph_state/daneel/role-texts
+		# a regular file of this user's that nobody else can read or write, not a link
+		if [ -f "$ph_tf" ] && [ ! -L "$ph_tf" ]; then
+			# shellcheck disable=SC2012 # ls -ln is the portable way to the mode and the owner's number
+			ph_ls=$(ls -ln "$ph_tf" 2>/dev/null)
+			set -f
+			# shellcheck disable=SC2086
+			set -- $ph_ls
+			set +f
+			if [ "${1-}" = -rw------- ] && [ "${3-}" = "$(id -u)" ]; then ph_texts=$(cat "$ph_tf" 2>/dev/null); fi
+		fi
+	fi
+	# without this machine's texts nothing is told and nothing marked told: the roles are told once the file is there
+	ph_known=
+	case $ph_texts in
+	"daneel-role-texts 1" | "daneel-role-texts 1$NL"*)
+		ph_texts=${ph_texts#"daneel-role-texts 1"}
+		ph_texts=${ph_texts#"$NL"}
+		ph_known=1
+		;;
+	*) ph_texts= ;;
+	esac
+	set -f
+	IFS=$US
+	for n in $ph_on; do
+		case "$US$ph_was$US" in *"$US$n$US"*) continue ;; esac
+		role_text "$n" gained "The person gave this session the role $n in Daneel."
+	done
+	for n in $ph_was; do
+		case "$US$ph_on$US" in *"$US$n$US"*) continue ;; esac
+		role_text "$n" lost "The person took the role $n from this session in Daneel."
+	done
+	IFS=$ph_ifs
+	set +f
+	# the hold is over: how many were held, and how many of them were a background task's result, which is lost (measured), never their text
+	ph_told_held=
+	if [ -z "$ph_hold" ] && [ -n "$ph_heldf" ] && [ -s "$ph_heldf" ]; then
+		ph_n=$(wc -l <"$ph_heldf" 2>/dev/null | tr -d ' ')
+		ph_t=$(grep -c '^task	' "$ph_heldf" 2>/dev/null)
+		case $ph_n in '' | *[!0-9]* | 0) ;; *)
+			ph_m="$ph_n messages were held while this session was paused in Daneel; the person can show them with daneel role held."
+			case $ph_t in '' | *[!0-9]* | 0) ;; *) ph_m="$ph_m $ph_t of them were background task notifications: their results did not reach this session, so look at the state of your own background tasks." ;; esac
+			ph_ctx="$ph_ctx${ph_ctx:+ }$ph_m"
+			ph_told_held=1
+			;;
+		esac
+	fi
+	ph_now_told="c:$ph_session"
+	set -f
+	IFS=$US
+	for n in $ph_on; do ph_now_told="$ph_now_told%$n"; done
+	IFS=$ph_ifs
+	set +f
+	if [ -n "$ph_known" ] && [ "$ph_now_told" != "$ph_told" ] && [ -n "$ph_val$ph_told" ]; then
+		tq_quiet -N -S "$ph_sock" set-option -p -t "$ph_pane" @daneel_roles_told "$ph_now_told" >/dev/null
+	fi
+	[ -z "$ph_told_held" ] || mv -f "$ph_heldf" "$ph_heldf.told" 2>/dev/null
+	[ -n "$ph_ctx" ] || exit 0
+	jq -nc --arg c "$ph_ctx" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
+	exit 0
+}
+
+# json_word KEY: a string field of the payload (ph_in) whose value has no `"` or `\\` in it (an id, an event's name), or nothing.
+json_word() {
+	for jw_sep in "\"$1\":\"" "\"$1\": \""; do
+		case $ph_in in
+		*"$jw_sep"*)
+			jw_v=${ph_in#*"$jw_sep"}
+			jw_v=${jw_v%%\"*}
+			case $jw_v in *\\*) ;; *) printf '%s' "$jw_v" ;; esac
+			return 0
+			;;
+		esac
+	done
+}
+
+# role_entries ENTRIES: `%STAMP{+,!,-}NAME…` read whole into ph_on and ph_hold (names that are on, and that hold, each followed by \037), or 1
+# for anything that is not so; names by the group rule as far as sh can tell it: 1 to 96 bytes, no `#`, no blank at either end, not ending
+# with `;`, no control character (made `%` before this).
+role_entries() {
+	re_rest=$1
+	ph_on=
+	ph_hold=
+	[ -n "$re_rest" ] || return 0
+	while [ -n "$re_rest" ]; do
+		case $re_rest in %*) ;; *) return 1 ;; esac
+		re_rest=${re_rest#%}
+		re_e=${re_rest%%\%*}
+		re_rest=${re_rest#"$re_e"}
+		re_d=${re_e%%[!0-9]*}
+		[ -n "$re_d" ] && [ ${#re_d} -le 20 ] || return 1
+		re_e=${re_e#"$re_d"}
+		re_sign=${re_e%"${re_e#?}"}
+		re_name=${re_e#?}
+		case $re_name in '' | *'#'* | ' '* | *' ' | *';') return 1 ;; esac
+		if ! (
+			LC_ALL=C
+			[ ${#re_name} -le 96 ]
+		); then
+			return 1
+		fi
+		case $re_sign in
+		+) ph_on="$ph_on$re_name$US" ;;
+		!)
+			ph_on="$ph_on$re_name$US"
+			ph_hold="$ph_hold$re_name$US"
+			;;
+		-) ;;
+		*) return 1 ;;
+		esac
+	done
+	ph_on=${ph_on%"$US"}
+	ph_hold=${ph_hold%"$US"}
+}
+
+# role_text NAME gained|lost SENTENCE: the sentence, and this machine's text for that role after it, into ph_ctx; nothing when role-texts
+# (lines `NAME<TAB>GAINED<TAB>LOST`, a text never holds a tab or a line end: daneel-core valid_role_text) does not list the role.
+role_text() {
+	rt_ifs=$IFS
+	rt_found=
+	rt_text=
+	IFS=$NL
+	for rt_l in $ph_texts; do
+		case $rt_l in *"$TAB"*"$TAB"*) ;; *) continue ;; esac
+		[ "${rt_l%%"$TAB"*}" = "$1" ] || continue
+		rt_g=${rt_l#*"$TAB"}
+		rt_lost=${rt_g#*"$TAB"}
+		rt_g=${rt_g%%"$TAB"*}
+		rt_found=1
+		case $2 in gained) rt_text=$rt_g ;; *) rt_text=$rt_lost ;; esac
+		break
+	done
+	IFS=$rt_ifs
+	[ -n "$rt_found" ] || return 0
+	ph_ctx="$ph_ctx${ph_ctx:+ }$3${rt_text:+ $rt_text}"
+}
+
 # R1b, views are never saved as sessions: tmux-resurrect's hooks. A view's session (`_dnl_N`, a window of the user's linked into it; `_dnl_N_`
 # while it ends; `__bootstrap`) would be restored as a session of its own, and a tab here that shows another machine as a shell: their rows go.
 # A view's pane beside a pane of here keeps its row, as a shell with no program: dropping it shifted the next panes' numbers, whose programs were
@@ -3246,6 +3528,9 @@ main() {
 	if [ "$verb" = role ]; then
 		shift
 		role_verb "$@"
+	fi
+	if [ "$verb" = prompt-hook ]; then
+		prompt_hook_verb
 	fi
 	if [ "$verb" = save-filter ]; then
 		save_filter_verb "${2-}" "${3-}"

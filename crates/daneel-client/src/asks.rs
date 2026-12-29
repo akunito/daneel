@@ -1133,7 +1133,7 @@ fn read_small(file: &Path) -> Option<String> {
 
 /// Whole or not at all: beside it by a temporary name of this process, synced, renamed over it; 0600. The folder is made 0700 when this makes
 /// it; one that is there keeps its mode.
-fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
     let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::DirBuilder::new()
         .recursive(true)

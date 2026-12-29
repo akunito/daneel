@@ -2250,6 +2250,7 @@ mod tests {
                 ("Peek", "Space", false),
                 ("Snooze 15 m", "z", false),
                 ("Put in group ▸", "p", false),
+                ("Role ▸", "l", false),
                 ("Send a message… · sending is not built yet", "m", true),
                 ("Export as ▸ · on bee: only on its own machine", "e", true),
                 ("Restart… · on bee: only on its own machine", "R", true),
@@ -2277,15 +2278,15 @@ mod tests {
             run(3)
         );
         assert!(
-            run(9).contains("/bin/daneel menu host host-b 17 "),
+            run(10).contains("/bin/daneel menu host host-b 17 "),
             "{}",
-            run(9)
+            run(10)
         );
-        assert!(run(10).contains("/bin/daneel hide host-b "), "{}", run(10));
+        assert!(run(11).contains("/bin/daneel hide host-b "), "{}", run(11));
         assert!(
-            run(11).contains("/bin/daneel menu remote-bar host-b 17 "),
+            run(12).contains("/bin/daneel menu remote-bar host-b 17 "),
             "{}",
-            run(11)
+            run(12)
         );
         // by ids: the session's name is in Peek's title alone, plain text that the popup draws
         let named: Vec<usize> = (0..got.len()).filter(|&i| run(i).contains(" db")).collect();

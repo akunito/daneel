@@ -95,6 +95,7 @@ usage: daneel [--json] [--config FILE] COMMAND
                           (none: toggle). on from anyone; off and toggle only from a shell's pane of this machine, else exit 7.
                           private list: every mark, as private off MARK takes it (a shell's pane only; a conversation's mark ends
                           after 90 days unseen). asks.private_groups: by group
+  role held               what the prompt hook held while a role that holds was on (--json too)
   role [list]             who holds each role of roles.<name> (--json too; a holder of a one-holder role is not confirmed until every
                           machine was asked after it), from the running service; from anyone
   role HOST SERVER PANE ROLE on|off  that pane's conversation gets the role, or loses it; kept by conversation (a restart of
@@ -771,6 +772,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["private", window] => private_tab(a, window, "toggle"),
         #[cfg(feature = "client")]
         ["role"] | ["role", "list"] => role_list(a),
+        #[cfg(feature = "client")]
+        ["role", "held"] => Ok(role_held()),
         #[cfg(feature = "client")]
         ["role", host, server, pane, role, how @ ("on" | "off")] => {
             role_pane(a, host, server, pane, role, *how == "on")
@@ -3901,6 +3904,46 @@ fn private_forget(a: &Args, mark: &str) -> Result<Output, Error> {
     ))
 }
 
+/// `daneel role held`: what the prompt hook refused while a role that holds was on, for the person to read (untyped input: never shown to a
+/// session); control characters as `?`, a line end as ` ⏎ `.
+#[cfg(feature = "client")]
+fn role_held() -> Output {
+    let held = daneel_client::held_prompts();
+    let offset = daneel_client::clock::utc_offset_cached();
+    let mut text = String::new();
+    for h in &held {
+        let shown: String = h
+            .text
+            .chars()
+            .map(|c| if c.is_control() && c != '\n' { '?' } else { c })
+            .collect::<String>()
+            .replace('\n', " ⏎ ");
+        let told = if h.told { " (told)" } else { "" };
+        text.push_str(&format!(
+            "{} {} {}{told}: {shown}\n",
+            daneel_client::clock::hm(h.at.max(0) as u64, offset),
+            h.session,
+            h.kind
+        ));
+    }
+    if held.is_empty() {
+        text.push_str("nothing held\n");
+    }
+    let json: Vec<Value> = held
+        .iter()
+        .map(|h| {
+            Value::object([
+                ("session", Value::from(h.session.as_str())),
+                ("kind", Value::from(h.kind.as_str())),
+                ("at", Value::Int(h.at)),
+                ("text", Value::from(h.text.as_str())),
+                ("told", Value::Bool(h.told)),
+            ])
+        })
+        .collect();
+    Output::ok(text, Value::object([("held", Value::Array(json))]))
+}
+
 /// `daneel role`: each configured role, its mark, and who holds it (newest first), as the running service knows it.
 #[cfg(feature = "client")]
 fn role_list(a: &Args) -> Result<Output, Error> {
@@ -3980,7 +4023,39 @@ fn role_pane(
     }
     server_id(server)?;
     let pane = pane_number(pane)?;
-    role_set(&c, host, server, pane, role, on)
+    let machine = c
+        .enabled_hosts()
+        .find(|h| h.name == host)
+        .map_or(host, |h| h.label());
+    let done = role_set(&c, host, server, pane, role, on);
+    // a remote pill's Role ▸ runs this from a run-shell, which shows nothing: said as a toast to that client, as the tab's
+    role_told(&c, machine, role, on, &done);
+    done.map(|(out, _)| out)
+}
+
+/// What came of a role's change, said as a toast to the client that chose it (`DANEEL_CLIENT`, a menu's), its machine's label first.
+#[cfg(feature = "client")]
+fn role_told(
+    c: &config::Config,
+    machine: &str,
+    role: &str,
+    on: bool,
+    done: &Result<(Output, bool), Error>,
+) {
+    let Some(client) = daneel_client::own::whose(c) else {
+        return;
+    };
+    use daneel_client::toast::Kind;
+    let said = if on { "role on" } else { "role off" };
+    let (kind, said) = match done {
+        Ok((_, true)) => (Kind::Result, format!("{machine} · {role} · {said}")),
+        Ok((_, false)) => (
+            Kind::Result,
+            format!("{machine} · {role} · {said} · kept: its agent takes no roles"),
+        ),
+        Err(e) => (Kind::Failure, e.message.clone()),
+    };
+    daneel_client::own::tell(c, &client, kind, "role", &said);
 }
 
 /// `daneel role @WINDOW ROLE on|off`: the pane that tab shows (tab_pane), as the tab menu's Role ▸ sends it; said as a toast to the client
@@ -3988,26 +4063,28 @@ fn role_pane(
 #[cfg(feature = "client")]
 fn role_tab(a: &Args, window: &str, role: &str, on: bool) -> Result<Output, Error> {
     let c = load(a)?;
-    let done = daneel_client::own::tab_pane(&c, window)
-        .map_err(usage)
-        .and_then(|(name, server, pane)| {
-            let machine = c
-                .enabled_hosts()
-                .find(|h| h.name == name)
-                .map_or(name.as_str(), |h| h.label());
-            role_set(&c, &name, &server, pane, role, on).map(|out| {
-                let said = if on { "role on" } else { "role off" };
-                (out, format!("{machine} · {role} · {said}"))
-            })
-        });
-    if let Some(client) = daneel_client::own::whose(&c) {
-        use daneel_client::toast::Kind;
-        let (kind, said) = match &done {
-            Ok((_, said)) => (Kind::Result, said.as_str()),
-            Err(e) => (Kind::Failure, e.message.as_str()),
-        };
-        daneel_client::own::tell(&c, &client, kind, "role", said);
-    }
+    let (name, server, pane) = match daneel_client::own::tab_pane(&c, window) {
+        Ok(p) => p,
+        Err(m) => {
+            let e = usage(m);
+            if let Some(client) = daneel_client::own::whose(&c) {
+                daneel_client::own::tell(
+                    &c,
+                    &client,
+                    daneel_client::toast::Kind::Failure,
+                    "role",
+                    &e.message,
+                );
+            }
+            return Err(e);
+        }
+    };
+    let machine = c
+        .enabled_hosts()
+        .find(|h| h.name == name)
+        .map_or(name.as_str(), |h| h.label());
+    let done = role_set(&c, &name, &server, pane, role, on);
+    role_told(&c, machine, role, on, &done);
     done.map(|(out, _)| out)
 }
 
@@ -4020,7 +4097,7 @@ fn role_set(
     pane: u32,
     role: &str,
     on: bool,
-) -> Result<Output, Error> {
+) -> Result<(Output, bool), Error> {
     if !c.roles.iter().any(|d| d.name == role) {
         return Err(usage(format!(
             "no role {role:?} in the configuration (roles.<name>)"
@@ -4037,16 +4114,19 @@ fn role_set(
     } else {
         " (kept; that pane shows it once its machine's agent takes roles: not a streamed one, not one of before)"
     };
-    Ok(Output::ok(
-        format!("{host} {server} {pane} {role} {word}{note}\n"),
-        Value::object([
-            ("host", Value::from(host)),
-            ("server", Value::from(server)),
-            ("pane", Value::Int(i64::from(pane))),
-            ("role", Value::from(role)),
-            ("on", Value::Bool(on)),
-            ("reached", Value::Bool(reached)),
-        ]),
+    Ok((
+        Output::ok(
+            format!("{host} {server} {pane} {role} {word}{note}\n"),
+            Value::object([
+                ("host", Value::from(host)),
+                ("server", Value::from(server)),
+                ("pane", Value::Int(i64::from(pane))),
+                ("role", Value::from(role)),
+                ("on", Value::Bool(on)),
+                ("reached", Value::Bool(reached)),
+            ]),
+        ),
+        reached,
     ))
 }
 
