@@ -201,6 +201,15 @@ dtl_check_live_dir() (
 		for s in "$d"/* "$d"/.[!.]*; do
 			[ -e "$s" ] || [ -L "$s" ] || continue
 			[ "${s##*/}" = default ] && continue
+			# the person's tmux configuration keeps gc roots of the live default server's config here, beside its socket: those two names,
+			# links into the nix store, are no stray (a file of the name, or a link elsewhere, is)
+			case ${s##*/} in
+			.gcroot-default-start | .gcroot-default-live)
+				if [ -L "$s" ]; then
+					case $(readlink "$s") in /nix/store/*/* | /nix/store/*..*) ;; /nix/store/[0-9a-z]?*-?*) continue ;; esac
+				fi
+				;;
+			esac
 			live="$live$s
 "
 			printf 'check-live-tmux-dir: stray entry in live tmux dir: %s\n' "$s" >&2

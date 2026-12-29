@@ -249,6 +249,53 @@ fn a_stray_layout_lock_is_found() {
     assert_ok(&out);
 }
 
+/// The person's own tmux configuration keeps gc roots of the live default server's config beside its socket, `.gcroot-default-start` and
+/// `.gcroot-default-live`, links into the nix store: those two, so made, are no stray; the same names as a file or a link elsewhere, and any
+/// other name, are. DTL_LIVE_ROOT puts the check's /run and /tmp in a folder of the test's; nothing real is read.
+#[test]
+fn the_live_servers_gc_roots_are_no_stray() {
+    let uid = std::fs::metadata("/proc/self").map_or(0, |m| m.uid());
+    let lab = LabRoot::new("gcroot");
+    let live = lab.path().join("live");
+    let socks = live.join(format!("run/user/{uid}/tmux-{uid}"));
+    std::fs::create_dir_all(&socks).expect("mkdir");
+    std::fs::write(socks.join("default"), "").expect("write");
+    let check = || {
+        Command::new("sh")
+            .arg("-c")
+            .arg(". \"$DTL_LIB\"\ndtl_check_live_dir")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("DTL_LIB", LIB)
+            .env("DTL_LIVE_ROOT", &live)
+            .output()
+            .expect("spawn sh")
+    };
+    let store = "/nix/store/idiaryka7ny83a4mmhlyw9m3k51q1jgd-hm_tmuxtmux.conf";
+    for name in [".gcroot-default-start", ".gcroot-default-live"] {
+        std::os::unix::fs::symlink(store, socks.join(name)).expect("symlink");
+    }
+    assert_ok(&check());
+    // a file of that name, a link out of the store, another name: each a stray
+    let live_root = socks.join(".gcroot-default-live");
+    std::fs::remove_file(&live_root).expect("remove");
+    std::fs::write(&live_root, "").expect("write");
+    assert_fails_with(&check(), "stray entry in live tmux dir");
+    std::fs::remove_file(&live_root).expect("remove");
+    for elsewhere in [
+        "/tmp/x",
+        "/nix/store/../etc/x",
+        "/nix/store/abc-x/../../etc",
+        "/nix/store/",
+    ] {
+        std::os::unix::fs::symlink(elsewhere, &live_root).expect("symlink");
+        assert_fails_with(&check(), "stray entry in live tmux dir");
+        std::fs::remove_file(&live_root).expect("remove");
+    }
+    std::os::unix::fs::symlink(store, socks.join(".gcroot-other-live")).expect("symlink");
+    assert_fails_with(&check(), "stray entry in live tmux dir");
+}
+
 /// Whatever name it goes by, a server outside the lab is not stopped.
 #[test]
 fn only_the_labs_own_servers_are_stopped() {
