@@ -50,21 +50,12 @@ fn pane(l: &Lab, conversation: Option<&str>) -> String {
     p
 }
 
-/// `daneel --json ARGS` with the environment of `pane` of host-c (none: outside tmux, as the menu's run-shell is): exit code and envelope.
+/// `daneel --json role ARGS` as the tab menu asks it, a job of host-c's server with `pane` as its $TMUX_PANE (none: the bar's menu, an empty
+/// one): exit code and envelope.
 fn role_from(l: &Lab, pane: Option<&str>, args: &[&str]) -> (Option<i32>, Value) {
-    let mut c = l.daneel(&[&["--json", "role"], args].concat());
-    if let Some(p) = pane {
-        let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
-        c.env(
-            "TMUX",
-            format!("{},{pid},0", l.h.path("host-c/tmux").display()),
-        )
-        .env("TMUX_PANE", p);
-    }
-    let o = c.output().expect("spawn");
-    let text = String::from_utf8_lossy(&o.stdout);
-    let v = parse(text.trim_end()).unwrap_or_else(|e| panic!("{e:?}: {text:?} {o:?}"));
-    (o.status.code(), v)
+    let (rc, text) = l.daneel_as(By::Menu(pane), &[&["--json", "role"], args].concat());
+    let v = parse(text.trim_end()).unwrap_or_else(|e| panic!("{e:?}: {text:?}"));
+    (Some(rc), v)
 }
 
 fn args(v: &[String]) -> Vec<&str> {
@@ -333,43 +324,20 @@ fn a_role_goes_onto_another_machines_pane_and_the_newest_holder_wins() {
     drop(service);
 }
 
-static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// `daneel --json role ARGS` run inside `pane` itself (its process respawned: the pane keeps its id and options), with `tmux_env` for its
-/// $TMUX and $TMUX_PANE: an agent there may drop them, or name another pane.
-fn role_in_pane(l: &Lab, pane: &str, tmux_env: &str, args: &[&str]) -> (Option<i32>, Value) {
-    let q = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
-    let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (out, rc) = (
-        l.h.path(&format!("role-{n}.out")),
-        l.h.path(&format!("role-{n}.rc")),
+/// `daneel --json role ARGS` typed in `pane` with `tmux_env` for its $TMUX and $TMUX_PANE, orphaned or not.
+fn role_in_pane(
+    l: &Lab,
+    pane: &str,
+    tmux_env: &str,
+    orphan: bool,
+    args: &[&str],
+) -> (Option<i32>, Value) {
+    let (rc, text) = l.daneel_as(
+        By::Pane(pane, tmux_env, orphan),
+        &[&["--json", "role"], args].concat(),
     );
-    let cmd = format!(
-        "cd /; env -i {tmux_env} PATH={path} HOME={home} XDG_CONFIG_HOME={home}/c XDG_STATE_HOME={home}/state XDG_RUNTIME_DIR={run} TMUX_TMPDIR={run} CLAUDE_CONFIG_DIR={home}/.claude {bin} --json role {args} >{out} 2>&1; echo $? >{rc}.tmp; mv {rc}.tmp {rc}; exec sleep 600",
-        path = q(&l.h.client_path().to_string_lossy()),
-        home = q(&l.h.path("").to_string_lossy()),
-        run = q(&l.h.runtime().to_string_lossy()),
-        bin = q(env!("CARGO_BIN_EXE_daneel")),
-        args = args.iter().map(|a| q(a)).collect::<Vec<_>>().join(" "),
-        out = q(&out.to_string_lossy()),
-        rc = q(&rc.to_string_lossy()),
-    );
-    l.h.tmux("host-c", &["respawn-pane", "-k", "-t", pane, &cmd]);
-    let code = daneel_lab::until(
-        "the role in the pane ends",
-        Duration::from_secs(20),
-        Duration::from_millis(20),
-        || {
-            std::fs::read_to_string(&rc)
-                .map_err(|e| e.to_string())?
-                .trim()
-                .parse::<i32>()
-                .map_err(|e| e.to_string())
-        },
-    );
-    let text = std::fs::read_to_string(&out).expect("the role's output");
     (
-        Some(code),
+        Some(rc),
         parse(text.trim_end()).unwrap_or_else(|e| panic!("{e:?}: {text:?}")),
     )
 }
@@ -393,16 +361,28 @@ fn a_role_is_refused_to_an_agent_that_drops_or_borrows_its_pane() {
     let on: Vec<&str> = on.iter().map(String::as_str).collect();
     let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
     let sock = l.h.path("host-c/tmux");
-    for env in [
-        "TMUX= TMUX_PANE=".to_owned(),
-        format!("TMUX={},{pid},0 TMUX_PANE={shell}", sock.display()),
+    let own = r#"TMUX="$TMUX" TMUX_PANE="$TMUX_PANE""#.to_owned();
+    for (env, orphan) in [
+        ("TMUX= TMUX_PANE=".to_owned(), false),
+        (
+            format!("TMUX={},{pid},0 TMUX_PANE={shell}", sock.display()),
+            false,
+        ),
+        // a child left by its parents keeps the pane's terminal
+        ("TMUX= TMUX_PANE=".to_owned(), true),
+        (own.clone(), true),
     ] {
-        let (rc, v) = role_in_pane(&l, &agent, &env, &on);
+        let (rc, v) = role_in_pane(&l, &agent, &env, orphan, &on);
         assert_eq!(rc, Some(7), "{env}: {v}");
         assert!(v.to_string().contains("refused"), "{env}: {v}");
     }
+    // a job of the server left by its parents (as setsid, systemd-run): no terminal, no pane, nobody's
+    for p in [None, Some(shell.as_str())] {
+        let (rc, text) = l.daneel_as(By::Gone(p), &[&["--json", "role"], &on[..]].concat());
+        assert_eq!(rc, 7, "{p:?}: {text}");
+    }
     assert_eq!(shown(&l, &agent), "");
-    let (rc, v) = role_in_pane(&l, &shell, r#"TMUX="$TMUX" TMUX_PANE="$TMUX_PANE""#, &on);
+    let (rc, v) = role_in_pane(&l, &shell, &own, false, &on);
     assert_eq!(rc, Some(0), "{v}");
     wait_shown(&l, &agent, "c:c-role-agent%+lead");
 }

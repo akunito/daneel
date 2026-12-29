@@ -1236,17 +1236,22 @@ pub fn end_agent(
 }
 
 /// restart-pane's rule for its words, the agent's own: 1 to 16, the first an absolute path (never an option of respawn-pane's), none empty,
-/// none that ends with `;` or holds a line break or a single quote, 4096 bytes at most each. Checked before anything is ended.
+/// none that ends with `;` or holds a line break, a single quote or a `#`, 4096 bytes at most each. Checked before anything is ended.
 pub fn restart_words_ok(words: &[&str]) -> bool {
     let bad = |w: &&str| {
-        w.is_empty() || w.ends_with(';') || w.contains(['\n', '\r', '\'']) || w.len() > 4096
+        w.is_empty() || w.ends_with(';') || w.contains(['\n', '\r', '\'', '#']) || w.len() > 4096
     };
-    !words.is_empty() && words.len() <= 16 && words[0].starts_with('/') && !words.iter().any(bad)
+    // tmux's command message holds about 16 KiB: past it the respawn would be refused only after the TERM
+    !words.is_empty()
+        && words.len() <= 16
+        && words[0].starts_with('/')
+        && !words.iter().any(bad)
+        && words.iter().map(|w| w.len() + 3).sum::<usize>() <= 8192
 }
 
 /// Restart in place: `daneel-agent restart-pane SERVER PANE SESSION NONCE WORD...`, the pane end-agent left dead respawned with `words` as its
-/// argv. `Ok(None)`: respawned; `Ok(Some(id))`: the agent's `NO id` (not_ours, not_that_session, running, refused: left). The words' rule is
-/// the agent's, checked here first: 1 to 16, none empty, none that ends with `;` or holds a line break, 4096 bytes at most.
+/// argv. `Ok(None)`: respawned; `Ok(Some(id))`: the agent's `NO id` (not_ours, not_that_session, running, changed, refused: left). The words'
+/// rule is `restart_words_ok`, checked here first.
 pub fn restart_pane(
     config: &Config,
     host: &Host,

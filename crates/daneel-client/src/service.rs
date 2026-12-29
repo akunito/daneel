@@ -2579,6 +2579,148 @@ enum Place {
     Agent,
     /// No caller, no answer of this machine yet, another terminal server, or a pane that answer does not list.
     Unplaced,
+    /// A process in no pane of this machine's terminal server that names none (a terminal outside tmux, a job of the server: the menus'
+    /// run-shell), by `asker_place` only.
+    Outside,
+}
+
+/// Who asks, by the kernel's word for it (the socket's peer pid) and its ancestors, not by its environment alone: an agent that drops $TMUX
+/// and $TMUX_PANE, or names another pane, is placed by the pane it runs in (the audit of restart slice 3, H1; for daneel role too). In a
+/// pane: that pane's place, or Unplaced where it names another. In no pane: the pane it names (a job of the server, as the menus' run-shell,
+/// is given the target pane's $TMUX_PANE: measured on 3.8a), or Outside where it names none; but a process in no pane whose controlling
+/// terminal is a pane's (an agent's orphaned child), or that has no terminal and is no job of the server (setsid, systemd-run), is placed
+/// nowhere; that last one only when `strict` (what only a person may do), as a process with no terminal is also what a person's check runs
+/// as (and the test suites). The server's panes or the asker's terminal unreadable, a parent that
+/// cannot be read (the asker gone), 64 ancestors with no end: Unplaced. This stops an agent that errs, not a hostile program of the same
+/// user: that one can ask tmux to run its command as a job of the server (`tmux run-shell`), or start it in a session of its own (setsid),
+/// and pass for the person's menu or terminal.
+#[cfg(test)]
+fn asker_place(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    claim: Option<(u32, u32)>,
+    asker: Option<u32>,
+    strict: bool,
+) -> Place {
+    // the unit tests ask through a socket from their own process: never a tmux server for it (it could be the developer's own)
+    let _ = (config, asker, strict);
+    claim.map_or(Place::Outside, |c| place(hosts, states, Some(c)))
+}
+
+#[cfg(not(test))]
+fn asker_place(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    claim: Option<(u32, u32)>,
+    asker: Option<u32>,
+    strict: bool,
+) -> Place {
+    let Some(asker) = asker else {
+        return Place::Unplaced;
+    };
+    let Some(list) = daneel_transport::local_tmux(
+        config,
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{pid} #{pane_pid} #{pane_id} #{pane_tty}",
+        ],
+        Duration::from_secs(2),
+    ) else {
+        return Place::Unplaced;
+    };
+    let panes: Vec<(u32, u32, u32, &str)> = list
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split(' ');
+            let server = w.next()?.parse().ok()?;
+            let first = w.next()?.parse().ok()?;
+            let pane = w.next()?.strip_prefix('%')?.parse().ok()?;
+            let tty = w.next().unwrap_or("");
+            Some((
+                server,
+                first,
+                pane,
+                tty.strip_prefix("/dev/").unwrap_or(tty),
+            ))
+        })
+        .collect();
+    let mut p = asker;
+    let mut found = None;
+    let mut of_server = false;
+    for n in 0..=64 {
+        if n == 64 {
+            return Place::Unplaced;
+        }
+        if let Some(&(server, _, pane, _)) = panes.iter().find(|(_, first, _, _)| *first == p) {
+            found = Some((server, pane));
+            break;
+        }
+        match daneel_sys::parent_pid(p) {
+            Some(up) if up > 1 && up != p => {
+                of_server |= panes.iter().any(|(server, _, _, _)| *server == up);
+                p = up;
+            }
+            Some(_) => break,
+            // gone: what it was is not known (a child that asked and ended at once: the re-audit)
+            None => return Place::Unplaced,
+        }
+    }
+    // in no pane by its ancestors, but with a pane's terminal as its own (an agent's orphaned child keeps it; the menus' run-shell job,
+    // a terminal outside tmux have another or none): placed nowhere. Read by ps (`pts/3` on Linux, `ttys003` on macOS; `?` for none)
+    if found.is_none() {
+        let Ok(o) = daneel_transport::run(
+            std::process::Command::new("ps").args(["-o", "tty=", "-p", &asker.to_string()]),
+            Duration::from_secs(2),
+            4096,
+        ) else {
+            return Place::Unplaced;
+        };
+        let tty = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+        // no terminal (`?` on Linux, `??` on macOS): a job of the server (the menus' run-shell) only, never one that left its parents
+        // (setsid, systemd-run, an orphan); a pane's terminal: an agent's child that dropped its pane
+        let none = tty.is_empty() || tty.starts_with('?');
+        if (strict && none && !of_server) || (!none && panes.iter().any(|(_, _, _, t)| *t == tty)) {
+            return Place::Unplaced;
+        }
+    }
+    match (found, claim) {
+        (Some(at), Some(c)) if c != at => Place::Unplaced,
+        (Some(at), _) => place(hosts, states, Some(at)),
+        (None, Some(c)) => place(hosts, states, Some(c)),
+        (None, None) => Place::Outside,
+    }
+}
+
+/// A person, for what only a person may do (daneel role, daneel restart clear): a person's shell pane, or no pane at all (`asker_place`).
+fn person(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    claim: Option<(u32, u32)>,
+    asker: Option<u32>,
+) -> bool {
+    matches!(
+        asker_place(config, hosts, states, claim, asker, true),
+        Place::Plain | Place::Outside
+    )
+}
+
+/// `asker_place` for what withholds from all but a person's shell pane (asks, find, private's off): no pane is no place there, as before.
+fn caller_place(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    claim: Option<(u32, u32)>,
+    asker: Option<u32>,
+) -> Place {
+    match asker_place(config, hosts, states, claim, asker, false) {
+        Place::Outside => Place::Unplaced,
+        p => p,
+    }
 }
 
 /// Whether a pane counts as an agent's for `place`, failing closed: it carries a Claude Code or OpenCode conversation, or its command is
@@ -2632,6 +2774,7 @@ fn asks_in(
     states: &[Mutex<State>],
     toasting: &Toasting,
     args: &str,
+    asker: Option<u32>,
 ) -> String {
     let mut f = args.split(' ');
     let (caller, ask_text) = match (f.next(), f.next(), f.next(), f.next()) {
@@ -2639,7 +2782,7 @@ fn asks_in(
         (Some(pid), Some(pane), Some(ASK_TEXT), None) => (caller_in(pid, pane), true),
         _ => (None, false),
     };
-    let withhold = withheld(config, place(hosts, states, caller));
+    let withhold = withheld(config, caller_place(config, hosts, states, caller, asker));
     // the inbox's lock apart from the hosts': the order is a state, then the inbox (the poll loop's see_asks), never the other way
     let questions = if ask_text {
         let privacy = lock(&toasting.asks).privacy();
@@ -2686,6 +2829,7 @@ fn found_in(
     states: &[Mutex<State>],
     toasting: &Toasting,
     args: &str,
+    asker: Option<u32>,
 ) -> String {
     let mut f = args.split(' ');
     let (Some(pid), Some(at)) = (f.next(), f.next()) else {
@@ -2695,7 +2839,7 @@ fn found_in(
     if ids.len() > FOUND_IDS || !ids.iter().all(|i| crate::private::id_ok(i)) {
         return "ERR usage\n".to_owned();
     }
-    if place(hosts, states, caller_in(pid, at)) == Place::Plain {
+    if caller_place(config, hosts, states, caller_in(pid, at), asker) == Place::Plain {
         return "ok all\n".to_owned();
     }
     // the panes that hold one, each host's state under its own lock; the inbox's is taken after they are let go
@@ -3200,6 +3344,7 @@ fn role_in(
     toasting: &Toasting,
     log: &Log,
     args: &str,
+    asker: Option<u32>,
 ) -> String {
     let mut f = args.splitn(4, ' ');
     let (Some(pid), Some(at), Some(verb)) = (f.next(), f.next(), f.next()) else {
@@ -3214,12 +3359,12 @@ fn role_in(
         "off" => false,
         _ => return "ERR usage\n".to_owned(),
     };
-    // `- -` alone is no pane (the menu, a terminal outside the terminal server); a pane that cannot be read is refused, as one not placed (audit)
-    if (pid, at) != ("-", "-") {
-        let caller = caller_in(pid, at);
-        if caller.is_none() || place(hosts, states, caller) != Place::Plain {
-            return "ERR refused\n".to_owned();
-        }
+    // a person only, by who asks (asker_place): `- -` from a process in no pane (the menu, a terminal outside the terminal server), or a
+    // person's shell pane; a pane that cannot be read is refused, as one not placed (audit)
+    let claim = caller_in(pid, at);
+    if ((pid, at) != ("-", "-") && claim.is_none()) || !person(config, hosts, states, claim, asker)
+    {
+        return "ERR refused\n".to_owned();
     }
     let mut f = rest.unwrap_or("").splitn(4, ' ');
     let (Some(host), Some(server), Some(Ok(pane)), Some(role)) = (
@@ -3396,6 +3541,7 @@ fn private_in(
     toasting: &Toasting,
     log: &Log,
     args: &str,
+    asker: Option<u32>,
 ) -> String {
     let mut f = args.splitn(4, ' ');
     let (Some(pid), Some(at), Some(verb)) = (f.next(), f.next(), f.next()) else {
@@ -3407,7 +3553,7 @@ fn private_in(
         return "ERR usage\n".to_owned();
     }
     if how != Some(crate::private::How::On) {
-        let at = place(hosts, states, caller_in(pid, at));
+        let at = caller_place(config, hosts, states, caller_in(pid, at), asker);
         if at == Place::Unplaced || withheld(config, at) {
             return "ERR refused\n".to_owned();
         }
@@ -3852,21 +3998,10 @@ fn restart_clear_in(
     let (Some(pid), Some(at), None) = (f.next(), f.next(), f.next()) else {
         return "ERR usage\n";
     };
-    let Some(asker) = asker else {
+    let claim = caller_in(pid, at);
+    if ((pid, at) != ("-", "-") && claim.is_none()) || !person(config, hosts, states, claim, asker)
+    {
         return "ERR refused\n";
-    };
-    if (pid, at) == ("-", "-") {
-        if in_a_pane(config, asker) != Some(false) {
-            return "ERR refused\n";
-        }
-    } else {
-        let caller = caller_in(pid, at);
-        if caller.is_none()
-            || place(hosts, states, caller) != Place::Plain
-            || !caller.is_some_and(|(_, at)| asked_from_pane(config, at, Some(asker)))
-        {
-            return "ERR refused\n";
-        }
     }
     let Some(file) = crate::terminal::state_path(crate::restart::STOP_FILE) else {
         return "ERR refused\n";
@@ -3876,31 +4011,6 @@ fn restart_clear_in(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "ok none\n",
         Err(_) => "ERR refused\n",
     }
-}
-
-/// Whether `asker` runs in a pane of this machine's terminal server: one of its ancestors (64 up) is a pane's first process. None: the
-/// server's panes could not be read (refused by the caller: not known is not no).
-fn in_a_pane(config: &Config, asker: u32) -> Option<bool> {
-    let firsts = daneel_transport::local_tmux(
-        config,
-        &["list-panes", "-a", "-F", "#{pane_pid}"],
-        Duration::from_secs(2),
-    )?;
-    let firsts: Vec<u32> = firsts
-        .lines()
-        .filter_map(|l| l.trim().parse().ok())
-        .collect();
-    let mut p = asker;
-    for _ in 0..64 {
-        if firsts.contains(&p) {
-            return Some(true);
-        }
-        match daneel_sys::parent_pid(p) {
-            Some(up) if up > 1 && up != p => p = up,
-            _ => return Some(false),
-        }
-    }
-    Some(true)
 }
 
 /// `daneel restart clear`: `true` the stop file was there and is gone.
@@ -3924,7 +4034,7 @@ pub fn restart_clear_now(
         b"ok none\n" => Ok(false),
         b"ERR refused\n" => Err(Error::new(
             Code::Refused,
-            "only a person takes the stop file away: from a shell's pane of this machine, or outside tmux",
+            "only a person takes the stop file away: run in a shell's pane of this machine (one with no agent in it) or a terminal outside tmux; never from an agent's pane, nor by a program that left the pane it ran in",
         )),
         _ => Err(Error::new(
             Code::NoService,
@@ -4611,7 +4721,8 @@ fn answer(
                 && g.starts_with(&format!("{} ", request("asks", config).trim_end()))) =>
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
-            let text = asks_in(config, hosts, states, toasting, rest);
+            let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
+            let text = asks_in(config, hosts, states, toasting, rest, asker);
             return peer.write_all(text.as_bytes());
         }
         // `daneel find`: which of the found conversations this caller does not get (found_in)
@@ -4619,7 +4730,8 @@ fn answer(
             && g.starts_with(&format!("{} ", request("found", config).trim_end())) =>
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
-            let said = found_in(config, hosts, states, toasting, rest);
+            let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
+            let said = found_in(config, hosts, states, toasting, rest, asker);
             return peer.write_all(said.as_bytes());
         }
         // `daneel wait state`: one pane's state and its host's freshness, read only (pane_in)
@@ -4635,7 +4747,8 @@ fn answer(
             && g.starts_with(&format!("{} ", request("role", config).trim_end())) =>
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
-            let said = role_in(config, hosts, states, toasting, log, rest);
+            let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
+            let said = role_in(config, hosts, states, toasting, log, rest, asker);
             if said.starts_with("ok") {
                 changed.notify();
             }
@@ -4646,7 +4759,8 @@ fn answer(
             && g.starts_with(&format!("{} ", request("private", config).trim_end())) =>
         {
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
-            let said = private_in(config, hosts, states, toasting, log, rest);
+            let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
+            let said = private_in(config, hosts, states, toasting, log, rest, asker);
             return peer.write_all(said.as_bytes());
         }
         g if g == request("budget", config) => {
@@ -5895,7 +6009,7 @@ pub fn private_now(
 fn role_refused() -> Error {
     Error::new(
         Code::Refused,
-        "a role is given or taken by a person: from the menu, or a shell's pane of this machine (one with no agent in it, found by $TMUX and $TMUX_PANE), never from an agent's pane",
+        "a role is given or taken by a person: from the tab menu's Role, or run in a shell's pane of this machine (one with no agent in it) or a terminal outside the terminal server; never from an agent's pane, nor by a program that left the pane it ran in",
     )
 }
 
@@ -8067,6 +8181,7 @@ mod tests {
                 states,
                 &toasting,
                 &format!("- - {ID}"),
+                None,
             )
         };
         let unheard = [Mutex::new(State::default())];

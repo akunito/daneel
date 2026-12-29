@@ -10,6 +10,17 @@ pub struct Lab {
     pub h: Hosts,
 }
 
+/// Who runs a command of `Lab::daneel_as`.
+#[derive(Clone, Copy)]
+pub enum By<'a> {
+    /// The menus' run-shell: a job of host-c's server, $TMUX_PANE empty (None) or that pane.
+    Menu(Option<&'a str>),
+    /// The same, left by its parents at once (`(cmd &)`): no terminal, and no job of the server any more (as setsid or systemd-run).
+    Gone(Option<&'a str>),
+    /// Typed in that pane, with these words for its $TMUX and $TMUX_PANE (`TMUX="$TMUX" TMUX_PANE="$TMUX_PANE"`: its own), orphaned or not.
+    Pane(&'a str, &'a str, bool),
+}
+
 /// The wrappers' `$u`: ` usage` when the remote command is the agent's `usage` or `usage2` verb (`daneel-agent usage2 NONCE`, one
 /// argument): the usage thread asks `usage2` of an agent that can.
 pub const USAGE_MARK: &str =
@@ -69,6 +80,66 @@ impl Lab {
             // the service reads Claude Code's transcripts there (usage.rs): the lab's, never the developer's
             .env("CLAUDE_CONFIG_DIR", self.h.path(".claude"));
         c
+    }
+
+    /// `daneel ARGS` as a person or an agent of host-c's terminal server asks it, run by that server (the service places who asks by the
+    /// kernel's peer pid, its ancestors and its terminal, so a command from the test process is nobody's): exit code and what it wrote.
+    pub fn daneel_as(&self, by: By<'_>, args: &[&str]) -> (i32, String) {
+        static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let q = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
+        let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (out, rc) = (
+            self.h.path(&format!("as-{n}.out")),
+            self.h.path(&format!("as-{n}.rc")),
+        );
+        let tmux_env = match by {
+            By::Menu(None) | By::Gone(None) => "TMUX=\"$TMUX\" TMUX_PANE=".to_owned(),
+            By::Menu(Some(p)) | By::Gone(Some(p)) => format!("TMUX=\"$TMUX\" TMUX_PANE={p}"),
+            By::Pane(_, env, _) => env.to_owned(),
+        };
+        let cmd = format!(
+            "cd /; env -i {tmux_env} PATH={path} HOME={home} XDG_CONFIG_HOME={home}/c XDG_STATE_HOME={home}/state XDG_RUNTIME_DIR={run} TMUX_TMPDIR={run} CLAUDE_CONFIG_DIR={home}/.claude {bin} {args} >{out} 2>&1; echo $? >{rc}.tmp; mv {rc}.tmp {rc}",
+            path = q(&self.h.client_path().to_string_lossy()),
+            home = q(&self.h.path("").to_string_lossy()),
+            run = q(&self.h.runtime().to_string_lossy()),
+            bin = q(env!("CARGO_BIN_EXE_daneel")),
+            args = args.iter().map(|a| q(a)).collect::<Vec<_>>().join(" "),
+            out = q(&out.to_string_lossy()),
+            rc = q(&rc.to_string_lossy()),
+        );
+        match by {
+            // the bar's menus: a job of the server (run-shell), $TMUX_PANE empty or the tab's pane
+            By::Menu(_) => {
+                self.h.tmux("host-c", &["run-shell", "-b", &cmd]);
+            }
+            By::Gone(_) => {
+                self.h
+                    .tmux("host-c", &["run-shell", "-b", &format!("( ( {cmd} ) & )")]);
+            }
+            // typed in the pane (its process respawned: the pane keeps its id and options); orphaned: left by its parents at once, as `(cmd &)`
+            By::Pane(pane, _, orphan) => {
+                let cmd = if orphan {
+                    format!("( ( {cmd} ) & ); exec sleep 600")
+                } else {
+                    format!("{cmd}; exec sleep 600")
+                };
+                self.h
+                    .tmux("host-c", &["respawn-pane", "-k", "-t", pane, &cmd]);
+            }
+        }
+        let code = daneel_lab::until(
+            "the asked command ends",
+            Duration::from_secs(60),
+            Duration::from_millis(20),
+            || {
+                std::fs::read_to_string(&rc)
+                    .map_err(|e| e.to_string())?
+                    .trim()
+                    .parse::<i32>()
+                    .map_err(|e| e.to_string())
+            },
+        );
+        (code, std::fs::read_to_string(&out).expect("its output"))
     }
 
     pub fn service(&self) -> Service {

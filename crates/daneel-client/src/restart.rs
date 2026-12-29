@@ -955,7 +955,7 @@ fn stop_writable() -> bool {
     if std::fs::create_dir_all(d).is_err() {
         return false;
     }
-    let probe = d.join(format!(".{STOP_FILE}.{}", std::process::id()));
+    let probe = d.join(format!(".{STOP_FILE}.{}", crate::move_here::nonce()));
     let made = std::fs::OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -1147,12 +1147,24 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         }
         std::thread::sleep(crate::move_here::RELEASE_STEP);
     }
-    match daneel_transport::restart_pane(
-        g.config, g.host, &g.server, g.pane, &g.session, &nonce, &words,
-    ) {
-        Ok(None) => steps.push(("respawn", "the same pane".into())),
-        Ok(Some(why)) => return stopped(steps, "respawn", why),
-        Err(e) => return stopped(steps, "respawn", e.message),
+    // the wrap that ran it may still be leaving for a moment after the release (its shell not yet the pane's program: the re-audit): `running`
+    // is asked again for 5 s; nothing has been done to the pane meanwhile
+    let mut tries = 0;
+    loop {
+        match daneel_transport::restart_pane(
+            g.config, g.host, &g.server, g.pane, &g.session, &nonce, &words,
+        ) {
+            Ok(None) => {
+                steps.push(("respawn", "the same pane".into()));
+                break;
+            }
+            Ok(Some(why)) if why == "running" && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Ok(Some(why)) => return stopped(steps, "respawn", why),
+            Err(e) => return stopped(steps, "respawn", e.message),
+        }
     }
     // the new Claude shows the conversation in the pane again, and holds its lease: the pane's options at each look, cheap (the
     // transcript is read once, at the end: the audit, L2)

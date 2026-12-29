@@ -312,11 +312,13 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     let stopf = l.h.path("state/daneel/restart-stopped");
     std::fs::create_dir_all(stopf.parent().expect("parent")).expect("state");
     std::fs::write(&stopf, "1 host-c 2 s-1 end\n").expect("stop");
-    let o = l
-        .daneel(&["--json", "restart", "clear"])
-        .output()
-        .expect("spawn");
-    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    // a program in no pane, with no terminal and no job of the server (left by its parents) cannot be told from an agent's orphan:
+    // refused; the bar's menu (a job of the server) is a person
+    let (rc, text) = l.daneel_as(By::Gone(None), &["--json", "restart", "clear"]);
+    assert_eq!(rc, 7, "{text}");
+    assert!(stopf.exists());
+    let (rc, text) = l.daneel_as(By::Menu(None), &["--json", "restart", "clear"]);
+    assert_eq!(rc, 0, "{text}");
     assert!(!stopf.exists());
     // each refusal, with its check, then put back
     set(&l, &target, "@claude", "busy");
@@ -664,11 +666,8 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     );
     assert_eq!((rc, code(&v)), (Some(7), Some("refused")), "{v}");
     assert!(l.h.path("state/daneel/restart-stopped").exists());
-    let o = l
-        .daneel(&["--json", "restart", "clear"])
-        .output()
-        .expect("spawn");
-    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let (rc, text) = l.daneel_as(By::Menu(None), &["--json", "restart", "clear"]);
+    assert_eq!(rc, 0, "{text}");
     assert!(!l.h.path("state/daneel/restart-stopped").exists());
     let mode = std::fs::metadata(l.h.path("state/daneel")).map(|m| m.is_dir());
     assert_eq!(mode.ok(), Some(true));

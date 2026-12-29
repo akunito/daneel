@@ -2113,7 +2113,8 @@ unmark_moved_on() {
 }
 # restart-pane SERVER PANE SESSION NONCE WORD...: a restart in place that ended Claude here with end-agent (its mark NONCE) starts the same
 # conversation again in the same pane, with WORD... as its argv (no shell between them; the first an absolute path, so never an option of
-# respawn-pane's; none with a line break, a single quote, or ending with `;`), only where the mark is that restart's and the session id
+# respawn-pane's; none with a line break, a single quote or a `#` (whether if-shell expands formats in its command is not measured), or
+# ending with `;`), only where the mark is that restart's and the session id
 # empty or that id. A dead pane: respawn-pane without -k, which tmux refuses for a pane that runs (one brought back meanwhile is never
 # replaced). A pane whose shell outlived its Claude (a tab's `zsh -l -i -c 'claude; exec zsh -l'`, and what a restart leaves: the audit's
 # H2): only that shell, idle (no process under it, as close-moved's rule) and nobody at it (end-agent's rule), respawned with -k in the call
@@ -2135,7 +2136,7 @@ restart_pane_verb() {
 	for w; do
 		i=$((i + 1))
 		[ "$i" -gt 4 ] || continue
-		case $w in '' | *";" | *"$NL"* | *"$CR"* | *"'"*) fail bad_word 2 ;; esac
+		case $w in '' | *";" | *"$NL"* | *"$CR"* | *"'"* | *"#"*) fail bad_word 2 ;; esac
 		[ ${#w} -le 4096 ] || fail bad_word 2
 	done
 	limits
@@ -2153,7 +2154,7 @@ restart_pane_on() {
 	nonce_=$6
 	shift 6
 	found=$(tq_both -N -u "$sock1" "$sock2" display-message -p '#{pid}-#{start_time}' \; \
-		list-panes -a -f "#{==:#{pane_id},%$pane}" -F 'p#{pane_dead}|#{pane_pid}|#{window_id}|#{s/[^A-Za-z0-9._+-]/_/:pane_current_command}|#{@claude_session}|#{@daneel_moving}' \; \
+		list-panes -a -f "#{==:#{pane_id},%$pane}" -F 'p#{pane_dead}|#{pane_pid}|#{window_id}|#{s/[^A-Za-z0-9._+-]/_/:pane_current_command}|#{pane_active}|#{@claude_session}|#{@daneel_moving}' \; \
 		list-clients -F 'c#{client_readonly}|#{client_activity}|#{window_id}')
 	rc=$?
 	mark_found || return 1
@@ -2174,6 +2175,8 @@ restart_pane_on() {
 	win=${line%%|*}
 	line=${line#*|}
 	cmd=${line%%|*}
+	line=${line#*|}
+	active=${line%%|*}
 	line=${line#*|}
 	session_=${line%%|*}
 	moving=${line#*|}
@@ -2208,7 +2211,9 @@ restart_pane_on() {
 		act=${c%%|*}
 		cw=${c#*|}
 		case $act in '' | *[!0-9]*) continue ;; esac
-		[ "$cw" = "$win" ] && [ "$ro" != 1 ] && [ $((now - act)) -lt 60 ] && busy=1
+		# a person at this pane: a client of its window, writing, lately, while it is the window's active pane (one typing in another pane
+		# of the window does not hold the restart: the re-audit)
+		[ "$active" = 1 ] && [ "$cw" = "$win" ] && [ "$ro" != 1 ] && [ $((now - act)) -lt 60 ] && busy=1
 	done
 	if [ -n "$busy" ]; then
 		end_restore "$sock1" "$sock2" "$pane" "$own"
@@ -2219,7 +2224,7 @@ restart_pane_on() {
 	q_=
 	for w; do q_="$q_ '$w'"; done
 	found=$(tq_both -N -u "$sock1" "$sock2" display-message -p '#{pid}-#{start_time}' \; \
-		if-shell -F -t "%$pane" "#{&&:#{==:#{pane_id},%$pane},#{&&:#{==:#{pid}-#{start_time},$server},#{&&:#{==:#{pane_pid},$ppid_},#{==:#{@daneel_moving},$moving}}}}" \
+		if-shell -F -t "%$pane" "#{&&:#{==:#{pane_id},%$pane},#{&&:#{==:#{pid}-#{start_time},$server},#{&&:#{==:#{pane_pid},$ppid_},#{&&:#{==:#{s/[^A-Za-z0-9._+-]/_/:pane_current_command},$cmd},#{==:#{@daneel_moving},$moving}}}}}" \
 		"respawn-pane -k -t %$pane$q_" \; \
 		display-message -p -t "%$pane" 'n#{pane_pid}' 2>&1)
 	rc=$?
