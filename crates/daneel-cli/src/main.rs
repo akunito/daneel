@@ -48,7 +48,9 @@ usage: daneel [--json] [--config FILE] COMMAND
   group export NAME [--format txt|md|ansi]  a file of each of its tabs in export.dir, as a tab's Export as ▸ (--json too)
   group side NAME         its 2 to 4 tabs of this machine (4 panes at most) joined into the first one's tab, tiled, as the bar's Show side by
                           side in one tab: nothing is closed but their emptied windows, views are left out (--json too)
-  group VERB --select     the same verbs over the tabs this client has chosen on the bar, in place of a group
+  group VERB --select     close, restart, seen, snooze, export and side over the tabs this client has chosen on the bar, in place of a group
+  group set NAME --select  the tabs this client has chosen into NAME, other machines' chosen sessions on their machines, each said with its
+                          machine (--json too); group clear --select takes them out of their groups
   select ls CLIENT SESSION  the tabs that client has chosen on the bar in that session (--json too); select clear CLIENT ends the selection
   status                  one line for the tmux status bar, from the running service
   next                    the client goes to the next pane that waits for somebody, on any host
@@ -188,7 +190,8 @@ struct Args {
     section: Option<String>,
     /// `config list --changed`: only what a file sets.
     changed: bool,
-    /// `group close|restart|seen|snooze|export|side --select`: over the caller's client's selection, in place of a group.
+    /// `group close|restart|seen|snooze|export|side|clear --select` and `group set NAME --select`: over the caller's client's selection, in
+    /// place of a group (set's NAME is the group it goes into).
     select: bool,
     /// `config list --all`: also the keys with neither a value nor a default. `seen --all`, `snooze --all`, `unsnooze --all`: every one.
     all: bool,
@@ -536,12 +539,12 @@ fn run(a: &Args) -> Result<Output, Error> {
             words.as_slice(),
             [
                 "group",
-                "close" | "restart" | "seen" | "snooze" | "export" | "side"
-            ]
+                "close" | "restart" | "seen" | "snooze" | "export" | "side" | "clear"
+            ] | ["group", "set", _]
         )
     {
         return Err(usage(
-            "--select goes with group close, restart, seen, snooze, export and side, without a NAME",
+            "--select goes with group close, restart, seen, snooze, export, side and clear without a NAME, and with group set NAME",
         ));
     }
     match a.format.as_deref() {
@@ -1976,6 +1979,19 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
     use daneel_client::group;
     let done = || Output::ok(String::new(), Value::Null);
     match *words {
+        // the caller's client's selection, other machines' chosen sessions too, as the selection menu's Put in group and Take out
+        ["set", name] if a.select => {
+            let d = daneel_client::bar_menu::door::regroup(
+                &load(a)?,
+                runtime().as_deref(),
+                Some(name),
+            )?;
+            Ok(Output::ok(d.text, d.data))
+        }
+        ["clear"] if a.select => {
+            let d = daneel_client::bar_menu::door::regroup(&load(a)?, runtime().as_deref(), None)?;
+            Ok(Output::ok(d.text, d.data))
+        }
         ["set", name, ref windows @ ..] => group::set(&load(a)?, name, windows).map(|()| done()),
         ["clear", ref windows @ ..] => group::clear(&load(a)?, windows).map(|()| done()),
         ["rename", old, new] => group::rename_named(&load(a)?, old, new).map(|()| done()),

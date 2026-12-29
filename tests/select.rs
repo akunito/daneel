@@ -386,6 +386,23 @@ fn a_ctrl_click_on_a_groups_name_takes_its_tabs_in_and_out() {
     wait_chosen(&d, &c, "alpha bravo charlie delta echo");
 }
 
+/// Shift+click on a group's name takes the range from the last chosen tab to that name, and the whole group with it, as the bar's click
+/// sends it (select.rs `click`, On::Group with How::Range; its unit test `a_range_to_a_header_takes_the_whole_group`). Negative: with a range
+/// to a header that stopped at the header, delta (web's second tab) was not chosen.
+#[test]
+fn a_shift_click_on_a_groups_name_takes_the_range_and_the_whole_group() {
+    let Some(d) = tabs("selshname") else {
+        return;
+    };
+    let c = client(&d);
+    click(&d, CTRL, "foxtrot");
+    wait_chosen(&d, &c, "foxtrot");
+    // on the bar: zulu echo foxtrot | alpha bravo | charlie delta
+    click(&d, SHIFT, "▾ web");
+    wait_chosen(&d, &c, "alpha bravo charlie delta foxtrot");
+    d.out.wait(&SEE, |t| t.contains("5 selected · esc"));
+}
+
 /// Escape is taken from the program only where there is something to end; and a paste while tabs are chosen keeps both its markers.
 #[test]
 fn esc_ends_a_selection_and_else_reaches_the_program() {

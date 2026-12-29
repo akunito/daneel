@@ -5039,15 +5039,6 @@ fn a_groups_rename_says_the_machine_it_did_not_reach_and_how_to_apply_it_again()
     d.out.press_when("lab:0", "Rename…", &["r"]);
     d.out
         .press_when("lab:0", "rename web group › web", &["-l", "api"]);
-    // resumed however the test ends: the lab's teardown waits on that server
-    struct Thaw(Option<daneel_lab::Frozen>);
-    impl Drop for Thaw {
-        fn drop(&mut self) {
-            if let Some(f) = self.0.take() {
-                f.resume();
-            }
-        }
-    }
     let frozen = Thaw(Some(d.lab.h.freeze_tmux("host-b")));
     d.out.press_when("lab:0", "› api", &["Enter"]);
     groups_here(&d, |t| t.contains("wtab=api"));
@@ -5062,6 +5053,17 @@ fn a_groups_rename_says_the_machine_it_did_not_reach_and_how_to_apply_it_again()
     // deadline did not change it later
     std::thread::sleep(std::time::Duration::from_secs(2)); // sleep: what a late change there would have needed
     assert_eq!(far_group_there(&d), "web");
+}
+
+/// A stopped server of the lab, resumed however the test ends: the lab's teardown waits on it.
+struct Thaw(Option<daneel_lab::Frozen>);
+
+impl Drop for Thaw {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f.resume();
+        }
+    }
 }
 
 /// Whether a renaming of `tab` began (the bar's DANEEL_RENAMING, or the stub's "rename" line).
@@ -5764,6 +5766,125 @@ fn the_doors_selection_reaches_a_chosen_remote_pill() {
             )
             .trim(),
         "idle"
+    );
+}
+
+/// `group set NAME --select` and `group clear --select` move the caller's client's selection as the selection menu's Put in group and Take
+/// out do: this machine's tab here, the chosen remote pills on their machines. A machine that does not answer meanwhile (host-b's tmux
+/// stopped) holds back nobody: here and host-a are done and host-b is said with its machine and not done (its agent gives the stopped
+/// tmux up at its own 4 s, before any change there; measured 29 Dec in the lab, the whole set 4.2 s; no bound here: tests/timed.txt's). The selection stays. Clear takes out what is in a group and leaves host-b's tab, in none, said.
+/// Without a client, or with windows given, `--select` is refused. Negatives: with no far part host-a kept its group and the answer had no
+/// host-a row; with clear's rule for a tab in no group off, host-b was counted done.
+#[test]
+fn the_doors_selection_moves_into_a_group_and_out_with_one_machine_stopped() {
+    let Some((d, _svc)) = far("doorgrp") else {
+        return;
+    };
+    d.out
+        .ok(&["resize-window", "-t", "lab:0", "-x", "200", "-y", "40"]);
+    d.remote_id();
+    far_job(&d, "hjob", "done", "web");
+    screen_once(&d.out, |t| {
+        t.contains("dbx") && t.contains("logs") && t.contains("hjob")
+    });
+    d.ctrl_at(d.at("dbx"), "dbx");
+    d.until(&["display-message", "-p", "#{DANEEL_SEL}"], |t| {
+        t.contains("~host-b/")
+    });
+    d.ctrl_at(d.at("logs"), "logs");
+    d.until(&["display-message", "-p", "#{DANEEL_SEL}"], |t| {
+        t.contains("~host-a/") && t.contains("~host-b/")
+    });
+    d.ctrl_at(d.at("hjob"), "hjob");
+    let sel = d.until(&["display-message", "-p", "#{DANEEL_SEL}"], |t| {
+        t.contains('@') && t.contains("~host-a/") && t.contains("~host-b/")
+    });
+    let client = d.here(&["list-clients", "-F", "#{client_name}"]);
+    // --select is a client's selection, and takes no windows
+    let (ok, v) = far_door(&d, &["group", "set", "api", "--select"]);
+    assert!(!ok && v.to_string().contains("run it from tmux"), "{v}");
+    for args in [
+        &["group", "set", "api", "@1", "--select"][..],
+        &["group", "clear", "@1", "--select"],
+    ] {
+        let (ok, v) = far_door_from(&d, args, Some(client.trim()));
+        assert!(
+            !ok && v.to_string().contains("--select goes with"),
+            "{args:?} {v}"
+        );
+    }
+    let group_there = |host: &str| {
+        d.lab
+            .h
+            .tmux(
+                host,
+                &["show-options", "-wqv", "-t", "main:0", "@daneel_group"],
+            )
+            .trim()
+            .to_owned()
+    };
+    let frozen = Thaw(Some(d.lab.h.freeze_tmux("host-b")));
+    let (ok, v) = far_door_from(
+        &d,
+        &["group", "set", "api", "--select"],
+        Some(client.trim()),
+    );
+    drop(frozen);
+    assert!(ok, "{v}");
+    let mut said = far_tabs_said(&v);
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            "here hjob:done",
+            "host-a main:0 logs:done",
+            "host-b main:0 dbx:not"
+        ],
+        "{v}"
+    );
+    assert_eq!(v.get("verb").and_then(|s| s.as_str()), Some("set"), "{v}");
+    assert_eq!(
+        v.get("far_checked").and_then(|b| b.as_bool()),
+        Some(true),
+        "{v}"
+    );
+    assert_eq!(group_there("host-a"), "api");
+    assert_eq!(
+        d.here(&["show-options", "-wqv", "-t", "main:hjob", "@daneel_group"])
+            .trim(),
+        "api"
+    );
+    assert_eq!(
+        d.here(&["display-message", "-p", "#{DANEEL_SEL}"]).trim(),
+        sel.trim()
+    );
+    d.lab.wait("the service lists host-a in api", |v| {
+        v.get("hosts")
+            .and_then(|h| h.as_array())
+            .unwrap_or_default()
+            .iter()
+            .filter(|h| h.get("host").and_then(|n| n.as_str()) == Some("host-a"))
+            .any(|h| h.to_string().contains(r#""group":"api""#))
+    });
+    let (ok, v) = far_door_from(&d, &["group", "clear", "--select"], Some(client.trim()));
+    assert!(ok, "{v}");
+    let mut said = far_tabs_said(&v);
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            "here hjob:done",
+            "host-a main:0 logs:done",
+            "host-b main:0 dbx:left"
+        ],
+        "{v}"
+    );
+    assert_eq!(group_there("host-a"), "");
+    assert_eq!(group_there("host-b"), "");
+    assert_eq!(
+        d.here(&["show-options", "-wqv", "-t", "main:hjob", "@daneel_group"])
+            .trim(),
+        ""
     );
 }
 

@@ -99,6 +99,9 @@ const NONE_ELSEWHERE: Elsewhere = Elsewhere {
 
 /// Why an unchecked one is left, or the door says it checked none.
 const UNCHECKED: &str = "no listing from the service: other machines were not checked";
+/// Set's and clear's without the listing: each machine is asked, and a session there that was in no group is said done by clear.
+const UNASKED_GROUPS: &str =
+    "no listing from the service: other machines were asked without knowing their groups";
 
 /// Whether `act` holds for that pane of another machine, as the service lists it: Mark seen a done one, Snooze one that asks and is not
 /// snoozed (the bar's rules for a remote pill).
@@ -952,6 +955,182 @@ fn each(
     Ok(Done {
         text,
         data: Value::Object(head),
+    })
+}
+
+/// `group set NAME --select` and `group clear --select`: the caller's client's selection into the group `to`, or out of its group, by the
+/// code of the selection menu's Put in group and Take out (bar_menu `put`, `out`): this machine's tabs here, the chosen remote pills on
+/// their machines through far_group (one call per machine, side by side, each within its 5 s), each listed with its machine. What the menu
+/// counts out is left and said (a streamed machine, an older agent; for clear a tab in no group). Without the service's listing a remote
+/// pill's group there is not known: clear asks its machine all the same, which leaves a tab in no group as it was. The selection stays.
+pub fn regroup(
+    config: &Config,
+    runtime: Option<&std::path::Path>,
+    to: Option<&str>,
+) -> Result<Done, Error> {
+    if let Some(name) = to {
+        crate::group::checked(name)?;
+    }
+    let client = caller(config).ok_or_else(|| {
+        Error::new(
+            Code::Usage,
+            "--select is the selection of the client it runs in: run it from tmux",
+        )
+    })?;
+    let session = session_of(config, &client)?;
+    let (picked, keys) = crate::select::chosen_both(&client, &session)?;
+    let chosen: Vec<u32> = picked.iter().filter_map(|w| super::number(w)).collect();
+    let tabs: Vec<Tab> = super::read(config, &session)?
+        .into_iter()
+        .filter(|t| chosen.contains(&t.id))
+        .collect();
+    let hosts = if keys.is_empty() {
+        None
+    } else {
+        super::far_hosts(config, runtime)
+    };
+    let checked = keys.is_empty() || hosts.is_some();
+    // far_of drops a key the listing no longer has: one whose session ended is no choice, as the door's other verbs count it
+    let far = super::far_of(config, &keys, hosts.as_deref());
+    if tabs.is_empty() && far.is_empty() {
+        return Err(Error::new(
+            Code::Usage,
+            "nothing is chosen on this client's bar",
+        ));
+    }
+    let here = config
+        .self_name
+        .clone()
+        .unwrap_or_else(daneel_sys::hostname);
+    let word = match to {
+        Some(name) => format!("into {name}"),
+        None => "out of its group".to_owned(),
+    };
+    const NO_GROUP: &str = "it is in no group";
+    let (acted, left): (Vec<&Tab>, Vec<&Tab>) =
+        tabs.iter().partition(|t| to.is_some() || t.group.is_some());
+    let windows: Vec<String> = acted
+        .iter()
+        .map(|t| format!("{session}:@{}", t.id))
+        .collect();
+    let windows: Vec<&str> = windows.iter().map(String::as_str).collect();
+    let mine = match (windows.is_empty(), to) {
+        (true, _) => Ok(()),
+        (false, Some(name)) => crate::group::set(config, name, &windows),
+        (false, None) => crate::group::clear(config, &windows),
+    };
+    let far_why = |f: &super::Far| -> Option<String> {
+        if let Some(id) = f.out {
+            return Some(super::far::why_text(
+                &f.label,
+                &super::far::Why::Was(crate::far_group::Outcome::Refused(id)),
+            ));
+        }
+        (to.is_none() && hosts.is_some() && f.group.is_none()).then(|| NO_GROUP.to_owned())
+    };
+    let (far_do, far_left): (Vec<&super::Far>, Vec<&super::Far>) =
+        far.iter().partition(|f| far_why(f).is_none());
+    let far_keys: Vec<&str> = far_do.iter().map(|f| f.key.as_str()).collect();
+    let op = if to.is_some() {
+        crate::far_group::Op::Set
+    } else {
+        crate::far_group::Op::Clear
+    };
+    let far_got = if far_keys.is_empty() {
+        Vec::new()
+    } else {
+        super::far::group(config, hosts.as_deref(), op, &far_keys, to)
+    };
+    let mut text = String::new();
+    let mut out = Vec::with_capacity(tabs.len() + far.len());
+    let (mut done, mut not) = (0usize, 0usize);
+    let mut first: Option<Error> = None;
+    for t in &acted {
+        let (shown, mut o) = tab_json(t, &session, &here);
+        match &mine {
+            Ok(()) => {
+                done += 1;
+                o.push(("done".to_owned(), Value::Bool(true)));
+                let _ = writeln!(text, "{shown}  {word}");
+            }
+            Err(e) => {
+                not += 1;
+                first.get_or_insert_with(|| e.clone());
+                o.push(("done".to_owned(), Value::Bool(false)));
+                o.push(("why".to_owned(), Value::from(e.message.as_str())));
+                let _ = writeln!(text, "{shown}  not: {}", e.message);
+            }
+        }
+        out.push(Value::Object(o));
+    }
+    for t in &left {
+        let (shown, mut o) = tab_json(t, &session, &here);
+        o.push(("done".to_owned(), Value::Bool(false)));
+        o.push(("left".to_owned(), Value::Bool(true)));
+        o.push(("why".to_owned(), Value::from(NO_GROUP)));
+        let _ = writeln!(text, "{shown}  left: {NO_GROUP}");
+        out.push(Value::Object(o));
+    }
+    // far::group answers each key in its order
+    for (f, one) in far_do.iter().zip(&far_got) {
+        let (shown, mut o) = far_json(f);
+        match &one.got {
+            Ok(()) => {
+                done += 1;
+                o.push(("done".to_owned(), Value::Bool(true)));
+                let _ = writeln!(text, "{shown}  {word}");
+            }
+            Err(w) => {
+                use crate::far_group::Outcome as O;
+                let code = match w {
+                    super::far::Why::Was(O::Gone | O::ServerChanged | O::Changed) => Code::PaneGone,
+                    super::far::Why::Was(O::NotReached) => Code::HostUnreachable,
+                    super::far::Why::Was(O::Unknown | O::Unconfirmed) => Code::HostTimeout,
+                    _ => Code::Unknown,
+                };
+                let why = super::far::why_text(&one.label, w);
+                not += 1;
+                first.get_or_insert_with(|| Error::new(code, why.as_str()));
+                o.push(("done".to_owned(), Value::Bool(false)));
+                o.push(("why".to_owned(), Value::from(why.as_str())));
+                let _ = writeln!(text, "{shown}  not: {why}");
+            }
+        }
+        out.push(Value::Object(o));
+    }
+    for f in &far_left {
+        let why = far_why(f).unwrap_or_default();
+        let (shown, mut o) = far_json(f);
+        o.push(("done".to_owned(), Value::Bool(false)));
+        o.push(("left".to_owned(), Value::Bool(true)));
+        o.push(("why".to_owned(), Value::from(why.as_str())));
+        let _ = writeln!(text, "{shown}  left: {why}");
+        out.push(Value::Object(o));
+    }
+    if !checked {
+        // asked all the same (far_group goes to each machine itself), unlike the door's other verbs, which leave them
+        let _ = writeln!(text, "{UNASKED_GROUPS}");
+    }
+    if done == 0 && not > 0 {
+        return Err(first.unwrap_or_else(|| Error::new(Code::Unknown, "nothing was done")));
+    }
+    Ok(Done {
+        text,
+        data: Value::Object(vec![
+            (
+                "verb".to_owned(),
+                Value::from(if to.is_some() { "set" } else { "clear" }),
+            ),
+            ("group".to_owned(), to.map_or(Value::Null, Value::from)),
+            ("far_checked".to_owned(), Value::Bool(checked)),
+            ("done".to_owned(), Value::Int(done as i64)),
+            ("not".to_owned(), Value::Int(not as i64)),
+            (
+                "left".to_owned(),
+                Value::Int((left.len() + far_left.len()) as i64),
+            ),
+            ("tabs".to_owned(), Value::Array(out)),
+        ]),
     })
 }
 
