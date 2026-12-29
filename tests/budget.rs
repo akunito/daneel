@@ -1,4 +1,5 @@
-//! The bar's one list to tmux over its budget, as `doctor` and `ls` say it; and a tmux program of another version, as `doctor` notes it.
+//! The bar's one list to tmux over its budget, as `doctor` and `ls` say it; a tmux program of another version, as `doctor` notes it; and a
+//! prompt hook wired in Claude Code's settings that has left no turn's record on any idle Claude pane here.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -143,6 +144,139 @@ fn doctor_notes_a_tmux_program_of_another_version() {
         "{v}"
     );
     assert!(!text.contains("tmux program is"), "{text}");
+    let refused = l.h.refused();
+    assert!(refused.is_none(), "{refused:?}");
+}
+
+/// Claude Code's settings.json (the lab's CLAUDE_CONFIG_DIR) with these hook events running `command`.
+fn wire(l: &Lab, events: &[&str], command: &str) {
+    let hooks: Vec<String> = events
+        .iter()
+        .map(|e| {
+            format!(
+                r#""{e}":[{{"matcher":"","hooks":[{{"type":"command","command":{}}}]}}]"#,
+                Value::from(command)
+            )
+        })
+        .collect();
+    let dir = l.h.path(".claude");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(
+        dir.join("settings.json"),
+        format!(r#"{{"model":"x","hooks":{{{}}}}}"#, hooks.join(",")),
+    )
+    .expect("settings");
+}
+
+/// The prompt hook fails open without a word (no tmux or jq on the PATH Claude Code gives its hooks): where Claude Code's settings wire it and
+/// no idle Claude pane of this machine has a turn's record, `doctor` says so in one line, by what the panes show; nothing where one has, where
+/// no Claude is idle, or where nothing wires it.
+#[test]
+fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
+    let Some(l) = Lab::with("hookrec", r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}}"#,
+            h.path("host-c/tmux").display()
+        )
+    }) else {
+        return;
+    };
+    let pane = l.h.tmux(
+        "host-c",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            "sleep 600",
+        ],
+    );
+    let set = |o: &str, v: &str| {
+        l.h.tmux("host-c", &["set-option", "-p", "-t", &pane, o, v]);
+    };
+    let unset = |o: &str| {
+        l.h.tmux("host-c", &["set-option", "-pu", "-t", &pane, o]);
+    };
+    set("@claude_session", "s-1");
+    set("@claude", "idle");
+    let line = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("warn  hook: "))
+            .map(str::to_owned)
+    };
+    let hook = |v: &Value| v.get("prompt_hook").cloned().unwrap_or(Value::Null);
+    // nothing wires it: nothing said
+    let (v, text) = both(&l, &["doctor"], None);
+    assert_eq!(line(&text), None, "{text}");
+    assert_eq!(hook(&v), Value::Null, "{v}");
+    // another verb of the agent is no prompt hook
+    wire(&l, &["Stop"], "/nix/store/x-daneel/bin/daneel-agent role");
+    let (v, text) = both(&l, &["doctor"], None);
+    assert_eq!(line(&text), None, "{text}");
+    assert_eq!(hook(&v), Value::Null, "{v}");
+    let cmd =
+        r#"out=$(/nix/store/x-daneel/bin/daneel-agent prompt-hook) || exit 0; printf '%s' "$out""#;
+    wire(&l, &["UserPromptSubmit", "SessionStart", "Stop"], cmd);
+    // wired, and nothing of it on the idle pane
+    let (v, text) = both(&l, &["doctor"], None);
+    let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
+    assert!(
+        said.contains("1 idle Claude pane here")
+            && said.contains("no prompt's either")
+            && said.contains("tmux and jq"),
+        "{said}"
+    );
+    let h = hook(&v);
+    assert_eq!(
+        h.get("stop_wired").and_then(Value::as_bool),
+        Some(true),
+        "{v}"
+    );
+    assert_eq!(h.get("idle").and_then(Value::as_i64), Some(1), "{v}");
+    assert_eq!(h.get("with_stop").and_then(Value::as_i64), Some(0), "{v}");
+    assert_eq!(h.get("with_prompt").and_then(Value::as_i64), Some(0), "{v}");
+    // its prompts reach the pane, its turns' ends do not
+    set("@daneel_prompt", "s-1 p-7");
+    let (v, text) = both(&l, &["doctor"], None);
+    let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
+    assert!(said.contains("prompts are recorded"), "{said}");
+    assert_eq!(
+        hook(&v).get("with_prompt").and_then(Value::as_i64),
+        Some(1),
+        "{v}"
+    );
+    // a turn's record: nothing said
+    set(
+        "@daneel_stop",
+        "1 1798560000 s-1 p-7 claude-opus-5-6 low default 0 0 200000",
+    );
+    let (v, text) = both(&l, &["doctor"], None);
+    assert_eq!(line(&text), None, "{text}");
+    assert_eq!(
+        hook(&v).get("with_stop").and_then(Value::as_i64),
+        Some(1),
+        "{v}"
+    );
+    // no Claude idle: nothing to tell by
+    unset("@daneel_stop");
+    set("@claude", "working");
+    let (v, text) = both(&l, &["doctor"], None);
+    assert_eq!(line(&text), None, "{text}");
+    assert_eq!(hook(&v).get("idle").and_then(Value::as_i64), Some(0), "{v}");
+    // wired, but not for Stop: said as that
+    set("@claude", "idle");
+    wire(&l, &["UserPromptSubmit"], cmd);
+    let (v, text) = both(&l, &["doctor"], None);
+    let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
+    assert!(said.contains("not for Stop"), "{said}");
+    assert_eq!(
+        hook(&v).get("stop_wired").and_then(Value::as_bool),
+        Some(false),
+        "{v}"
+    );
     let refused = l.h.refused();
     assert!(refused.is_none(), "{refused:?}");
 }
