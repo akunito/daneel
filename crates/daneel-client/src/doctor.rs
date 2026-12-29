@@ -105,6 +105,12 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
         r.text.push_str(&n);
         r.text.push('\n');
     }
+    // the stop file of restart in place: every restart refused while it is there, and a restart cut off between its TERM and its end named
+    let stopped = crate::restart::stopped_now();
+    if let Some(l) = stopped.as_ref().map(stopped_line) {
+        r.text.push_str(&l);
+        r.text.push('\n');
+    }
     let said = last.map_or(Value::Null, |l| {
         Value::object([
             ("result", Value::from(l.answer.word())),
@@ -122,8 +128,40 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
             "tmux_program".into(),
             program.map_or(Value::Null, Value::from),
         ));
+        data.push((
+            "restart_stopped".into(),
+            stopped.map_or(Value::Null, |(lines, left)| {
+                Value::object([
+                    ("lines", Value::Int(lines as i64)),
+                    (
+                        "left",
+                        left.map_or(Value::Null, |l| {
+                            Value::object([
+                                ("host", Value::from(l.host.as_str())),
+                                ("pane", Value::Int(i64::from(l.pane))),
+                                ("at", Value::Int(l.at)),
+                            ])
+                        }),
+                    ),
+                ])
+            }),
+        ));
     }
     Ok(r)
+}
+
+/// The stop file's line: what is left where a restart was cut off, else that it is there.
+fn stopped_line((lines, left): &(usize, Option<crate::restart::Left>)) -> String {
+    match left {
+        Some(l) => format!(
+            "warn  restart: a restart in place was cut off between its TERM and its end (its service ended): pane %{} of {} may be dead or a bare shell, its move mark and remain-on-exit still on; to resume its conversation there, run in it: {}; every restart is refused until daneel restart clear",
+            l.pane, l.host, l.resume
+        ),
+        None => format!(
+            "warn  restart: a restart in place stopped ({lines} {} in the stop file): every restart is refused until daneel restart clear",
+            if *lines == 1 { "line" } else { "lines" }
+        ),
+    }
 }
 
 /// `doctor --host NAME`: that host only, an off one too (a host being added joins off until this passes). The service is told with the

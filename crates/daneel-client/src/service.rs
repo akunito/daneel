@@ -1043,6 +1043,18 @@ pub fn serve(
             &[("error", Value::Str(format!("{:?}", e.kind())))],
         );
     }
+    // a restart in place whose service ended between its TERM and its end (a deploy, a reload, a crash): its pane is said, never its conversation
+    if let Some((_, Some(left))) = crate::restart::stopped_now() {
+        lock(&log).event(
+            Level::Warn,
+            "restart.left",
+            &[
+                ("host", Value::Str(left.host)),
+                ("pane", Value::Int(i64::from(left.pane))),
+                ("at", Value::Int(left.at)),
+            ],
+        );
+    }
     let aside = lock(&toasting.roles).set_aside();
     match aside {
         Some(Ok(to)) => lock(&log).event(
@@ -3950,9 +3962,6 @@ fn restart_checks(config: &Config, a: &Asked) -> String {
         out.push_str(&format!("refused {r}\n"));
         return out;
     }
-    if !a.go {
-        return out;
-    }
     let word = |flag: &str| {
         d.give
             .iter()
@@ -3975,6 +3984,17 @@ fn restart_checks(config: &Config, a: &Asked) -> String {
         effort,
         mode,
     };
+    // the dry run meets every refusal the restart knows before its TERM: the lease, the works, the shell, the words
+    if !a.go {
+        let (steps, refused) = crate::restart::before_term(&g);
+        for (name, said) in &steps {
+            out.push_str(&format!("check {name}\t{said}\n"));
+        }
+        if let Some(name) = refused {
+            out.push_str(&format!("refused {}\n", name.replace(' ', "_")));
+        }
+        return out;
+    }
     let (steps, outcome) = crate::restart::go(&g);
     for (name, said) in &steps {
         out.push_str(&format!("step {name}\t{said}\n"));

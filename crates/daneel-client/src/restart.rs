@@ -922,7 +922,9 @@ pub struct Go<'a> {
 const BACK_MOST: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// The stop file: one line each time a restart stopped or came back changed, `EPOCH HOST PANE SESSION STEP`, 0600; while it is there every
-/// restart is refused (`daneel restart clear` takes it away). No text of the conversation. `false`: it could not be written.
+/// restart is refused (`daneel restart clear` takes it away). No text of the conversation. `false`: it could not be written. Before each
+/// TERM its STEP is `going` and the resume's words; a clean end takes the file away (`unstop`), so a last line `going` is a restart whose
+/// service ended between its TERM and its end (`left`).
 fn stop(host: &str, pane: u32, session: &str, step: &str) -> bool {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -942,6 +944,58 @@ fn stop(host: &str, pane: u32, session: &str, step: &str) -> bool {
         .open(f)
         .and_then(|mut o| writeln!(o, "{now} {host} {pane} {session} {step}"))
         .is_ok()
+}
+
+/// The STEP of the stop file's line written before the TERM, the resume's words after it.
+const GOING: &str = "going";
+
+/// The stop file taken away after the restart that wrote it before its TERM ended cleanly (or sent none); `true` it is gone.
+fn unstop() -> bool {
+    crate::terminal::state_path(STOP_FILE).is_some_and(|f| match std::fs::remove_file(f) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    })
+}
+
+/// A restart whose service ended between its TERM and its end: the stop file's last line is its `going` one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    pub at: i64,
+    pub host: String,
+    pub pane: u32,
+    pub session: String,
+    /// What a person types in that pane to resume the conversation there.
+    pub resume: String,
+}
+
+/// The stop file as `doctor` and a service's start say it: `None` there is none; `Some((lines, left))`.
+pub fn stopped_now() -> Option<(usize, Option<Left>)> {
+    let f = crate::terminal::state_path(STOP_FILE)?;
+    let mut b = Vec::new();
+    std::fs::File::open(f)
+        .ok()?
+        .take(1 << 20)
+        .read_to_end(&mut b)
+        .ok()?;
+    let text = String::from_utf8_lossy(&b);
+    Some((text.lines().count(), text.lines().last().and_then(left)))
+}
+
+/// A stop file's line, if it is a `going` one.
+pub fn left(line: &str) -> Option<Left> {
+    let mut w = line.splitn(6, ' ');
+    let (Some(at), Some(host), Some(pane), Some(session), Some(GOING), Some(resume)) =
+        (w.next(), w.next(), w.next(), w.next(), w.next(), w.next())
+    else {
+        return None;
+    };
+    Some(Left {
+        at: at.parse().ok()?,
+        host: daneel_proto::clean(host),
+        pane: pane.parse().ok()?,
+        session: daneel_proto::clean(session),
+        resume: daneel_proto::clean(resume),
+    })
 }
 
 /// Whether the stop file could be written now (its folder made, a file made and removed in it): checked before anything is ended, so that a
@@ -986,12 +1040,28 @@ fn lease_said(l: &crate::move_here::Leased) -> String {
 /// wrong after Claude is ended (the audit, M2), so the restart is refused before.
 const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"];
 
-/// The restart itself, each step said; `checks` passed just before. Nothing of the conversation is said. Every step that can refuse runs
-/// before the one TERM; after it a failure never sends another and writes the stop file (C).
-pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
+/// A restart's steps, each with what it said, and how it ended.
+type Done = (Vec<(&'static str, String)>, Outcome);
+
+/// What the restart needs past every check it can make before the TERM, and the steps that said so.
+struct Ready<'a> {
+    steps: Vec<(&'static str, String)>,
+    sync: &'a str,
+    holder: &'a str,
+    id: daneel_proto::SessionId,
+    /// The resume, as the respawn gives it and as a person would type it.
+    words: Vec<String>,
+    resume: String,
+    /// The shell that shows the resume when the release does not come.
+    shown: Vec<String>,
+}
+
+/// Every refusal the restart can know before its TERM, in its order (the dry run meets each, so that it never says "would restart"
+/// where the restart refuses: the audit of 30 Dec, works not counted). Asks the sync program and the agent; changes nothing.
+fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
     use crate::move_here::{Leased, lease_now};
     let mut steps: Vec<(&'static str, String)> = Vec::new();
-    let refused = |steps: Vec<_>, step, why: String| (steps, Outcome::Refused(step, why));
+    let refused = |steps: Vec<_>, step, why: String| Err((steps, Outcome::Refused(step, why)));
     let (Some(sync), Some(holder)) = (
         g.config.sync_command.as_deref(),
         g.config.open.sync_name(&g.host.name),
@@ -1093,6 +1163,78 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             "the resume's words are not ones the pane can be given".into(),
         );
     }
+    let owned = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<String>>();
+    Ok(Ready {
+        words: owned(&words),
+        shown: owned(&shown),
+        resume: resume.join(" "),
+        steps,
+        sync,
+        holder,
+        id,
+    })
+}
+
+/// The dry run's look at what `ready` checks: each check as a step said it, the refusal last where there is one (and its name).
+pub fn before_term(g: &Go<'_>) -> (Vec<(&'static str, String)>, Option<&'static str>) {
+    match ready(g) {
+        Ok(r) => (r.steps, None),
+        Err((mut steps, Outcome::Refused(step, why))) => {
+            // a step that refuses has said it already (the lease); one that refuses before it says, says it here
+            if steps.last().is_none_or(|(n, _)| *n != step) {
+                steps.push((step, why));
+            }
+            (steps, Some(step))
+        }
+        Err((steps, _)) => (steps, Some("ready")),
+    }
+}
+
+/// The restart itself, each step said; `checks` passed just before. Nothing of the conversation is said. Every step that can refuse runs
+/// before the one TERM (`ready`); after it a failure never sends another and writes the stop file (C). The stop file, with the resume, is
+/// written just before the TERM and taken away only at a clean end: a service that is stopped, killed or crashes between the TERM and the
+/// respawn (a deploy, a reload) leaves it, so that the dead pane is said and no restart runs over it (the audit of 30 Dec, M2).
+pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
+    use crate::move_here::{Leased, lease_now};
+    let r = match ready(g) {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    let Ready {
+        mut steps,
+        sync,
+        holder,
+        id,
+        words,
+        resume,
+        shown,
+    } = r;
+    let (words, shown): (Vec<&str>, Vec<&str>) = (
+        words.iter().map(String::as_str).collect(),
+        shown.iter().map(String::as_str).collect(),
+    );
+    let refused = |steps: Vec<_>, step, why: String| (steps, Outcome::Refused(step, why));
+    if !stop(
+        &g.host.name,
+        g.pane,
+        &g.session,
+        &format!("{GOING} {resume}"),
+    ) {
+        return refused(
+            steps,
+            "stop file",
+            "the stop file could not be written before the TERM".into(),
+        );
+    }
+    // no TERM went: the stop file written for it goes again
+    let unstopped = |steps: Vec<_>, step, why: String| {
+        let why = if unstop() {
+            why
+        } else {
+            format!("{why} (and the stop file written before the TERM could not be taken away)")
+        };
+        (steps, Outcome::Refused(step, why))
+    };
     let nonce = crate::move_here::nonce();
     let ended = daneel_transport::remote_end_agent(
         g.config,
@@ -1123,9 +1265,9 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
                 "Claude still runs after its one TERM: it is left as it is".into(),
             );
         }
-        Ok(daneel_transport::MoveEnded::Refused(why)) => return refused(steps, "end", why),
+        Ok(daneel_transport::MoveEnded::Refused(why)) => return unstopped(steps, "end", why),
         Ok(daneel_transport::MoveEnded::ServerChanged) => {
-            return refused(steps, "end", "the tmux server is another one".into());
+            return unstopped(steps, "end", "the tmux server is another one".into());
         }
         // the TERM may have gone: what runs there is not known
         Err(e) => return stopped(steps, "end", e.message),
@@ -1193,7 +1335,10 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
                 _ => but.push("its permission mode could not be read"),
             }
             if but.is_empty() {
-                return (steps, Outcome::Restarted);
+                if unstop() {
+                    return (steps, Outcome::Restarted);
+                }
+                but.push("the stop file written before the TERM could not be taken away");
             }
             let mut why = but.join(", ");
             if !stop(&g.host.name, g.pane, &g.session, "compare") {
@@ -1252,6 +1397,29 @@ mod tests {
 
     fn seen(lines: &[String]) -> Seen {
         read(std::io::Cursor::new(lines.join("\n") + "\n")).expect("read")
+    }
+
+    /// A stop file's `going` line (written before the TERM) is a restart cut off, with its resume whole; any other step's line is not.
+    #[test]
+    fn a_going_line_is_a_restart_cut_off() {
+        let l = left("1798560000 host-c 4 s-1 going /bin/sync wrap-strict --resume s-1 --model m[1m] --effort low")
+            .expect("a going line");
+        assert_eq!(
+            (l.at, l.host.as_str(), l.pane, l.session.as_str()),
+            (1798560000, "host-c", 4, "s-1")
+        );
+        assert_eq!(
+            l.resume,
+            "/bin/sync wrap-strict --resume s-1 --model m[1m] --effort low"
+        );
+        for no in [
+            "1798560000 host-c 4 s-1 end",
+            "1798560000 host-c 4 s-1 going",
+            "x host-c 4 s-1 going a",
+            "1798560000 host-c x s-1 going a",
+        ] {
+            assert_eq!(left(no), None, "{no}");
+        }
     }
 
     /// The last main assistant line's model and effort, the last permission mode; a sub-agent's line is not the session's.
