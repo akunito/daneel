@@ -7059,59 +7059,87 @@ fn prompt_hook_passes_a_held_sessions_prompt_typed_through_a_client() {
         hook(&typed).1.contains("block"),
         "no key since the last prompt that passed"
     );
-    // the rule's edges, from the client's own time (the audit of prompt-hold, 1 and 7)
+    // the rule's edges, from the client's own time (the audit of prompt-hold, 1 and 7). Each with a turn's end recorded just before its
+    // prompt, so that the verdict rests on the key's second and the hold's, not on its age (under load the key here is soon over 10 s old:
+    // a round of 20 went red so)
     let act: u64 = s
         .ok(&["list-clients", "-F", "#{client_activity}"])
         .lines()
         .next()
         .and_then(|l| l.trim().parse().ok())
         .expect("client_activity");
-    let passed = |v: String| {
-        s.ok(&["set-option", "-p", "-t", &pane, "@daneel_passed", &v]);
+    let epoch = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_secs()
+    };
+    let stop = |v: String| {
+        s.ok(&["set-option", "-p", "-t", &pane, "@daneel_stop", &v]);
     };
     let roles = |v: String| {
         s.ok(&["set-option", "-p", "-t", &pane, "@daneel_roles", &v]);
     };
+    // the last prompt that passed (`SESSION EPOCH ID`), and its turn's end: `at` (epoch) or now; then whether the hook refused
+    let after = |passed: String, end: Option<String>| {
+        let at = end.unwrap_or_else(|| epoch().to_string());
+        stop(format!(
+            "1 {at} s-1 p-1 claude-opus-5-6 low default 0 0 200000"
+        ));
+        s.ok(&["set-option", "-p", "-t", &pane, "@daneel_passed", &passed]);
+        let (rc, out) = hook(&typed);
+        assert_eq!(rc, Some(0), "{out}");
+        out.contains("\"decision\":\"block\"")
+    };
+    let p = |at: u64| format!("s-1 {at} p-1");
     // a key in the same second as the last prompt that passed was that prompt's; one second later counts
-    passed(format!("s-1 {act} -"));
-    assert!(hook(&typed).1.contains("block"), "the same second");
-    passed(format!("s-1 {} -", act - 1));
-    assert!(!hook(&typed).1.contains("block"), "a second later");
+    assert!(after(p(act), None), "the same second");
+    assert!(!after(p(act - 1), None), "a second later");
     // another conversation's last prompt says nothing
-    passed(format!("s-9 {} -", act - 1));
-    assert!(hook(&typed).1.contains("block"), "another conversation's");
+    assert!(
+        after(format!("s-9 {} p-1", act - 1), None),
+        "another conversation's"
+    );
     // a key from before the hold was set (the menu's own, say) is not one for it
     roles(format!("c:s-1%{}!paused", act * 1000));
-    passed(format!("s-1 {} -", act - 1));
-    assert!(hook(&typed).1.contains("block"), "a key before the hold");
+    assert!(after(p(act - 1), None), "a key before the hold");
     roles(format!("c:s-1%{}!paused", (act - 1) * 1000));
-    passed(format!("s-1 {} -", act - 1));
-    assert!(!hook(&typed).1.contains("block"), "a key after the hold");
+    assert!(!after(p(act - 1), None), "a key after the hold");
+    // a stamp with a leading zero is no number the shell may read (`089` is octal, and fatal, in dash, busybox, bash and zsh: the re-audit
+    // of prompt-hold, measured): no key past 2 s counts, and the hook still answers
+    roles("c:s-1%089000!paused".to_owned());
+    assert!(after(p(act - 1), None), "a stamp of 089000");
     roles("c:s-1%5!paused".to_owned());
-    // past 10 s only a turn's end just before the prompt counts (a message queued while that turn ran is sent at its end)
+    // an end long ago, one with a leading zero, one to come: none (the key over 2 s old then counts only for 10 s: these wait past that)
     std::thread::sleep(std::time::Duration::from_secs(6)); // sleep: the key must be over 10 s old; nothing to wait for
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_secs();
-    let end = |at: u64| {
-        s.ok(&[
-            "set-option",
-            "-p",
-            "-t",
-            &pane,
-            "@daneel_stop",
-            &format!("1 {at} s-1 p-1 claude-opus-5-6 low default 0 0 200000"),
-        ]);
-    };
-    passed(format!("s-1 {} p-1", act - 1));
+    let now = epoch();
+    assert!(
+        after(p(act - 1), Some((now - 20).to_string())),
+        "the turn ended long ago"
+    );
+    assert!(
+        after(p(act - 1), Some(format!("0{now}"))),
+        "an end of 0{now}"
+    );
+    assert!(
+        after(p(act - 1), Some((now + 3600).to_string())),
+        "an end to come"
+    );
+    // that turn not ended (its record another prompt's): over 10 s, none
+    stop(format!(
+        "1 {now} s-1 p-0 claude-opus-5-6 low default 0 0 200000"
+    ));
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &pane,
+        "@daneel_passed",
+        &p(act - 1),
+    ]);
     assert!(hook(&typed).1.contains("block"), "a key over 10 s old");
-    end(now);
-    passed(format!("s-1 {} p-1", act - 1));
-    assert!(!hook(&typed).1.contains("block"), "the turn ended just now");
-    end(now - 20);
-    passed(format!("s-1 {} p-1", act - 1));
-    assert!(hook(&typed).1.contains("block"), "the turn ended long ago");
+    // and just now: a message queued while it ran
+    assert!(!after(p(act - 1), None), "the turn ended just now");
     // a read-only client of the pane (View only, a Peek): its key reaches nothing, and counts for nothing
     let ro = start("hook-ro");
     ro.ok(&[
@@ -7198,6 +7226,9 @@ exec sleep 600
             for o in ["@daneel_stop", "@daneel_prompt"] {
                 s.ok(&["set-option", "-pu", "-t", &pane, o]);
             }
+            for o in ["@daneel_passed", "@daneel_refused"] {
+                s.ok(&["set-option", "-pu", "-t", &pane, o]);
+            }
             s.ok(&[
                 "set-option",
                 "-p",
@@ -7227,31 +7258,48 @@ exec sleep 600
                     }
                 },
             );
-            // a held prompt is the pane's too (`s-1 p-1 held`); the start of a new conversation takes the told mark away
+            // a held prompt is the pane's too (`s-1 p-1 held`); the start of a new conversation takes the told mark away, a role told sets it
+            // again
             let own = opt("@daneel_prompt").starts_with("s-1 p-1")
                 && opt("@daneel_stop").starts_with("1 ")
-                && opt("@daneel_roles_told").is_empty();
+                && opt("@daneel_roles_told") != "c:s-1%x";
             let dropped = opt("@daneel_prompt").is_empty()
                 && opt("@daneel_stop").is_empty()
-                && opt("@daneel_roles_told") == "c:s-1%x";
+                && opt("@daneel_roles_told") == "c:s-1%x"
+                && opt("@daneel_passed").is_empty()
+                && opt("@daneel_refused").is_empty();
             assert!(own || dropped, "{what}: neither the pane's nor nothing");
             let out = std::fs::read_to_string(root.join("out")).unwrap_or_default();
-            seen.push((what, own, out.contains("\"decision\":\"block\"")));
+            seen.push((
+                what,
+                own,
+                out.contains("The person gave this session the role paused"),
+                out.contains("\"decision\":\"block\""),
+            ));
         }
         seen
     };
     let want = |held: bool| {
         [
-            ("straight", true, held),
-            ("behind a wrapper", true, held),
-            ("nested in a tool", false, held),
-            ("nested in a tool's background", false, held),
+            ("straight", true, !held, held),
+            ("behind a wrapper", true, !held, held),
+            ("nested in a tool", false, false, held),
+            ("nested in a tool's background", false, false, held),
         ]
     };
+    // a role on: the pane's agent is told it, a nested one is not
+    role_texts(&state, "daneel-role-texts 1\npaused\t\t\n", 0o600);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &pane,
+        "@daneel_roles",
+        "c:s-1%5+paused",
+    ]);
     assert_eq!(rows(std::path::Path::new(AGENT)), want(false));
     // a hold of the conversation refuses a nested agent's prompt too (its writes stay out): a pane's agent taken for nested by mistake (a
     // wrapper through setsid, su -c or runuser) must not make the hold refuse nothing (the audit of prompt-hold, 5)
-    role_texts(&state, "daneel-role-texts 1\npaused\t\t\n", 0o600);
     s.ok(&[
         "set-option",
         "-p",
@@ -7387,7 +7435,7 @@ fn prompt_hook_leaves_a_held_panes_state_as_it_was() {
     refused("p-8");
     assert_eq!(opt("@claude"), "idle");
     looked("the second look after the end");
-    // the last prompt that passed had no id (no jq): whether a turn runs is not known, the state is left
+    // the last prompt that passed had no id (no jq): its end is not known, so the pane's busy says a turn runs; done or idle says none
     set("@daneel_passed", "s-1 1798560000 -");
     set("@claude", "busy");
     refused("p-9");
@@ -7395,6 +7443,11 @@ fn prompt_hook_leaves_a_held_panes_state_as_it_was() {
         (opt("@claude"), opt("@daneel_refused")),
         ("busy".to_owned(), String::new())
     );
+    set("@claude", "done");
+    refused("p-10");
+    late("busy");
+    looked("the second look with no id");
+    assert_eq!(opt("@claude"), "done");
 }
 
 /// A frozen tmux server holds the hook up no longer than its own limit (2 s a call): it gives up and the prompt passes, even on a pane that
