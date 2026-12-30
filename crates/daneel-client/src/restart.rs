@@ -990,7 +990,7 @@ pub struct Left {
     pub session: String,
     /// What a person types in that pane to resume the conversation there.
     pub resume: String,
-    /// The step it stopped at after its TERM (`end`, `release`, `respawn`, `back`, `compare`, `refused`), or `None`: it never ended (its
+    /// The step it stopped at after its TERM (`end`, `term`, `release`, `respawn`, `back`, `compare`, `refused`), or `None`: it never ended (its
     /// service did not live to write a step).
     pub stage: Option<String>,
 }
@@ -1129,7 +1129,7 @@ fn person_at(config: &daneel_core::config::Config, pane: u32) -> String {
             "-p",
             "-t",
             &target,
-            "a#{pane_active}|#{window_id}",
+            "a#{window_id}",
             ";",
             "list-clients",
             "-F",
@@ -1146,9 +1146,7 @@ fn person_at(config: &daneel_core::config::Config, pane: u32) -> String {
     let mut newest: Option<u64> = None;
     for l in said.lines() {
         if let Some(a) = l.strip_prefix('a') {
-            let (active, win) = a.split_once('|').unwrap_or((a, ""));
-            let _ = active;
-            pane_at = Some(win);
+            pane_at = Some(a);
         }
     }
     let Some(win) = pane_at else {
@@ -1184,26 +1182,31 @@ fn person_at(config: &daneel_core::config::Config, pane: u32) -> String {
 /// stop there is refused before anything is ended (the coordinator's note of 30 Dec 02:45, measured on a person's machine: each Claude's
 /// zsh has exactly one child, Claude's, and the idle one none). A pane whose own process is no shell has no such rule. Claude's child is the
 /// one whose tree holds a process named claude or .claude-wrapped, or bwrap (it may run one).
-fn beside_of(ps: &str, pane_pid: u32) -> Result<(), String> {
-    let rows: Vec<(u32, u32, &str, &str)> = ps
-        .lines()
-        .filter_map(|l| {
-            let mut f = l.split_whitespace();
-            Some((
-                f.next()?.parse().ok()?,
-                f.next()?.parse().ok()?,
-                f.next()?,
-                f.next()?,
-            ))
-        })
-        .collect();
+fn beside_of(ps: &str, pane_pid: u32) -> Result<(), Beside> {
+    // pid, ppid and stat as words, the name the rest of the line (a name may hold a blank: "tmux: server")
+    fn row(l: &str) -> Option<(u32, u32, &str, &str)> {
+        let mut rest = l.trim_start();
+        let mut word = || {
+            let end = rest.find(char::is_whitespace)?;
+            let (w, r) = rest.split_at(end);
+            rest = r.trim_start();
+            Some(w)
+        };
+        let (pid, ppid, stat) = (word()?.parse().ok()?, word()?.parse().ok()?, word()?);
+        Some((pid, ppid, stat, rest.trim_end()))
+    }
+    let rows: Vec<(u32, u32, &str, &str)> = ps.lines().filter_map(row).collect();
     let Some(&(_, _, _, own)) = rows.iter().find(|r| r.0 == pane_pid) else {
-        return Err("the pane's process is not among them".into());
+        return Err(Beside::Unread(
+            "the pane's process is not among the processes".into(),
+        ));
     };
-    if !SHELLS.contains(&own.trim_start_matches('-')) {
+    // by its last part: a ps that names a process by its path (macOS's comm may: not measured) names the same one
+    let base = |c: &str| c.rsplit('/').next().unwrap_or(c).to_owned();
+    if !SHELLS.contains(&base(own).trim_start_matches('-')) {
         return Ok(());
     }
-    let agent = |c: &str| matches!(c, "claude" | ".claude-wrapped" | "bwrap");
+    let agent = |c: &str| matches!(base(c).as_str(), "claude" | ".claude-wrapped" | "bwrap");
     // whether `pid`'s tree holds Claude: by parents, at most 64 up (a tree of rows, no cycle in a ps answer but a bound anyway)
     let holds = |top: u32| {
         rows.iter().filter(|r| agent(r.3)).any(|r| {
@@ -1236,12 +1239,19 @@ fn beside_of(ps: &str, pane_pid: u32) -> Result<(), String> {
     if others.is_empty() {
         Ok(())
     } else {
-        Err(others.join(", "))
+        Err(Beside::Runs(others.join(", ")))
     }
 }
 
+/// Why `beside` refuses: what runs beside the Claude (`PID (NAME)`, each), or what could not be read (and so it is not known).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Beside {
+    Runs(String),
+    Unread(String),
+}
+
 /// `beside_of` of the pane now: one tmux call for its pid, one ps.
-fn beside_now(config: &daneel_core::config::Config, pane: u32) -> Result<(), String> {
+fn beside_now(config: &daneel_core::config::Config, pane: u32) -> Result<(), Beside> {
     let target = format!("%{pane}");
     let pid = daneel_transport::local_tmux(
         config,
@@ -1249,7 +1259,7 @@ fn beside_now(config: &daneel_core::config::Config, pane: u32) -> Result<(), Str
         std::time::Duration::from_secs(2),
     )
     .and_then(|s| s.trim().parse::<u32>().ok())
-    .ok_or_else(|| "the pane's process could not be read".to_owned())?;
+    .ok_or_else(|| Beside::Unread("the pane's process could not be read".to_owned()))?;
     let ps = daneel_transport::run(
         std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,stat=,comm="]),
         std::time::Duration::from_secs(5),
@@ -1257,7 +1267,7 @@ fn beside_now(config: &daneel_core::config::Config, pane: u32) -> Result<(), Str
     )
     .ok()
     .filter(|f| f.status.success())
-    .ok_or_else(|| "the processes could not be read".to_owned())?;
+    .ok_or_else(|| Beside::Unread("the processes could not be read".to_owned()))?;
     beside_of(&String::from_utf8_lossy(&ps.stdout), pid)
 }
 
@@ -1331,7 +1341,7 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
     // a shell that runs anything beside its Claude would stop the restart at its respawn, after the TERM: refused before it, the thing named
     match beside_now(g.config, g.pane) {
         Ok(()) => steps.push(("beside", "nothing runs beside its Claude".into())),
-        Err(what) => {
+        Err(Beside::Runs(what)) => {
             return refused(
                 steps,
                 "beside",
@@ -1340,7 +1350,15 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
                 ),
             );
         }
+        Err(Beside::Unread(why)) => {
+            return refused(
+                steps,
+                "beside",
+                format!("{why}: whether anything runs beside its Claude is not known"),
+            );
+        }
     }
+
     let shell = daneel_transport::local_tmux(
         g.config,
         &["show-options", "-gv", "default-shell"],
@@ -1675,21 +1693,29 @@ mod tests {
     /// job named; a zombie child is none; a pane whose own process is no shell has no such rule.
     #[test]
     fn a_shell_with_a_job_beside_its_claude_is_refused() {
+        let b = |ps: &str, pid: u32| {
+            beside_of(ps, pid).map_err(|e| match e {
+                Beside::Runs(w) | Beside::Unread(w) => w,
+            })
+        };
         let alone = "10 1 Ss zsh\n11 10 S+ wrap\n12 11 Sl+ .claude-wrapped\n";
-        assert_eq!(beside_of(alone, 10), Ok(()));
+        assert_eq!(b(alone, 10), Ok(()));
         let job = format!("{alone}13 10 S sleep\n");
-        let why = beside_of(&job, 10).expect_err("a job beside it");
+        let why = b(&job, 10).expect_err("a job beside it");
         assert!(why.contains("13 (sleep)"), "{why}");
-        assert_eq!(beside_of(&format!("{alone}14 10 Z sleep\n"), 10), Ok(()));
-        assert_eq!(beside_of("20 1 Sl+ claude\n21 20 S node\n", 20), Ok(()));
+        assert_eq!(b(&format!("{alone}14 10 Z sleep\n"), 10), Ok(()));
+        assert_eq!(b("20 1 Sl+ claude\n21 20 S node\n", 20), Ok(()));
         // a login shell's name, and a shell with two children of which none is Claude's
         let login = "30 1 Ss -zsh\n31 30 S+ claude\n32 30 S atuin\n";
-        assert!(
-            beside_of(login, 30)
-                .expect_err("a helper")
-                .contains("32 (atuin)")
+        assert!(b(login, 30).expect_err("a helper").contains("32 (atuin)"));
+        assert!(b("40 1 Ss bash\n41 40 S a\n42 40 S b\n", 40).is_err());
+        // a name with a blank whole, a ps that names by path, and a pane not among them
+        let blank = "50 1 Ss /bin/zsh\n51 50 S /opt/x/claude\n52 50 S tmux: server\n";
+        assert_eq!(b(blank, 50), Err("52 (tmux: server)".into()));
+        assert_eq!(
+            beside_of(blank, 99).map_err(|e| matches!(e, Beside::Unread(_))),
+            Err(true)
         );
-        assert!(beside_of("40 1 Ss bash\n41 40 S a\n42 40 S b\n", 40).is_err());
     }
 
     /// The stop file's last restart: cut off where its going line is the last, else the step written after it; lines of an earlier restart

@@ -2119,8 +2119,8 @@ unmark_moved_on() {
 # respawn-pane's; none with a line break, a single quote or a `#` (whether if-shell expands formats in its command is not measured), or
 # ending with `;`), only where the mark is that restart's and the session id
 # empty or that id. A dead pane: respawn-pane without -k, which tmux refuses for a pane that runs (one brought back meanwhile is not
-# replaced by this call; the restart asks again for 5 s on `running`, and a pane brought back to an idle shell under the same mark is then
-# respawned by the rule below). A pane whose shell outlived its Claude (a tab's `zsh -l -i -c 'claude; exec zsh -l'`, and what a restart leaves: the audit's
+# replaced by this call: mark_found answers tmux's refusal as tmux_error, and the restart stops at respawn, its mark given back by the client;
+# it is not asked again). A pane whose shell outlived its Claude (a tab's `zsh -l -i -c 'claude; exec zsh -l'`, and what a restart leaves: the audit's
 # H2): only that shell, idle (no process under it, as close-moved's rule; a zombie child runs nothing and does not count: with it counted the
 # short-child test stayed `running` for 5 s in the builders' sandbox, whose /bin/sh is busybox, not measured why) and nobody at it (end-agent's rule), respawned with -k in the call
 # that checks the mark and the shell's pid again. Then the mark goes and remain-on-exit is the pane's own again. `OK respawned`, `NO not_ours`
@@ -2208,12 +2208,6 @@ restart_pane_on() {
 		found=$(tq_both -N -u "$sock1" "$sock2" display-message -p '#{pid}-#{start_time}' \; respawn-pane -t "%$pane" "$@" 2>&1)
 		rc=$?
 		mark_found || return 1
-		# brought back meanwhile (respawn-pane without -k refuses a pane that runs): asked again as a running one, the mark kept with `keep`
-		if [ "$rc" != 0 ]; then
-			[ -n "$rp_keep" ] || end_restore "$sock1" "$sock2" "$pane" "$own"
-			printf 'NO running\n'
-			exit 0
-		fi
 		end_restore "$sock1" "$sock2" "$pane" "$own"
 		printf 'OK respawned\n'
 		exit 0

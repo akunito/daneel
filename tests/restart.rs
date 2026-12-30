@@ -312,7 +312,7 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
                 .collect()
         })
         .unwrap_or_default();
-    for want in ["lease", "works", "person"] {
+    for want in ["lease", "works", "person", "beside"] {
         assert!(names.contains(&want), "{want}: {v}");
     }
     // a pane whose Claude still runs a command: the dry run refuses it, as the restart would before its TERM (it once said "would restart")
@@ -1113,6 +1113,8 @@ fn restart_by_a_conversation_id_is_the_reviewers_rule() {
         },
     );
     assert_ne!(code(&v), Some("not_restarter"), "{v}");
+    // and got to the checks: refused by one of them (its lab has no sync program), not by the asking
+    assert!(refused(&v).is_some(), "{v}");
     // another pane: not that conversation's
     let v = gate(&other);
     assert_eq!(code(&v), Some("not_restarter"), "{v}");
