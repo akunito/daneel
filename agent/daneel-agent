@@ -2680,7 +2680,11 @@ prompt_hook_verb() {
 	ctl=$(printf '[\001-\037\177]')
 	ph_r=$(tq_quiet -N -u -S "$ph_sock" display-message -p -t "$ph_pane" "v#{s/$ctl/%/:@daneel_roles}$US#{s/$ctl/%/:@daneel_roles_told}" \; \
 		display-message -p -t "$ph_pane" "w#{pane_pid}$US#{s/$ctl/%/:@claude}$US#{s/$ctl/%/:@daneel_stop}$US#{s/$ctl/%/:@daneel_passed}" \; \
-		list-clients -F "c#{pane_id} #{client_readonly} #{client_activity}") || ph_unread
+		list-clients -F "c#{pane_id} #{client_readonly} #{client_activity}") || {
+		# killed at the limit: a second call would only wait as long again (a frozen server takes no unset either)
+		[ $? = 137 ] && exit 0
+		ph_unread
+	}
 	ph_line=${ph_r%%"$NL"*}
 	case $ph_line in v*) ;; *) ph_unread ;; esac
 	ph_line=${ph_line#v}
@@ -2708,7 +2712,8 @@ prompt_hook_verb() {
 		ph_pass_id=${ph_passv#* }
 		;;
 	esac
-	case $ph_pass_at in '' | *[!0-9]* | ?????????????*) ph_pass_at='' ph_pass_id='' ;; esac
+	# no leading zero: the shell's arithmetic would take it for octal
+	case $ph_pass_at in '' | *[!0-9]* | 0* | ?????????????*) ph_pass_at='' ph_pass_id='' ;; esac
 	# the record of before, where it is this conversation's: `1 EPOCH SESSION PROMPT_ID …`
 	ph_stop_at=
 	ph_stop_id=
@@ -2723,7 +2728,7 @@ prompt_hook_verb() {
 		fi
 		;;
 	esac
-	case $ph_stop_at in '' | *[!0-9]* | ?????????????*) ph_stop_at='' ph_stop_id='' ;; esac
+	case $ph_stop_at in '' | *[!0-9]* | 0* | ?????????????*) ph_stop_at='' ph_stop_id='' ;; esac
 	# the last prompt that passed has its turn's end recorded
 	ph_ended=
 	case $ph_pass_id in '' | -) ;; *) [ "$ph_stop_id" != "$ph_pass_id" ] || ph_ended=1 ;; esac
@@ -2817,7 +2822,7 @@ prompt_hook_verb() {
 				if [ -n "$ph_pass_at" ] && [ -n "$ph_hold_s" ] && [ "$ph_key" -gt "$ph_pass_at" ] && [ "$ph_key" -gt "$ph_hold_s" ]; then
 					if [ $((ph_now - ph_key)) -le 10 ]; then
 						ph_refuse=
-					elif [ -n "$ph_ended" ] && [ "$ph_key" -le "$ph_stop_at" ] && [ $((ph_now - ph_stop_at)) -le 10 ]; then
+					elif [ -n "$ph_ended" ] && [ "$ph_key" -le "$ph_stop_at" ] && [ "$ph_stop_at" -le "$ph_now" ] && [ $((ph_now - ph_stop_at)) -le 10 ]; then
 						ph_refuse=
 					fi
 				fi
@@ -2838,11 +2843,11 @@ prompt_hook_verb() {
 				set-option -p -t "$ph_pane" @daneel_passed "$ph_session $ph_now -" >/dev/null
 		fi
 	else
-		# whether a turn may run: none passed in this conversation, or the last one's end is recorded: none; its id not known (no jq): may;
-		# else one runs where the pane reads busy or ask (an interrupt has no Stop, and the state hook then says done or idle)
+		# whether a turn may run: none passed in this conversation, or the last one's end is recorded: none; else (its end not known, no jq
+		# among them) one runs where the pane reads busy or ask (an interrupt has no Stop, and the state hook then says done or idle)
 		ph_running=
 		if [ -n "$ph_pass_at" ] && [ -z "$ph_ended" ]; then
-			case $ph_pass_id in - | '') ph_running=1 ;; *) case $ph_cur in busy | ask) ph_running=1 ;; esac ;; esac
+			case $ph_cur in busy | ask) ph_running=1 ;; esac
 		fi
 		ph_back=idle
 		case $ph_cur in busy | ask | '' | *[!abcdefghijklmnopqrstuvwxyz]*) ;; *) [ ${#ph_cur} -gt 16 ] || ph_back=$ph_cur ;; esac
@@ -2998,7 +3003,9 @@ role_entries() {
 		!)
 			ph_on="$ph_on$re_name$US"
 			ph_hold="$ph_hold$re_name$US"
-			# its stamp (ms), the newest of them; past 16 digits none (no key then counts past 2 s)
+			# its stamp (ms), the newest of them; past 16 digits, or with a leading zero (octal, and `089` fatal, in dash, busybox, bash and zsh:
+			# measured), none: no key then counts past 2 s
+			case $re_d in 0?*) ph_hold_at=- ;; esac
 			if [ ${#re_d} -le 16 ] && [ "$ph_hold_at" != - ]; then
 				if [ -z "$ph_hold_at" ] || [ "$re_d" -gt "$ph_hold_at" ]; then ph_hold_at=$re_d; fi
 			else
