@@ -13,8 +13,9 @@ use std::io::{BufRead, Read};
 
 /// The transcript and its sub-agents' are read whole, however big (9 of the 19 sessions in real use on a person's machine are past 256
 /// MiB: the audit of 30 Dec), as a stream, but for this long at most: past it nothing is said (and the restart refused). Measured on 30
-/// Dec in release on a laptop with other work running, over the 43 transcripts there past 64 MiB: the slowest 8.8 s (216 MiB and its
-/// sub-agents; most lines with a marker are parsed), 350 MiB with 519 sub-agents 8.0 s, 396 MiB 0.4 s; at most 23 MB of memory.
+/// Dec in release on a laptop with other work running, over the 40 transcripts there past 64 MiB: the slowest 8.9 s (a 212 MiB one and
+/// its sub-agents; most lines with a marker are parsed), 350 MiB with 519 sub-agents 8.0 s, 396 MiB 0.4 s; at most 28 MB of memory; every
+/// blob scanned for its end since (the audit of c0344723, M2).
 pub const READ_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 /// Ids of crons, deletes and background starts kept at most over all files (each a tool_use id, about 30 bytes): more refuses.
 pub const IDS_MOST: usize = 1 << 16;
@@ -26,9 +27,46 @@ pub const LINE_MOST: usize = 32 << 20;
 /// on 30 Dec).
 pub const SUBAGENTS_MOST: usize = 8192;
 /// How a copy of an API request begins (`api-request-blob`: its `type` first, measured on 256 of 256 such lines of a session in real use, 30
-/// Dec; up to 8 MiB each with screenshots in its tool results). The reader parses no such line (its type is none of those it reads), so one
-/// longer than LINE_MOST is skipped as one it read, not counted unread.
+/// Dec; up to 8 MiB each with screenshots in its tool results, so under LINE_MOST). The reader handles no such type, so one is skipped
+/// without its parse, but only where its object closes at the line's end: a blob cut by a crash takes the next record onto its line (the
+/// audit of c0344723, M2), and that line is read as any other. One past LINE_MOST is unread, as any other.
 const BLOB: &[u8] = br#"{"type":"api-request-blob","#;
+
+/// Whether `line` (without its newline) is one JSON object that closes at its end, strings and their escapes followed; no allocation.
+fn closes_at_end(line: &[u8]) -> bool {
+    let end = line
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(0, |i| i + 1);
+    let (mut depth, mut in_str, mut esc) = (0u32, false, false);
+    for (i, &b) in line[..end].iter().enumerate() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1 == end;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
 
 /// What the transcript says, as far as a restart needs it.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -151,12 +189,12 @@ impl Reader {
             if n == 0 {
                 return Ok(());
             }
-            // the clock every 256 lines (a long line's skip below looks at it as it goes)
+            // the clock every 256 lines and after each line past 1 MiB (a line may be 32 MiB: the audit of c0344723, L1); a long line's skip
+            // below looks at it as it goes
             self.lines = self.lines.wrapping_add(1);
-            if self.lines.is_multiple_of(256) && self.late() {
+            if (self.lines.is_multiple_of(256) || n > 1 << 20) && self.late() {
                 return Err(Unreadable::TooSlow);
             }
-            let blob = self.line.starts_with(BLOB);
             if self.line.last() != Some(&b'\n') && n > LINE_MOST {
                 loop {
                     let buf = r.fill_buf().map_err(|_| Unreadable::Io)?;
@@ -175,9 +213,6 @@ impl Reader {
                         break;
                     }
                 }
-                if blob {
-                    continue;
-                }
                 self.seen.unread += 1;
                 // what it said is not known: it may be a tool call after the record
                 self.seen.last_tool_at = Some(i64::MAX);
@@ -186,7 +221,9 @@ impl Reader {
                 }
                 continue;
             }
-            if blob {
+            if self.line.starts_with(BLOB)
+                && closes_at_end(self.line.strip_suffix(b"\n").unwrap_or(&self.line))
+            {
                 continue;
             }
             // a result names its call only by id: a line that names a cron call's id still waiting for its result is read too
@@ -1012,7 +1049,8 @@ fn stop(host: &str, pane: u32, session: &str, step: &str) -> bool {
 }
 
 /// Words as a person types them into a shell: each that holds anything but `A-Z a-z 0-9 _ . / = : , + -` in single quotes (a `[1m]`
-/// model word is a glob to zsh, "no matches found"; `restart_words_ok` keeps every `'` out of them).
+/// model word is a glob to zsh, "no matches found"), a `'` in one as `'\''` (a folder may hold one; `restart_words_ok` keeps them out of
+/// the resume's words).
 fn typed(words: &[&str]) -> String {
     let plain = |w: &str| {
         !w.is_empty()
@@ -1028,7 +1066,13 @@ fn typed(words: &[&str]) -> String {
             out.push_str(w);
         } else {
             out.push('\'');
-            out.push_str(w);
+            for c in w.chars() {
+                if c == '\'' {
+                    out.push_str("'\\''");
+                } else {
+                    out.push(c);
+                }
+            }
             out.push('\'');
         }
     }
@@ -1502,8 +1546,10 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
         ],
         std::time::Duration::from_secs(2),
     )
-    .map(|s| s.trim_end_matches('\n').to_owned())
-    .filter(|s| s.starts_with('/') && !s.chars().any(char::is_control));
+    .map(|s| s.strip_suffix('\n').unwrap_or(&s).to_owned())
+    .filter(|s| {
+        s.starts_with('/') && !s.chars().any(char::is_control) && std::path::Path::new(s).is_dir()
+    });
     let by_hand = match folder {
         Some(f) => format!("cd {} && {}", typed(&[f.as_str()]), typed(&resume)),
         None => format!(
@@ -1563,8 +1609,7 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         words,
         resume,
         shown,
-        // the dry run's: a restart says the resume in each stop instead
-        by_hand: _,
+        by_hand,
     } = r;
     let (words, shown): (Vec<&str>, Vec<&str>) = (
         words.iter().map(String::as_str).collect(),
@@ -1608,7 +1653,8 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         let why = match step {
             "end" => why,
             "term" => format!(
-                "{why}; if Claude does not run there already, to resume its conversation (in that pane, or in a new one where it is gone): {resume}"
+                "{why}; if Claude does not run there already, to resume its conversation: in that pane (tmux respawn-pane -t %{} first if it is dead), or in a new one where it is gone, {by_hand}",
+                g.pane
             ),
             _ => format!("{why}; to resume its conversation there: {resume}"),
         };

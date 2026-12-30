@@ -947,14 +947,16 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
             }
         },
     );
-    stall_the_mark(&l);
+    let stalled = Stalled::new(&l);
     let (rc, v, _) = restart_in_pane(&l, &lead, &["host-c", &number(&lost)], "");
-    unstall(&l);
+    drop(stalled);
     assert_eq!(rc, Some(3), "{v}");
     let said = v.to_string();
     assert!(
-        said.contains("term")
+        said.contains("stopped at term")
             && said.contains("if Claude does not run there already")
+            && said.contains("respawn-pane")
+            && said.contains("cd ")
             && said.contains(&format!("--resume {SID6}")),
         "{v}"
     );
@@ -1136,7 +1138,7 @@ fn ready_pane(l: &Lab, pane: &str, sid: &str, now: u64) {
 /// agent's limit kills it, so end-agent answers an error with the mark on, as an answer lost on its way would leave it.
 fn stall_the_mark(l: &Lab) {
     let (guard, real) = (l.h.path("guard/tmux"), l.h.path("guard/tmux-real"));
-    std::fs::copy(&guard, &real).expect("copy");
+    daneel_lab::copy_program(&guard, &real);
     // written aside and renamed over the guard: no moment without a tmux there
     let next = l.h.path("guard/tmux-next");
     daneel_lab::write_program(
@@ -1149,8 +1151,23 @@ fn stall_the_mark(l: &Lab) {
     std::fs::rename(&next, &guard).expect("rename");
 }
 
-fn unstall(l: &Lab) {
-    std::fs::rename(l.h.path("guard/tmux-real"), l.h.path("guard/tmux")).expect("unstall");
+/// The stall for as long as it lives: a failing call between does not leave it on the rest of the test.
+struct Stalled<'a>(&'a Lab);
+
+impl<'a> Stalled<'a> {
+    fn new(l: &'a Lab) -> Self {
+        stall_the_mark(l);
+        Stalled(l)
+    }
+}
+
+impl Drop for Stalled<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::rename(
+            self.0.h.path("guard/tmux-real"),
+            self.0.h.path("guard/tmux"),
+        );
+    }
 }
 
 /// The stand-in whose TERM ends it with its lease still held (its last turns not pushed: the restart waits for the release).

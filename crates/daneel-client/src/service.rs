@@ -4110,7 +4110,7 @@ pub struct RestartSaid {
 pub(crate) const RESTART_MOST: Duration = Duration::from_secs(480);
 
 /// The longest the dry run takes: the checks (2 s and 2 s of tmux, a transcript read whole: 30 s at most), the lease (10 s), the works (10 s), the person
-/// (2 s), what runs beside (2 s of tmux, 5 s of ps), the shell (2 s), and a margin (the audit of 30 Dec: 30 s was under the lease and the
+/// (2 s), what runs beside (2 s of tmux, 5 s of ps), the shell (2 s), Claude's folder (2 s), and a margin (the audit of 30 Dec: 30 s was under the lease and the
 /// works with the checks).
 const RESTART_CHECKS_MOST: Duration = Duration::from_secs(90);
 
