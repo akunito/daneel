@@ -144,6 +144,7 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
                                 ("pane", Value::Int(i64::from(l.pane))),
                                 ("at", Value::Int(l.at)),
                                 ("resume", Value::from(l.resume.as_str())),
+                                ("stage", l.stage.as_deref().map_or(Value::Null, Value::from)),
                             ])
                         }),
                     ),
@@ -157,6 +158,24 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
 /// The stop file's line: what is left where a restart was cut off, else that it is there. `now`: Unix seconds.
 fn stopped_line((lines, left): &(usize, Option<crate::restart::Left>), now: i64) -> String {
     match left {
+        Some(l) if l.stage.is_some() => {
+            let stage = l.stage.as_deref().unwrap_or_default();
+            let what = match stage {
+                "end" => "its Claude still ran after its one TERM and was left as it is".to_owned(),
+                "compare" => "it came back, but not as it was (its model, effort or permission mode): look at the pane".to_owned(),
+                "refused" => "nothing was ended (the line written before its TERM could not be taken away)".to_owned(),
+                _ => format!(
+                    "the pane may be a bare shell or show the command to resume; to resume its conversation there, run in it {} (not if Claude runs there already)",
+                    l.resume
+                ),
+            };
+            format!(
+                "warn  restart: the restart in place of pane %{} of {} stopped at {stage} {} min ago: {what}; every restart is refused until daneel restart clear",
+                l.pane,
+                l.host,
+                now.saturating_sub(l.at) / 60
+            )
+        }
         Some(l) => {
             let age = now.saturating_sub(l.at);
             // the service answers a restart within RESTART_MOST: a line younger than that may be one still going on

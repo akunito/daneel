@@ -40,7 +40,7 @@ pub enum Kind {
     Names,
     /// A conversation id of Claude Code or OpenCode (`config::valid_conversation`), `role:NAME` (asks.reviewer: a role of one holder), or `none`.
     Conversation,
-    /// `role:NAME` of a role of one holder (restart.by), or `none`.
+    /// `role:NAME` of a role of one holder, a conversation id (restart.by), or `none`.
     Role,
     /// A list of group names (`config::valid_group`), each once.
     Groups,

@@ -1044,7 +1044,9 @@ pub fn serve(
         );
     }
     // a restart in place whose service ended between its TERM and its end (a deploy, a reload, a crash): its pane is said, never its conversation
-    if let Some((_, Some(left))) = crate::restart::stopped_now() {
+    if let Some((_, Some(left))) = crate::restart::stopped_now()
+        && left.stage.is_none()
+    {
         lock(&log).event(
             Level::Warn,
             "restart.left",
@@ -3862,15 +3864,21 @@ fn restart_in(
         return Err("ERR usage\n".into());
     };
     let caller = pid.parse::<u32>().ok().zip(at.parse::<u32>().ok());
-    let Some(name) = config
-        .restart_by
-        .as_deref()
-        .and_then(|r| r.strip_prefix("role:"))
-    else {
+    // role:NAME: that role's confirmed holder's conversation; else a conversation id itself, as asks.reviewer takes one (F2 of 30 Dec: a role
+    // waits for every machine's agent to say its roles, and a machine asleep on an older agent kept every restart refused)
+    let Some(by) = config.restart_by.as_deref() else {
         return Err("ERR not_restarter unset\n".into());
     };
-    let Some(holder) = role_reviewer(toasting, name) else {
-        return Err("ERR not_restarter no_holder\n".into());
+    let by_role;
+    let (id, holder) = match by.strip_prefix("role:") {
+        Some(name) => {
+            by_role = role_reviewer(toasting, name);
+            match &by_role {
+                Some(c) => (c.id(), Some(c)),
+                None => return Err("ERR not_restarter no_holder\n".into()),
+            }
+        }
+        None => (by, None),
     };
     let Some(local) = hosts.iter().position(|h| h.local) else {
         return Err("ERR not_here\n".into());
@@ -3887,7 +3895,7 @@ fn restart_in(
             Some((server, r.panes.iter().find(|p| p.pane_id == pane)?.clone()))
         });
         (
-            crate::asks::not_reviewer_by(Some(holder.id()), Some(&holder), last, caller),
+            crate::asks::not_reviewer_by(Some(id), holder, last, caller),
             seen,
         )
     };

@@ -990,9 +990,13 @@ pub struct Left {
     pub session: String,
     /// What a person types in that pane to resume the conversation there.
     pub resume: String,
+    /// The step it stopped at after its TERM (`end`, `release`, `respawn`, `back`, `compare`, `refused`), or `None`: it never ended (its
+    /// service did not live to write a step).
+    pub stage: Option<String>,
 }
 
-/// The stop file as `doctor` and a service's start say it: `None` there is none; `Some((lines, left))`.
+/// The stop file as `doctor` and a service's start say it: `None` there is none; `Some((lines, left))`, `left` the last restart that wrote
+/// its line before its TERM, with the step it stopped at after it (F5 of 30 Dec: the pane and the resume after every stage).
 pub fn stopped_now() -> Option<(usize, Option<Left>)> {
     let f = crate::terminal::state_path(STOP_FILE)?;
     // a plain file only: a fifo would hold the service's start (and doctor) until a writer came
@@ -1006,7 +1010,20 @@ pub fn stopped_now() -> Option<(usize, Option<Left>)> {
         .read_to_end(&mut b)
         .ok()?;
     let text = String::from_utf8_lossy(&b);
-    Some((text.lines().count(), text.lines().last().and_then(left)))
+    let lines: Vec<&str> = text.lines().collect();
+    let last = lines.iter().rposition(|l| left(l).is_some()).and_then(|i| {
+        let mut l = left(lines[i])?;
+        if i + 1 < lines.len() {
+            l.stage = Some(
+                lines[lines.len() - 1]
+                    .split(' ')
+                    .nth(4)
+                    .map_or_else(String::new, daneel_proto::clean),
+            );
+        }
+        Some(l)
+    });
+    Some((lines.len(), last))
 }
 
 /// A stop file's line, if it is a `going` one.
@@ -1023,6 +1040,7 @@ pub fn left(line: &str) -> Option<Left> {
         pane: pane.parse().ok()?,
         session: daneel_proto::clean(session),
         resume: daneel_proto::clean(resume),
+        stage: None,
     })
 }
 
@@ -1095,6 +1113,67 @@ fn lease_said(l: &crate::move_here::Leased) -> String {
     }
 }
 
+/// Whether a person typed at the pane within the last minute, as the agent's end and respawn judge it: a client that can type, its window the
+/// pane's, the pane its window's active one, its activity under 60 s old. One tmux call.
+fn person_at(config: &daneel_core::config::Config, pane: u32) -> String {
+    let target = format!("%{pane}");
+    let Some(said) = daneel_transport::local_tmux(
+        config,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &target,
+            "a#{pane_active}|#{window_id}",
+            ";",
+            "list-clients",
+            "-F",
+            "c#{client_readonly}|#{client_activity}|#{window_id}",
+        ],
+        std::time::Duration::from_secs(2),
+    ) else {
+        return "not known (tmux did not answer)".into();
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut pane_at: Option<(bool, &str)> = None;
+    let mut newest: Option<u64> = None;
+    for l in said.lines() {
+        if let Some(a) = l.strip_prefix('a') {
+            let (active, win) = a.split_once('|').unwrap_or((a, ""));
+            pane_at = Some((active == "1", win));
+        }
+    }
+    let Some((active, win)) = pane_at else {
+        return "not known (no such pane)".into();
+    };
+    for l in said.lines() {
+        let Some(c) = l.strip_prefix('c') else {
+            continue;
+        };
+        let mut f = c.splitn(3, '|');
+        let (Some(ro), Some(at), Some(cw)) = (f.next(), f.next(), f.next()) else {
+            continue;
+        };
+        if let Ok(at) = at.parse::<u64>()
+            && ro != "1"
+            && cw == win
+            && active
+            && now.saturating_sub(at) < 60
+        {
+            newest = Some(newest.map_or(at, |n| n.max(at)));
+        }
+    }
+    match newest {
+        Some(at) => format!(
+            "someone typed there {} s ago: the restart's end refuses until a minute has passed",
+            now.saturating_sub(at)
+        ),
+        None => "nobody typed there in the last minute".into(),
+    }
+}
+
 /// The shells whose `-c` the respawn's two scripts are written for (POSIX: `"$@"; exec "$0" -l`): a person's fish or csh would run them
 /// wrong after Claude is ended (the audit, M2), so the restart is refused before.
 const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"];
@@ -1160,6 +1239,8 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
         Ok(None) => return refused(steps, "works", "cannot be counted".into()),
         Err(e) => return refused(steps, "works", e.message),
     }
+    // F4 of 30 Dec: said, never refused here; the agent's end and respawn refuse while a person typed there within a minute
+    steps.push(("person", person_at(g.config, g.pane)));
     let shell = daneel_transport::local_tmux(
         g.config,
         &["show-options", "-gv", "default-shell"],
@@ -1304,7 +1385,13 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         crate::move_here::END_WAIT_S,
         Some(&[]),
     );
+    // after the end the conversation runs nowhere: each stop past it says how to resume it there (F5 of 30 Dec; doctor says it too)
     let stopped = |mut steps: Vec<_>, step: &'static str, why: String| {
+        let why = if step == "end" {
+            why
+        } else {
+            format!("{why}; to resume its conversation there: {resume}")
+        };
         let why = if stop(&g.host.name, g.pane, &g.session, step) {
             why
         } else {
@@ -1339,32 +1426,20 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             break;
         }
         if start.elapsed() >= crate::move_here::RELEASE_MOST {
-            // C: nothing runs in the pane now; a shell with the command to resume, typed by nobody
-            drop(daneel_transport::restart_pane(
-                g.config, g.host, &g.server, g.pane, &g.session, &nonce, &shown,
-            ));
-            return stopped(steps, "release", lease_said(&l));
+            // C: nothing runs in the pane now; a shell with the command to resume, typed by nobody, where the pane can be given one
+            let shown = match respawn(g, &nonce, &shown) {
+                Ok(None) => "the pane shows the command to resume".to_owned(),
+                Ok(Some(why)) => format!("the pane was left as it is ({why})"),
+                Err(e) => format!("the pane was left as it is ({})", e.message),
+            };
+            return stopped(steps, "release", format!("{}; {shown}", lease_said(&l)));
         }
         std::thread::sleep(crate::move_here::RELEASE_STEP);
     }
-    // the wrap that ran it may still be leaving for a moment after the release (its shell not yet the pane's program: the re-audit): `running`
-    // is asked again for 5 s; nothing has been done to the pane meanwhile
-    let mut tries = 0;
-    loop {
-        match daneel_transport::restart_pane(
-            g.config, g.host, &g.server, g.pane, &g.session, &nonce, &words,
-        ) {
-            Ok(None) => {
-                steps.push(("respawn", "the same pane".into()));
-                break;
-            }
-            Ok(Some(why)) if why == "running" && tries < 20 => {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(250));
-            }
-            Ok(Some(why)) => return stopped(steps, "respawn", why),
-            Err(e) => return stopped(steps, "respawn", e.message),
-        }
+    match respawn(g, &nonce, &words) {
+        Ok(None) => steps.push(("respawn", "the same pane".into())),
+        Ok(Some(why)) => return stopped(steps, "respawn", why),
+        Err(e) => return stopped(steps, "respawn", e.message),
     }
     // the new Claude shows the conversation in the pane again, and holds its lease: the pane's options at each look, cheap (the
     // transcript is read once, at the end: the audit, L2)
@@ -1412,6 +1487,29 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             );
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// How many times the respawn asks again on `running`, 250 ms apart.
+const RESPAWN_AGAIN: u32 = 20;
+
+/// The pane respawned with `words`, asked again for 5 s on `running` (the wrap that ran Claude still leaving after the release; a shell that
+/// outlived it starting its prompt's helpers: the audit of 30 Dec on a person's zsh with starship and atuin), each ask but the last with `keep`, so that
+/// the mark the next ask needs stays (the audit of 30 Dec, F1: given back at the first `running`, the second ask met none, `not_ours`, and the
+/// pane was left a bare shell); the last gives it back. Nothing else is done to the pane meanwhile.
+fn respawn(g: &Go<'_>, nonce: &str, words: &[&str]) -> Result<Option<String>, daneel_core::Error> {
+    let mut tries = 0;
+    loop {
+        let last = tries == RESPAWN_AGAIN;
+        match daneel_transport::restart_pane(
+            g.config, g.host, &g.server, g.pane, &g.session, nonce, !last, words,
+        ) {
+            Ok(Some(why)) if why == "running" && !last => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            r => return r,
+        }
     }
 }
 

@@ -1250,9 +1250,10 @@ pub fn restart_words_ok(words: &[&str]) -> bool {
         && words.iter().map(|w| w.len() + 3).sum::<usize>() <= 8192
 }
 
-/// Restart in place: `daneel-agent restart-pane SERVER PANE SESSION NONCE WORD...`, the pane end-agent left dead respawned with `words` as its
-/// argv. `Ok(None)`: respawned; `Ok(Some(id))`: the agent's `NO id` (not_ours, not_that_session, running, changed, refused: left). The words'
-/// rule is `restart_words_ok` (with their total), checked here first.
+/// Restart in place: `daneel-agent restart-pane SERVER PANE SESSION NONCE [keep] WORD...`, the pane end-agent left dead respawned with `words`
+/// as its argv. `Ok(None)`: respawned; `Ok(Some(id))`: the agent's `NO id` (not_ours, not_that_session, running, changed, refused: left). The
+/// words' rule is `restart_words_ok` (with their total), checked here first. `keep`: it will be asked again, so a `running` keeps the mark.
+#[allow(clippy::too_many_arguments, reason = "the verb's words, each its own")]
 pub fn restart_pane(
     config: &Config,
     host: &Host,
@@ -1260,6 +1261,7 @@ pub fn restart_pane(
     pane: u32,
     session: &str,
     nonce: &str,
+    keep: bool,
     words: &[&str],
 ) -> Result<Option<String>, Error> {
     if !move_words_ok(server, session, nonce) || !restart_words_ok(words) {
@@ -1267,6 +1269,9 @@ pub fn restart_pane(
     }
     let p = pane.to_string();
     let mut args = vec!["restart-pane", server, &p, session, nonce];
+    if keep {
+        args.push("keep");
+    }
     args.extend_from_slice(words);
     match change(config, host, &args, Duration::from_secs(10))?.as_str() {
         "OK respawned" => Ok(None),

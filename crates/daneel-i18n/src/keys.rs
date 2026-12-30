@@ -177,7 +177,7 @@ crate::texts! {
     /// settings: what an unset asks.reviewer amounts to
     ASKS_REVIEWER_UNSET = "none: no review is kept";
     /// settings: the role whose holder may restart another session in place (daneel restart)
-    RESTART_BY = "role:NAME of a role of one holder: its holder's pane may restart another idle session in place with daneel restart (the same conversation resumed in the same pane); a person's Restart in the menus is not this";
+    RESTART_BY = "role:NAME of a role of one holder, or a conversation id: that conversation's pane may restart another idle session in place with daneel restart (the same conversation resumed in the same pane); a person's Restart in the menus is not this";
     /// settings: what an unset restart.by amounts to
     RESTART_BY_UNSET = "none: no session is restarted in place";
     /// settings: the groups whose panes' asks the reviewer does not see (daneel asks says only how many)

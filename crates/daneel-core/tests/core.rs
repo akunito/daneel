@@ -147,7 +147,7 @@ fn private_groups_are_a_setting() {
 /// restart.by = "role:NAME": a role of one holder of the configuration only; not a conversation id, not a role of many, not one that is not
 /// there; none and unset are no one.
 #[test]
-fn restart_by_is_a_role_of_one_holder() {
+fn restart_by_is_a_role_of_one_holder_or_a_conversation() {
     let roles = r#""roles":{"lead":{"holders":"one"},"crowd":{"holders":"many"}}"#;
     let load = |by: &str| {
         daneel_core::config::from_value(
@@ -165,11 +165,20 @@ fn restart_by_is_a_role_of_one_holder() {
         Some("role:lead")
     );
     assert_eq!(load(r#""none""#).expect("none").restart_by, None);
+    // a conversation id, as asks.reviewer takes one
+    assert_eq!(
+        load(r#""0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3""#)
+            .expect("an id")
+            .restart_by
+            .as_deref(),
+        Some("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3")
+    );
     for bad in [
         r#""role:crowd""#,
         r#""role:nobody""#,
         r#""role:""#,
-        r#""0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3""#,
+        r#""a b""#,
+        r#""x/y""#,
         "true",
     ] {
         let e = load(bad).expect_err(bad);

@@ -2124,14 +2124,25 @@ unmark_moved_on() {
 # H2): only that shell, idle (no process under it, as close-moved's rule) and nobody at it (end-agent's rule), respawned with -k in the call
 # that checks the mark and the shell's pid again. Then the mark goes and remain-on-exit is the pane's own again. `OK respawned`, `NO not_ours`
 # (another mark or none: left), `NO not_that_session`, `NO running` (anything else runs there: left, its mark given back), `NO changed`
-# (the pane changed between the look and the call: left, its mark given back).
+# (the pane changed between the look and the call: left, its mark given back). `keep` before the words: the restart asks again on `running`
+# (a shell's prompt helpers, a starship or an atuin, run under it for a moment after its Claude ends: the audit of 30 Dec on a person's zsh), so the mark and
+# remain-on-exit stay for that ask; its last ask comes without it and gives them back. A restart that ends between two asks leaves the mark:
+# its stop file's line written before the TERM names the pane.
 restart_pane_verb() {
-	[ $# -ge 5 ] && [ $# -le 20 ] || fail bad_pane 2
+	[ $# -ge 5 ] && [ $# -le 21 ] || fail bad_pane 2
 	case $1 in '' | *[!0-9-]*) fail bad_server 2 ;; esac
 	case $2 in '' | *[!0-9]*) fail bad_pane 2 ;; esac
 	uuid_ok "$3"
 	case $4 in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
 	[ ${#4} -ge 8 ] && [ ${#4} -le 32 ] || fail bad_nonce 2
+	rp_keep=
+	if [ "$5" = keep ]; then
+		rp_keep=1
+		rp_a=$1 rp_b=$2 rp_c=$3 rp_d=$4
+		shift 5
+		set -- "$rp_a" "$rp_b" "$rp_c" "$rp_d" "$@"
+	fi
+	[ $# -ge 5 ] && [ $# -le 20 ] || fail bad_word 2
 	case $5 in /*) ;; *) fail bad_word 2 ;; esac
 	NL='
 '
@@ -2220,7 +2231,8 @@ restart_pane_on() {
 		[ "$active" = 1 ] && [ "$cw" = "$win" ] && [ "$ro" != 1 ] && [ $((now - act)) -lt 60 ] && busy=1
 	done
 	if [ -n "$busy" ]; then
-		end_restore "$sock1" "$sock2" "$pane" "$own"
+		# asked again (`keep`): the mark and remain-on-exit stay for that ask; at the last ask they are given back
+		[ -n "$rp_keep" ] || end_restore "$sock1" "$sock2" "$pane" "$own"
 		printf 'NO running\n'
 		exit 0
 	fi
