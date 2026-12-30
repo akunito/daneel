@@ -5673,6 +5673,42 @@ fn restart_pane_respawns_only_its_own_dead_pane() {
     );
     assert_eq!(opt(&busy, "@daneel_moving"), "");
     std::fs::remove_file(&out).expect("unrun");
+    // a person at the idle shell (the re-audit's LOW 7, end-agent's rule): a client of its window, a key lately, while it is the window's
+    // active pane: left (asked with `keep`: the mark stays for the next ask); with another pane of the window active, a key there: respawned
+    s.ok(&[
+        "split-window",
+        "-t",
+        &format!("%{idle}"),
+        "echo other-pane; exec sleep 600",
+    ]);
+    s.ok(&["select-window", "-t", "lab:3"]);
+    s.ok(&["select-pane", "-t", &format!("%{idle}")]);
+    let outer = start("agent-rp-outer");
+    let tmux = Command::new("sh")
+        .args(["-c", "command -v tmux"])
+        .output()
+        .expect("sh");
+    let tmux = String::from_utf8_lossy(&tmux.stdout).trim().to_owned();
+    outer.ok(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        "lab:0",
+        &format!("exec env -u TMUX {tmux} -S {} attach -t lab", s.sock()),
+    ]);
+    s.wait(&["list-clients", "-F", "c"], |o| o.trim() == "c");
+    outer.press_when("lab:0", "other-pane", &["x"]);
+    let kept7: Vec<&str> = std::iter::once("keep")
+        .chain(words.iter().copied())
+        .collect();
+    assert_eq!(
+        verb(&idle, "nonce0007", &kept7),
+        (Some(0), "NO running\n".into())
+    );
+    assert_eq!(opt(&idle, "@daneel_moving"), "nonce0007:1:-");
+    assert!(!out.exists());
+    s.ok(&["select-pane", "-t", "lab:3.1"]);
+    outer.press_when("lab:0", "other-pane", &["y"]);
     assert_eq!(
         verb(&idle, "nonce0007", &words),
         (Some(0), "OK respawned\n".into())
