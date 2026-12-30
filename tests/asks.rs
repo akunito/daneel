@@ -2686,3 +2686,56 @@ fn a_mark_asked_as_its_ask_is_shown_finds_the_pane() {
         "the output counts' call was not slowed"
     );
 }
+
+/// The service's tmux (the lab's guard, first on its PATH) with every call's words written to `tmux-calls` as one line.
+fn count_tmux_calls(l: &Lab) -> std::path::PathBuf {
+    let guard = l.h.path("guard/tmux");
+    let real = l.h.path("guard/tmux-real");
+    std::fs::rename(&guard, &real).expect("rename");
+    let calls = l.h.path("tmux-calls");
+    daneel_lab::write_program(
+        &guard,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\nexec '{}' \"$@\"\n",
+            calls.display(),
+            real.display()
+        ),
+    );
+    calls
+}
+
+/// Without asks.reviewer nothing is withheld from anyone, so `daneel asks` places nobody: no list of panes and no ps of its own on the
+/// service's one socket loop, where a tmux that hangs made every other request wait (the audit of 30 Dec, L2). With a reviewer it places
+/// the caller (the walk's one list of panes, `#{pane_tty}` in it).
+#[test]
+fn asks_place_nobody_without_a_reviewer() {
+    for reviewer in [false, true] {
+        let l = if reviewer {
+            with_reviewer("askplace")
+        } else {
+            with_this_machine("asksplace")
+        };
+        let Some(l) = l else {
+            return;
+        };
+        let calls = count_tmux_calls(&l);
+        let _s = l.service();
+        l.wait("every host", |v| served(v) && ok(v, "host-c"));
+        let walks = || {
+            std::fs::read_to_string(&calls)
+                .unwrap_or_default()
+                .lines()
+                .filter(|c| c.contains("#{pane_tty}"))
+                .count()
+        };
+        let before = walks();
+        let (list, private) = asks_from(&l, None);
+        assert_eq!(private, 0, "{list:?}");
+        assert_eq!(
+            walks() > before,
+            reviewer,
+            "reviewer {reviewer}: {} walks",
+            walks()
+        );
+    }
+}
