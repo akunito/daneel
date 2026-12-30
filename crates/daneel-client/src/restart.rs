@@ -2843,6 +2843,20 @@ mod tests {
         // the words in the conversation above the box are no footer
         let said = format!("● press esc to interrupt it\n{free}");
         assert_eq!(input_of(&said), Input::Free);
+        // the same turn with an idle footer (a build that puts the hint in the spinner line, not captured): the spinner's word and `…` say it
+        let bare = turn.replace(
+            "  ⏸ manual mode on · /tasks to see subagents · esc to interrupt\n",
+            "  ⏸ manual mode on · ? for shortcuts\n",
+        );
+        assert_eq!(input_of(&bare), Input::Turn);
+        // a footer a narrow pane wrapped, its `mode on` kept
+        let narrow = free.replace("· ? for shortcuts", "· esc to\n  interrupt");
+        assert_eq!(input_of(&narrow), Input::Turn);
+        // after the turn: `✻ Crunched for 0s · done` and a waiting line have no `…`
+        let after = format!(
+            "✻ Crunched for 0s · done 6:51 PM\n✻ Waiting for 1 background agent to finish\n{free}"
+        );
+        assert_eq!(input_of(&after), Input::Free);
     }
 
     #[test]
