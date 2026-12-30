@@ -190,12 +190,11 @@ pub struct PaneRow {
     pub degree: Degree,
     pub why: Why,
     pub last: Option<AgentState>,
-    /// Its tab's group (`@daneel_group`), as `ls --json` says it (`group::tag_rows`): this machine's pane by its tab here; another's as its own
-    /// machine said it in the last poll (snapshot4, a name by the rule or none), and by a view tab here that shows it only where it said
-    /// nothing (an agent of before).
+    /// Its tab's group (`@daneel_group`), as `ls --json` says it (`group::tag_rows`): this machine's pane by its tab here; another's by the
+    /// group of a view tab here that shows it, where that tab has one (one name on one screen), else as its own machine said it in the last
+    /// poll (snapshot4, a name by the rule or none).
     pub group: Option<String>,
-    /// Whether the service sent a group for it, a name or null (snapshot4): "said none" is not "not said", and a view tab here never stands
-    /// over what another machine said.
+    /// Whether the service sent a group for it, a name or null (snapshot4): "said none" is not "not said".
     pub group_said: bool,
     /// The roles its conversation holds (`roles`, names by the role rule), as its pane says them; empty for none.
     pub roles: Vec<String>,

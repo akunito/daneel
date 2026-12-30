@@ -1736,12 +1736,14 @@ fn far_json(
 }
 
 /// The group a pane's JSON ends with, `None` to keep what it has. This machine's panes: what its tmux holds now (a cached report is up to a
-/// poll old: audit). Another machine's: what it said itself (snapshot4, null included) stands; a view tab here (`here`) tells it only for an
-/// agent of before, which says nothing (no key).
+/// poll old: audit). Another machine's: the group the person gave a view tab here that shows it (`here`) wins, so that one session never
+/// stands under two names on one screen; where no view tab here has one, what that machine said itself (snapshot4, null
+/// included) stands, and where it said nothing (an agent of before, no key), none.
 fn pane_group(mine: bool, said: Option<&Value>, here: Value) -> Option<Value> {
-    match said {
-        Some(_) if !mine => None,
-        _ => Some(here),
+    if !mine && said.is_some() && matches!(here, Value::Null) {
+        None
+    } else {
+        Some(here)
     }
 }
 
@@ -1935,14 +1937,6 @@ pub fn tags_now(config: &Config, hosts: &[crate::panel::HostPanes]) -> Option<Ta
     Tags::try_read(config, down, true)
 }
 
-/// The group a panel row takes from here, `None` to keep what it has: `pane_group`'s rule, as `ls --json` has it. This machine's row: its tab's
-/// group now, where tmux has one (a test's answer may bring its own, kept where tmux has none). Another's: what its own machine said
-/// (`said`: snapshot4, none included) stands, and a view tab here (`here`) tells it only for an agent of before, which says nothing (audit:
-/// the view tab's group had stood over the other machine's, and Continue here opened the tab in it).
-fn row_group(mine: bool, said: bool, here: Option<&str>) -> Option<&str> {
-    if !mine && said { None } else { here }
-}
-
 /// The panel's rows get their groups from `tags`, as `ls --json` gives them, and the groups' looks (a read of the state file) are returned in
 /// the order of their first rows.
 pub fn tag_rows(
@@ -1959,8 +1953,9 @@ pub fn tag_rows(
         let mine = Some(h.name.as_str()) == local;
         let server = h.server.map(|s| format!("{}-{}", s.pid, s.start_time));
         for p in &mut h.panes {
-            let here = tags.of(mine, &h.name, server.as_deref(), p.pane_id, p.tab);
-            if let Some(g) = row_group(mine, p.group_said, here) {
+            // `pane_group`'s rule, as `ls --json` has it: a group here, of this machine's tab or of a view tab here that shows another's pane,
+            // wins; with none here the row keeps what its answer brought (this machine's: a test's own; another's: what it said, snapshot4)
+            if let Some(g) = tags.of(mine, &h.name, server.as_deref(), p.pane_id, p.tab) {
                 p.group = Some(g.to_owned());
             }
             if let Some(g) = &p.group
@@ -2053,8 +2048,9 @@ mod tests {
         assert_eq!(web(&[("host-b/9-9/11", "web")]), 1, "another server's");
     }
 
-    /// This machine's pane: always the live group, whatever its cached report said; another machine's: what it said stands (a group or
-    /// null), and a view tab here only fills in where it said nothing.
+    /// This machine's pane: always the live group, whatever its cached report said; another machine's: the group the person gave
+    /// a view tab here that shows it wins, so that one session never stands under two names on one screen; with none here, what its own
+    /// machine said stands (a group or null), and where it said nothing, none.
     #[test]
     fn whose_group_a_pane_shows() {
         let live = || Value::from("ops");
@@ -2064,18 +2060,27 @@ mod tests {
             Some(live())
         );
         assert_eq!(pane_group(true, None, live()), Some(live()));
-        assert_eq!(pane_group(false, Some(&Value::from("web")), live()), None);
-        assert_eq!(pane_group(false, Some(&Value::Null), live()), None);
+        assert_eq!(
+            pane_group(false, Some(&Value::from("web")), live()),
+            Some(live())
+        );
+        assert_eq!(pane_group(false, Some(&Value::Null), live()), Some(live()));
         assert_eq!(pane_group(false, None, live()), Some(live()));
+        assert_eq!(
+            pane_group(false, Some(&Value::from("web")), Value::Null),
+            None
+        );
+        assert_eq!(pane_group(false, Some(&Value::Null), Value::Null), None);
+        assert_eq!(pane_group(false, None, Value::Null), Some(Value::Null));
     }
 
     use super::*;
 
-    /// The panel's rows as `ls --json` has it (audit MEDIUM 1): another machine's row keeps the group its own machine said (snapshot4), a name
-    /// or none, though a view tab here that shows it is in another; only a row of an agent of before, which says nothing, takes the view
-    /// tab's. This machine's row takes its tab's group here. Negative: `row_group` letting the view tab win is red on the first two.
+    /// The panel's rows as `ls --json` has it: another machine's row takes the group of a view tab here that shows it, where that tab has one
+    /// (one name on one screen; it was the other way before); a row no view tab here groups keeps what
+    /// its own machine said (snapshot4), a name or none. This machine's row takes its tab's group here.
     #[test]
-    fn another_machines_word_stands_over_a_view_tab_here() {
+    fn a_view_tab_heres_group_stands_over_another_machines_word() {
         let json = r#"{"self":{"name":"host-a"},"hosts":{"host-a":{},"host-b":{}},"tmux":{"socket":"/nonexistent/daneel-test"}}"#;
         let config = daneel_core::config::from_value(daneel_json::parse(json).expect("JSON"))
             .expect("valid");
@@ -2102,12 +2107,29 @@ mod tests {
             tags.shown.insert(format!("host-b/3-4/{n}"), "x".to_owned());
         }
         tags.own.insert(7, "ops".to_owned());
+        let mut ungrouped = hosts.clone();
         tag_rows(&config, &mut hosts, &tags);
         let group = |h: usize, n: usize| hosts[h].panes[n].group.as_deref();
-        assert_eq!(group(1, 0), Some("infra"), "snapshot4 said infra");
-        assert_eq!(group(1, 1), None, "snapshot4 said none");
+        assert_eq!(
+            group(1, 0),
+            Some("x"),
+            "snapshot4 said infra, the view tab here x"
+        );
+        assert_eq!(
+            group(1, 1),
+            Some("x"),
+            "snapshot4 said none, the view tab here x"
+        );
         assert_eq!(group(1, 2), Some("x"), "an agent of before said nothing");
         assert_eq!(group(0, 0), Some("ops"), "this machine's tab here");
+        // no view tab here groups them: what host-b said
+        let mut bare = Tags::default();
+        bare.own.insert(7, "ops".to_owned());
+        tag_rows(&config, &mut ungrouped, &bare);
+        let group = |h: usize, n: usize| ungrouped[h].panes[n].group.as_deref();
+        assert_eq!(group(1, 0), Some("infra"), "snapshot4 said infra");
+        assert_eq!(group(1, 1), None, "snapshot4 said none");
+        assert_eq!(group(1, 2), None, "said nothing, nothing here");
     }
 
     #[test]

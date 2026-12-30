@@ -5373,6 +5373,56 @@ fn the_panels_mark_seen_over_this_machine_and_a_frozen_one() {
     frozen.resume();
 }
 
+/// One session, one group on one screen: a view tab here of host-b's session, which host-b has in ops, is drawn in ops (its
+/// colour slot), its own @daneel_group left unset; given web here, web is its session's group on this whole server: the server's group
+/// colours (`@daneel_gauto`) hold web and no ops, which only host-b's word gave. Negatives: with the layout's rule taken out, the view tab had
+/// no slot; with the record left to host-b's word, ops stayed beside web.
+#[test]
+fn a_view_tab_draws_in_its_sessions_group_and_gives_it_its_own() {
+    let Some((d, _s)) = far("vgrp") else {
+        return;
+    };
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "ops"],
+    );
+    let at = d.lab.h.tmux(
+        "host-b",
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:0",
+            "#{pid}-#{start_time}/#{pane_id}",
+        ],
+    );
+    let target = format!("host-b/{}", at.trim().replace('%', ""));
+    d.until(&["show-options", "-gqv", "@daneel_gauto"], |t| {
+        t.contains(" ops#")
+    });
+    d.here(&["new-window", "-d", "-t", "main:", "-n", "view-b"]);
+    daneel_lab::view_tab(|a| d.here(a), "main:view-b", &target);
+    d.until(
+        &["show-options", "-wqv", "-t", "main:view-b", "@daneel_gslot"],
+        |t| !t.trim().is_empty(),
+    );
+    assert_eq!(
+        d.here(&["show-options", "-wqv", "-t", "main:view-b", "@daneel_group"]),
+        ""
+    );
+    d.here(&[
+        "set-option",
+        "-w",
+        "-t",
+        "main:view-b",
+        "@daneel_group",
+        "web",
+    ]);
+    d.until(&["show-options", "-gqv", "@daneel_gauto"], |t| {
+        t.contains(" web#") && !t.contains("ops")
+    });
+}
+
 /// host-b's window `main:0` into `group` on host-b, as a person there would put it; then the menu of this machine's group `label` (`▾ web`),
 /// once it lists host-b's tab: the service's next poll sees the change there.
 fn group_menu_with_host_b(d: &Far, group: &str, label: &str) -> String {

@@ -296,7 +296,7 @@ pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)], private: Option<bool>)
         ("why", Value::from(shown.why.word())),
     ]);
     // snapshot4's group of the pane's window, as its own machine's tmux holds it: a name by the bar's rule (group::name_ok), else null; no key
-    // where the snapshot does not say (an agent of before), which group::tag_panes fills from a view tab here
+    // where the snapshot does not say (an agent of before); group::tag_panes puts a view tab here's group over either
     if let (Some(g), Value::Object(o)) = (&p.group, &mut v) {
         let named = Some(g.as_str()).filter(|g| crate::group::name_ok(g));
         o.push(("group".to_owned(), named.map_or(Value::Null, Value::from)));

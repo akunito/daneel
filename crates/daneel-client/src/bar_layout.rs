@@ -466,6 +466,33 @@ fn parse<'a>(out: &'a str, nonce: &str, now: u64) -> Read<'a> {
             }
         }
     }
+    // one session, one group on one screen, as group.rs `pane_group` has it for ls and the panel: a group given to a view tab
+    // here wins, and its session's record takes it (its pill in another session draws in it); a view tab of none is drawn in the group its
+    // session has on its own machine. A drawing only: the tab's @daneel_group stays unset, and the group menus take its session there.
+    for r in &mut read.remote {
+        if let Some(w) = read
+            .windows
+            .iter()
+            .find(|w| !w.group.is_empty() && targets(w.target, r))
+        {
+            r.group = Some(w.group);
+        }
+    }
+    for w in read
+        .windows
+        .iter_mut()
+        .filter(|w| w.group.is_empty() && !w.target.is_empty())
+    {
+        if let Some(g) = read
+            .remote
+            .iter()
+            .find(|r| targets(w.target, r))
+            .and_then(|r| r.group)
+        {
+            w.group = g;
+            w.group_width = daneel_term::columns(g).min(usize::from(u16::MAX)) as u16;
+        }
+    }
     // a view tab in no group stands in its machine's block (the owner's report, 31 Dec): its key is its group for the layout, its alias the
     // name drawn
     let aliases = read.aliases;
@@ -3458,6 +3485,42 @@ mod tests {
             .cloned()
             .collect();
         assert!(all.contains("|o0]") && all.contains("|o1]"), "{all}");
+    }
+
+    /// A view tab and its session stand under one group on one screen: a view tab with no group of its own is drawn in the group
+    /// its session has on its own machine (its record); a group given to the view tab here wins, and the session's record takes it too, so
+    /// that its own machine's group is no group of this screen (its pill in another session draws in the view tab's). Negatives: a view of a
+    /// session of no group, and no view, leave the tab in none.
+    #[test]
+    fn a_view_tab_and_its_session_have_one_group() {
+        let windows = [(0, 0, true, "", ""), (5, 1, false, "", "")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let groups = |out: &str| written(&options_of(&plan_at(out, NONCE, &Looks::default(), NOW)));
+        let out = remoted(&base, NOW + 30, "", TWO, &[(5, "host-b/100-200/7")], "");
+        let w = groups(&out);
+        assert_ne!(
+            value(&w, "@5", "@daneel_gslot"),
+            "",
+            "a view of host-b's session in ops: {w:?}"
+        );
+        assert!(value(&w, "", crate::group::KEPT).contains(" ops#"), "{w:?}");
+        for t in [&[(5, "host-b/100-200/8")][..], &[]] {
+            let out = remoted(&base, NOW + 30, "", TWO, t, "");
+            assert_eq!(value(&groups(&out), "@5", "@daneel_gslot"), "", "{t:?}");
+        }
+        let windows = [(0, 0, true, "", ""), (5, 1, false, "", "web")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let out = remoted(&base, NOW + 30, "", TWO, &[(5, "host-b/100-200/7")], "");
+        let kept = groups(&out);
+        let kept = value(&kept, "", crate::group::KEPT);
+        assert!(kept.contains(" web#") && !kept.contains("ops"), "{kept}");
+        // without the view, host-b's session keeps ops beside web
+        let out = remoted(&base, NOW + 30, "", TWO, &[], "");
+        let kept = groups(&out);
+        assert!(
+            value(&kept, "", crate::group::KEPT).contains(" ops#"),
+            "{kept:?}"
+        );
     }
 
     /// Past the service's lease nothing of other machines is drawn (MEDIUM 2 of the plan's audit: a stop or a crash leaves no stale pill), and

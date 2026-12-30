@@ -1671,6 +1671,125 @@ fn another_machines_group_comes_with_its_snapshot() {
     });
 }
 
+/// One session, one group on one screen: another machine's pane stands in `ls --json` under the group the person gave a view tab
+/// here that shows it, over the group its own machine has (or none there); a view tab here of no group, or none, leaves that machine's word.
+/// Negative: a view tab of another pane of host-b, in a group, changes nothing.
+#[test]
+fn a_view_tab_heres_group_is_its_sessions() {
+    let Some(l) = Lab::with("grpview", r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}"}}"#,
+            h.path("host-c/tmux").display()
+        )
+    }) else {
+        return;
+    };
+    let _s = l.service();
+    let group_of = |v: &Value| -> Option<Option<String>> {
+        let hosts = v.get("hosts")?.as_array()?;
+        let h = hosts
+            .iter()
+            .find(|h| h.get("host").and_then(Value::as_str) == Some("host-b"))?;
+        let p = h.get("panes")?.as_array()?.first()?;
+        Some(p.get("group").and_then(Value::as_str).map(str::to_owned))
+    };
+    let at = l.h.tmux(
+        "host-b",
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:0",
+            "#{pid}-#{start_time}/#{pane_id}",
+        ],
+    );
+    let target = format!("host-b/{}", at.trim().replace('%', ""));
+    l.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "ops"],
+    );
+    l.wait("host-b's group", |v| {
+        group_of(v) == Some(Some("ops".to_owned()))
+    });
+    l.h.tmux(
+        "host-c",
+        &["new-window", "-d", "-t", "main:", "-n", "view-b"],
+    );
+    daneel_lab::view_tab(|a| l.h.tmux("host-c", a), "main:view-b", &target);
+    l.h.tmux(
+        "host-c",
+        &["new-window", "-d", "-t", "main:", "-n", "other"],
+    );
+    daneel_lab::view_tab(|a| l.h.tmux("host-c", a), "main:other", "host-b/1-2/999");
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-w",
+            "-t",
+            "main:other",
+            "@daneel_group",
+            "elsewhere",
+        ],
+    );
+    let (_, v) = l.ls();
+    assert_eq!(
+        group_of(&v),
+        Some(Some("ops".to_owned())),
+        "a view tab of none: {v}"
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-w",
+            "-t",
+            "main:view-b",
+            "@daneel_group",
+            "web",
+        ],
+    );
+    let (_, v) = l.ls();
+    assert_eq!(
+        group_of(&v),
+        Some(Some("web".to_owned())),
+        "the view tab's: {v}"
+    );
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-wu", "-t", "main:view-b", "@daneel_group"],
+    );
+    let (_, v) = l.ls();
+    assert_eq!(
+        group_of(&v),
+        Some(Some("ops".to_owned())),
+        "taken off here: {v}"
+    );
+    // host-b says none (snapshot4's null): the view tab's group stands over that too
+    l.h.tmux(
+        "host-b",
+        &["set-option", "-wu", "-t", "main:0", "@daneel_group"],
+    );
+    l.wait("host-b says none", |v| group_of(v) == Some(None));
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-w",
+            "-t",
+            "main:view-b",
+            "@daneel_group",
+            "web",
+        ],
+    );
+    let (_, v) = l.ls();
+    assert_eq!(
+        group_of(&v),
+        Some(Some("web".to_owned())),
+        "said none, the view tab's: {v}"
+    );
+}
+
 /// This machine's own panes show the group its tmux holds now, not the one of a report up to a poll old (audit): set after the service has
 /// learned snapshot4, it is in the next `ls` at once.
 #[test]
