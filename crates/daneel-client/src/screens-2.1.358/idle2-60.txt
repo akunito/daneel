@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /work
+
+
+❯ SCN_SLOWT one
+
+● Reply 2 to SCN_SLOWT.
+
+✻ Cooked for 12s · done 2:22 PM
+
+❯ queued words
+
+● Reply 11 to SCN_SLOWT.
+
+✻ Crunched for 0s · done 2:22 PM
+
+❯ SCN_THINK go
+
+  Thought for 8s
+
+● Reply 18 after thinking.
+
+✻ Brewed for 8s · done 2:23 PM
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

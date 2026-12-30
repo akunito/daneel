@@ -2846,6 +2846,44 @@ mod tests {
     }
 
     #[test]
+    fn the_screens_of_a_real_claude_are_read_as_they_are() {
+        // measured: Claude Code 2.1.358 (a lab, a fake API), `capture-pane -p` as restart takes it, at 60 and 80 columns (30 Dec): mid-turn
+        // the footer ends `esc to interrupt` and a spinner's line (`* Hullaballooing…`, `✽ Thinking… (3s · ↓ 32 tokens · thinking)`,
+        // `✢ Envisioning… (4s …)`) is above the box; with text typed mid-turn the footer loses `esc to interrupt` and only the spinner says
+        // it; at 60 columns Claude shortens its footer itself, no wrap; after a turn `✻ Cooked for 10s · done 2:23 PM`, `Thought for 8s`
+        macro_rules! screen {
+            ($f:literal) => {
+                include_str!(concat!("screens-2.1.358/", $f, ".txt"))
+            };
+        }
+        for (what, s) in [
+            ("waiting for the model, 60", screen!("wait-60")),
+            ("waiting for the model, 80", screen!("wait-80")),
+            ("text typed mid-turn, 60", screen!("typed-60")),
+            ("text typed mid-turn, 80", screen!("typed-80")),
+            ("a message queued, 60", screen!("queued-60")),
+            ("a message queued, 80", screen!("queued-80")),
+            ("thinking, 60", screen!("think-60")),
+            ("thinking, 80", screen!("think-80")),
+            ("a foreground tool call, 60", screen!("tool-60")),
+            ("a foreground tool call, 80", screen!("tool-80")),
+            ("a connection retried, 80", screen!("retry-80")),
+        ] {
+            assert_eq!(input_of(s), Input::Turn, "{what}");
+        }
+        for (what, s) in [
+            ("after a turn and a queued one, 60", screen!("idle1-60")),
+            ("after a turn and a queued one, 80", screen!("idle1-80")),
+            ("after a reply that thought, 60", screen!("idle2-60")),
+            ("after a reply that thought, 80", screen!("idle2-80")),
+            ("after a tool call, 60", screen!("idle3-60")),
+            ("after a tool call, 80", screen!("idle3-80")),
+        ] {
+            assert_eq!(input_of(s), Input::Free, "{what}");
+        }
+    }
+
+    #[test]
     fn the_prompt_box_is_read_from_the_screen() {
         let free = "● Reply 2.\n❯\u{a0}\n  ⏸ manual mode on · ? for shortcuts\n";
         assert_eq!(input_of(free), Input::Free);
