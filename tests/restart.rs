@@ -809,6 +809,7 @@ const SID3: &str = "7c3e5a9d-4f6b-4c8d-9e0f-2a3b4c5d6e7f";
 const SID4: &str = "8d4f6b0e-5a7c-4d9e-8f1a-3b4c5d6e7f80";
 const SID5: &str = "9e5a7c1f-6b8d-4e0f-9a2b-4c5d6e7f8091";
 const SID6: &str = "af6b8d2a-7c9e-4f1a-8b3c-5d6e7f8091a2";
+const SID7: &str = "b07c9e3b-8d0f-4a2b-9c4d-6e7f8091a2b3";
 
 /// The restart itself, from the lead's pane: the stand-in Claude ended by its one TERM (its trap marks the lease released, as SessionEnd's
 /// push would), the same pane respawned through the login shell with the strict wrap's `--resume ID --model M --effort E`, the
@@ -828,10 +829,13 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
             &format!(
                 "#!/bin/sh\ncase $1 in\nlease) if [ -e '{rel}' ]; then echo 'released LAB 0 1200 yes'; else echo 'held LAB 2 1200 yes'; fi ;;\n\
                  wrap-strict) [ \"$2\" = --resume ] || exit 2\n  rm -f '{rel}'\n  echo \"$*\" >'{args}'\n  \
+                 [ ! -e '{other}' ] || printf '%s\\n' '{{\"type\":\"permission-mode\",\"permissionMode\":\"plan\"}}' >>'{proj}/'\"$3\".jsonl\n  \
                  '{tmux}' -S '{sock}' set-option -p -t \"$TMUX_PANE\" @claude_session \"$3\"\n  \
                  exec {again} x \"$@\" ;;\n*) exit 9 ;;\nesac\n",
                 rel = h.path("released").display(),
                 args = h.path("args").display(),
+                other = h.path("other-mode").display(),
+                proj = h.path(".claude/projects/-work").display(),
                 tmux = tmux.display(),
                 sock = h.path("host-c/tmux").display(),
                 again = stand_in(h, true).trim_start_matches("exec "),
@@ -905,6 +909,22 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
             .and_then(|d| d.get("outcome"))
             .and_then(Value::as_str),
         Some("restarted"),
+        "{v}"
+    );
+    // the resumed Claude has written no mode line yet (it writes it with its first prompt): said, and no change
+    let step = |v: &Value, name: &str| {
+        v.get("data")
+            .and_then(|d| d.get("steps"))
+            .and_then(Value::as_array)
+            .and_then(|s| {
+                s.iter()
+                    .find(|x| x.get("name").and_then(Value::as_str) == Some(name))
+                    .and_then(|x| x.get("said").and_then(Value::as_str))
+                    .map(str::to_owned)
+            })
+    };
+    assert!(
+        step(&v, "mode_after").is_some_and(|s| s.contains("not yet known")),
         "{v}"
     );
     assert!(!out.contains("SECRETWORD"), "{out}");
@@ -1174,6 +1194,41 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
         ),
         "0|claude"
     );
+    let (rc, text) = l.daneel_as(By::Menu(None), &["--json", "restart", "clear"]);
+    assert_eq!(rc, 0, "{text}");
+    // the resumed Claude says another permission mode: restarted, but changed, the stop file's last step compare
+    let other = window(&l, &stand_in(&l.h, true));
+    ready_pane(&l, &other, SID7, now);
+    daneel_lab::until(
+        "the other-mode pane passes the checks",
+        Duration::from_secs(20),
+        Duration::from_millis(200),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&other)]);
+            if r.0 == Some(0) {
+                Ok(())
+            } else {
+                Err(r.1.to_string())
+            }
+        },
+    );
+    std::fs::write(l.h.path("other-mode"), "").expect("other mode");
+    let (rc, v, _) = restart_in_pane(&l, &lead, &["host-c", &number(&other)], "");
+    std::fs::remove_file(l.h.path("other-mode")).expect("other mode");
+    assert_eq!(
+        (
+            rc,
+            v.get("data")
+                .and_then(|d| d.get("outcome"))
+                .and_then(Value::as_str)
+        ),
+        (Some(3), Some("restarted_but")),
+        "{v}"
+    );
+    assert!(v.to_string().contains("another one"), "{v}");
+    let stopped =
+        std::fs::read_to_string(l.h.path("state/daneel/restart-stopped")).expect("the stop file");
+    assert!(stopped.trim_end().ends_with(" compare"), "{stopped}");
     let (rc, text) = l.daneel_as(By::Menu(None), &["--json", "restart", "clear"]);
     assert_eq!(rc, 0, "{text}");
     // a service that ends between the TERM and the respawn (a deploy, a reload, a crash: here killed while it waits for the release): the

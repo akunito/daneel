@@ -2585,6 +2585,18 @@ mod tests {
             last_mode(&f, before.len() as u64),
             Ok(Some("acceptEdits".to_owned()))
         );
+        // `from` at the end: nothing since; past the end (a file rewritten shorter): not known
+        let len = std::fs::metadata(&f).expect("len").len();
+        assert_eq!(last_mode(&f, len), Ok(None));
+        assert!(last_mode(&f, len + 1).is_err());
+        // more than a chunk after `from`, a mode line before it and one after it: the one after, the read stopped at `from` with a carry
+        let big = [mode("plan"), mode("default"), "x".repeat(3 << 20)].join("\n") + "\n";
+        let at = (mode("plan").len() + 1) as u64;
+        std::fs::write(&f, &big).expect("write");
+        assert_eq!(last_mode(&f, at), Ok(Some("default".to_owned())));
+        let big = [mode("plan"), "x".repeat(3 << 20)].join("\n") + "\n";
+        std::fs::write(&f, &big).expect("write");
+        assert_eq!(last_mode(&f, at), Ok(None));
         std::fs::remove_dir_all(&root).expect("clean");
     }
 
