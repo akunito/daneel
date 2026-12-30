@@ -2828,6 +2828,10 @@ mod tests {
         );
         assert_eq!(input_of("❯\u{a0}\n"), Input::Unknown);
         assert_eq!(input_of("nothing of Claude here\n"), Input::Unknown);
+        // a turn that runs (measured on 2.1.354, a lab Claude waiting for its background agent): an empty box and the mode line, as when it
+        // is idle, but `esc to interrupt` in the footer; a Stop another hook blocks goes on so, with its record written and the pane done
+        let turn = "✻ Waiting for 1 background agent to finish\n● Agent \"probe sub\" finished · 8s\n✶ Galloping…\n  ⎿  Tip: Set COLORTERM=truecolor for richer colors\n❯\u{a0} \n  ⏸ manual mode on · /tasks to see subagents · esc to interrupt\n";
+        assert_ne!(input_of(turn), Input::Free);
     }
 
     #[test]
