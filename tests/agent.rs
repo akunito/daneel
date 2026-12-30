@@ -7178,10 +7178,10 @@ exec sleep 600
     );
     // the check taken out: every call is the pane's (the rows above can tell)
     let text = std::fs::read_to_string(AGENT).expect("agent");
-    let from = "\tif ph_nested; then exit 0; fi\n";
+    let from = "ph_nested() {\n";
     assert_eq!(text.matches(from).count(), 1, "the mutant's line");
     let mutant = root.join("agent-nonest");
-    std::fs::write(&mutant, text.replace(from, "")).expect("write");
+    std::fs::write(&mutant, text.replace(from, "ph_nested() {\n\treturn 1\n")).expect("write");
     assert!(rows(&mutant).iter().all(|r| r.1));
 }
 

@@ -2516,11 +2516,52 @@ unrename_on() {
 # that file does not list is never told. Fails open and quiet: no tmux, no pane, an option or file it cannot read, no jq, a slow server (2 s
 # a call): exit 0 and nothing printed, the prompt passes. Only a pane known to hold (`!NAME` for this session) refuses, and then only the
 # two marked kinds and what no key of a person came before (key age over 2 s: measured, a typed prompt's is 0.1 to 1.0 s, through an outer
-# server's client too, send-keys' 5.8 s and more, a notification's 8.9 s and more).
+# server's client too, send-keys' 5.8 s and more, a notification's 8.9 s and more), unless that key came after the last prompt that passed
+# (`@daneel_passed`, whole seconds, so strictly later: a message queued while a turn ran, a hook that ran late; a key before that prompt was
+# its own). A refused prompt has no turn, while the state hook beside this one may have set the pane busy, or does after it: its state goes
+# back to what it was (busy read: idle) at once and at a second look 2 s later, unless a turn runs (the prompt before has no record of its
+# end) or a newer prompt came (`@daneel_prompt` is no longer the held one, `SESSION PROMPT_ID held`, which no record matches).
+# A nested agent's call (a `claude -p` a tool of the pane's agent started: the pane's TMUX_PANE and the person's hooks) is not the pane's
+# and touches nothing: the state hook's rule (integrations/claude-code/daneel-state), one shape for both, in ph_nested.
 # A Stop's record on its pane, `@daneel_stop` = `1 EPOCH SESSION PROMPT_ID MODEL EFFORT MODE BACKGROUND CRONS WINDOW` (restart in place reads
 # it: what a resume does not keep, and what must not be running), from the payload's own fields only, checked in jq (measured on 2.1.354:
 # Stop has model, effort.level, permission_mode, background_tasks, session_crons, context_window). One field missing or not as it must be: no
 # record at all (the reader then refuses), never a guess. Without jq there are no fields: no record.
+# ph_nested: whether this hook runs for an agent nested in the pane's (ph_ppid, the pane's process). Measured (a lab pane with fake agents,
+# 30 Dec; Claude Code 2.1.354's own tool shell: a session of its own, no tty): an agent process with no tty below another in ANOTHER session,
+# with no bwrap between, on the way from this hook up to the pane's process; a tool's `sh -c` execs its command, so no shell need be between
+# them. A wrapper keeps one session; one through script, sudo (use_pty) or systemd-run --pty gives its agent a session of its own with a tty;
+# one that sandboxes (bwrap --new-session) has bwrap between. Not told, and so the pane's own as before: a pid namespace or no /proc (macOS),
+# a nested agent whose tool shell exited (a subreaper's then), where the way never reaches the pane's process.
+# shellcheck disable=SC2329 # prompt_hook_verb runs it
+ph_nested() {
+	pn_p=$$ pn_sid='' pn_tty='' pn_bw='' pn_hit=''
+	while [ "$pn_p" -gt 1 ] 2>/dev/null; do
+		# 2> first: the redirections go left to right, and a missing file would be said before it
+		IFS= read -r pn_st 2>/dev/null <"/proc/$pn_p/stat" || return 1
+		pn_c=${pn_st#*\(}
+		pn_c=${pn_c%\)*}
+		# after the name: state, parent, group, session, tty (0: none)
+		set -f
+		# shellcheck disable=SC2086 # split on purpose
+		set -- ${pn_st##*) }
+		set +f
+		case $pn_c in
+		claude | .claude-wrapped | opencode | .opencode-wrapp*)
+			[ -n "$pn_sid" ] && [ "$pn_tty" = 0 ] && [ "$4" != "$pn_sid" ] && [ -z "$pn_bw" ] && pn_hit=1
+			pn_sid=$4 pn_tty=$5 pn_bw=''
+			;;
+		bwrap) pn_bw=1 ;;
+		esac
+		if [ "$pn_p" = "$ph_ppid" ]; then
+			[ -n "$pn_hit" ]
+			return
+		fi
+		pn_p=$2
+	done
+	return 1
+}
+
 # shellcheck disable=SC2329 # prompt_hook_verb runs it
 stop_record() {
 	if [ "$ph_stop" = - ]; then
@@ -2603,6 +2644,11 @@ prompt_hook_verb() {
 		[ "$ph_event" != Stop ] || tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_stop >/dev/null
 		exit 0
 	fi
+	# a nested agent's start or Stop is not the pane's (its prompts: below, from the read they need anyway)
+	case $ph_event in SessionStart | Stop) if [ -r "/proc/$$/stat" ]; then
+		ph_ppid=$(tq_quiet -N -S "$ph_sock" display-message -p -t "$ph_pane" '#{pane_pid}') || exit 0
+		if ph_nested; then exit 0; fi
+	fi ;; esac
 	if [ "$ph_event" = SessionStart ]; then
 		# a fresh conversation in this pane is told its roles again, and has no turn's record yet
 		case $ph_source in startup | clear) tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_roles_told \; \
@@ -2614,29 +2660,37 @@ prompt_hook_verb() {
 		exit 0
 	fi
 	[ "$ph_event" = UserPromptSubmit ] || exit 0
-	# the session and the prompt's id, so that a turn's record can be told from one of before or of another conversation (restart in place
-	# takes a record only where its session, this one's and @claude_session agree and its prompt is the last): a held prompt too, which has
-	# no turn and so leaves the record of before stale
-	if [ "$ph_pid" != - ]; then
-		tq_quiet -N -S "$ph_sock" set-option -p -t "$ph_pane" @daneel_prompt "$ph_session $ph_pid" >/dev/null
-	else
-		tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_prompt >/dev/null
-	fi
 	ph_now=$(date +%s)
 	# a control character in either value becomes `%`, which the reading below refuses (an empty entry): all or nothing, as the client's
 	ctl=$(printf '[\001-\037\177]')
 	ph_r=$(tq_quiet -N -u -S "$ph_sock" display-message -p -t "$ph_pane" "v#{s/$ctl/%/:@daneel_roles}$US#{s/$ctl/%/:@daneel_roles_told}" \; \
+		display-message -p -t "$ph_pane" "w#{pane_pid}$US#{s/$ctl/%/:@claude}$US#{s/$ctl/%/:@daneel_prompt}$US#{s/$ctl/%/:@daneel_stop}$US#{s/$ctl/%/:@daneel_passed}" \; \
 		list-clients -F "c#{pane_id} #{client_readonly} #{client_activity}") || exit 0
 	ph_line=${ph_r%%"$NL"*}
 	case $ph_line in v*) ;; *) exit 0 ;; esac
 	ph_line=${ph_line#v}
 	ph_val=${ph_line%%"$US"*}
 	ph_told=${ph_line#*"$US"}
+	ph_rest=${ph_r#*"$NL"}
+	[ "$ph_rest" != "$ph_r" ] || ph_rest=
+	ph_w=${ph_rest%%"$NL"*}
+	case $ph_w in w*) ;; *) exit 0 ;; esac
+	ph_w=${ph_w#w}
+	ph_ppid=${ph_w%%"$US"*}
+	ph_w=${ph_w#*"$US"}
+	if ph_nested; then exit 0; fi
+	# the pane's state, its prompt and record of before, the last prompt that passed (`SESSION EPOCH`): what a refusal needs
+	ph_cur=${ph_w%%"$US"*}
+	ph_w=${ph_w#*"$US"}
+	ph_oprompt=${ph_w%%"$US"*}
+	ph_w=${ph_w#*"$US"}
+	ph_ostop=${ph_w%%"$US"*}
+	ph_pass_at=${ph_w#*"$US"}
+	case $ph_pass_at in "$ph_session "*) ph_pass_at=${ph_pass_at#"$ph_session "} ;; *) ph_pass_at= ;; esac
+	case $ph_pass_at in *[!0-9]*) ph_pass_at= ;; esac
 	# the newest key of a client that can type and whose active pane is this one (none: no person typed into it through tmux); a client of
 	# another window of the session, a read-only one (View only, Peek) does not count
 	ph_key=
-	ph_rest=${ph_r#*"$NL"}
-	[ "$ph_rest" != "$ph_r" ] || ph_rest=
 	set -f
 	ph_ifs=$IFS
 	IFS=$NL
@@ -2710,11 +2764,53 @@ prompt_hook_verb() {
 		;;
 	*) ph_texts= ;;
 	esac
+	ph_refuse=
+	ph_kind=other
 	if [ -n "$ph_hold" ]; then
-		ph_kind=other
 		case $ph_text in '"<task-notification>'*) ph_kind=task ;; '"<cross-session-message'*) ph_kind=peer ;; esac
 		ph_refuse=1
-		if [ "$ph_kind" = other ] && [ -n "$ph_key" ] && [ $((ph_now - ph_key)) -le 2 ]; then ph_refuse=; fi
+		if [ "$ph_kind" = other ] && [ -n "$ph_key" ]; then
+			if [ $((ph_now - ph_key)) -le 2 ] || { [ -n "$ph_pass_at" ] && [ "$ph_key" -gt "$ph_pass_at" ]; }; then ph_refuse=; fi
+		fi
+	fi
+	# the session and the prompt's id, so that a turn's record can be told from one of before or of another conversation (restart in place
+	# takes a record only where its session, this one's and @claude_session agree and its prompt is the last): a held prompt too, marked
+	# so, which has no turn and so leaves the record of before stale
+	if [ -z "$ph_refuse" ]; then
+		if [ "$ph_pid" != - ]; then
+			tq_quiet -N -S "$ph_sock" set-option -p -t "$ph_pane" @daneel_prompt "$ph_session $ph_pid" \; \
+				set-option -p -t "$ph_pane" @daneel_passed "$ph_session $ph_now" >/dev/null
+		else
+			tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_prompt \; \
+				set-option -p -t "$ph_pane" @daneel_passed "$ph_session $ph_now" >/dev/null
+		fi
+	else
+		# a turn runs where the prompt before (this conversation's, not held) has no record of its end: `1 EPOCH SESSION PROMPT_ID …`
+		ph_running=
+		case $ph_oprompt in
+		*" held" | '') ;;
+		"$ph_session "*) case $ph_ostop in "1 "*" $ph_session ${ph_oprompt#"$ph_session "} "*) ;; *) ph_running=1 ;; esac ;;
+		esac
+		ph_back=idle
+		case $ph_cur in busy | ask | '' | *[!a-z]*) ;; *) [ ${#ph_cur} -gt 16 ] || ph_back=$ph_cur ;; esac
+		ph_mark="$ph_session $ph_pid held"
+		if [ -n "$ph_running" ]; then
+			tq_quiet -N -S "$ph_sock" set-option -p -t "$ph_pane" @daneel_prompt "$ph_mark" >/dev/null
+		else
+			# every word here is checked above (a session, a prompt's id, a state of a-z), none can reach a format or a command as more
+			tq_quiet -N -S "$ph_sock" set-option -p -t "$ph_pane" @daneel_prompt "$ph_mark" \; \
+				set-option -p -t "$ph_pane" @daneel_refused "$ph_session $ph_pid" \; \
+				if-shell -F -t "$ph_pane" '#{==:#{@claude},busy}' "set-option -p -t $ph_pane @claude $ph_back" >/dev/null
+			# the second look, after a state hook that writes late; the hook's own exit is not held up (its output and input are not this one's)
+			(
+				sleep 2
+				tq_quiet -N -S "$ph_sock" if-shell -F -t "$ph_pane" "#{&&:#{==:#{@claude},busy},#{==:#{@daneel_prompt},$ph_mark}}" \
+					"set-option -p -t $ph_pane @claude $ph_back" \; \
+					if-shell -F -t "$ph_pane" "#{==:#{@daneel_refused},$ph_session $ph_pid}" "set-option -pu -t $ph_pane @daneel_refused" >/dev/null
+			) </dev/null >/dev/null 2>&1 4<&- &
+		fi
+	fi
+	if [ -n "$ph_hold" ]; then
 		if [ -n "$ph_refuse" ]; then
 			# kept for the person (daneel role held): the first 2000 characters, at most 50, oldest out, this user's only
 			# without jq the payload as it came (one line of JSON; the reader takes its prompt), its first 40000 bytes: 50 of them stay under the

@@ -247,6 +247,12 @@ fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
         (Some(1), Some(0)),
         "{v}"
     );
+    // a prompt a hold refused had no turn: none either
+    set(&pane, "@daneel_prompt", "s-1 p-1 held");
+    let (v, text) = both(&l, &["doctor"], None);
+    assert_eq!(line(&text), None, "{text}");
+    assert_eq!(int(&v, "turned"), Some(0), "{v}");
+    unset("@daneel_prompt");
     // a turn ended (done), and nothing of the hook on the pane
     set(&pane, "@claude", "done");
     let (v, text) = both(&l, &["doctor"], None);

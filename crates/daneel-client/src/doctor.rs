@@ -532,7 +532,8 @@ fn prompt_hook(config: &Config) -> (Option<String>, Value) {
         let own = p.stop.split(' ').count() == 10
             && words.next() == Some("1")
             && words.nth(1) == Some(p.session.as_str());
-        let prompt = !p.prompt.is_empty();
+        // a prompt a hold refused (`SESSION ID held`) had no turn
+        let prompt = !p.prompt.is_empty() && !p.prompt.ends_with(" held");
         turned += i64::from(prompt || own || p.state == "done");
         with_prompt += i64::from(prompt);
         with_stop += i64::from(own);
