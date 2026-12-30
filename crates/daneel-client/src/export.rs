@@ -653,7 +653,7 @@ const JOIN_MAX: usize = 8192;
 /// no end mark, as far as such rows go. A row of a key: no blank once that prefix (its digits free: line numbers, timestamps) and the
 /// blanks at its edges are off; a run of 16 base64 bytes or more (a string literal of a key, `"MIIE…\n" +`); a header field (`Proc-Type:
 /// …`); an empty one; or one that goes on from a full row taken (`width`: a field that a row break cut); and up to two rows between
-/// such rows. The row of the header and that of
+/// such rows. Another private key's header inside a key starts the net again with its own prefix. The row of the header and that of
 /// the end mark are taken too when base64 stands beside the mark or the row is full (a key on one line, `-----BEGIN…\nMIIE…`). A row
 /// too many taken is fine. `in_key`: the text starts at a cut, maybe inside a key. The byte ranges taken, rows and the newlines between,
 /// in order.
@@ -701,7 +701,8 @@ fn key_rows(body: &[u8], in_key: bool, width: usize) -> Vec<(usize, usize)> {
         plain.clear();
         text_of(&body[at..end], &mut plain);
         win.extend_from_slice(&plain);
-        let was_in = matches!(state, Net::In(_));
+        // a key's header ended on this row
+        let mut fresh = false;
         state = match state {
             Net::In(prefix) => {
                 if let Some(e) = find_mark(&win, b"end") {
@@ -720,6 +721,31 @@ fn key_rows(body: &[u8], in_key: bool, width: usize) -> Vec<(usize, usize)> {
                         take(&mut taken, at, end);
                     }
                     next
+                } else if let Some(n) = (may || prev_may)
+                    .then(|| opened(&win, before, &prev, 0))
+                    .filter(|n| !matches!(n, Net::Out))
+                {
+                    // a header, or a mark of PuTTY's, inside a key: the key before may have ended with no end mark the net knows (a header
+                    // alone that grep found, a PuTTY key, a key cut short), and the next one has its own prefix (audit: the net held the
+                    // header, kept the old prefix and let the key behind another prefix out). The row is first what it was for the key
+                    // before (a cut key's last piece glued to the header), and a header that is no private key's goes back to that key (a
+                    // certificate of another service between its rows, cut by a row break)
+                    if after_taken || key_row(&plain, &prefix) {
+                        for (s, e) in held.drain(..) {
+                            take(&mut taken, s, e);
+                        }
+                        take(&mut taken, at, end);
+                        goes_on_taken = full;
+                    } else {
+                        held.clear();
+                    }
+                    match n {
+                        Net::Header(text, p, _) => Net::Header(text, p, Some(prefix)),
+                        n => {
+                            fresh = true;
+                            n
+                        }
+                    }
                 } else if after_taken || key_row(&plain, &prefix) {
                     for (s, e) in held.drain(..) {
                         take(&mut taken, s, e);
@@ -738,14 +764,28 @@ fn key_rows(body: &[u8], in_key: bool, width: usize) -> Vec<(usize, usize)> {
                     opened(&win, before, &prev, 0)
                 }
             }
-            Net::Header(mut text, prefix) => {
+            Net::Header(mut text, prefix, back) => {
+                // a header found inside a key is still read in that key: its rows go on being taken while the header is (re-audit: a line
+                // that only looks like a header's start, `----- begin nightly backup`, never closes, and the key's rows read meanwhile went out)
+                if let Some(b) = &back
+                    && (after_taken || key_row(&plain, b))
+                {
+                    take(&mut taken, at, end);
+                    goes_on_taken = full;
+                }
                 text.extend_from_slice(&plain);
-                header(text, prefix)
+                let (n, private) = header(text, prefix, back);
+                fresh = private;
+                n
             }
-            Net::Out => opened(&win, before, &prev, 0),
+            Net::Out => {
+                let n = opened(&win, before, &prev, 0);
+                fresh = matches!(n, Net::In(_));
+                n
+            }
         };
         // a header done on this row: the row too when base64 stands beside it or the row is full (a key on one line)
-        if !was_in && matches!(state, Net::In(_)) && (full || b64_run(&plain, 16)) {
+        if fresh && (full || b64_run(&plain, 16)) {
             take(&mut taken, at, end);
             goes_on_taken = full;
         }
@@ -770,11 +810,11 @@ fn b64_run(text: &[u8], n: usize) -> bool {
     false
 }
 
-/// Where the net is: outside a key; in a header that a row break may have cut (its text so far, the prefix of the row it began in); inside a key
-/// (that prefix).
+/// Where the net is: outside a key; in a header that a row break may have cut (its text so far, the prefix of the row it began in, the prefix
+/// of the key it began inside); inside a key (that prefix).
 enum Net {
     Out,
-    Header(Vec<u8>, Vec<u8>),
+    Header(Vec<u8>, Vec<u8>, Option<Vec<u8>>),
     In(Vec<u8>),
 }
 
@@ -787,26 +827,34 @@ fn opened(win: &[u8], before: usize, prev: &[u8], from: usize) -> Net {
         return Net::In(prefix_of(win, before, from + p, prev));
     }
     match find_mark(w, b"begin") {
-        Some(p) => header(w[p..].to_vec(), prefix_of(win, before, from + p, prev)),
+        Some(p) => {
+            header(
+                w[p..].to_vec(),
+                prefix_of(win, before, from + p, prev),
+                None,
+            )
+            .0
+        }
         None => Net::Out,
     }
 }
 
-/// A header's text from its dashes: done at its closing dashes (or past a header's length), and a private key's when it says so; else read on.
-fn header(text: Vec<u8>, prefix: Vec<u8>) -> Net {
+/// A header's text from its dashes: done at its closing dashes (or past a header's length), and a private key's when it says so (true); else
+/// read on. `back`: the prefix of the key it was found in, which one that is no private key's goes back to.
+fn header(text: Vec<u8>, prefix: Vec<u8>, back: Option<Vec<u8>>) -> (Net, bool) {
     // the dashes and the word after them, then the closing dashes
     let word = text.iter().position(|&c| c != b'-').unwrap_or(text.len());
     let closed = text[word..].windows(4).any(|w| w == b"----");
     if !closed && text.len() < 160 {
-        return Net::Header(text, prefix);
+        return (Net::Header(text, prefix, back), false);
     }
     if ["private", "openssh", "encrypted"]
         .iter()
         .any(|w| find_ci(&text, w.as_bytes()).is_some())
     {
-        Net::In(prefix)
+        (Net::In(prefix), true)
     } else {
-        Net::Out
+        (back.map_or(Net::Out, Net::In), false)
     }
 }
 
@@ -869,7 +917,10 @@ fn without_prefix<'r>(row: &'r [u8], prefix: &[u8]) -> Option<&'r [u8]> {
                 return None;
             }
             j += k;
-        } else if row.get(j) == Some(&prefix[i]) {
+        } else if row.get(j) == Some(&prefix[i]) || (prefix[i] == b':' && row.get(j) == Some(&b'-'))
+        {
+            // grep's `:` after a file name on the row it matched is `-` on the rows of context: `app.log:api-1  |`, then `app.log-api-1  |`
+            // (release run of 300 000: an encrypted key's header fields behind it, cut by the width, ended the net, and the key went out)
             i += 1;
             j += 1;
         } else {
@@ -1861,7 +1912,7 @@ mod tests {
                 }
             };
             let width = 20 + rnd(s, 201) as usize;
-            let pre = rnd(s, 6);
+            let pre = rnd(s, 7);
             let prefixed: Vec<String> = match pre {
                 0 => key,
                 1 => key
@@ -1882,6 +1933,13 @@ mod tests {
                     })
                     .collect(),
                 3 => key.iter().map(|l| format!("  {l}")).collect(),
+                // grep over a compose log: its prefix holds grep's `:` (`-` after the first row) and the log's own `|`; the net needs the
+                // prefix's exact bytes, and a piece of a body row behind it with too little base64 is held, then taken by the base64 after it
+                6 => key
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| format!("app.log{}api-1  | {l}", if i == 0 { ':' } else { '-' }))
+                    .collect(),
                 // line numbers that grow a digit
                 4 => key
                     .iter()
@@ -1911,6 +1969,38 @@ mod tests {
             let mut text = Vec::new();
             if rnd(s, 2) == 0 {
                 text.push(b64(s, width).replace('/', "x"));
+            }
+            // a key before this one that may leave the net inside a key (backlog): a one-line key whose end is far from its row's end (a
+            // service account's JSON), a PuTTY key, a header alone (grep's hit); then none, one or two plain rows
+            let mut secret = secret;
+            let lead = rnd(s, 4);
+            match lead {
+                1 => {
+                    let b = b64(s, 64);
+                    text.push(format!(
+                        "{{\"type\": \"service_account\", \"private_key\": \"-----BEGIN {PK}\\n{b}\\n-----END PRIVATE KEY-----\\n\", \"client_email\": \"robot\", \"client_id\": \"1234567890\"}}"
+                    ));
+                    secret.push(b);
+                }
+                2 => {
+                    let b = b64(s, 64);
+                    text.extend([
+                        "PuTTY-User-Key-File-3: ssh-ed25519".to_owned(),
+                        "Encryption: none".into(),
+                        "Comment: eddsa-key-lead".into(),
+                        "Public-Lines: 1".into(),
+                        b64(s, 64),
+                        "Private-Lines: 1".into(),
+                        b.clone(),
+                        format!("Private-MAC: {}", "0123456789abcdef".repeat(4)),
+                    ]);
+                    secret.push(b);
+                }
+                3 => text.push(format!("a.pem:1:-----BEGIN RSA {PK}")),
+                _ => {}
+            }
+            for _ in 0..if lead > 0 { rnd(s, 3) } else { 0 } {
+                text.push("$ ls -l keys".to_owned());
             }
             text.push("$ cat it".to_owned());
             text.extend(prefixed);
@@ -1950,7 +2040,7 @@ mod tests {
                 .find(|w| seen.contains(w) && !shown.contains(w))
             {
                 bad.push(format!(
-                    "case {case}, kind {kind}, prefix {pre}, width {width}, {format:?}: the net showed what the redactor hid: {}",
+                    "case {case}, kind {kind}, prefix {pre}, lead {lead}, width {width}, {format:?}: the net showed what the redactor hid: {}",
                     String::from_utf8_lossy(w)
                 ));
             }
@@ -1960,7 +2050,7 @@ mod tests {
                 .find(|w| seen.contains(w))
             {
                 bad.push(format!(
-                    "case {case}, kind {kind}, prefix {pre}, width {width}, {format:?}: {}",
+                    "case {case}, kind {kind}, prefix {pre}, lead {lead}, width {width}, {format:?}: {}",
                     String::from_utf8_lossy(piece)
                 ));
             }
@@ -2069,6 +2159,67 @@ mod tests {
                 "the second key went out ({format:?}): {got}"
             );
         }
+        // the restart at a header inside a key (audit of it): a certificate's header of another service between a key's rows is no reason to
+        // leave the key, wherever the row break falls in it; and a key cut short (no end mark, no newline at its file's end) glued to the
+        // next one's header: the row of both is the first key's too
+        let cert = format!(
+            "api-1  | -----BEGIN RSA {PK}\napi-1  | {0}\napi-1  | {1}\nweb-1  | -----BEGIN CERTIFICATE-----\n{2}api-1  | -----END RSA PRIVATE KEY-----\n",
+            body[0],
+            body[1],
+            body.iter()
+                .chain(body.iter())
+                .map(|b| format!("api-1  | {b}\n"))
+                .collect::<String>()
+        );
+        // and a line that only looks like a header's start, never closed, between its rows: what comes while it is read is the key's (re-audit)
+        let open = cert.replace("-----BEGIN CERTIFICATE-----", "----- begin nightly backup");
+        let cut = format!(
+            "-----BEGIN RSA {PK}\n{0}\n{1}\n{2}-----BEGIN RSA {PK}\n{0}\n{1}\n-----END RSA PRIVATE KEY-----\n",
+            body[0],
+            body[1],
+            &body[2][..40]
+        );
+        // an encrypted key behind grep's prefix over a compose log, whose `:` is `-` on the rows after the first: its header fields, cut by
+        // the width, are the key's only with the prefix off (release run of 300 000, seed 1798601313856994873: the whole key went out at 26)
+        let compose = format!(
+            "app.log:api-1  | -----BEGIN RSA {PK}\napp.log-api-1  | Proc-Type: 4,ENCRYPTED\napp.log-api-1  | DEK-Info: AES-128-CBC,{0}\napp.log-api-1  | \n{1}app.log-api-1  | -----END RSA PRIVATE KEY-----\n",
+            "0123456789ABCDEF".repeat(2),
+            body.iter()
+                .map(|b| format!("app.log-api-1  | {b}\n"))
+                .collect::<String>()
+        );
+        let mut out = Vec::new();
+        for width in 20..=80 {
+            for (what, text, secret) in [
+                (
+                    "an encrypted key behind a compose log's grep prefix",
+                    &compose,
+                    &body[2][..],
+                ),
+                ("a certificate's header inside a key", &cert, &body[2][..]),
+                ("a header's start that never closes", &open, &body[2][..]),
+                ("a key cut short, glued to a header", &cut, &body[2][..40]),
+            ] {
+                let got = render(
+                    rows(text, width).as_bytes(),
+                    Format::Txt,
+                    true,
+                    MAX,
+                    false,
+                    width,
+                )
+                .0;
+                let got = String::from_utf8_lossy(&got).replace('\n', "");
+                if secret
+                    .as_bytes()
+                    .windows(16)
+                    .any(|w| got.contains(std::str::from_utf8(w).expect("ASCII")))
+                {
+                    out.push(format!("{what} at {width}"));
+                }
+            }
+        }
+        assert!(out.is_empty(), "the key went out: {out:?}");
     }
 
     /// A stream of text as a pane of `width` shows it: full rows, each `width` bytes, the last as long as is left.
