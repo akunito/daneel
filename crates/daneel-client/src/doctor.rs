@@ -425,8 +425,14 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         ),
         None => {}
     }
+    let hook = prompt_hook(config);
+    if let Some(l) = &hook.0 {
+        text.push_str(l);
+        text.push('\n');
+    }
     let data = Value::object([
         ("hosts", Value::Array(checks)),
+        ("prompt_hook", hook.1),
         ("tmux_other", Value::Array(skewed)),
         ("tmux_menu_crash", Value::Array(crash)),
         (
@@ -447,6 +453,96 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     );
     r.failed = errors;
     Ok(r)
+}
+
+/// Claude Code's user settings (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`; a project's own settings are not
+/// looked at): whether a hook command runs the agent's `prompt-hook`, and whether one of those is Stop's. None: none does, or the file
+/// cannot be read (1 MiB at most).
+fn hook_wired() -> Option<bool> {
+    let dir = crate::usage::projects()?.parent()?.to_path_buf();
+    let f = std::fs::File::open(dir.join("settings.json")).ok()?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(f, 1 << 20), &mut bytes).ok()?;
+    let v = daneel_json::parse_bytes(&bytes).ok()?;
+    let runs = |entries: &Value| {
+        entries.as_array().is_some_and(|a| {
+            a.iter().any(|e| {
+                e.get("hooks").and_then(Value::as_array).is_some_and(|h| {
+                    h.iter().any(|c| {
+                        c.get("command")
+                            .and_then(Value::as_str)
+                            .is_some_and(|c| c.contains("daneel-agent prompt-hook"))
+                    })
+                })
+            })
+        })
+    };
+    let (mut any, mut stop) = (false, false);
+    for (event, entries) in v.get("hooks")?.as_object()? {
+        if runs(entries) {
+            any = true;
+            stop |= event == "Stop";
+        }
+    }
+    any.then_some(stop)
+}
+
+/// The prompt hook fails open without a word (it exits 0 where it finds no tmux or jq on the PATH Claude Code gives its hooks), and
+/// without a turn's record restart in place refuses every pane: where Claude Code's settings wire it and none of the idle Claude panes of
+/// this machine has a record, one line says so, by what the panes show. Its JSON: null where nothing wires it.
+fn prompt_hook(config: &Config) -> (Option<String>, Value) {
+    let Some(stop_wired) = hook_wired() else {
+        return (None, Value::Null);
+    };
+    let panes = daneel_transport::local_tmux(
+        config,
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{@claude}|#{@claude_session}|#{@daneel_prompt}|#{@daneel_stop}",
+        ],
+        Duration::from_secs(2),
+    );
+    let (mut idle, mut with_prompt, mut with_stop) = (0i64, 0i64, 0i64);
+    for l in panes.as_deref().unwrap_or("").lines() {
+        let mut f = l.splitn(4, '|');
+        let (Some(state), Some(session), Some(prompt), Some(stop)) =
+            (f.next(), f.next(), f.next(), f.next())
+        else {
+            continue;
+        };
+        if session.is_empty() || !matches!(state, "idle" | "done") {
+            continue;
+        }
+        idle += 1;
+        with_prompt += i64::from(!prompt.is_empty());
+        with_stop += i64::from(!stop.is_empty());
+    }
+    let data = Value::object([
+        ("stop_wired", Value::Bool(stop_wired)),
+        ("idle", Value::Int(idle)),
+        ("with_prompt", Value::Int(with_prompt)),
+        ("with_stop", Value::Int(with_stop)),
+    ]);
+    if panes.is_none() || idle == 0 || with_stop > 0 {
+        return (None, data);
+    }
+    let s = if idle == 1 { "" } else { "s" };
+    let line = if !stop_wired {
+        format!(
+            "warn  hook: Claude Code's settings wire daneel-agent prompt-hook, but not for Stop: no turn's record is written ({idle} idle Claude pane{s} here, none with one), and restart in place refuses every pane; wire it for UserPromptSubmit, SessionStart and Stop (docs/configuration.md)"
+        )
+    } else if with_prompt == 0 {
+        format!(
+            "warn  hook: Claude Code's settings wire daneel-agent prompt-hook, and none of the {idle} idle Claude pane{s} here has a turn's record, no prompt's either: the hook fails open without a word, most likely for want of tmux and jq on the PATH Claude Code gives its hooks; restart in place refuses every pane until it writes"
+        )
+    } else {
+        format!(
+            "warn  hook: Claude Code's settings wire daneel-agent prompt-hook, and its prompts are recorded, but none of the {idle} idle Claude pane{s} here has a turn's record: its Stop does not reach the pane (a Stop hook of its own that fails, or not the same command); restart in place refuses every pane until it writes"
+        )
+    };
+    (Some(line), data)
 }
 
 /// The PATH of `show-environment -g`'s lines, if it has one set.
