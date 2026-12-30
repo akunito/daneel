@@ -439,7 +439,7 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     };
     let lead = window(&l, "sleep 600");
     set(&l, &lead, "@claude_session", "c-lead");
-    // a person's shell pane, there before the service's first look
+    // a person's pane (a shell, here a sleep), there before the service's first look
     let shell = window(&l, "sleep 600");
     let target = window(&l, &screen(&l, ""));
     set(
@@ -697,7 +697,8 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     assert_eq!(rc, 0, "{text}");
     assert!(!stopf.exists());
     // typed in a pane (the re-audit's LOW 7): the lead's, an agent's (its conversation on it), as it is or with $TMUX dropped, refused; a
-    // shell's pane, a person's, taken
+    // person's pane taken, with $TMUX dropped too (the walk up the caller's processes finds that pane: a rule that refused every caller who
+    // names no pane would be red there)
     std::fs::write(
         &stopf,
         "1 host-c 2 4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d end\n",
@@ -709,12 +710,19 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
         assert_eq!(rc, 7, "{env}: {text}");
         assert!(stopf.exists(), "{env}");
     }
-    let (rc, text) = l.daneel_as(
-        By::Pane(&shell, own, false),
-        &["--json", "restart", "clear"],
-    );
-    assert_eq!(rc, 0, "{text}");
-    assert!(!stopf.exists());
+    for env in [own, "TMUX= TMUX_PANE="] {
+        std::fs::write(
+            &stopf,
+            "1 host-c 2 4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d end\n",
+        )
+        .expect("stop");
+        let (rc, text) = l.daneel_as(
+            By::Pane(&shell, env, false),
+            &["--json", "restart", "clear"],
+        );
+        assert_eq!(rc, 0, "{env}: {text}");
+        assert!(!stopf.exists(), "{env}");
+    }
     // each refusal, with its check, then put back
     set(&l, &target, "@claude", "busy");
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);

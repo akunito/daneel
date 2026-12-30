@@ -5673,8 +5673,10 @@ fn restart_pane_respawns_only_its_own_dead_pane() {
     );
     assert_eq!(opt(&busy, "@daneel_moving"), "");
     std::fs::remove_file(&out).expect("unrun");
-    // a person at the idle shell (the re-audit's LOW 7, end-agent's rule): a client of its window, a key lately, while it is the window's
-    // active pane: left (asked with `keep`: the mark stays for the next ask); with another pane of the window active, a key there: respawned
+    // a person at the idle shell (the re-audit's LOW 7, end-agent's rule): a client on its window, attached or typing lately, while it is the
+    // window's active pane: left (asked with `keep`: the mark stays for the next ask); with another pane of the window active: respawned.
+    // Driven here: the active-pane condition and the rule itself; its window, read-only and 60 s conditions are not (one client, on this
+    // window, writable, within seconds; tmux sets a client's activity when it attaches, read in its source, not measured)
     s.ok(&[
         "split-window",
         "-t",

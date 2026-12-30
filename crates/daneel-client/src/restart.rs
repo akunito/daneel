@@ -594,7 +594,8 @@ pub fn pane_said(line: &str) -> Option<PaneSaid> {
 /// The prompt box as a capture of the pane's screen shows it (measured on 2.1.354: typed text follows `❯` and a no-break space in the default
 /// colour; a dialog shows `enter to confirm` and `esc to …`; the free prompt's footer `? for shortcuts` or the mode line; a turn that runs
 /// shows the same empty box and mode line, with `esc to interrupt` in the footer below the box). No prompt suggestion appeared in the lab, so
-/// text there, whatever it is, is unsent text.
+/// text there, whatever it is, is unsent text (2.1.358 shows `Press up to edit queued messages` there with a queue, and `Send a message to
+/// try again` after an API error: read as text, refused, the safe side; a queue's screen is a turn first).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Free,
@@ -619,7 +620,7 @@ pub fn input_of(screen: &str) -> Input {
     // measured: about 62 columns at 2.1.354); then the 30 lines above the box for a spinner's line, a glyph, a blank and a `…` in what
     // follows (`✶ Galloping…` mid-turn, measured; `✻ Compacting conversation…`, a task list of its own between it and the box;
     // `✻ Crunched for 0s · done` and `✻ Waiting for …` after a turn have none): a cover for the screens no capture has (a build with the
-    // hint in the spinner line, a thinking phase), refused, which is the safe side
+    // hint in the spinner line), refused, which is the safe side; 2.1.358's screens in tests: `screens-2.1.358`
     let mut lines = screen.lines().rev();
     let mut below = Vec::new();
     let prompt = loop {
