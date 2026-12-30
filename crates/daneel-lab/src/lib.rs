@@ -602,6 +602,19 @@ impl Server {
         press_when(|a| self.ok(a), pane, when, &all)
     }
 
+    /// As `press_when`, once `ready` holds for the screen (`what` names that screen, for a failure): for a screen a text alone does not tell
+    /// from another, as a menu item that reaches all its rows, told from the same item followed by `  1 of 2`.
+    #[track_caller]
+    pub fn press_where(
+        &self,
+        pane: &str,
+        what: &str,
+        ready: impl Fn(&str) -> bool,
+        keys: &[&str],
+    ) -> String {
+        press_once(|a| self.ok(a), pane, what, ready, keys)
+    }
+
     /// Keys for a client whose screen `pane` shows, once no popup's frame is on it (and something is): the next key after a popup closed,
     /// which a popup still closing would take. Waiting for the popup's text to go is not enough (its program ends first), nor for something
     /// beside the popup. Pair it with `popup`, which asserts that the popup draws the frame waited for here.

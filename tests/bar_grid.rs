@@ -5335,10 +5335,24 @@ fn the_panels_mark_seen_over_this_machine_and_a_frozen_one() {
                 .any(|l| l.contains("✓ here") && l.contains("1 hjob"))
     };
     screen_once(&d.out, both_done);
+    // the item says what x does when it is pressed: "x   Mark seen  1 of 2" also holds "x   Mark seen", and x then left this machine's tab
+    // out once, the menu open over host-b's freeze at a load of 28 ("Marked seen: 0 of 1"). Mark seen reaches this machine's only while the
+    // service's last look at it answered and the panel's last read of the service did (choose.rs door_reaches; a failed read makes every
+    // host Unknown, model.rs), counted when x is handled. Both rows must still be chosen too: model.rs arrange drops a chosen row that has
+    // gone. An item that reaches none draws its why after the label, which this refuses as well
+    let seen_all = |t: &str| {
+        t.contains("2 selected")
+            && t.lines().any(|l| {
+                l.split_once("x   Mark seen").is_some_and(|(_, rest)| {
+                    rest.split('│').next().is_some_and(|r| r.trim().is_empty())
+                })
+            })
+    };
     d.out.press_when("lab:0", "1 hjob", &["Home", "C-a"]);
     d.out
         .press_when("lab:0", "2 selected · esc ends it", &["."]);
-    d.out.press_when("lab:0", "x   Mark seen", &["x"]);
+    d.out
+        .press_where("lab:0", "Mark seen of both", seen_all, &["x"]);
     d.shows("Marked seen: 2 tabs");
     assert_eq!((here(), there()), ("idle".to_owned(), "idle".to_owned()));
     // done again, as the panel shows it, then host-b's tmux stops answering
@@ -5350,9 +5364,10 @@ fn the_panels_mark_seen_over_this_machine_and_a_frozen_one() {
     d.out.press_when("lab:0", "1 hjob", &["Home", "C-a"]);
     d.out
         .press_when("lab:0", "2 selected · esc ends it", &["."]);
-    screen_once(&d.out, |t| t.contains("x   Mark seen"));
+    screen_once(&d.out, seen_all);
     let frozen = d.lab.h.freeze_tmux("host-b");
-    d.out.press_when("lab:0", "x   Mark seen", &["x"]);
+    d.out
+        .press_where("lab:0", "Mark seen of both", seen_all, &["x"]);
     d.shows("Marked seen: 1 of 2 · on host-b: no answer in time");
     assert_eq!(here(), "idle");
     frozen.resume();
