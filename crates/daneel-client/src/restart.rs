@@ -2881,6 +2881,10 @@ mod tests {
         let after = format!(
             "✻ Crunched for 0s · done 6:51 PM\n✻ Waiting for 1 background agent to finish\n{free}"
         );
+        // a spinner of several words, and a long task list between it and the box (the upgrade audit, 2)
+        let tasks: String = (1..=14).map(|i| format!("  ☐ task {i}\n")).collect();
+        let compacting = format!("✻ Compacting conversation…\n{tasks}{free}");
+        assert_eq!(input_of(&compacting), Input::Turn);
         assert_eq!(input_of(&after), Input::Free);
     }
 

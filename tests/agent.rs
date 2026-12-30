@@ -7484,10 +7484,16 @@ fn prompt_hook_gives_up_on_a_frozen_server() {
                 .success()
         );
     };
-    kill("-STOP");
-    let t = std::time::Instant::now();
-    let out = {
+    let opt = |o: &str| {
+        s.ok(&["show-options", "-pqv", "-t", &pane, o])
+            .trim_end()
+            .to_owned()
+    };
+    // the hook on the frozen server, then the thaw: its answer and how long it took
+    let frozen = |input: &str| {
         use std::io::Write;
+        kill("-STOP");
+        let t = std::time::Instant::now();
         let mut c = Command::new("sh")
             .arg(AGENT)
             .arg("prompt-hook")
@@ -7502,18 +7508,56 @@ fn prompt_hook_gives_up_on_a_frozen_server() {
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("spawn agent");
-        let _ = c.stdin.take().expect("stdin").write_all(task.as_bytes());
-        c.wait_with_output().expect("agent")
-    };
-    let took = t.elapsed();
-    kill("-CONT");
-    assert_eq!(
+        let _ = c.stdin.take().expect("stdin").write_all(input.as_bytes());
+        let out = c.wait_with_output().expect("agent");
+        let took = t.elapsed();
+        kill("-CONT");
         (
             out.status.code(),
-            String::from_utf8_lossy(&out.stdout).into_owned()
-        ),
-        (Some(0), String::new())
-    );
-    // one read killed at its 2 s and nothing after it (a second call there made it 4 s: the re-audit of prompt-hold, 2)
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            took,
+        )
+    };
+    // a prompt: the turn's record of before is no longer this prompt's, so the prompt of before goes (its unset, sent without waiting, is
+    // applied at the thaw: a killed client's command is in the socket already, measured by the upgrade audit with SIGSTOP and SIGCONT)
+    s.ok(&["set-option", "-p", "-t", &pane, "@daneel_prompt", "s-1 p-1"]);
+    let (rc, out, took) = frozen(&task);
+    assert_eq!((rc, out), (Some(0), String::new()));
+    // one read killed at its 2 s and nothing waited for after it (a second call there made it 4 s: the re-audit of prompt-hold, 2)
     assert!(took < std::time::Duration::from_millis(3500), "{took:?}");
+    until(
+        "the prompt of before unset at the thaw",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(50),
+        || {
+            let p = opt("@daneel_prompt");
+            if p.is_empty() { Ok(()) } else { Err(p) }
+        },
+    );
+    // a Stop whose read the frozen server kills: the record of before (a first Stop of the same prompt, say) goes, it is not this Stop's
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &pane,
+        "@daneel_stop",
+        "1 1798560000 s-1 p-1 claude-opus-5-6 low default 0 0 200000",
+    ]);
+    let stop = r#"{"session_id":"s-1","transcript_path":"/x/t.jsonl","cwd":"/x","prompt_id":"p-1","hook_event_name":"Stop","permission_mode":"default","effort":{"level":"low"},"model":"claude-opus-5-6","background_tasks":[{"id":"b1"}],"session_crons":[],"context_window":{"context_window_size":200000}}"#;
+    let (rc, out, took) = frozen(stop);
+    assert_eq!((rc, out), (Some(0), String::new()));
+    assert!(took < std::time::Duration::from_millis(3500), "{took:?}");
+    until(
+        "the record of before unset at the thaw",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(50),
+        || {
+            let r = opt("@daneel_stop");
+            if r.contains(" s-1 p-1 ") && r.contains(" 0 0 ") {
+                Err(r)
+            } else {
+                Ok(())
+            }
+        },
+    );
 }
