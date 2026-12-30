@@ -52,6 +52,28 @@ fn in_one_of(dirs: [Option<PathBuf>; 3]) -> bool {
         .any(|d| d.join("systemd/user/daneel.service").exists())
 }
 
+/// Where systemd puts systemctl, after PATH: NixOS's system profile, then the usual places. `client reload` is run from the settings' popup,
+/// whose PATH is the tmux server's, which may not have it (doctor said so on a desk after an install). Linux only: on macOS client reload
+/// and doctor never ask for systemctl.
+pub(crate) const SYSTEMCTL_AT: [&str; 3] = ["/run/current-system/sw/bin", "/usr/bin", "/bin"];
+
+/// systemctl for `client reload`: the first on PATH, else in SYSTEMCTL_AT.
+pub fn systemctl() -> Option<PathBuf> {
+    systemctl_in(&std::env::var_os("PATH").unwrap_or_default(), &SYSTEMCTL_AT)
+}
+
+/// `systemctl` with this PATH and these places after it.
+pub(crate) fn systemctl_in(path: &std::ffi::OsStr, places: &[&str]) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
+        .chain(places.iter().map(PathBuf::from))
+        .map(|d| d.join("systemctl"))
+        .find(|p| {
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

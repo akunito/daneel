@@ -1132,7 +1132,9 @@ for t in $TMUXES; do
   # no saver: the stub's does not exist, and its failure is said on line 0 for 5 s (bar.nix `guarded`), over the tabs read below
   ti set -g @daneel_save ''
   ti rename-window -t main:0 one
-  for w in two three four five six seven eight nine ten eleven twelve; do ti new-window -d -t main -n "$w" /bin/sh; done
+  # two to five are views of host-b (own.rs VIEW_PANE goes by the start command, `daneel view HOST SERVER PANE`), the others shells
+  for w in two three four five; do ti new-window -d -t main -n "$w" "/bin/sh -c 'exec /bin/sh' daneel view host-b 1 1"; done
+  for w in six seven eight nine ten eleven twelve; do ti new-window -d -t main -n "$w" /bin/sh; done
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/o.conf"
   "$t" -S "$o" -f "$TMPDIR/o.conf" new-session -d -s lab -x 45 -y 10 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
   # what is on the screen of the inner tmux's client
@@ -1161,13 +1163,18 @@ for t in $TMUXES; do
   for w in 1 2 3 4; do ti set -w -t main:$w @daneel_host host-b; done
   ti set-environment -gh DANEEL_HIDDEN "␞$cpid host-b␞"; layout
   eq 8 lines || { echo "$t: hidden views still take room: $(lines) lines" >&2; exit 1; }
+  # a view's window that holds a pane of this machine too (a shell joined into it): drawn all the same, the agent of here and its ask with it
+  here=$(ti split-window -d -P -F '#{pane_id}' -t main:4 /bin/sh); layout
+  eq 9 lines || { echo "$t: a hidden machine's tab that holds a pane of here has no line: $(lines) lines" >&2; exit 1; }
+  redraw; await "the tab with a pane of here, shown" 5 on_screen five
+  ti kill-pane -t "$here"; layout
+  eq 8 lines || { echo "$t: the view hidden again took room: $(lines) lines" >&2; exit 1; }
   # the current tab is drawn all the same
   ti select-window -t main:2; layout
   eq 9 lines || { echo "$t: the current tab, hidden, has no line: $(lines)" >&2; exit 1; }
   redraw; await "the current tab, hidden" 5 on_screen three
   if on_screen 'four|five'; then echo "$t: hidden views are drawn:" >&2; screen >&2; exit 1; fi
   ti select-window -t main:0
-  # main:2 is no view here (its pane is a shell): shown, it was resized to the bar's status, and pane.nix's layout hook took the option off it
   ti set -w -t main:2 @daneel_host host-b
   # a second client of the session, which hides nothing: one layout serves both, so the views keep their room; hidden by both, not
   "$t" -S "$o" new-window -d -t lab "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"

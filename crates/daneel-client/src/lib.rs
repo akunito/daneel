@@ -86,7 +86,7 @@ pub use service::{
     review_now, role_caller, role_list_now, role_now, running, serve, snooze, snooze_why,
     status_line, toast as send_toast, told,
 };
-pub use start::{no_service, no_service_in, start};
+pub use start::{no_service, no_service_in, start, systemctl};
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};
 
 use daneel_core::config::{Config, Host};

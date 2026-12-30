@@ -4060,8 +4060,19 @@ impl Far {
                             || l.starts_with("DANEEL_SEL")
                     })
                     .collect();
+                // only the reveal's first frames of it seen (`Out of their group` of `Out of their groups: 1 tab`): what this cannot tell
+                // is whether the product failed or a busy machine's tmux took the last frame too late (a push waits 1 s, a toast lives 1.5 s);
+                // the late write of an earlier frame over the last one was made on purpose and does not happen (bar.rs
+                // a_stopped_bar_server_still_ends_with_the_whole_toast)
+                let start = text.char_indices().nth(4).map_or(text.len(), |(i, _)| i);
+                let partial = seen.borrow().iter().any(|s| s.contains(&text[..start]));
                 Err(format!(
-                    "{:?} {env:?}\n{}",
+                    "{}{:?} {env:?}\n{}",
+                    if partial {
+                        "only the reveal's first frames came: a busy machine or the product, this cannot tell which; "
+                    } else {
+                        ""
+                    },
                     seen.borrow(),
                     self.out.ok(&SEE)
                 ))

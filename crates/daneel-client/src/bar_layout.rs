@@ -159,6 +159,13 @@ pub fn read_args(nonce: &str) -> Vec<String> {
     }
     // whether its ask plate is the picture's to draw (bar.nix); the session of another machine a view shows (own.rs)
     window.push_str("\t#{E:@daneel_gasked}\t#{@daneel_target}");
+    // a pane in it that is no view of its machine (bar.nix hiddenTab): such a tab is never hidden with its host. Its panes are looked at
+    // only for a tab of a machine while a client hides one (audit: else every pane of every window, at each layout)
+    let _ = write!(
+        window,
+        "\t#{{?#{{&&:#{{@daneel_host}},#{{DANEEL_HIDDEN}}}},#{{P:#{{?{},,1}}}},}}",
+        crate::own::VIEW_PANE
+    );
     let mut session =
         s("S\t#{session_id}\t#{?session_grouped,#{session_group},}\t#{status}\t#{?#{@away},1,}");
     for o in SESSION_OPTIONS {
@@ -249,6 +256,8 @@ struct Window<'a> {
     asked: bool,
     /// `@daneel_target` of a view: `HOST/SERVER/PANE`.
     target: &'a str,
+    /// A pane in it that is no view of its machine (one of here, joined into it): not hidden with its host, as bar.nix hiddenTab.
+    here: bool,
 }
 
 #[derive(Default)]
@@ -421,6 +430,7 @@ fn parse<'a>(out: &'a str, nonce: &str, now: u64) -> Read<'a> {
                     now: fields(&mut f),
                     asked: f.next() == Some("1"),
                     target: f.next().unwrap_or(""),
+                    here: f.next().is_some_and(|h| !h.is_empty()),
                 });
             }
             _ => {}
@@ -684,6 +694,7 @@ fn plan_sized(
         let hidden = |w: &Window| {
             !w.host.is_empty()
                 && !w.active
+                && !w.here
                 && clients().all(|c| {
                     let mut records = read.hidden.split('␞');
                     records.any(|r| r.split_once(' ') == Some((c.key, w.host)))
@@ -1005,6 +1016,7 @@ fn plan_sized(
                         w.session == c.session
                             && !w.host.is_empty()
                             && !w.active
+                            && !w.here
                             && w.id.trim_start_matches('@').parse() == Ok(id)
                             && read
                                 .hidden
@@ -1858,7 +1870,8 @@ mod tests {
             for o in WINDOW_OPTIONS {
                 let _ = write!(out, "\t{}", of(&id, o));
             }
-            out.push('\n');
+            // not asked, no target; a pane of here in it, when the test says so
+            let _ = writeln!(out, "\t\t\t{}", of(&id, "here"));
         }
         for &(id, .., group) in windows {
             let _ = writeln!(out, "{NONCE}@{id}\n{group}");
@@ -2644,6 +2657,11 @@ mod tests {
         let out = read(120, ("off", "␞9.9 host-a␞"), &windows, &now);
         let w = written(&plan(&out, NONCE, &Looks::default()));
         assert_eq!(value(&w, "@1", "@daneel_gcol"), "31");
+        // a tab of that host that holds a pane of this machine (one joined into a view's window): drawn, its agent and ask with it
+        let here = [now[0], now[1], ("@1", "here", "1")];
+        let out = read(120, ("off", "␞7.8 host-a␞"), &windows, &here);
+        let w = written(&plan(&out, NONCE, &Looks::default()));
+        assert_eq!(value(&w, "@1", "@daneel_gcol"), "31");
     }
 
     /// Ten lines of one column, four shown: the current tab's line is brought into view as it becomes current, and the wheel's place stays
@@ -2894,7 +2912,15 @@ mod tests {
                             .iter()
                             .find(|(w, _)| format!("@{w}") == id)
                             .map_or("", |x| x.1);
-                        format!("{l}\t\t{t}\n")
+                        // `read` ends a W line with asked, target and here: the target is this one's
+                        let mut end = l.rsplitn(4, '\t');
+                        let (here, _, asked) = (end.next(), end.next(), end.next());
+                        format!(
+                            "{}\t{}\t{t}\t{}\n",
+                            end.next().unwrap_or(""),
+                            asked.unwrap_or(""),
+                            here.unwrap_or("")
+                        )
                     }
                     _ => format!("{l}\n"),
                 }

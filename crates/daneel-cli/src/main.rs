@@ -3053,8 +3053,10 @@ fn client_reload(a: &Args) -> Result<Output, Error> {
         .human(by_hand));
     }
     let start = std::time::Instant::now();
+    // not only on PATH: the settings' popup has the tmux server's, which may not have it
+    let program = daneel_client::systemctl().unwrap_or_else(|| "systemctl".into());
     let systemctl = |verb: &str, end: std::time::Duration| {
-        let mut cmd = std::process::Command::new("systemctl");
+        let mut cmd = std::process::Command::new(&program);
         cmd.args(["--user", verb, "daneel.service"])
             .env_clear()
             .env("XDG_RUNTIME_DIR", &runtime);

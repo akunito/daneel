@@ -454,12 +454,22 @@ fn server_path(env: &str) -> Option<&str> {
     env.lines().find_map(|l| l.strip_prefix("PATH="))
 }
 
-/// The programs that a click, a key or a popup starts by a bare name (each with the setting that names it), as of 29 Dec: ssh; tmux (every
-/// call to this machine's server); ps (whether a shared connection's master is ssh); date (an export's time); curl (the inbox); systemctl
-/// (the service's reload, Linux); the sync program. notify-send and busctl run in the service only, which has a PATH of its own (the Home
-/// Manager module's service.path). ssh and tmux are warned of always; the others only where this shell has them (one this machine does
+/// The programs that a click, a key or a popup starts by a bare name (each with the setting that names it), as of 30 Dec: ssh; tmux (every
+/// call to this machine's server); ps (whether a shared connection's master is ssh, a tab's Restart); date (an export's time, the menus'
+/// times: clock.rs); systemctl (the settings' Apply, Linux: found in the places systemd puts it too, start.rs SYSTEMCTL_AT); the sync
+/// program. curl, notify-send and busctl run in the service only, which has a PATH of its own (the Home Manager module's service.path). ssh and tmux are warned of always; the others only where this shell has them (one this machine does
 /// not have at all is not warned of). A session's own PATH (set-environment -t) is not looked at.
 fn path_gaps(config: &Config, server: &std::ffi::OsStr, here: &std::ffi::OsStr) -> Vec<String> {
+    path_gaps_with(config, server, here, &crate::start::SYSTEMCTL_AT)
+}
+
+/// `path_gaps` with these places for systemctl.
+fn path_gaps_with(
+    config: &Config,
+    server: &std::ffi::OsStr,
+    here: &std::ffi::OsStr,
+    systemctl_at: &[&str],
+) -> Vec<String> {
     let on = |path: &std::ffi::OsStr, name: &str| {
         use std::os::unix::fs::PermissionsExt;
         std::env::split_paths(path).any(|d| {
@@ -474,7 +484,6 @@ fn path_gaps(config: &Config, server: &std::ffi::OsStr, here: &std::ffi::OsStr) 
         (Some("tmux"), None, true),
         (Some("ps"), None, false),
         (Some("date"), None, false),
-        (Some("curl"), None, false),
         (
             cfg!(target_os = "linux").then_some("systemctl"),
             None,
@@ -487,7 +496,10 @@ fn path_gaps(config: &Config, server: &std::ffi::OsStr, here: &std::ffi::OsStr) 
         let Some(name) = name.filter(|n| !n.contains('/')) else {
             continue;
         };
-        if on(server, name) || !(needed || on(here, name)) {
+        if on(server, name)
+            || !(needed || on(here, name))
+            || (name == "systemctl" && crate::start::systemctl_in(server, systemctl_at).is_some())
+        {
             continue;
         }
         let to_do = match setting {
@@ -629,7 +641,7 @@ mod tests {
         let (server, shell) = (root.join("server"), root.join("shell"));
         for (d, names) in [
             (&server, &["tmux"][..]),
-            (&shell, &["ssh", "ps", "curl"][..]),
+            (&shell, &["ssh", "ps", "curl", "systemctl"][..]),
         ] {
             std::fs::create_dir_all(d).expect("mkdir");
             for n in names {
@@ -648,7 +660,9 @@ mod tests {
         };
         let plain = config("{}");
         let said = gaps(&plain, &server, &shell);
-        for name in ["ssh", "ps", "curl"] {
+        // curl only in the service, which has a PATH of its own: never said, even where this shell has it
+        assert!(!said.contains("curl"), "{said}");
+        for name in ["ssh", "ps"] {
             assert!(
                 said.contains(&format!(
                     "warn  path: {name} is not on the tmux server's PATH"
@@ -669,6 +683,24 @@ mod tests {
             said.contains("tmux is not") && !said.contains("ssh"),
             "{said}"
         );
+        // systemctl: said where it is in none of the places systemd puts it, not where one has it
+        if cfg!(target_os = "linux") {
+            let none =
+                path_gaps_with(&plain, server.as_os_str(), shell.as_os_str(), &[]).join("\n");
+            assert!(
+                none.contains("systemctl is not on the tmux server's PATH"),
+                "{none}"
+            );
+            let at = shell.to_str().expect("UTF-8");
+            let found =
+                path_gaps_with(&plain, server.as_os_str(), shell.as_os_str(), &[at]).join("\n");
+            assert!(!found.contains("systemctl"), "{found}");
+            assert_eq!(
+                crate::start::systemctl_in(server.as_os_str(), &[at]),
+                Some(shell.join("systemctl"))
+            );
+            assert_eq!(crate::start::systemctl_in(server.as_os_str(), &[]), None);
+        }
         // on the server's PATH: nothing
         assert_eq!(
             gaps(&plain, &shell, &shell),

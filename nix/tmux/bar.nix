@@ -349,8 +349,11 @@ let
   # is drawn all the same: a bar without the tab one looks at says nothing of where one is (audit D4e-2).
   # In an option, read with E: as @daneel_tab_state, and inside the tab's own branch (checks.tmux-bar's redraw, two runs each: none 7400 µs
   # on 3.7b and 3600 on 3.8a; written out in each line's formats 8200-8800 and 3800-4000; so 7900 and 3800). A tab of this machine never
-  # reaches the glob.
-  hiddenTab = "#{?#{@daneel_host},#{?window_active,0,#{?#{m:*␞#{client_pid}.#{client_created} #{@daneel_host}␞*,#{DANEEL_HIDDEN}},1,0}},0}";
+  # reaches the glob. A tab of that machine that holds a pane that is no view of it (one of here joined into the view's window: own.rs
+  # VIEW_PANE) is drawn: hiding the machine would hide this machine's agent and its ask with it. Its panes are looked at only once the glob
+  # says hidden, so no other tab pays for the loop. The layout learns of a pane joined or closed at its next run (line 0's, within about
+  # 1 s): until then such a tab may have no line, or a blank cell.
+  hiddenTab = "#{?#{@daneel_host},#{?window_active,0,#{?#{m:*␞#{client_pid}.#{client_created} #{@daneel_host}␞*,#{DANEEL_HIDDEN}},#{?#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},,1}},0,1},0}},0}";
   hidden = hover.tabHidden;
   # The grid. A status line shows the layout line in @daneel_l<k> (the layout's and the wheel's): a tab's pill where @daneel_gline is that, its
   # group's header or folded entry (@daneel_ghead, on the group's first tab) where @daneel_ghl is. Each thing drawn has one blank before it, and

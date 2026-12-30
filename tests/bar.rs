@@ -1739,6 +1739,78 @@ fn a_frozen_tmux_does_not_hold_a_stop() {
     assert!(took < Duration::from_secs(4), "{took:?}");
 }
 
+/// A toast whose reveal the bar's tmux could not take (its server stopped from before the toast to well past it, as a busy machine holds one)
+/// still ends whole once the server goes on, while the toast lives: no late write of an earlier frame stays over the last one. The audit's
+/// hypothesis for a driven test that saw only the reveal's second frame for a toast's whole life (a timed-out frame-2 write run after
+/// frame 3), made to happen on purpose.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "kill -STOP and -CONT of the lab's own server return at once"
+)]
+fn a_stopped_bar_server_still_ends_with_the_whole_toast() {
+    let Some(l) = Lab::bar("toastlate", POLL, true) else {
+        return;
+    };
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-g", "status-right-length", "200"],
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-g",
+            "status-right",
+            &format!("[{BAR_HOSTS}]"),
+        ],
+    );
+    let _service = l.service();
+    l.wait("both hosts", served);
+    let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
+    let signal = |s: &str| {
+        daneel_lab::assert_ok(
+            &std::process::Command::new("kill")
+                .args([s, pid.trim()])
+                .output()
+                .expect("kill"),
+        )
+    };
+    // the server goes on whatever happens below, a failure too
+    struct Cont(String);
+    impl Drop for Cont {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("kill")
+                .args(["-CONT", self.0.trim()])
+                .status();
+        }
+    }
+    signal("-STOP");
+    let cont = Cont(pid.clone());
+    l.set_state("host-a", "ask");
+    l.wait("host-a's ask, seen by the service", |v| {
+        state(v, "host-a") == Some("blocked")
+    });
+    // the reveal's three frames are due within 48 ms, and a push waits 1 s for tmux: held past both, then let go while the toast lives
+    std::thread::sleep(Duration::from_millis(300)); // sleep: the server stopped through the reveal, the time being made
+    drop(cont);
+    let whole = "asks · prefix a goes there";
+    let mut seen: Vec<String> = Vec::new();
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        let t =
+            l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_TOAST}"]);
+        if t.contains(whole) {
+            return;
+        }
+        if !t.trim().is_empty() && !seen.contains(&t) {
+            seen.push(t);
+        }
+        std::thread::sleep(Duration::from_millis(10)); // sleep: sampled, every value the bar takes is kept for the failure
+    }
+    panic!("the whole toast never came after the server went on: {seen:?}");
+}
+
 /// ANSWER d5e (2), board 47: an ask or error that is new is a toast on the hosts line, "· prefix a goes there", for each client that
 /// does not look at that pane: not the client whose window is this machine's pane, nor the one whose window is a view tab of another
 /// machine's pane (@daneel_target); notify.on leaves a kind out (and only that kind).
