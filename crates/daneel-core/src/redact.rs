@@ -52,11 +52,14 @@ pub struct Redactor {
     plain: Vec<u8>,
     at: Vec<u32>,
     spans: Vec<(u32, u32, &'static str)>,
+    /// The key blocks of a line, sorted and merged (`line_also`).
+    blocks: Vec<(u32, u32)>,
     pub found: Redactions,
 }
 
-const MARK_OPEN: &[u8] = "«redacted:".as_bytes();
-const MARK_CLOSE: &[u8] = "»".as_bytes();
+/// A redaction's mark is `«redacted:KIND»` (an export's cut keeps marks whole: export.rs cut_at).
+pub const MARK_OPEN: &[u8] = "«redacted:".as_bytes();
+pub const MARK_CLOSE: &[u8] = "»".as_bytes();
 
 /// A key block longer than this was not one (a PGP RSA-4096 private key is about 110 lines).
 const KEY_LINES: u32 = 1000;
@@ -1781,8 +1784,14 @@ impl Redactor {
             plain: Vec::new(),
             at: Vec::new(),
             spans: Vec::new(),
+            blocks: Vec::new(),
             found: Redactions::default(),
         }
+    }
+
+    /// Inside a key block: its next lines are taken as the key's as long as they look so (an export's net then adds no mark of its own).
+    pub fn in_key(&self) -> bool {
+        self.in_key.is_some()
     }
 
     /// The text starts at a cut, maybe inside a key block whose BEGIN was before it: its lines are taken as such until one is not.
@@ -1793,6 +1802,12 @@ impl Redactor {
 
     /// Appends the line, without what looks secret, to `out`. `false`: nothing of it is left (inside a private key), and it is not to be written.
     pub fn line(&mut self, line: &[u8], out: &mut Vec<u8>) -> bool {
+        self.line_also(line, out, &[])
+    }
+
+    /// `line`, and the byte ranges `also` of it hidden too, as a private key's (an export's net, which reads the same rows: export.rs
+    /// key_rows), joined with what the redactor finds: it reads the line as it is, so what it hides alone it still hides.
+    pub fn line_also(&mut self, line: &[u8], out: &mut Vec<u8>, also: &[(usize, usize)]) -> bool {
         if line.len() > u32::MAX as usize {
             out.extend_from_slice(MARK_OPEN);
             out.extend_from_slice(b"too_long");
@@ -1892,18 +1907,43 @@ impl Redactor {
             // Inside a key block nothing else is looked for: the string that holds it has no mark of its own for what it has after the END (`\\n`).
             // A value that starts before the block stays, and the block becomes a part of it.
             if fixed > 0 {
-                let (blocks, rest) = self.spans.split_at(fixed);
-                let mut kept: Vec<(u32, u32, &'static str)> = Vec::new();
-                for s in rest {
-                    if !blocks
-                        .iter()
-                        .any(|b| s.0 < b.1 && b.0 <= s.0 && s.1 <= b.1 + 4)
-                    {
-                        kept.push(*s);
+                // the blocks sorted by start, each end the largest so far, and each span's block by a binary search: the one with the largest
+                // end of those that start at or before it, which is what any() over every block found (every block against every span was
+                // quadratic on one long line, measured, release, a joined line of one-line keys and tokens: 57 ms at 1 MiB, 709 ms at 4 MiB;
+                // so 24 ms and 89 ms). Not merged: a merged end drops a span that ends past a block but within the merge (audit: `xyz` out)
+                self.blocks.clear();
+                self.blocks
+                    .extend(self.spans[..fixed].iter().map(|b| (b.0, b.1)));
+                self.blocks.sort_unstable();
+                for k in 1..self.blocks.len() {
+                    self.blocks[k].1 = self.blocks[k].1.max(self.blocks[k - 1].1);
+                }
+                let mut w = fixed;
+                for r in fixed..self.spans.len() {
+                    let s = self.spans[r];
+                    let k = self.blocks.partition_point(|b| b.0 <= s.0);
+                    let inside =
+                        k > 0 && s.0 < self.blocks[k - 1].1 && s.1 <= self.blocks[k - 1].1 + 4;
+                    if !inside {
+                        self.spans[w] = s;
+                        w += 1;
                     }
                 }
-                self.spans.truncate(fixed);
-                self.spans.extend_from_slice(&kept);
+                self.spans.truncate(w);
+            }
+            for &(s, e) in also {
+                let (s, e) = if raw {
+                    (s.min(line.len()), e.min(line.len()))
+                } else {
+                    // the text's indexes of those bytes (`at` holds each text byte's place in the line, in order)
+                    (
+                        self.at.partition_point(|&a| (a as usize) < s),
+                        self.at.partition_point(|&a| (a as usize) < e),
+                    )
+                };
+                if s < e {
+                    self.spans.push((s as u32, e as u32, "private_key"));
+                }
             }
             self.spans
                 .sort_unstable_by_key(|s| (s.0, std::cmp::Reverse(s.1)));
@@ -2722,6 +2762,19 @@ mod tests {
             assert_eq!(text(line), line, "{line}");
             assert_eq!(kinds(line), Vec::<&str>::new(), "{line}");
         }
+    }
+
+    /// Key blocks that overlap on one line (`----------` between an END and a glued BEGIN) hold a span as each alone did: one that ends a
+    /// few bytes past them is kept, so those bytes stay hidden (audit: blocks merged into one dropped it, and `xyz` went out).
+    #[test]
+    fn overlapping_key_blocks_keep_what_ends_past_them() {
+        let line = concat!(
+            "-----BEGIN RSA PRIVATE",
+            " KEY----- password: a b -----END RSA PRIVATE KEY----------BEGIN RSA PRIVATE",
+            " KEY-----MIIabc-----END RSA PRIVATE KEY-----xyz\n"
+        );
+        let (got, _) = run(Keep::Text, line);
+        assert_eq!(got, "«redacted:private_key»\n");
     }
 
     #[test]

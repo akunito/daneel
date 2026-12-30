@@ -1811,7 +1811,11 @@ pub fn export(config: &Config, format: &str, windows: &[&str]) -> Result<String,
         .ok_or_else(|| Error::new(Code::Usage, "bar-menu export txt|md|ansi WINDOW…"))?;
     let n = summed(&export_each(config, windows, format), &text::EXPORTED_SOME)?;
     let dir = crate::export::place_shown(config.open.export_dir.as_deref()).unwrap_or_default();
-    Ok(text::EXPORTED_TABS.fill(&[&n, &dir]).to_string())
+    let mut said = text::EXPORTED_TABS.fill(&[&n, &dir]).to_string();
+    if config.open.redact_export {
+        said.push_str(text::EXPORTED_READ.get());
+    }
+    Ok(said)
 }
 
 pub fn fold(config: &Config, members: &[&str], folded: bool) -> Result<(), Error> {

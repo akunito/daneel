@@ -2222,7 +2222,12 @@ impl Panel {
                 .and_then(|r| r.rsplit_once(" ("))
             {
                 Some((path, rest)) if columns(t) > w.saturating_sub(x) => {
-                    let room = w.saturating_sub(x + columns(SAVED_TO.get()) + columns(rest) + 2);
+                    // the file name at least, and what is said of it cut at the line's end: a long summary (a redacted export's "at best")
+                    // left the path no room at all, "saved to  (9003 lines, …"
+                    let name = path.rfind('/').map_or(path, |i| &path[i..]);
+                    let room = w
+                        .saturating_sub(x + columns(SAVED_TO.get()) + columns(rest) + 2)
+                        .max(columns(name) + 1);
                     let said = format!(
                         "{}{} ({rest}",
                         SAVED_TO.get(),

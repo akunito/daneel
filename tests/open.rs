@@ -3075,7 +3075,10 @@ fn copy_as_markdown_from_the_panel() {
     let head = &buffer[..buffer.len().min(400)];
     assert!(buffer.starts_with("# host\\-b 1 mine\n"), "{head}");
     assert!(
-        head.contains(", 1 redacted: api_key, the oldest lines left out."),
+        // and that the redaction is at best (export.rs summary)
+        head.contains(
+            ", 1 redacted: api_key, the oldest lines left out, redacted at best: read it before you share it."
+        ),
         "{head}"
     );
     assert!(

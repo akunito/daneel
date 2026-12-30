@@ -16,3 +16,5 @@ test:spanish_bar test the_bars_words_are_drawn_in_the_services_language
 measure:tmux-bar-timing by-hand
 script:scripts/check-mutants night-weekly
 test:cost_of_a_usage_read by-hand
+test:a_long_joined_line_of_keys_is_linear by-hand
+test:many_pieces_of_keys_at_any_width by-hand

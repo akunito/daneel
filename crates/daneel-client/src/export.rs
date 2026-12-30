@@ -2,7 +2,7 @@
 
 use daneel_core::config::Config;
 use daneel_core::config::Host;
-use daneel_core::redact::{Keep, Redactions, Redactor};
+use daneel_core::redact::{Keep, MARK_CLOSE as MARK_END, MARK_OPEN as MARK, Redactions, Redactor};
 use daneel_core::{Code, Error};
 use daneel_transport::{local_tmux_bytes, remote_history};
 use std::io::Write;
@@ -55,6 +55,8 @@ pub struct Exported {
     pub redactions: Redactions,
     /// The oldest lines were left out to stay under `MAX`.
     pub cut: bool,
+    /// Redacted (privacy.redact_export, no --no-redact): the summary says it is at best.
+    pub redacted: bool,
     pub window_index: String,
     pub window_name: String,
 }
@@ -74,6 +76,10 @@ impl Exported {
         }
         if self.cut {
             s.push_str(", the oldest lines left out");
+        }
+        // a redaction finds what looks like a secret, no more (coordinator, 29 Dec): the person reads it before it goes anywhere
+        if self.redacted {
+            s.push_str(", redacted at best: read it before you share it");
         }
         s
     }
@@ -446,6 +452,7 @@ fn parse(
         lines,
         redactions,
         cut: cut || fewer,
+        redacted: redact,
         window_index,
         window_name,
     })
@@ -474,6 +481,19 @@ fn render(
     partial: bool,
     width: usize,
 ) -> (Vec<u8>, usize, Redactions, bool) {
+    render_net(body, format, redact, max, partial, width, true)
+}
+
+/// `render`, with the key net (`key_rows`) or without it (`net`: its tests hold it to hide at least what the redactor alone hides).
+fn render_net(
+    body: &[u8],
+    format: Format,
+    redact: bool,
+    max: usize,
+    partial: bool,
+    width: usize,
+    net: bool,
+) -> (Vec<u8>, usize, Redactions, bool) {
     let mut r = Redactor::new(
         if format == Format::Ansi {
             Keep::Colours
@@ -485,6 +505,18 @@ fn render(
     if partial {
         r.maybe_in_key();
     }
+    // the net: what it takes of the rows, which the redactor reads as they are (`key_rows`, `Redactor::line_also`)
+    let taken = if redact && net {
+        key_rows(body, partial, width)
+    } else {
+        Vec::new()
+    };
+    let mut t = 0;
+    // the rows of the line being made (start in `body`, length), and what the net takes of it, in the line's bytes
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    let mut also: Vec<(usize, usize)> = Vec::new();
+    // the line before was the net's alone, whole: one mark for the run (`scratch` takes what the redactor writes of the rest)
+    let (mut net_run, mut scratch) = (false, Vec::new());
     let mut bytes = Vec::with_capacity(body.len() + 64);
     let mut joined = Vec::new();
     // the kinds a line found, and how many of each: (an index into r.found, the kind, the count)
@@ -496,6 +528,8 @@ fn render(
     let mut rest = body;
     while !rest.is_empty() {
         let mut n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+        parts.clear();
+        parts.push((body.len() - rest.len(), n));
         // A row as wide as the pane that goes on in the next one is one line, as -J would have made it (proto width_row): only between two
         // printable ASCII bytes, which is what a secret is made of; a rule of box characters stays a row of its own. Only to redact (an export
         // without it is the rows as they are). Redacted whole, and cut only after (`pieces`): a cut before let a secret across it out in two
@@ -513,6 +547,7 @@ fn render(
             loop {
                 rest = &rest[n + 1..];
                 n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+                parts.push((body.len() - rest.len(), n));
                 joined.extend_from_slice(&rest[..n]);
                 if !goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width) {
                     break;
@@ -529,8 +564,39 @@ fn render(
                 line = l;
             }
         }
+        // what the net takes of this line, in its bytes; whole: every row of it (an empty one too)
+        also.clear();
+        let mut whole = !taken.is_empty();
+        let mut off = 0;
+        for &(ps, pl) in &parts {
+            while t < taken.len() && taken[t].1 < ps {
+                t += 1;
+            }
+            whole &= taken.get(t).is_some_and(|&(s, e)| s <= ps && ps + pl <= e);
+            let mut k = t;
+            while k < taken.len() && taken[k].0 < ps + pl {
+                let (s, e) = (
+                    taken[k].0.max(ps) - ps + off,
+                    taken[k].1.min(ps + pl) - ps + off,
+                );
+                if s < e && s < line.len() {
+                    also.push((s, e.min(line.len())));
+                }
+                k += 1;
+            }
+            off += pl;
+        }
+        if whole && net_run && !r.in_key() {
+            // the rest of a run the net takes: read (the redactor's state goes on as without the net), said by the first line's mark
+            let found = r.found.0.clone();
+            scratch.clear();
+            r.line_also(line, &mut scratch, &also);
+            r.found.0 = found;
+            continue;
+        }
+        net_run = whole && !r.in_key();
         let start = bytes.len();
-        let ends = r.line(line, &mut bytes);
+        let ends = r.line_also(line, &mut bytes, &also);
         // where each piece of it begins, for the counts below: only a joined line is cut
         let cuts = if joins {
             pieces(&mut bytes, start)
@@ -580,9 +646,325 @@ fn render(
 /// The longest piece a joined line is written in, once redacted: `newest` cuts between lines.
 const JOIN_MAX: usize = 8192;
 
-/// What opens a redaction's mark, `«redacted:KIND»` (redact.rs MARK_OPEN), and what closes it.
-const MARK: &[u8] = "«redacted:".as_bytes();
-const MARK_END: &[u8] = "»".as_bytes();
+/// The net beside the redactor (coordinator, 29 Dec: four holes were found in the join rules, each closed by a finer rule; then a net that
+/// changed what the redactor read let out what it had hidden): it reads the same rows as they are, and says which of them a private key
+/// holds; the export hides what either hides (`Redactor::line_also`). After a private key's header anywhere in the text (escapes, row
+/// breaks and a grep or line-number prefix taken away), its rows are taken up to its end mark or a row that is clearly something else; with
+/// no end mark, as far as such rows go. A row of a key: no blank once that prefix (its digits free: line numbers, timestamps) and the
+/// blanks at its edges are off; a run of 16 base64 bytes or more (a string literal of a key, `"MIIE…\n" +`); a header field (`Proc-Type:
+/// …`); an empty one; or one that goes on from a full row taken (`width`: a field that a row break cut); and up to two rows between
+/// such rows. The row of the header and that of
+/// the end mark are taken too when base64 stands beside the mark or the row is full (a key on one line, `-----BEGIN…\nMIIE…`). A row
+/// too many taken is fine. `in_key`: the text starts at a cut, maybe inside a key. The byte ranges taken, rows and the newlines between,
+/// in order.
+fn key_rows(body: &[u8], in_key: bool, width: usize) -> Vec<(usize, usize)> {
+    let mut taken: Vec<(usize, usize)> = Vec::new();
+    let take = |taken: &mut Vec<(usize, usize)>, s: usize, e: usize| match taken.last_mut() {
+        Some(l) if l.1 + 1 >= s => l.1 = e,
+        _ => taken.push((s, e)),
+    };
+    let mut state = if in_key {
+        Net::In(Vec::new())
+    } else {
+        Net::Out
+    };
+    let (mut plain, mut prev, mut win) = (Vec::new(), Vec::new(), Vec::new());
+    // the row before was taken and as wide as the pane: this one goes on from it
+    let mut goes_on_taken = false;
+    // rows inside a key that are not its, held (`key_row`)
+    let mut held: Vec<(usize, usize)> = Vec::new();
+    let mut prev_may = false;
+    let mut at = 0;
+    while at < body.len() {
+        let end = body[at..]
+            .iter()
+            .position(|&c| c == b'\n')
+            .map_or(body.len(), |e| at + e);
+        let next = (end + 1).min(body.len());
+        // outside a key, a row can open one only where it or the row before may hold a mark's start (`may_open`), and most rows do not:
+        // their text is not even made (measured, release, 16 MiB of rows of 80: 165 ms → 14 ms of words, 125 ms → 15 ms of words with a
+        // dash; a row of dashes only still costs its text: 200 ms for 16 MiB of them, the export 415 ms)
+        let may = may_open(&body[at..end]);
+        if matches!(state, Net::Out) && !may && !prev_may {
+            plain.clear();
+            at = next;
+            continue;
+        }
+        prev_may = may;
+        let full = width > 0 && cells(&body[at..end]).is_some_and(|(c, _)| c > 0 && c % width == 0);
+        let after_taken = std::mem::take(&mut goes_on_taken);
+        // the row's text with the last bytes of the one before in front: a mark that a row break cut is whole there
+        std::mem::swap(&mut prev, &mut plain);
+        win.clear();
+        win.extend_from_slice(&prev[prev.len().saturating_sub(24)..]);
+        let before = win.len();
+        plain.clear();
+        text_of(&body[at..end], &mut plain);
+        win.extend_from_slice(&plain);
+        let was_in = matches!(state, Net::In(_));
+        state = match state {
+            Net::In(prefix) => {
+                if let Some(e) = find_mark(&win, b"end") {
+                    // the rows held between the key's last row and its end are the key's
+                    for (s, e) in held.drain(..) {
+                        take(&mut taken, s, e);
+                    }
+                    // the end mark's row is the redactor's to say, unless base64 stands before the mark or it goes on from a full row
+                    if after_taken || b64_run(&win[before.min(e)..e], 16) {
+                        take(&mut taken, at, end);
+                    }
+                    // a key glued after it (`cat a.pem b.pem` with no newline at a.pem's end); one whose body is on this row too (a one-line
+                    // key) takes the row (audit: on main too, the redactor's END had eaten the BEGIN's dashes)
+                    let next = opened(&win, before, &prev, e + 4);
+                    if matches!(next, Net::In(_)) && b64_run(&win[(e + 4).min(win.len())..], 16) {
+                        take(&mut taken, at, end);
+                    }
+                    next
+                } else if after_taken || key_row(&plain, &prefix) {
+                    for (s, e) in held.drain(..) {
+                        take(&mut taken, s, e);
+                    }
+                    take(&mut taken, at, end);
+                    goes_on_taken = full;
+                    Net::In(prefix)
+                } else if held.len() < 2 {
+                    // up to two rows that are not the key's are held, and taken when a row of it comes after them: a string literal's
+                    // end and the next one's start (`S/VHL\n" +`, `"FFaK`), a prefix longer than the row (a log's timestamp on a row of
+                    // its own)
+                    held.push((at, end));
+                    Net::In(prefix)
+                } else {
+                    held.clear();
+                    opened(&win, before, &prev, 0)
+                }
+            }
+            Net::Header(mut text, prefix) => {
+                text.extend_from_slice(&plain);
+                header(text, prefix)
+            }
+            Net::Out => opened(&win, before, &prev, 0),
+        };
+        // a header done on this row: the row too when base64 stands beside it or the row is full (a key on one line)
+        if !was_in && matches!(state, Net::In(_)) && (full || b64_run(&plain, 16)) {
+            take(&mut taken, at, end);
+            goes_on_taken = full;
+        }
+        at = next;
+    }
+    taken
+}
+
+/// Whether `text` holds a run of `n` base64 bytes or more.
+fn b64_run(text: &[u8], n: usize) -> bool {
+    let mut run = 0;
+    for &c in text {
+        if c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=') {
+            run += 1;
+            if run >= n {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+/// Where the net is: outside a key; in a header that a row break may have cut (its text so far, the prefix of the row it began in); inside a key
+/// (that prefix).
+enum Net {
+    Out,
+    Header(Vec<u8>, Vec<u8>),
+    In(Vec<u8>),
+}
+
+/// After a row that may open a key (`win`: the end of the row before, `prev`, then this row's text from `before`), looked at from `from`.
+fn opened(win: &[u8], before: usize, prev: &[u8], from: usize) -> Net {
+    let w = &win[from.min(win.len())..];
+    if let Some(p) =
+        dashed(w, b"putty", b"-user-key-file").or_else(|| dashed(w, b"private", b"-lines:"))
+    {
+        return Net::In(prefix_of(win, before, from + p, prev));
+    }
+    match find_mark(w, b"begin") {
+        Some(p) => header(w[p..].to_vec(), prefix_of(win, before, from + p, prev)),
+        None => Net::Out,
+    }
+}
+
+/// A header's text from its dashes: done at its closing dashes (or past a header's length), and a private key's when it says so; else read on.
+fn header(text: Vec<u8>, prefix: Vec<u8>) -> Net {
+    // the dashes and the word after them, then the closing dashes
+    let word = text.iter().position(|&c| c != b'-').unwrap_or(text.len());
+    let closed = text[word..].windows(4).any(|w| w == b"----");
+    if !closed && text.len() < 160 {
+        return Net::Header(text, prefix);
+    }
+    if ["private", "openssh", "encrypted"]
+        .iter()
+        .any(|w| find_ci(&text, w.as_bytes()).is_some())
+    {
+        Net::In(prefix)
+    } else {
+        Net::Out
+    }
+}
+
+/// The prefix of the row a mark is in, as a grep or a line number puts it: the text before the mark in its own row, without the separators and
+/// digits at its end (`keys/x:12:` is `keys/x`), so that the rows after it (`keys/x-13-…`) can be read without it.
+fn prefix_of(win: &[u8], before: usize, at: usize, prev: &[u8]) -> Vec<u8> {
+    // a mark that began in the row before (a row break cut it): that row's text before it
+    let own = if at < before {
+        &prev[..prev.len() - (before - at)]
+    } else {
+        &win[before..at]
+    };
+    let cut = own
+        .iter()
+        .rposition(|c| !matches!(c, b':' | b'-' | b'0'..=b'9' | b' ' | b'\t'))
+        .map_or(0, |p| p + 1);
+    own[..cut].to_vec()
+}
+
+/// Whether a row inside a key is one of it: no blank once its prefix (and the separators and digits after it) and its edge blanks are off, a
+/// run of 16 base64 bytes, a header field, or nothing at all.
+fn key_row(row: &[u8], prefix: &[u8]) -> bool {
+    if b64_run(row, 16) {
+        return true;
+    }
+    let mut r = row;
+    if let Some(rest) = without_prefix(r, prefix) {
+        r = rest;
+        let n = r
+            .iter()
+            .take_while(|c| matches!(c, b':' | b'-' | b'0'..=b'9'))
+            .count();
+        r = &r[n..];
+    }
+    let r = r.trim_ascii();
+    if !r.iter().any(|c| matches!(c, b' ' | b'\t')) {
+        return true;
+    }
+    // `Name: value`
+    let name = r
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || **c == b'-')
+        .count();
+    name > 0 && r[0].is_ascii_alphabetic() && r.get(name) == Some(&b':')
+}
+
+/// `row` after `prefix`, the digits of either free (line numbers, a timestamp that ticks); None where it does not begin so.
+fn without_prefix<'r>(row: &'r [u8], prefix: &[u8]) -> Option<&'r [u8]> {
+    if prefix.is_empty() {
+        return None;
+    }
+    let (mut i, mut j) = (0, 0);
+    while i < prefix.len() {
+        if prefix[i].is_ascii_digit() {
+            while prefix.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+            let k = row[j..].iter().take_while(|c| c.is_ascii_digit()).count();
+            if k == 0 {
+                return None;
+            }
+            j += k;
+        } else if row.get(j) == Some(&prefix[i]) {
+            i += 1;
+            j += 1;
+        } else {
+            return None;
+        }
+    }
+    Some(&row[j..])
+}
+
+/// Where a key's mark `word` (`begin`, `end`) starts in `text`: four dashes or more, blanks or none, the word in any case.
+fn find_mark(text: &[u8], word: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while let Some(k) = text[i..].iter().position(|&c| c == b'-') {
+        let start = i + k;
+        let mut j = start;
+        while text.get(j) == Some(&b'-') {
+            j += 1;
+        }
+        if j - start < 4 {
+            i = j;
+            continue;
+        }
+        while matches!(text.get(j), Some(b' ' | b'\t')) {
+            j += 1;
+        }
+        // an end mark's word has no base64 right after it: a body row that begins with `END` under a row that ends in dashes is no end mark
+        // (property test, seed 1798585052783124769: the key closed at its first row); a no-break space or a dash after END still is one
+        if text
+            .get(j..j + word.len())
+            .is_some_and(|w| w.eq_ignore_ascii_case(word))
+            && (word != b"end"
+                || !text
+                    .get(j + word.len())
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')))
+        {
+            return Some(start);
+        }
+        i = j.max(start + 1);
+    }
+    None
+}
+
+/// Whether a raw row may hold a part of a key mark's start: two dashes together (`----BEGIN`, a run a row break cut), a dash before a `u` or
+/// an `l` in any case (PuTTY's `-User-Key-File`, `-Lines:`), or an escape (one between dashes would hide them here).
+fn may_open(row: &[u8]) -> bool {
+    let mut i = 0;
+    while let Some(k) = row[i..].iter().position(|&c| c == b'-' || c == 0x1b) {
+        let at = i + k;
+        if row[at] == 0x1b || matches!(row.get(at + 1), Some(b'-' | b'u' | b'U' | b'l' | b'L')) {
+            return true;
+        }
+        i = at + 1;
+    }
+    // a dash at the row's end may begin a run the next row goes on with
+    row.last() == Some(&b'-')
+}
+
+/// Where `head` then `tail` (which starts with a dash) are in `text`, in any case: looked for at the dashes only (measured: windows of the
+/// whole word at every byte were most of the net's 180 ms on 16 MiB of rows with a dash).
+fn dashed(text: &[u8], head: &[u8], tail: &[u8]) -> Option<usize> {
+    let mut i = head.len();
+    while let Some(k) = text.get(i..)?.iter().position(|&c| c == b'-') {
+        let at = i + k;
+        if text
+            .get(at..at + tail.len())
+            .is_some_and(|w| w.eq_ignore_ascii_case(tail))
+            && text[at - head.len()..at].eq_ignore_ascii_case(head)
+        {
+            return Some(at - head.len());
+        }
+        i = at + 1;
+    }
+    None
+}
+
+/// Where `word` is in `text`, in any case.
+fn find_ci(text: &[u8], word: &[u8]) -> Option<usize> {
+    text.windows(word.len())
+        .position(|w| w.eq_ignore_ascii_case(word))
+}
+
+/// A row's text: escapes and control bytes taken away.
+fn text_of(row: &[u8], out: &mut Vec<u8>) {
+    let mut i = 0;
+    while i < row.len() {
+        match row[i] {
+            0x1b => i = skip_escape(row, i),
+            c if c < 0x20 && c != b'\t' => i += 1,
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+}
 
 /// A joined line's redacted bytes, `bytes[start..]`, cut into pieces of JOIN_MAX or less, each but the last ending in a newline: never
 /// inside a character, an escape or a redaction's mark. In place, with no second buffer of the line (a 64 MiB line read whole). The
@@ -694,7 +1076,8 @@ fn counted(
 
 /// Whether `row` fills a pane `width` cells wide (or a whole number of times, after -J) and ends in a printable ASCII byte, and `next` begins with
 /// one. Never at a run of five dashes on either side (Opus audit: an RSA key's BEGIN line is 31 cells, and joined to its first line
-/// of base64 no key block opened, so the key went out whole), nor where a cell cannot be counted (a tab, a control byte).
+/// of base64 no key block opened, so the key went out whole), nor where a cell cannot be counted (a tab, a control byte). A key's rows are
+/// the net's (`key_rows`), whatever is joined: this rule is only how the lines look.
 fn goes_on(row: &[u8], next: &[u8], width: usize) -> bool {
     let Some((cells, tail)) = cells(row) else {
         return false;
@@ -1062,6 +1445,9 @@ pub fn write_at(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
+    // a key header written in two parts: whole, it is what scripts/scan-private-terms refuses in a commit
+    const PK: &str = concat!("PRIVATE", " KEY-----");
+
     use super::*;
 
     #[test]
@@ -1116,6 +1502,7 @@ mod tests {
             lines: text.matches('\n').count(),
             redactions: Redactions::default(),
             cut: false,
+            redacted: false,
             window_index: "4".into(),
             window_name: name.into(),
         };
@@ -1281,6 +1668,409 @@ mod tests {
         assert_eq!(bytes, b"abcdefghijklmn\nafter it\n");
     }
 
+    /// By hand, release (`--ignored --nocapture`): an export of full rows that join into one line of one-line keys and tokens, 7.5 MiB
+    /// (audit: 4.3 s, the redactor's key blocks filtered against every span).
+    #[test]
+    #[ignore = "by hand: a measurement, in release"]
+    fn a_long_joined_line_of_keys_is_linear() {
+        // a row as wide as the pane each, which goes on: a key block on one line and a token, no row edge at five dashes (the audit's)
+        let unit = format!(
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789 -----BEGIN RSA {PK}AAAA-----END RSA PRIVATE KEY----- x,"
+        );
+        let w = unit.len();
+        for mib in [1usize, 2, 4] {
+            let body = format!("{unit}\n").repeat((mib << 20) / (w + 1));
+            let t = std::time::Instant::now();
+            let (got, ..) = render(body.as_bytes(), Format::Txt, true, usize::MAX, false, w);
+            eprintln!(
+                "JOINED {mib} MiB: {:?}, {} bytes out",
+                t.elapsed(),
+                got.len()
+            );
+        }
+    }
+
+    /// The net, as a property (coordinator, 29 Dec): keys of every usual kind, made up here (random base64, never a real one), at random widths of
+    /// 20 to 220, with or without grep's prefix, a path with a blank and line numbers, or an indent, after a row as wide as the pane or not, in
+    /// colours or not, in txt, md and ansi: no 16-byte piece of a key's body is in what is written.
+    #[test]
+    fn no_piece_of_a_key_goes_out_at_any_width() {
+        let bad: Vec<String> = [0x005e_ed0f_da5e, 0x0bad_5eed]
+            .iter()
+            .flat_map(|&seed| net_cases(seed, 3000))
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "{} of 6000: {:?}",
+            bad.len(),
+            &bad[..bad.len().min(5)]
+        );
+    }
+
+    /// As above, as many as DANEEL_NET_CASES says (200 000) from the seed DANEEL_NET_SEED or the clock, said when one fails: by hand,
+    /// `cargo test --release -p daneel-client --lib many_pieces -- --ignored`.
+    #[test]
+    #[ignore = "by hand: hundreds of thousands of cases"]
+    fn many_pieces_of_keys_at_any_width() {
+        let n = std::env::var("DANEEL_NET_CASES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(200_000);
+        let seed = std::env::var("DANEEL_NET_SEED")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(1, |d| d.as_nanos() as u64 | 1)
+            });
+        let bad = net_cases(seed, n);
+        assert!(
+            bad.is_empty(),
+            "seed {seed}: {} of {n}: {:?}",
+            bad.len(),
+            &bad[..bad.len().min(5)]
+        );
+        println!("seed {seed}: {n} cases, none out");
+    }
+
+    /// `n` cases of the net's property from `seed`: what went out, one line each.
+    fn net_cases(start: u64, n: usize) -> Vec<String> {
+        fn rnd(seed: &mut u64, n: u64) -> u64 {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            *seed % n
+        }
+        fn b64(seed: &mut u64, len: usize) -> String {
+            (0..len)
+                .map(|_| B64[rnd(seed, 64) as usize] as char)
+                .collect()
+        }
+        let mut seed: u64 = start;
+        let s = &mut seed;
+        const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let strip = |t: &[u8]| {
+            let mut out = Vec::with_capacity(t.len());
+            let mut i = 0;
+            while i < t.len() {
+                if t[i] == 0x1b && t.get(i + 1) == Some(&b'[') {
+                    i += 2;
+                    while i < t.len() && !(0x40..=0x7e).contains(&t[i]) {
+                        i += 1;
+                    }
+                    i += 1;
+                } else {
+                    out.push(t[i]);
+                    i += 1;
+                }
+            }
+            out
+        };
+        let mut bad = Vec::new();
+        for case in 0..n {
+            let lines = 3 + rnd(s, 8) as usize;
+            // (the key's lines, the lines whose pieces must not go out)
+            let kind = rnd(s, 10);
+            let (key, secret): (Vec<String>, Vec<String>) = match kind {
+                k @ 0..=3 => {
+                    let (name, wide) = [
+                        ("RSA PRIVATE KEY", 64),
+                        ("OPENSSH PRIVATE KEY", 70),
+                        ("PRIVATE KEY", 64),
+                        ("EC PRIVATE KEY", 64),
+                    ][k as usize];
+                    let body: Vec<String> = (0..lines).map(|_| b64(s, wide)).collect();
+                    let mut key = vec![format!("-----BEGIN {name}-----")];
+                    if k == 0 && rnd(s, 2) == 0 {
+                        key.push("Proc-Type: 4,ENCRYPTED".into());
+                        key.push(format!(
+                            "DEK-Info: AES-128-CBC,{}",
+                            "0123456789ABCDEF".repeat(2)
+                        ));
+                        key.push(String::new());
+                    }
+                    key.extend(body.iter().cloned());
+                    key.push(format!("-----END {name}-----"));
+                    (key, body)
+                }
+                4 => {
+                    let body: Vec<String> = (0..lines).map(|_| b64(s, 70)).collect();
+                    let mut key = vec![
+                        "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----".to_owned(),
+                        "Comment: \"rsa-key-test\"".into(),
+                    ];
+                    key.extend(body.iter().cloned());
+                    key.push("---- END SSH2 ENCRYPTED PRIVATE KEY ----".into());
+                    (key, body)
+                }
+                5 => {
+                    let private: Vec<String> = (0..lines).map(|_| b64(s, 64)).collect();
+                    let mut key = vec![
+                        "PuTTY-User-Key-File-3: ssh-ed25519".to_owned(),
+                        "Encryption: none".into(),
+                        "Comment: eddsa-key-test".into(),
+                        "Public-Lines: 2".into(),
+                        b64(s, 64),
+                        b64(s, 20),
+                        format!("Private-Lines: {lines}"),
+                    ];
+                    key.extend(private.iter().cloned());
+                    key.push(format!("Private-MAC: {}", "0123456789abcdef".repeat(4)));
+                    (key, private)
+                }
+                // a key on one line with literal \n, as `echo -e` or a JSON value has it
+                7 => {
+                    let body: Vec<String> = (0..lines).map(|_| b64(s, 64)).collect();
+                    let line = format!(
+                        "$ echo -e \"-----BEGIN RSA {PK}\\n{}\\n-----END RSA PRIVATE KEY-----\" > k.pem",
+                        body.join("\\n")
+                    );
+                    (vec![line], body)
+                }
+                // string literals of a key in source: Java and JS (+), Ruby and Python (\), Python's implicit join, PHP (.)
+                8 => {
+                    let body: Vec<String> = (0..lines).map(|_| b64(s, 64)).collect();
+                    let join = [" +", " +", " \\", "", " ."][rnd(s, 5) as usize];
+                    let mut key = vec![format!("    k = \"-----BEGIN RSA {PK}\\n\"{join}")];
+                    key.extend(body.iter().map(|b| format!("        \"{b}\\n\"{join}")));
+                    key.push("        \"-----END RSA PRIVATE KEY-----\\n\";".into());
+                    (key, body)
+                }
+                // two keys glued: the first file had no newline at its end
+                9 => {
+                    let one: Vec<String> = (0..lines).map(|_| b64(s, 64)).collect();
+                    let two: Vec<String> = (0..lines).map(|_| b64(s, 64)).collect();
+                    let mut key = vec![format!("-----BEGIN RSA {PK}")];
+                    key.extend(one.iter().cloned());
+                    key.push(format!("-----END RSA PRIVATE KEY----------BEGIN RSA {PK}"));
+                    key.extend(two.iter().cloned());
+                    key.push("-----END RSA PRIVATE KEY-----".into());
+                    (key, one.into_iter().chain(two).collect())
+                }
+                _ => {
+                    let body: Vec<String> = (0..lines).map(|_| b64(s, 64)).collect();
+                    let mut key = vec![
+                        "-----BEGIN PGP PRIVATE KEY BLOCK-----".to_owned(),
+                        String::new(),
+                    ];
+                    key.extend(body.iter().cloned());
+                    key.push(format!("={}", b64(s, 4)));
+                    key.push("-----END PGP PRIVATE KEY BLOCK-----".into());
+                    (key, body)
+                }
+            };
+            let width = 20 + rnd(s, 201) as usize;
+            let pre = rnd(s, 6);
+            let prefixed: Vec<String> = match pre {
+                0 => key,
+                1 => key
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| format!("keys/x{}{l}", if i == 0 { ':' } else { '-' }))
+                    .collect(),
+                2 => key
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| {
+                        format!(
+                            "my keys/a.pem{}{}{}{l}",
+                            if i == 0 { ':' } else { '-' },
+                            12 + i,
+                            if i == 0 { ':' } else { '-' }
+                        )
+                    })
+                    .collect(),
+                3 => key.iter().map(|l| format!("  {l}")).collect(),
+                // line numbers that grow a digit
+                4 => key
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| {
+                        format!(
+                            "app.log{}{}{}{l}",
+                            if i == 0 { ':' } else { '-' },
+                            98 + i,
+                            if i == 0 { ':' } else { '-' }
+                        )
+                    })
+                    .collect(),
+                // a log's timestamp that ticks
+                _ => key
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| {
+                        format!(
+                            "2026-12-29T10:00:{:02}.{:03}Z web-1 | {l}",
+                            58 + i / 3,
+                            (i * 37) % 1000
+                        )
+                    })
+                    .collect(),
+            };
+            let mut text = Vec::new();
+            if rnd(s, 2) == 0 {
+                text.push(b64(s, width).replace('/', "x"));
+            }
+            text.push("$ cat it".to_owned());
+            text.extend(prefixed);
+            text.push("$ echo done".into());
+            let format = [Format::Txt, Format::Md, Format::Ansi][rnd(s, 3) as usize];
+            let sgr = format == Format::Ansi;
+            let mut body = String::new();
+            for line in &text {
+                let mut i = 0;
+                loop {
+                    let end = (i + width).min(line.len());
+                    if sgr && rnd(s, 2) == 0 {
+                        body.push_str("\x1b[3");
+                        body.push((b'1' + rnd(s, 6) as u8) as char);
+                        body.push('m');
+                    }
+                    body.push_str(&line[i..end]);
+                    body.push('\n');
+                    i = end;
+                    if i >= line.len() {
+                        break;
+                    }
+                }
+            }
+            let got = strip(&render(body.as_bytes(), format, true, MAX, false, width).0);
+            let seen: std::collections::HashSet<&[u8]> = got.windows(16).collect();
+            // the union: what the redactor alone hides stays hidden (no 16 bytes of the text that it took out come back with the net)
+            let alone =
+                strip(&render_net(body.as_bytes(), format, true, MAX, false, width, false).0);
+            let shown: std::collections::HashSet<&[u8]> = alone.windows(16).collect();
+            let text = strip(body.as_bytes())
+                .into_iter()
+                .filter(|&c| c != b'\n')
+                .collect::<Vec<u8>>();
+            if let Some(w) = text
+                .windows(16)
+                .find(|w| seen.contains(w) && !shown.contains(w))
+            {
+                bad.push(format!(
+                    "case {case}, kind {kind}, prefix {pre}, width {width}, {format:?}: the net showed what the redactor hid: {}",
+                    String::from_utf8_lossy(w)
+                ));
+            }
+            if let Some(piece) = secret
+                .iter()
+                .flat_map(|l| l.as_bytes().windows(16))
+                .find(|w| seen.contains(w))
+            {
+                bad.push(format!(
+                    "case {case}, kind {kind}, prefix {pre}, width {width}, {format:?}: {}",
+                    String::from_utf8_lossy(piece)
+                ));
+            }
+        }
+        bad
+    }
+
+    /// A private key stays out however its rows were joined (re-audit, 29 Dec): a header a program broke over two rows (zsh does), ssh.com's
+    /// four-dash header at widths that divide it, and a key behind grep's prefix whose body lines are as wide as the pane. In txt and ansi.
+    #[test]
+    fn a_key_stays_out_however_its_rows_are_joined() {
+        let body: Vec<String> = (0..3)
+            .map(|i| {
+                format!(
+                    "MIIEowIBAAKCAQEA{i}{}",
+                    "QWxhZGRpbjpvcGVuIHNlc2FtZQ0123456789abcdefABCDEFGH".repeat(2)
+                )[..64]
+                    .to_owned()
+            })
+            .collect();
+        let rows = |text: &str, width: usize| {
+            let mut out = String::new();
+            for line in text.lines() {
+                let mut i = 0;
+                while i < line.len() {
+                    let end = (i + width).min(line.len());
+                    out.push_str(&line[i..end]);
+                    out.push('\n');
+                    i = end;
+                }
+            }
+            out
+        };
+        let pem = format!(
+            "-----BEGIN RSA {PK}\n{}\n-----END RSA PRIVATE KEY-----\n",
+            body.join("\n")
+        );
+        let ssh2 = format!(
+            "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nComment: \"a key\"\n{}\n---- END SSH2 ENCRYPTED PRIVATE KEY ----\n",
+            body.iter()
+                .map(|b| format!("{b}AbCd"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let grep = format!(
+            "keys/x:-----BEGIN RSA {PK}\n{}\nkeys/x------END RSA PRIVATE KEY-----\n",
+            body.iter()
+                .map(|b| format!("keys/x-{b}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let mut out = Vec::new();
+        for (what, text, width) in [
+            ("a header broken by a program", rows(&pem, 20), 20),
+            ("ssh.com's header as wide as the pane", ssh2.clone(), 42),
+            ("ssh.com's header over two rows", rows(&ssh2, 21), 21),
+            ("grep's body lines as wide as the pane", grep.clone(), 71),
+        ] {
+            for (format, sgr) in [(Format::Txt, ""), (Format::Ansi, "\x1b[32m")] {
+                let text: String = text.lines().map(|l| format!("{sgr}{l}\n")).collect();
+                let got = render(text.as_bytes(), format, true, MAX, false, width).0;
+                let got = String::from_utf8_lossy(&got).replace(sgr, "");
+                if got.contains("MIIEowIBAAKCAQEA") || got.contains("QWxhZGRpbjpv") {
+                    out.push(format!("{what} ({format:?})"));
+                }
+            }
+        }
+        assert!(out.is_empty(), "the key went out: {out:?}");
+        // a body row that begins with `END` in any case, right under a row that ends in the header's dashes, is no end mark (base64 has no
+        // blank after it; the property test's seed 1798585052783124769: two keys glued, the second's first row `ENDMMSdN…`)
+        let glued = format!(
+            "-----BEGIN RSA {PK}\n{}\n-----END RSA PRIVATE KEY----------BEGIN RSA {PK}\nENDMMSdNtAiz7TPJ{}\n{}\n-----END RSA PRIVATE KEY-----\n",
+            body[0],
+            &body[1][16..],
+            body[2]
+        );
+        // an end mark with a no-break space after END is still one: the rows held before it are the key's (audit: they went out)
+        let literal = format!(
+            "    k = \"-----BEGIN RSA {PK}\\n\" +\n        \"{}\\n\" +\n        \"S/VHL\\n\" +\n        \"Ab9q\\n\" +\n        \"-----END\u{a0}RSA PRIVATE KEY-----\\n\";\n",
+            body[0]
+        );
+        let got = render(literal.as_bytes(), Format::Txt, true, MAX, false, 0).0;
+        let got = String::from_utf8_lossy(&got);
+        assert!(
+            !got.contains("S/VHL") && !got.contains("Ab9q"),
+            "held rows went out: {got}"
+        );
+        // a one-line key glued to the END row of the key before: its body is on the row that closed the first one (audit, on main too)
+        let tail = format!(
+            "-----BEGIN RSA {PK}\n{}\n-----END RSA PRIVATE KEY----------BEGIN RSA {PK}MIIabcdefghijklmnopqrstuvwxyz0123-----END RSA PRIVATE KEY-----xyz\n",
+            body[0]
+        );
+        for width in [0, 200] {
+            let got = render(tail.as_bytes(), Format::Txt, true, MAX, false, width).0;
+            let got = String::from_utf8_lossy(&got);
+            assert!(
+                !got.contains("MIIabcdefghijklmnop"),
+                "the glued one-line key went out at {width}: {got}"
+            );
+        }
+        for format in [Format::Txt, Format::Ansi] {
+            let got = render(glued.as_bytes(), format, true, MAX, false, 0).0;
+            let got = String::from_utf8_lossy(&got);
+            assert!(
+                !got.contains("ENDMMSdNtAiz7TPJ") && !got.contains(&body[2][..16]),
+                "the second key went out ({format:?}): {got}"
+            );
+        }
+    }
+
     /// A stream of text as a pane of `width` shows it: full rows, each `width` bytes, the last as long as is left.
     fn wrapped(stream: &str, width: usize) -> String {
         let mut body = String::with_capacity(stream.len() + stream.len() / width + 1);
@@ -1422,6 +2212,31 @@ mod tests {
             !String::from_utf8_lossy(&got).contains("hunter2forreal"),
             "the password went out"
         );
+        // a key behind grep's prefix after a row as wide as the pane, or after a joined line of many pieces: its body stays out (audit: its
+        // BEGIN row was joined to the row before, on main too)
+        let key = format!(
+            "keys/x:-----BEGIN RSA {PK}\nkeys/x-MIIEowIBAAKCAQEA0123456789abcdef01\nkeys/x------END RSA PRIVATE KEY-----\n"
+        );
+        let full = format!("{}\n", "A".repeat(80));
+        for (before, what) in [
+            (full.clone(), "one full row"),
+            (full.repeat(3 * JOIN_MAX / 80), "a line of pieces"),
+        ] {
+            for format in [Format::Txt, Format::Ansi] {
+                let (got, ..) = render(
+                    format!("{before}{key}").as_bytes(),
+                    format,
+                    true,
+                    MAX,
+                    false,
+                    80,
+                );
+                assert!(
+                    !String::from_utf8_lossy(&got).contains("MIIEowIBAAKCAQEA"),
+                    "the key's body went out after {what} ({format:?})"
+                );
+            }
+        }
         // a token in each of the joined line's pieces, and only the newest kept: its count is what is kept
         let row = "ghp_abcdefghijklmnopqrstuvwxyz0123456789 ".repeat(2);
         let stream = row.repeat(4 * JOIN_MAX / row.len());

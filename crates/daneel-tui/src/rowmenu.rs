@@ -2518,6 +2518,17 @@ mod tests {
             assert_eq!(l.contains(&long), !cut, "{len}: {l}");
             assert!(l.contains("checkout-name (12 lines)"), "{len}: {l}");
         }
+        // a summary longer than the room: the file name stays, what is said of it is cut at the end (a redacted export's "at best" took the
+        // whole path away, "saved to  (9003 lines, …")
+        let mut b = on("host-b", 5);
+        b.say(format!(
+            "saved to {} (9003 lines, 2 redacted: api_key, redacted at best: read it before you share it)",
+            path_of(40)
+        ));
+        let t = text(&mut b, 64, 20);
+        let l = t.lines().find(|l| l.contains("saved to")).expect("line");
+        assert!(l.contains("checkout-name (9003"), "{l}");
+        assert!(l.trim_end().ends_with('…'), "{l}");
     }
 
     /// Too low for all of it: the lines between groups go first, then it shows the items around the chosen one; never past the panel.

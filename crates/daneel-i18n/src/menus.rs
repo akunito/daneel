@@ -157,6 +157,8 @@ crate::texts! {
     EXPORTED_SOME = "Exported {0} · {1} not: {2}";
     /// what is said when they are exported, a file each; {0}: how many, {1}: the folder
     EXPORTED_TABS = "{0} exported · {1}";
+    /// after EXPORTED_TABS when privacy.redact_export is on: a redaction finds what looks like a secret, no more
+    EXPORTED_READ = " · redacted at best: read before sharing";
 
     /// the item that asks, then closes the tabs
     CLOSE_TABS = "Close…";
