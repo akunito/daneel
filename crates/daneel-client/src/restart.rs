@@ -1089,11 +1089,11 @@ fn again(g: &Go<'_>) -> Result<(), String> {
 }
 
 /// The mode of the session's file's last `permission-mode` line after byte `from` (the file's length before the TERM: a line before it says
-/// nothing of the resumed Claude, which writes one at its start: lab, 2.1.354, one after each of two restarts), read from its end back a MiB
-/// at a time, for the compare after a restart: the compare needs nothing else, and the whole file read again could pass READ_FOR after a
-/// good restart, which would then stop all later ones (the audit of the upgrade, 30 Dec, L1). None: no such line since `from`. A last mode
-/// line that cannot be read, or whose mode is no string, is not known (never the older one: the audit of 23a24378). Within READ_FOR; a line
-/// past LINE_MOST refuses (what it is cannot be told).
+/// nothing of the resumed Claude, which writes its own with its first prompt, not at its start: lab, 2.1.354, 30 Dec), read from its end
+/// back a MiB at a time, for the compare after a restart: the compare needs nothing else, and the whole file read again could pass READ_FOR
+/// after a good restart, which would then stop all later ones (the audit of the upgrade, 30 Dec, L1). None: no such line since `from`. A
+/// last mode line that cannot be read, or whose mode is no string, is not known (never the older one: the audit of 23a24378). Within
+/// READ_FOR; a line past LINE_MOST refuses (what it is cannot be told).
 pub fn last_mode(path: &std::path::Path, from: u64) -> Result<Option<String>, Unreadable> {
     use std::io::{Seek, SeekFrom};
     const CHUNK: u64 = 1 << 20;
@@ -1959,23 +1959,22 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             if !resumed_with(&g.session, &g.model, &g.effort) {
                 but.push("its model or effort flag did not reach Claude");
             }
-            // what the resumed Claude wrote since the TERM (the length the last look saw), given it a few seconds to write it
-            let from = g.seal.main_len();
+            // what the resumed Claude wrote since the TERM (the length the last look saw): it writes its mode line with its first prompt, not
+            // at its start (lab, 2.1.354, 30 Dec: none 10 s after it was back, one just before its next prompt), so none yet is not known,
+            // said as a step, no stop: only another mode, or one that cannot be read, is a change
             let path = crate::usage::projects().and_then(|pr| transcript_of(&pr, &g.session));
-            let mut mode = None;
-            for _ in 0..40 {
-                mode = path.as_deref().zip(from).map(|(p, f)| last_mode(p, f));
-                if !matches!(mode, Some(Ok(None))) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(250));
-            }
-            match mode {
+            match path
+                .as_deref()
+                .zip(g.seal.main_len())
+                .map(|(p, f)| last_mode(p, f))
+            {
                 Some(Ok(Some(m))) if m == g.mode => {}
                 Some(Ok(Some(_))) => but.push("its permission mode is another one"),
-                Some(Ok(None)) => {
-                    but.push("its permission mode is not yet known: the resumed Claude has written none since the restart")
-                }
+                Some(Ok(None)) => steps.push((
+                    "mode",
+                    "not yet known: the resumed Claude writes its mode line with its first prompt"
+                        .into(),
+                )),
                 _ => but.push("its permission mode could not be read"),
             }
             if but.is_empty() {

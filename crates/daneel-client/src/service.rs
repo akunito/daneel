@@ -4105,7 +4105,7 @@ pub struct RestartSaid {
 /// The longest a restart takes in the service: the checks, the lease, the end (20 s), the release (150 s), the new Claude (90 s).
 // the checks (a transcript read whole, 30 s at most: restart::READ_FOR), the lease (10 s), the works (10 s), the end (20 s and its margin, 20 s), the release (150 s, its last
 // ask 10 s more), the respawn (asked again for 5 s, an ask in flight then and the last one 10 s each, the unmark after them 10 s: 35 s), the
-// new Claude (90 s, each look 2 s), the lease and ps again (15 s), the compare's mode from the transcript's end (30 s at most, and 10 s for the resumed Claude to write it), and a margin: 480 s, by the
+// new Claude (90 s, each look 2 s), the lease and ps again (15 s), the compare's mode from the transcript's end (30 s at most), and a margin: 480 s, by the
 // constants (the audit, M1: 330 was under that sum; 420 before the two reads had a bound of their own, 30 Dec). Past it the client says the restart may
 // still be going on.
 pub(crate) const RESTART_MOST: Duration = Duration::from_secs(480);
