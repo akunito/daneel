@@ -2,7 +2,7 @@
 //! what ends with that Claude. Read whole, as a stream: `<session>.jsonl` and its sub-agents' `<session>/subagents/agent-*.jsonl` (a
 //! sub-agent's tool calls are only there: measured on 2.1.358 by the audit); only the lines that hold one of the markers are parsed.
 //! Measured on 2.1.354 (lab, fake API): every assistant line has `requestedModel`, `message.model`, `effort`, `isSidechain`; a
-//! `permission-mode` line comes at each start and change; a CronCreate's result says "Scheduled … task ID … Session-only (… dies when Claude
+//! `permission-mode` line comes with the first prompt after each start (not at the start itself: 30 Dec, a resumed one) and at each change; a CronCreate's result says "Scheduled … task ID … Session-only (… dies when Claude
 //! exits)", a ScheduleWakeup is a session cron too; a background Agent or Bash says "Async agent launched" or "Command running in background
 //! with ID" in its result and ends with a notice `<task-notification>…<tool-use-id>ID</tool-use-id>…`, as a user line's whole text, or a
 //! queued one's (`queue-operation`), or in an attachment (2.1.358, the audit). This route is the weaker one: it counts what was ever started
@@ -1092,7 +1092,8 @@ fn again(g: &Go<'_>) -> Result<(), String> {
 /// nothing of the resumed Claude, which writes its own with its first prompt, not at its start: lab, 2.1.354, 30 Dec), read from its end
 /// back a MiB at a time, for the compare after a restart: the compare needs nothing else, and the whole file read again could pass READ_FOR
 /// after a good restart, which would then stop all later ones (the audit of the upgrade, 30 Dec, L1). None: no such line since `from`. A
-/// last mode line that cannot be read, or whose mode is no string, is not known (never the older one: the audit of 23a24378). Within
+/// last line holding the mode's marker that cannot be read, or a mode that is no string, is not known (never the older one: the audit of
+/// 23a24378); so is a file shorter than `from`. Within
 /// READ_FOR; a line past LINE_MOST refuses (what it is cannot be told).
 pub fn last_mode(path: &std::path::Path, from: u64) -> Result<Option<String>, Unreadable> {
     use std::io::{Seek, SeekFrom};
@@ -1187,7 +1188,7 @@ pub fn read_session(path: &std::path::Path) -> Result<Seen, Unreadable> {
 /// How a restart that was allowed ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// The same conversation runs in the pane again, with what it had.
+    /// The same conversation runs in the pane again, with what it had (its mode as far as the resumed Claude has said it yet).
     Restarted,
     /// It runs again, but this differs (the stop file is written).
     RestartedBut(String),
@@ -1963,7 +1964,14 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             // at its start (lab, 2.1.354, 30 Dec: none 10 s after it was back, one just before its next prompt), so none yet is not known,
             // said as a step, no stop: only another mode, or one that cannot be read, is a change
             let path = crate::usage::projects().and_then(|pr| transcript_of(&pr, &g.session));
-            match path
+            let shorter = path
+                .as_deref()
+                .zip(g.seal.main_len())
+                .is_some_and(|(p, f)| std::fs::metadata(p).is_ok_and(|m| m.len() < f));
+            if shorter {
+                but.push("its transcript is shorter than before the TERM: rewritten or replaced");
+            } else {
+                match path
                 .as_deref()
                 .zip(g.seal.main_len())
                 .map(|(p, f)| last_mode(p, f))
@@ -1971,11 +1979,12 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
                 Some(Ok(Some(m))) if m == g.mode => {}
                 Some(Ok(Some(_))) => but.push("its permission mode is another one"),
                 Some(Ok(None)) => steps.push((
-                    "mode",
-                    "not yet known: the resumed Claude writes its mode line with its first prompt"
+                    "mode_after",
+                    "since the resume not yet known: the resumed Claude writes its mode line with its first prompt"
                         .into(),
                 )),
                 _ => but.push("its permission mode could not be read"),
+            }
             }
             if but.is_empty() {
                 if unstop() {
