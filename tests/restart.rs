@@ -535,6 +535,8 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
 const SID: &str = "5a1c3e7b-2d4f-4a6b-9c8d-0e1f2a3b4c5d";
 const SID2: &str = "6b2d4f8c-3e5a-4b7c-8d9e-1f2a3b4c5d6e";
 const SID3: &str = "7c3e5a9d-4f6b-4c8d-9e0f-2a3b4c5d6e7f";
+const SID4: &str = "8d4f6b0e-5a7c-4d9e-8f1a-3b4c5d6e7f80";
+const SID5: &str = "9e5a7c1f-6b8d-4e0f-9a2b-4c5d6e7f8091";
 
 /// The restart itself, from the lead's pane: the stand-in Claude ended by its one TERM (its trap marks the lease released, as SessionEnd's
 /// push would), the same pane respawned through the login shell with the strict wrap's `--resume ID --model M --effort E`, the
@@ -778,6 +780,89 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     assert!(!l.h.path("state/daneel/restart-stopped").exists());
     let mode = std::fs::metadata(l.h.path("state/daneel")).map(|m| m.is_dir());
     assert_eq!(mode.ok(), Some(true));
+    // a tab's shell that outlives its Claude and starts a child as it draws its prompt (starship, atuin: a child of `zsh -l` on a person's
+    // machine): the respawn asks again while the child runs, the mark kept between its asks, and restarts once the shell is idle
+    let short = window(&l, &under_shell(&l.h, 1));
+    ready_pane(&l, &short, SID4, now);
+    daneel_lab::until(
+        "the short-child pane passes the checks",
+        Duration::from_secs(20),
+        Duration::from_millis(200),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&short)]);
+            if r.0 == Some(0) {
+                Ok(())
+            } else {
+                Err(r.1.to_string())
+            }
+        },
+    );
+    let (rc, v, _) = restart_in_pane(&l, &lead, &["host-c", &number(&short)], "");
+    assert_eq!(rc, Some(0), "{v}");
+    assert_eq!(
+        v.get("data")
+            .and_then(|d| d.get("outcome"))
+            .and_then(Value::as_str),
+        Some("restarted"),
+        "{v}"
+    );
+    assert_eq!(
+        (
+            opt(&short, "@daneel_moving").as_str(),
+            opt(&short, "remain-on-exit").as_str()
+        ),
+        ("", "off")
+    );
+    // one whose child stays: refused after the last ask, the mark and remain-on-exit given back; the answer and doctor give the resume
+    let long = window(&l, &under_shell(&l.h, 600));
+    ready_pane(&l, &long, SID5, now);
+    daneel_lab::until(
+        "the long-child pane passes the checks",
+        Duration::from_secs(20),
+        Duration::from_millis(200),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&long)]);
+            if r.0 == Some(0) {
+                Ok(())
+            } else {
+                Err(r.1.to_string())
+            }
+        },
+    );
+    let (rc, v, _) = restart_in_pane(&l, &lead, &["host-c", &number(&long)], "");
+    assert_eq!(rc, Some(3), "{v}");
+    let said = v.to_string();
+    assert!(
+        said.contains("respawn")
+            && said.contains("running")
+            && said.contains(&format!(
+                "wrap-strict --resume {SID5} --model claude-opus-5-6 --effort low"
+            )),
+        "{v}"
+    );
+    assert_eq!(
+        (
+            opt(&long, "@daneel_moving").as_str(),
+            opt(&long, "remain-on-exit").as_str()
+        ),
+        ("", "off")
+    );
+    let o = l.daneel(&["doctor"]).output().expect("spawn");
+    let text = String::from_utf8_lossy(&o.stdout);
+    let line = text
+        .lines()
+        .find(|t| t.starts_with("warn  restart: "))
+        .unwrap_or_else(|| panic!("no restart line:\n{text}"));
+    assert!(
+        line.contains(&format!("pane {long} of host-c"))
+            && line.contains("respawn")
+            && line.contains(&format!("--resume {SID5}")),
+        "{line}"
+    );
+    let (rc, text) = l.daneel_as(By::Menu(None), &["--json", "restart", "clear"]);
+    assert_eq!(rc, 0, "{text}");
+    // its TERM left the lease released, and no wrap took it since: the next one must wait for its own
+    std::fs::remove_file(l.h.path("released")).expect("released");
     // a service that ends between the TERM and the respawn (a deploy, a reload, a crash: here killed while it waits for the release): the
     // stop file, with the resume, was written before the TERM; doctor and the next service's start name the pane, and no restart runs over it
     let cut = window(&l, &stand_in_holding(&l.h));
@@ -897,6 +982,37 @@ fn stand_in(h: &daneel_lab::Hosts, ends: bool) -> String {
         format!("echo term >>{}", q(&h.path("terms").to_string_lossy()))
     };
     stand_in_with(h, if ends { "idle-a" } else { "idle-b" }, &on_term)
+}
+
+/// The stand-in Claude run by a shell that stays after it ends (job control on, as a tab's `zsh -l -i -c 'claude; exec zsh -l'`), and a
+/// child of that shell that lives `secs` once the Claude has ended (a prompt's helpers).
+fn under_shell(h: &daneel_lab::Hosts, secs: u32) -> String {
+    let script = format!(
+        "{}; sleep {secs} & exec /bin/sh",
+        stand_in(h, true).trim_start_matches("exec ")
+    );
+    format!("exec /bin/sh -i -c {}", q(&script))
+}
+
+/// A pane of the go test made ready for a restart: its conversation, idle, its turn's record and transcript, remain-on-exit off.
+fn ready_pane(l: &Lab, pane: &str, sid: &str, now: u64) {
+    set(l, pane, "@claude_session", sid);
+    set(l, pane, "@claude", "idle");
+    set(l, pane, "@daneel_prompt", &format!("{sid} p-7"));
+    set(
+        l,
+        pane,
+        "@daneel_stop",
+        &format!("1 {now} {sid} p-7 claude-opus-5-6 low acceptEdits 0 0 1000000"),
+    );
+    set(l, pane, "remain-on-exit", "off");
+    std::fs::write(
+        l.h.path(".claude/projects/-work").join(format!("{sid}.jsonl")),
+        r#"{"type":"permission-mode","permissionMode":"acceptEdits"}
+{"type":"assistant","isSidechain":false,"requestedModel":"claude-opus-5-6","effort":"low","message":{"model":"claude-opus-5-6","content":[{"type":"text","text":"SECRETWORD"}]}}
+"#,
+    )
+    .expect("transcript");
 }
 
 /// The stand-in whose TERM ends it with its lease still held (its last turns not pushed: the restart waits for the release).

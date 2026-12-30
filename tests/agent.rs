@@ -5541,7 +5541,24 @@ fn restart_pane_respawns_only_its_own_dead_pane() {
         "remain-on-exit",
         "on",
     ]);
-    // a pane that runs: left, the mark given back, nothing respawned
+    // a pane that runs, asked with `keep` (the restart asks again): left, its mark and remain-on-exit kept for the next ask
+    let kept: Vec<&str> = std::iter::once("keep")
+        .chain(words.iter().copied())
+        .collect();
+    assert_eq!(
+        verb(&live, "nonce0005", &kept),
+        (Some(0), "NO running\n".into())
+    );
+    assert_eq!(
+        (
+            opt(&live, "@daneel_moving").as_str(),
+            opt(&live, "remain-on-exit").as_str()
+        ),
+        ("nonce0005:1:off", "on")
+    );
+    // `keep` alone, or not before the words: no words
+    assert_eq!(verb(&live, "nonce0005", &["keep"]).0, Some(2));
+    // and at its last ask (no `keep`): left, the mark given back, nothing respawned
     assert_eq!(
         verb(&live, "nonce0005", &words),
         (Some(0), "NO running\n".into())
