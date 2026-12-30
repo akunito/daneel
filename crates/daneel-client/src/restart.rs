@@ -975,6 +975,14 @@ pub fn transcript_of(projects: &std::path::Path, session: &str) -> Option<std::p
 
 /// settings.json's `model` beside `projects` (its parent is Claude's folder), if it is a string; at most 1 MiB is read.
 pub fn settings_model(projects: &std::path::Path) -> Option<String> {
+    claude_settings(projects)?
+        .get("model")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Claude Code's user settings.json beside `projects`, parsed: a plain file of 1 MiB at most, else None.
+pub(crate) fn claude_settings(projects: &std::path::Path) -> Option<daneel_json::Value> {
     let f = projects.parent()?.join("settings.json");
     // a plain file only: opening a fifo would wait for a writer, and hold the checks' one thread
     // through a link (home-manager links it into the store); a link to a fifo is still no file
@@ -990,8 +998,7 @@ pub fn settings_model(projects: &std::path::Path) -> Option<String> {
     if b.len() > 1 << 20 {
         return None;
     }
-    let v = daneel_json::parse_bytes(&b).ok()?;
-    v.get("model")?.as_str().map(str::to_owned)
+    daneel_json::parse_bytes(&b).ok()
 }
 
 /// Everything about this machine's pane `%pane` that the decision needs, read now: one tmux call for its options, one for its screen, the

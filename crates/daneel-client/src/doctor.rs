@@ -425,14 +425,14 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         ),
         None => {}
     }
-    let hook = prompt_hook(config);
-    if let Some(l) = &hook.0 {
+    let (hook_line, hook) = prompt_hook(config);
+    if let Some(l) = &hook_line {
         text.push_str(l);
         text.push('\n');
     }
     let data = Value::object([
         ("hosts", Value::Array(checks)),
-        ("prompt_hook", hook.1),
+        ("prompt_hook", hook),
         ("tmux_other", Value::Array(skewed)),
         ("tmux_menu_crash", Value::Array(crash)),
         (
@@ -455,15 +455,17 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     Ok(r)
 }
 
-/// Claude Code's user settings (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`; a project's own settings are not
-/// looked at): whether a hook command runs the agent's `prompt-hook`, and whether one of those is Stop's. None: none does, or the file
-/// cannot be read (1 MiB at most).
-fn hook_wired() -> Option<bool> {
-    let dir = crate::usage::projects()?.parent()?.to_path_buf();
-    let f = std::fs::File::open(dir.join("settings.json")).ok()?;
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(f, 1 << 20), &mut bytes).ok()?;
-    let v = daneel_json::parse_bytes(&bytes).ok()?;
+/// What Claude Code's user settings (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`; a project's own, a local or a
+/// managed file are not looked at) wire of the agent's `prompt-hook`: for Stop, for UserPromptSubmit, and whether `disableAllHooks` turns
+/// them all off. None: no hook command runs it, or the file cannot be read.
+struct Wired {
+    stop: bool,
+    prompt: bool,
+    disabled: bool,
+}
+
+fn hook_wired() -> Option<Wired> {
+    let v = crate::restart::claude_settings(&crate::usage::projects()?)?;
     let runs = |entries: &Value| {
         entries.as_array().is_some_and(|a| {
             a.iter().any(|e| {
@@ -477,69 +479,96 @@ fn hook_wired() -> Option<bool> {
             })
         })
     };
-    let (mut any, mut stop) = (false, false);
+    let (mut any, mut stop, mut prompt) = (false, false, false);
     for (event, entries) in v.get("hooks")?.as_object()? {
         if runs(entries) {
             any = true;
             stop |= event == "Stop";
+            prompt |= event == "UserPromptSubmit";
         }
     }
-    any.then_some(stop)
+    let disabled = v.get("disableAllHooks").and_then(Value::as_bool) == Some(true);
+    any.then_some(Wired {
+        stop,
+        prompt,
+        disabled,
+    })
 }
 
 /// The prompt hook fails open without a word (it exits 0 where it finds no tmux or jq on the PATH Claude Code gives its hooks), and
-/// without a turn's record restart in place refuses every pane: where Claude Code's settings wire it and none of the idle Claude panes of
-/// this machine has a record, one line says so, by what the panes show. Its JSON: null where nothing wires it.
+/// without a turn's record restart in place refuses every pane: where Claude Code's settings wire it, a Claude pane of this machine (by
+/// restart's rule: claude or bwrap with a conversation, no OpenCode, no view) has had a turn (its prompt is there, or it is done) and none
+/// has a record of its own conversation, one line says so; also where the settings wire it but not for Stop or UserPromptSubmit, or turn
+/// all hooks off. Nothing before a pane's first turn (a fresh session, or every one after a tmux server's restart: their options went with
+/// it). Its JSON: null where nothing wires it.
 fn prompt_hook(config: &Config) -> (Option<String>, Value) {
-    let Some(stop_wired) = hook_wired() else {
+    let Some(w) = hook_wired() else {
         return (None, Value::Null);
     };
+    let format = crate::restart::pane_format();
     let panes = daneel_transport::local_tmux(
         config,
-        &[
-            "list-panes",
-            "-a",
-            "-F",
-            "#{@claude}|#{@claude_session}|#{@daneel_prompt}|#{@daneel_stop}",
-        ],
+        &["list-panes", "-a", "-F", &format],
         Duration::from_secs(2),
     );
-    let (mut idle, mut with_prompt, mut with_stop) = (0i64, 0i64, 0i64);
+    let (mut idle, mut turned, mut with_prompt, mut with_stop) = (0i64, 0i64, 0i64, 0i64);
     for l in panes.as_deref().unwrap_or("").lines() {
-        let mut f = l.splitn(4, '|');
-        let (Some(state), Some(session), Some(prompt), Some(stop)) =
-            (f.next(), f.next(), f.next(), f.next())
-        else {
+        let Some(p) = crate::restart::pane_said(l) else {
             continue;
         };
-        if session.is_empty() || !matches!(state, "idle" | "done") {
+        let claude = (p.command == "claude" || p.command == "bwrap")
+            && !p.session.is_empty()
+            && p.opencode.is_empty()
+            && !p.view;
+        if !claude || !matches!(p.state.as_str(), "idle" | "done") {
             continue;
         }
         idle += 1;
-        with_prompt += i64::from(!prompt.is_empty());
-        with_stop += i64::from(!stop.is_empty());
+        // a record of this conversation (its third word), not of one before that a broken hook could not clear; not restart's whole rule,
+        // so that a turn interrupted (no Stop) or a prompt held is no alarm
+        let own = p.stop.split(' ').nth(2) == Some(p.session.as_str());
+        let prompt = !p.prompt.is_empty();
+        turned += i64::from(prompt || own || p.state == "done");
+        with_prompt += i64::from(prompt);
+        with_stop += i64::from(own);
     }
     let data = Value::object([
-        ("stop_wired", Value::Bool(stop_wired)),
+        ("stop_wired", Value::Bool(w.stop)),
+        ("prompt_wired", Value::Bool(w.prompt)),
+        ("disabled", Value::Bool(w.disabled)),
+        ("read", Value::Bool(panes.is_some())),
         ("idle", Value::Int(idle)),
+        ("turned", Value::Int(turned)),
         ("with_prompt", Value::Int(with_prompt)),
         ("with_stop", Value::Int(with_stop)),
     ]);
-    if panes.is_none() || idle == 0 || with_stop > 0 {
+    if panes.is_none() || turned == 0 {
         return (None, data);
     }
-    let s = if idle == 1 { "" } else { "s" };
-    let line = if !stop_wired {
+    let head = "warn  hook: Claude Code's settings wire daneel-agent prompt-hook";
+    let wire = "wire it for UserPromptSubmit, SessionStart and Stop (docs/configuration.md)";
+    let s = if turned == 1 { "" } else { "s" };
+    let line = if w.disabled {
         format!(
-            "warn  hook: Claude Code's settings wire daneel-agent prompt-hook, but not for Stop: no turn's record is written ({idle} idle Claude pane{s} here, none with one), and restart in place refuses every pane; wire it for UserPromptSubmit, SessionStart and Stop (docs/configuration.md)"
+            "{head}, but disableAllHooks is set in the same file: no hook runs, no turn's record is written, and restart in place refuses every pane"
         )
+    } else if !w.stop {
+        format!(
+            "{head}, but not for Stop: no turn's record is written, and restart in place refuses every pane; {wire}"
+        )
+    } else if !w.prompt {
+        format!(
+            "{head}, but not for UserPromptSubmit: its turns' records never match a prompt, and restart in place refuses every pane; {wire}"
+        )
+    } else if with_stop > 0 {
+        return (None, data);
     } else if with_prompt == 0 {
         format!(
-            "warn  hook: Claude Code's settings wire daneel-agent prompt-hook, and none of the {idle} idle Claude pane{s} here has a turn's record, no prompt's either: the hook fails open without a word, most likely for want of tmux and jq on the PATH Claude Code gives its hooks; restart in place refuses every pane until it writes"
+            "{head}, and none of the {turned} Claude pane{s} here that had a turn has a turn's record, no prompt's either: the hook fails open without a word, most likely for want of tmux or jq on the PATH Claude Code gives its hooks; restart in place refuses every pane until it writes"
         )
     } else {
         format!(
-            "warn  hook: Claude Code's settings wire daneel-agent prompt-hook, and its prompts are recorded, but none of the {idle} idle Claude pane{s} here has a turn's record: its Stop does not reach the pane (a Stop hook of its own that fails, or not the same command); restart in place refuses every pane until it writes"
+            "{head}, and its prompts are recorded, but none of the {turned} Claude pane{s} here that had a turn has a record of its own conversation: its Stop does not reach the pane (Stop's input may lack a field the record needs: measured on Claude Code 2.1.354 only, or a Stop hook of its own fails); restart in place refuses every pane until it writes"
         )
     };
     (Some(line), data)
