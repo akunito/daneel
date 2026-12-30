@@ -616,9 +616,10 @@ pub fn input_of(screen: &str) -> Input {
         l.contains("? for shortcuts") || l.contains("mode on") || l.contains("(shift+tab to cycle)")
     });
     // read from the bottom: the footer's lines come before the box's, taken without their blanks (a footer a narrow pane wrapped, not
-    // measured: about 62 columns at 2.1.354); then the few lines above the box for a spinner's line, a glyph and a word ending in `…`
-    // (`✶ Galloping…` mid-turn, measured; `✻ Crunched for 0s · done` and `✻ Waiting for …` after it have none): a cover for the screens no
-    // capture has (a build with the hint in the spinner line, a thinking phase), refused, which is the safe side
+    // measured: about 62 columns at 2.1.354); then the 30 lines above the box for a spinner's line, a glyph, a blank and a `…` in what
+    // follows (`✶ Galloping…` mid-turn, measured; `✻ Compacting conversation…`, a task list of its own between it and the box;
+    // `✻ Crunched for 0s · done` and `✻ Waiting for …` after a turn have none): a cover for the screens no capture has (a build with the
+    // hint in the spinner line, a thinking phase), refused, which is the safe side
     let mut lines = screen.lines().rev();
     let mut below = Vec::new();
     let prompt = loop {
@@ -637,14 +638,11 @@ pub fn input_of(screen: &str) -> Input {
         .flat_map(|l| l.chars())
         .filter(|c| !c.is_whitespace())
         .collect();
-    let spinner = lines.take(8).any(|l| {
+    let spinner = lines.take(30).any(|l| {
         let mut c = l.trim_start().chars();
         matches!(c.next(), Some('·' | '✢' | '✳' | '✶' | '✻' | '✽' | '*'))
             && c.next() == Some(' ')
-            && c.as_str()
-                .split(' ')
-                .next()
-                .is_some_and(|w| w.len() > '…'.len_utf8() && w.ends_with('…'))
+            && c.as_str().contains('…')
     });
     if spinner || below.contains("esctointerrupt") {
         return Input::Turn;

@@ -235,8 +235,8 @@ fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
     let (v, text) = both(&l, &["doctor"], None);
     assert_eq!(line(&text), None, "{text}");
     assert_eq!(hook(&v), Value::Null, "{v}");
-    let cmd =
-        r#"out=$(/nix/store/x-daneel/bin/daneel-agent prompt-hook) || exit 0; printf '%s' "$out""#;
+    // as a wiring by a store path writes it, its PATH first
+    let cmd = r#"out=$(PATH=/nix/store/a-tmux/bin:/nix/store/b-jq/bin:$PATH /nix/store/x-daneel-agent/bin/daneel-agent prompt-hook) || exit 0; printf '%s' "$out""#;
     let all = ["UserPromptSubmit", "SessionStart", "Stop"];
     wire(&l, &all, cmd);
     // wired, and no turn yet on its one Claude pane (the shell's pane is none): nothing to tell by

@@ -2529,7 +2529,8 @@ unrename_on() {
 # pane the state hook already set busy for the refused prompt stays busy.
 # A nested agent's call (a `claude -p` a tool of the pane's agent started: the pane's TMUX_PANE and the person's hooks) writes nothing of
 # the pane, and is told nothing; a hold of its conversation still refuses its prompts, so that a pane's own agent taken for nested by
-# mistake keeps its hold. The rule of Daneel's state hook for Claude Code, one shape for both, in ph_nested.
+# mistake keeps its hold. In ph_nested: the same rule as Daneel's state hook for Claude Code, which is not in this release yet; a state
+# hook installed another way may have none, and then sets the pane from a nested agent's calls.
 # A Stop's record on its pane, `@daneel_stop` = `1 EPOCH SESSION PROMPT_ID MODEL EFFORT MODE BACKGROUND CRONS WINDOW` (restart in place reads
 # it: what a resume does not keep, and what must not be running), from the payload's own fields only, checked in jq (measured on 2.1.354:
 # Stop has model, effort.level, permission_mode, background_tasks, session_crons, context_window). One field missing or not as it must be: no
@@ -2571,11 +2572,15 @@ ph_nested() {
 	return 1
 }
 
-# ph_unread: the pane could not be read (a slow server, an answer not as asked): its prompt of before is not trusted (restart in place would
-# take that prompt's record while this one, passed, runs its turn), and the prompt passes.
+# ph_unread OPTION: the pane could not be read (a frozen or slow server, an answer not as asked): what OPTION holds of before is not
+# trusted (at a prompt @daneel_prompt: restart in place would take the turn's record of before while this one, passed, runs; at a Stop
+# @daneel_stop: a second Stop of one prompt, say with a background task now, would leave the first one's record), and the hook passes. The
+# unset goes in the background, its fds closed, so that the hook and Claude Code do not wait for it: a server frozen now applies it at its
+# thaw (a killed client's command is in the socket already: measured by the upgrade audit with SIGSTOP and SIGCONT). A nested agent's call
+# that cannot read so costs the pane its record: accepted, losing a record is right where trusting an old one is not.
 # shellcheck disable=SC2329 # prompt_hook_verb runs it
 ph_unread() {
-	tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" @daneel_prompt >/dev/null
+	(tq_quiet -N -S "$ph_sock" set-option -pu -t "$ph_pane" "$1" >/dev/null) </dev/null >/dev/null 2>&1 3>&- 4<&- &
 	exit 0
 }
 
@@ -2663,7 +2668,10 @@ prompt_hook_verb() {
 	fi
 	# a nested agent's start or Stop is not the pane's (its prompts: below, from the read they need anyway)
 	case $ph_event in SessionStart | Stop) if [ -r "/proc/$$/stat" ]; then
-		ph_ppid=$(tq_quiet -N -S "$ph_sock" display-message -p -t "$ph_pane" '#{pane_pid}') || exit 0
+		ph_ppid=$(tq_quiet -N -S "$ph_sock" display-message -p -t "$ph_pane" '#{pane_pid}') || {
+			[ "$ph_event" != Stop ] || ph_unread @daneel_stop
+			exit 0
+		}
 		if ph_nested; then exit 0; fi
 	fi ;; esac
 	if [ "$ph_event" = SessionStart ]; then
@@ -2682,21 +2690,16 @@ prompt_hook_verb() {
 	ctl=$(printf '[\001-\037\177]')
 	ph_r=$(tq_quiet -N -u -S "$ph_sock" display-message -p -t "$ph_pane" "v#{s/$ctl/%/:@daneel_roles}$US#{s/$ctl/%/:@daneel_roles_told}" \; \
 		display-message -p -t "$ph_pane" "w#{pane_pid}$US#{s/$ctl/%/:@claude}$US#{s/$ctl/%/:@daneel_stop}$US#{s/$ctl/%/:@daneel_passed}" \; \
-		list-clients -F "c#{pane_id} #{client_readonly} #{client_activity}") || {
-		# killed at the limit: a second call would only wait as long again (a frozen server takes no unset either); a server slow past 2 s
-		# that answers later so keeps the prompt of before, which restart in place may then trust while this turn runs: rare, and accepted
-		[ $? = 137 ] && exit 0
-		ph_unread
-	}
+		list-clients -F "c#{pane_id} #{client_readonly} #{client_activity}") || ph_unread @daneel_prompt
 	ph_line=${ph_r%%"$NL"*}
-	case $ph_line in v*) ;; *) ph_unread ;; esac
+	case $ph_line in v*) ;; *) ph_unread @daneel_prompt ;; esac
 	ph_line=${ph_line#v}
 	ph_val=${ph_line%%"$US"*}
 	ph_told=${ph_line#*"$US"}
 	ph_rest=${ph_r#*"$NL"}
 	[ "$ph_rest" != "$ph_r" ] || ph_rest=
 	ph_w=${ph_rest%%"$NL"*}
-	case $ph_w in w*) ;; *) ph_unread ;; esac
+	case $ph_w in w*) ;; *) ph_unread @daneel_prompt ;; esac
 	ph_w=${ph_w#w}
 	ph_ppid=${ph_w%%"$US"*}
 	ph_w=${ph_w#*"$US"}
