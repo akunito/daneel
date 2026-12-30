@@ -148,8 +148,8 @@ fn doctor_notes_a_tmux_program_of_another_version() {
     assert!(refused.is_none(), "{refused:?}");
 }
 
-/// Claude Code's settings.json (the lab's CLAUDE_CONFIG_DIR) with these hook events running `command`.
-fn wire(l: &Lab, events: &[&str], command: &str) {
+/// Claude Code's settings.json (the lab's CLAUDE_CONFIG_DIR) with these hook events running `command`, and `extra` keys at its top.
+fn wire_with(l: &Lab, events: &[&str], command: &str, extra: &str) {
     let hooks: Vec<String> = events
         .iter()
         .map(|e| {
@@ -163,14 +163,20 @@ fn wire(l: &Lab, events: &[&str], command: &str) {
     std::fs::create_dir_all(&dir).expect("mkdir");
     std::fs::write(
         dir.join("settings.json"),
-        format!(r#"{{"model":"x","hooks":{{{}}}}}"#, hooks.join(",")),
+        format!(r#"{{"model":"x"{extra},"hooks":{{{}}}}}"#, hooks.join(",")),
     )
     .expect("settings");
 }
 
-/// The prompt hook fails open without a word (no tmux or jq on the PATH Claude Code gives its hooks): where Claude Code's settings wire it and
-/// no idle Claude pane of this machine has a turn's record, `doctor` says so in one line, by what the panes show; nothing where one has, where
-/// no Claude is idle, or where nothing wires it.
+fn wire(l: &Lab, events: &[&str], command: &str) {
+    wire_with(l, events, command, "");
+}
+
+/// The prompt hook fails open without a word (no tmux or jq on the PATH Claude Code gives its hooks): where Claude Code's settings wire it,
+/// a Claude pane here has had a turn (its prompt, or done) and none has a turn's record of its own conversation, `doctor` says so in one
+/// line, by what the panes show; a hook not wired for Stop or for UserPromptSubmit, or hooks disabled, said as that. Nothing where nothing
+/// wires it, where no pane had a turn yet (a fresh session, or all after a tmux restart), where a record is there, or for a pane that is
+/// no Claude's (as restart in place counts them).
 #[test]
 fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
     let Some(l) = Lab::with("hookrec", r#"{"interval_ms":500}"#, &["host-c"], |h| {
@@ -181,33 +187,45 @@ fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
     }) else {
         return;
     };
-    let pane = l.h.tmux(
-        "host-c",
-        &[
-            "new-window",
-            "-d",
-            "-P",
-            "-F",
-            "#{pane_id}",
-            "-t",
-            "main:",
-            "sleep 600",
-        ],
-    );
-    let set = |o: &str, v: &str| {
-        l.h.tmux("host-c", &["set-option", "-p", "-t", &pane, o, v]);
+    let window = |cmd: &str| {
+        l.h.tmux(
+            "host-c",
+            &[
+                "new-window",
+                "-d",
+                "-P",
+                "-F",
+                "#{pane_id}",
+                "-t",
+                "main:",
+                cmd,
+            ],
+        )
+    };
+    let pane = window(&daneel_lab::as_agent_in(
+        &l.h.path("bin"),
+        "while :; do sleep 1000; done",
+    ));
+    let set = |p: &str, o: &str, v: &str| {
+        l.h.tmux("host-c", &["set-option", "-p", "-t", p, o, v]);
     };
     let unset = |o: &str| {
         l.h.tmux("host-c", &["set-option", "-pu", "-t", &pane, o]);
     };
-    set("@claude_session", "s-1");
-    set("@claude", "idle");
+    set(&pane, "@claude_session", "s-1");
+    set(&pane, "@claude", "idle");
+    // a shell's pane that kept a Claude's options (one that crashed): no Claude of restart's, never counted
+    let shell = window("sleep 600");
+    set(&shell, "@claude_session", "s-2");
+    set(&shell, "@claude", "done");
+    set(&shell, "@daneel_prompt", "s-2 p-1");
     let line = |text: &str| {
         text.lines()
             .find(|l| l.starts_with("warn  hook: "))
             .map(str::to_owned)
     };
     let hook = |v: &Value| v.get("prompt_hook").cloned().unwrap_or(Value::Null);
+    let int = |v: &Value, k: &str| hook(v).get(k).and_then(Value::as_i64);
     // nothing wires it: nothing said
     let (v, text) = both(&l, &["doctor"], None);
     assert_eq!(line(&text), None, "{text}");
@@ -219,14 +237,24 @@ fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
     assert_eq!(hook(&v), Value::Null, "{v}");
     let cmd =
         r#"out=$(/nix/store/x-daneel/bin/daneel-agent prompt-hook) || exit 0; printf '%s' "$out""#;
-    wire(&l, &["UserPromptSubmit", "SessionStart", "Stop"], cmd);
-    // wired, and nothing of it on the idle pane
+    let all = ["UserPromptSubmit", "SessionStart", "Stop"];
+    wire(&l, &all, cmd);
+    // wired, and no turn yet on its one Claude pane (the shell's pane is none): nothing to tell by
+    let (v, text) = both(&l, &["doctor"], None);
+    assert_eq!(line(&text), None, "{text}");
+    assert_eq!(
+        (int(&v, "idle"), int(&v, "turned")),
+        (Some(1), Some(0)),
+        "{v}"
+    );
+    // a turn ended (done), and nothing of the hook on the pane
+    set(&pane, "@claude", "done");
     let (v, text) = both(&l, &["doctor"], None);
     let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
     assert!(
-        said.contains("1 idle Claude pane here")
+        said.contains("1 Claude pane here")
             && said.contains("no prompt's either")
-            && said.contains("tmux and jq"),
+            && said.contains("tmux or jq"),
         "{said}"
     );
     let h = hook(&v);
@@ -235,39 +263,54 @@ fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
         Some(true),
         "{v}"
     );
-    assert_eq!(h.get("idle").and_then(Value::as_i64), Some(1), "{v}");
-    assert_eq!(h.get("with_stop").and_then(Value::as_i64), Some(0), "{v}");
-    assert_eq!(h.get("with_prompt").and_then(Value::as_i64), Some(0), "{v}");
+    assert_eq!(
+        h.get("prompt_wired").and_then(Value::as_bool),
+        Some(true),
+        "{v}"
+    );
+    assert_eq!(h.get("read").and_then(Value::as_bool), Some(true), "{v}");
+    assert_eq!(
+        (
+            int(&v, "turned"),
+            int(&v, "with_prompt"),
+            int(&v, "with_stop")
+        ),
+        (Some(1), Some(0), Some(0)),
+        "{v}"
+    );
     // its prompts reach the pane, its turns' ends do not
-    set("@daneel_prompt", "s-1 p-7");
+    set(&pane, "@claude", "idle");
+    set(&pane, "@daneel_prompt", "s-1 p-7");
     let (v, text) = both(&l, &["doctor"], None);
     let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
     assert!(said.contains("prompts are recorded"), "{said}");
-    assert_eq!(
-        hook(&v).get("with_prompt").and_then(Value::as_i64),
-        Some(1),
-        "{v}"
-    );
-    // a turn's record: nothing said
+    assert_eq!(int(&v, "with_prompt"), Some(1), "{v}");
+    // a record of another conversation (one before, which the broken hook could not clear) is none of this one's
     set(
+        &pane,
+        "@daneel_stop",
+        "1 1798560000 s-0 p-3 claude-opus-5-6 low default 0 0 200000",
+    );
+    let (v, text) = both(&l, &["doctor"], None);
+    assert!(line(&text).is_some(), "{text}");
+    assert_eq!(int(&v, "with_stop"), Some(0), "{v}");
+    // its own record: nothing said
+    set(
+        &pane,
         "@daneel_stop",
         "1 1798560000 s-1 p-7 claude-opus-5-6 low default 0 0 200000",
     );
     let (v, text) = both(&l, &["doctor"], None);
     assert_eq!(line(&text), None, "{text}");
-    assert_eq!(
-        hook(&v).get("with_stop").and_then(Value::as_i64),
-        Some(1),
-        "{v}"
-    );
+    assert_eq!(int(&v, "with_stop"), Some(1), "{v}");
     // no Claude idle: nothing to tell by
     unset("@daneel_stop");
-    set("@claude", "working");
+    set(&pane, "@claude", "working");
     let (v, text) = both(&l, &["doctor"], None);
     assert_eq!(line(&text), None, "{text}");
-    assert_eq!(hook(&v).get("idle").and_then(Value::as_i64), Some(0), "{v}");
+    assert_eq!(int(&v, "idle"), Some(0), "{v}");
     // wired, but not for Stop: said as that
-    set("@claude", "idle");
+    set(&pane, "@claude", "idle");
     wire(&l, &["UserPromptSubmit"], cmd);
     let (v, text) = both(&l, &["doctor"], None);
     let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
@@ -277,6 +320,27 @@ fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
         Some(false),
         "{v}"
     );
+    // wired for Stop but not for UserPromptSubmit: its records never match a prompt, restart refuses each (stale_record), records or not
+    wire(&l, &["SessionStart", "Stop"], cmd);
+    set(
+        &pane,
+        "@daneel_stop",
+        "1 1798560000 s-1 p-7 claude-opus-5-6 low default 0 0 200000",
+    );
+    let (v, text) = both(&l, &["doctor"], None);
+    let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
+    assert!(said.contains("not for UserPromptSubmit"), "{said}");
+    assert_eq!(
+        hook(&v).get("prompt_wired").and_then(Value::as_bool),
+        Some(false),
+        "{v}"
+    );
+    // all wired, and Claude Code's hooks turned off in the same file
+    unset("@daneel_stop");
+    wire_with(&l, &all, cmd, r#","disableAllHooks":true"#);
+    let (_, text) = both(&l, &["doctor"], None);
+    let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
+    assert!(said.contains("disableAllHooks"), "{said}");
     let refused = l.h.refused();
     assert!(refused.is_none(), "{refused:?}");
 }
