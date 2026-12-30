@@ -1924,27 +1924,71 @@ fn doctor_says_whether_each_machines_hooks_report() {
     let v = doctor();
     assert_eq!(hooks(&v, "host-a").as_deref(), Some("cannot_tell"), "{v}");
     let t = text();
+    let none = "hooks: cannot tell (the service did not answer";
     assert!(
-        t.contains("info  host-a: hooks: cannot tell (no service)")
-            && t.contains("info  host-b: hooks: cannot tell (no service)"),
+        t.contains(&format!("info  host-a: {none}"))
+            && t.contains(&format!("info  host-b: {none}")),
         "{t}"
     );
     let _s = l.service();
     l.wait("both hosts", served);
-    let v = doctor();
+    // the service answers ls only while every host is current: a poll that stalls between `served` and doctor's look leaves it silent, so
+    // doctor is asked until it can tell (no wall-time verdict: the bound only ends the wait)
+    let told = |what: &str| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(15),
+            Duration::from_millis(100),
+            || {
+                let v = doctor();
+                let can = ["host-a", "host-b"]
+                    .iter()
+                    .all(|h| hooks(&v, h).is_some_and(|r| r != "cannot_tell"));
+                if can { Ok(v) } else { Err(v.to_string()) }
+            },
+        )
+    };
+    let v = told("doctor tells by the service's answer");
     assert_eq!(hooks(&v, "host-a").as_deref(), Some("some"), "{v}");
     assert_eq!(hooks(&v, "host-b").as_deref(), Some("all"), "{v}");
-    let t = text();
-    assert!(t.contains("warn  host-a: hooks: 1 of its 2 agents"), "{t}");
+    let t = daneel_lab::until(
+        "doctor's line",
+        Duration::from_secs(15),
+        Duration::from_millis(100),
+        || {
+            let t = text();
+            if t.contains("cannot tell") {
+                Err(t)
+            } else {
+                Ok(t)
+            }
+        },
+    );
+    assert!(
+        t.contains(
+            "warn  host-a: hooks: 1 of its 2 agents say a state; the other 1 (claude) have none yet"
+        ),
+        "{t}"
+    );
     assert!(!t.contains("host-b: hooks"), "{t}");
     l.h.tmux("host-a", &["set-option", "-p", "-t", &b, "@claude", "done"]);
     l.wait("host-a's second state", |v| {
-        host(v, "host-a")
-            .is_some_and(|h| h.to_string().matches("\"why\":\"in_front\"").count() == 2)
+        served(v)
+            && host(v, "host-a")
+                .is_some_and(|h| h.to_string().matches("\"why\":\"in_front\"").count() == 2)
     });
-    let v = doctor();
+    let v = told("doctor tells again");
     assert_eq!(hooks(&v, "host-a").as_deref(), Some("all"), "{v}");
-    assert!(!text().contains("hooks:"), "no line when all report");
+    let t = daneel_lab::until(
+        "doctor without a hooks line",
+        Duration::from_secs(15),
+        Duration::from_millis(100),
+        || {
+            let t = text();
+            if t.contains("hooks:") { Err(t) } else { Ok(t) }
+        },
+    );
+    assert!(!t.contains("hooks:"), "no line when all report");
 }
 
 /// sshd reads a key's options, the forced command among them, when a connection is authenticated, and polls keep the service's shared connection

@@ -299,8 +299,14 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
                         host.name, r.agent.version
                     );
                 }
-                let hooks = hooks_of(heard.as_ref().map(|h| &h.json), &host.name, fresh_ms(full));
-                if let Some(l) = hooks.line(&host.name) {
+                let hooks = hooks_of(
+                    heard.as_ref().map(|h| &h.json),
+                    &host.name,
+                    crate::service::answer_limit(full),
+                );
+                // a host that is off (the add-host popup asks doctor_host of one) is polled by no service: nothing to say of it
+                let polled = full.hosts.iter().any(|h| h.name == host.name && h.enabled);
+                if let Some(l) = hooks.line(&host.name).filter(|_| polled) {
                     text.push_str(&l);
                     text.push('\n');
                 }
@@ -502,26 +508,27 @@ fn hook_wired() -> Option<Wired> {
 }
 
 /// Whether a machine's agent hooks report, from what the service last heard of it (`ls`'s answer: no call of its own): of its live agents
-/// in front, those with a state (`why` in_front; a wrapper's or one of before with a state too) against those without (`no_state`: a hook
-/// that does not run, a Claude started before its hooks were wired, or one that has had no hook event yet). Cannot tell: no service, the
-/// machine not in its answer, its answer failed or older than `fresh_ms` (the service's own limit for an answer: one poll and its
-/// timeout, and a second), or no live agent to tell by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// in front, those with a state (`why` in_front; a wrapper's or one of before with a state too) against those without (`no_state`). Daneel
+/// sets no `@claude` itself (its prompt-hook keeps turns and roles only): a person's hook does, and with the hooks the docs describe a Claude
+/// has none until its first prompt and none again after a /clear, so "no state" is often just that; an OpenCode has none without a plugin
+/// of its own. Blind where a program is not named as an agent (a wrapper's shell in front with no state, macOS's node), and with a service
+/// of before the `why` word. Cannot tell: the service did not answer, the machine is not in its answer, or its answer failed or is older
+/// than the service's own limit (service.rs `answer_limit`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Hooks {
     All(usize),
-    Some(usize, usize),
-    None(usize),
+    /// said, of, the programs of the silent ones (each once)
+    Some(usize, usize, Vec<String>),
+    None(usize, Vec<String>),
+    NoAgent,
     CannotTell(&'static str),
 }
 
-fn fresh_ms(config: &Config) -> i64 {
-    let limit = config.poll_interval + config.poll_timeout + std::time::Duration::from_secs(1);
-    i64::try_from(limit.as_millis()).unwrap_or(i64::MAX)
-}
-
-fn hooks_of(heard: Option<&Value>, name: &str, fresh_ms: i64) -> Hooks {
+fn hooks_of(heard: Option<&Value>, name: &str, fresh: Duration) -> Hooks {
     let Some(heard) = heard else {
-        return Hooks::CannotTell("no service");
+        return Hooks::CannotTell(
+            "the service did not answer: none running, another configuration, or still starting",
+        );
     };
     let host = heard
         .get("data")
@@ -534,6 +541,7 @@ fn hooks_of(heard: Option<&Value>, name: &str, fresh_ms: i64) -> Hooks {
     let Some(host) = host else {
         return Hooks::CannotTell("not in the service's answer");
     };
+    let fresh_ms = i64::try_from(fresh.as_millis()).unwrap_or(i64::MAX);
     if host.get("ok").and_then(Value::as_bool) != Some(true)
         || host
             .get("age_ms")
@@ -545,6 +553,7 @@ fn hooks_of(heard: Option<&Value>, name: &str, fresh_ms: i64) -> Hooks {
     // a pane counts once: in a session group list-panes -a repeats it for every session
     let mut seen: Vec<i64> = Vec::new();
     let (mut said, mut silent) = (0, 0);
+    let mut programs: Vec<String> = Vec::new();
     for p in host
         .get("panes")
         .and_then(Value::as_array)
@@ -560,24 +569,31 @@ fn hooks_of(heard: Option<&Value>, name: &str, fresh_ms: i64) -> Hooks {
         seen.push(id);
         match p.get("why").and_then(Value::as_str) {
             Some("in_front" | "wrapper" | "not_said" | "not_in_front") => said += 1,
-            Some("no_state") => silent += 1,
+            Some("no_state") => {
+                silent += 1;
+                let c = p.get("command").and_then(Value::as_str).unwrap_or("");
+                if !c.is_empty() && !programs.iter().any(|x| x == c) {
+                    programs.push(c.to_owned());
+                }
+            }
             _ => {}
         }
     }
     match (said, silent) {
-        (0, 0) => Hooks::CannotTell("no live agent there"),
+        (0, 0) => Hooks::NoAgent,
         (n, 0) => Hooks::All(n),
-        (0, n) => Hooks::None(n),
-        (n, m) => Hooks::Some(n, n + m),
+        (0, n) => Hooks::None(n, programs),
+        (n, m) => Hooks::Some(n, n + m, programs),
     }
 }
 
 impl Hooks {
-    fn json(self) -> Value {
-        let (report, said, of, why) = match self {
+    fn json(&self) -> Value {
+        let (report, said, of, why) = match *self {
             Hooks::All(n) => ("all", n, n, ""),
-            Hooks::Some(n, of) => ("some", n, of, ""),
-            Hooks::None(of) => ("none", 0, of, ""),
+            Hooks::Some(n, of, _) => ("some", n, of, ""),
+            Hooks::None(of, _) => ("none", 0, of, ""),
+            Hooks::NoAgent => ("cannot_tell", 0, 0, "no live agent there"),
             Hooks::CannotTell(why) => ("cannot_tell", 0, 0, why),
         };
         let n = |n: usize| Value::Int(n as i64);
@@ -597,18 +613,28 @@ impl Hooks {
     }
 
     /// Doctor's line; none where every agent there says its state or there is nothing to tell by (no line for a machine without agents).
-    fn line(self, host: &str) -> Option<String> {
-        let s = |n: usize| if n == 1 { "" } else { "s" };
+    fn line(&self, host: &str) -> Option<String> {
+        let which = |p: &[String]| {
+            if p.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", p.join(", "))
+            }
+        };
         match self {
-            Hooks::All(_) | Hooks::CannotTell("no live agent there") => None,
-            Hooks::Some(n, of) => Some(format!(
-                "warn  {host}: hooks: {n} of its {of} agents say their state, the other {} never had one: their hooks do not run (or they started before the hooks were wired, or have had no turn yet); the panel shows them with no state",
-                of - n
+            Hooks::All(_) | Hooks::NoAgent => None,
+            Hooks::Some(n, of, p) => Some(format!(
+                "warn  {host}: hooks: {n} of its {of} agents say a state; the other {}{} have none yet: started or cleared with no prompt since, started before the hooks were wired, or their hooks do not run; the panel shows them with no state",
+                of - n,
+                which(p)
             )),
-            Hooks::None(of) => Some(format!(
-                "warn  {host}: hooks: none of its {of} agent{} says a state: no hook runs there (not wired, or failing without a word); the panel shows {} with no state, never working, done or asking",
-                s(of),
-                if of == 1 { "it" } else { "them" }
+            Hooks::None(1, p) => Some(format!(
+                "warn  {host}: hooks: its one agent{} says no state: it has had no prompt since it started or was cleared, or no hook that sets one runs there (not wired, or failing without a word); the panel shows it with no state",
+                which(p)
+            )),
+            Hooks::None(of, p) => Some(format!(
+                "warn  {host}: hooks: none of its {of} agents{} says a state: none has had a prompt since it started or was cleared, or no hook that sets one runs there (not wired, or failing without a word); the panel shows them with no state",
+                which(p)
             )),
             Hooks::CannotTell(why) => Some(format!("info  {host}: hooks: cannot tell ({why})")),
         }
@@ -893,68 +919,103 @@ mod tests {
     /// nothing. Negatives: a pane repeated by a session group counts once; another machine's panes are not this one's.
     #[test]
     fn whether_a_machines_hooks_report() {
-        let pane = |id: u32, why: &str| format!(r#"{{"pane_id":{id},"why":"{why}"}}"#);
+        let pane = |id: u32, why: &str, command: &str| {
+            format!(r#"{{"pane_id":{id},"why":"{why}","command":"{command}"}}"#)
+        };
         let heard = |current: bool, panes: &[String]| {
             daneel_json::parse(&format!(
                 r#"{{"data":{{"hosts":[{{"host":"host-c","ok":true,"age_ms":1,"panes":[{}]}},{{"host":"host-b","ok":true,"age_ms":{},"panes":[{}]}}]}}}}"#,
-                pane(9, "no_state"),
+                pane(9, "no_state", "claude"),
                 if current { 1 } else { 9_000 },
                 panes.join(",")
             ))
             .expect("JSON")
         };
+        let fresh = Duration::from_secs(2);
         let of = |current: bool, panes: &[String]| {
-            hooks_of(Some(&heard(current, panes)), "host-b", 2_000)
+            hooks_of(Some(&heard(current, panes)), "host-b", fresh)
         };
-        let (said, silent) = (pane(1, "in_front"), pane(2, "no_state"));
-        assert_eq!(of(true, &[said.clone(), pane(3, "wrapper")]), Hooks::All(2));
-        assert_eq!(of(true, &[said.clone(), silent.clone()]), Hooks::Some(1, 2));
-        assert_eq!(of(true, &[silent.clone(), silent.clone()]), Hooks::None(1));
+        let said = pane(1, "in_front", "claude");
+        let silent = |id: u32, c: &str| pane(id, "no_state", c);
+        let v = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            of(true, &[said.clone(), pane(3, "wrapper", "bash")]),
+            Hooks::All(2)
+        );
+        assert_eq!(
+            of(
+                true,
+                &[
+                    said.clone(),
+                    silent(2, "opencode"),
+                    silent(4, "claude"),
+                    silent(5, "opencode")
+                ]
+            ),
+            Hooks::Some(1, 4, v(&["opencode", "claude"]))
+        );
+        assert_eq!(
+            of(true, &[silent(2, "claude"), silent(2, "claude")]),
+            Hooks::None(1, v(&["claude"]))
+        );
         assert_eq!(of(true, &[said.clone(), said.clone()]), Hooks::All(1));
         assert_eq!(
             of(
                 true,
-                &[pane(4, "dead"), pane(5, "ended"), pane(6, "no_agent")]
+                &[
+                    pane(4, "dead", "claude"),
+                    pane(5, "ended", "bash"),
+                    pane(6, "no_agent", "bash")
+                ]
             ),
-            Hooks::CannotTell("no live agent there")
+            Hooks::NoAgent
         );
         assert_eq!(
             of(false, std::slice::from_ref(&said)),
             Hooks::CannotTell("no fresh answer in the service")
         );
         assert_eq!(
-            hooks_of(Some(&heard(true, &[])), "host-a", 2_000),
+            hooks_of(Some(&heard(true, &[])), "host-a", fresh),
             Hooks::CannotTell("not in the service's answer")
         );
-        assert_eq!(
-            hooks_of(None, "host-b", 2_000),
-            Hooks::CannotTell("no service")
+        assert!(
+            matches!(hooks_of(None, "host-b", fresh), Hooks::CannotTell(w) if w.starts_with("the service did not answer"))
         );
         // the words: a line for some, none and cannot tell, none for all and for a machine without agents
         assert!(Hooks::All(2).line("host-b").is_none());
+        assert!(Hooks::NoAgent.line("host-b").is_none());
+        let some = Hooks::Some(1, 3, v(&["opencode"]))
+            .line("host-b")
+            .expect("a line");
         assert!(
-            Hooks::CannotTell("no live agent there")
-                .line("host-b")
-                .is_none()
-        );
-        let some = Hooks::Some(1, 3).line("host-b").expect("a line");
-        assert!(
-            some.starts_with("warn  host-b: hooks: 1 of its 3 agents")
-                && some.contains("the other 2"),
+            some.starts_with("warn  host-b: hooks: 1 of its 3 agents say a state; the other 2 (opencode) have none yet: started or cleared"),
             "{some}"
         );
-        let none = Hooks::None(1).line("host-b").expect("a line");
+        let one = Hooks::None(1, v(&["claude"]))
+            .line("host-b")
+            .expect("a line");
         assert!(
-            none.contains("none of its 1 agent says") && none.contains("shows it "),
+            one.starts_with(
+                "warn  host-b: hooks: its one agent (claude) says no state: it has had no prompt"
+            ),
+            "{one}"
+        );
+        let none = Hooks::None(3, Vec::new()).line("host-b").expect("a line");
+        assert!(
+            none.contains("none of its 3 agents says a state: none has had a prompt"),
             "{none}"
         );
         assert_eq!(
-            Hooks::CannotTell("no service").line("host-b").as_deref(),
-            Some("info  host-b: hooks: cannot tell (no service)")
+            Hooks::CannotTell("x").line("host-b").as_deref(),
+            Some("info  host-b: hooks: cannot tell (x)")
         );
         assert_eq!(
-            Hooks::Some(1, 3).json().to_string(),
+            Hooks::Some(1, 3, Vec::new()).json().to_string(),
             r#"{"report":"some","said":1,"agents":3,"why":null}"#
+        );
+        assert_eq!(
+            Hooks::NoAgent.json().to_string(),
+            r#"{"report":"cannot_tell","said":0,"agents":0,"why":"no live agent there"}"#
         );
     }
 
