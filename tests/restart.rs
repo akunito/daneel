@@ -351,8 +351,10 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
         &l,
         &format!(
             "exec /bin/sh -i -c {}",
+            // a command after the Claude, as a tab's `claude; exec zsh -l`: a -c's last command is exec'd by dash and busybox, and the
+            // job would be the Claude's own child then
             q(&format!(
-                "sleep 600 & {}",
+                "sleep 600 & {}; exec /bin/sh",
                 screen(&l, "").trim_start_matches("exec ")
             ))
         ),
