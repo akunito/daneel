@@ -828,10 +828,12 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
             &format!(
                 "#!/bin/sh\ncase $1 in\nlease) if [ -e '{rel}' ]; then echo 'released LAB 0 1200 yes'; else echo 'held LAB 2 1200 yes'; fi ;;\n\
                  wrap-strict) [ \"$2\" = --resume ] || exit 2\n  rm -f '{rel}'\n  echo \"$*\" >'{args}'\n  \
+                 printf '%s\\n' '{{\"type\":\"permission-mode\",\"permissionMode\":\"acceptEdits\"}}' >>'{proj}/'\"$3\".jsonl\n  \
                  '{tmux}' -S '{sock}' set-option -p -t \"$TMUX_PANE\" @claude_session \"$3\"\n  \
                  exec {again} x \"$@\" ;;\n*) exit 9 ;;\nesac\n",
                 rel = h.path("released").display(),
                 args = h.path("args").display(),
+                proj = h.path(".claude/projects/-work").display(),
                 tmux = tmux.display(),
                 sock = h.path("host-c/tmux").display(),
                 again = stand_in(h, true).trim_start_matches("exec "),

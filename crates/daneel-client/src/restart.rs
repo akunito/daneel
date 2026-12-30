@@ -690,6 +690,11 @@ pub struct Seal {
 }
 
 impl Seal {
+    /// The session's own file's length as sealed (and seen again by the last look), if it could be looked at.
+    fn main_len(&self) -> Option<u64> {
+        self.files.first().map(|f| f.1).filter(|&l| l != u64::MAX)
+    }
+
     fn pane_of(p: &PaneSaid) -> [String; 5] {
         [
             p.state.clone(),
@@ -1083,33 +1088,41 @@ fn again(g: &Go<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// The mode of the session's file's last `permission-mode` line, read from its end back a MiB at a time, for the compare after a restart:
-/// the compare needs nothing else, and the whole file read again could pass READ_FOR after a good restart, which would then stop all later
-/// ones (the audit of the upgrade, 30 Dec, L1). Within READ_FOR; a line past LINE_MOST refuses (what it is cannot be told).
+/// The mode of the session's file's last `permission-mode` line after byte `from` (the file's length before the TERM: a line before it says
+/// nothing of the resumed Claude, which writes one at its start: lab, 2.1.354, one after each of two restarts), read from its end back a MiB
+/// at a time, for the compare after a restart: the compare needs nothing else, and the whole file read again could pass READ_FOR after a
+/// good restart, which would then stop all later ones (the audit of the upgrade, 30 Dec, L1). None: no such line since `from`. A last mode
+/// line that cannot be read, or whose mode is no string, is not known (never the older one: the audit of 23a24378). Within READ_FOR; a line
+/// past LINE_MOST refuses (what it is cannot be told).
 pub fn last_mode(path: &std::path::Path, from: u64) -> Result<Option<String>, Unreadable> {
-    let _ = from;
     use std::io::{Seek, SeekFrom};
     const CHUNK: u64 = 1 << 20;
     let until = std::time::Instant::now() + READ_FOR;
     let mut f = std::fs::File::open(path).map_err(|_| Unreadable::Io)?;
     let mut end = f.seek(SeekFrom::End(0)).map_err(|_| Unreadable::Io)?;
+    if end < from {
+        return Err(Unreadable::Io);
+    }
     // the start of a line whose beginning is not read yet, then the chunk before it
     let mut carry: Vec<u8> = Vec::new();
     let mut block: Vec<u8> = Vec::with_capacity(CHUNK as usize);
-    let of = |line: &[u8]| -> Option<String> {
+    let of = |line: &[u8]| -> Result<Option<String>, Unreadable> {
         if !has(line, br#""type":"permission-mode""#) {
-            return None;
+            return Ok(None);
         }
-        let v = daneel_json::parse_bytes(line).ok()?;
-        (s(v.get("type")) == Some("permission-mode"))
-            .then(|| s(v.get("permissionMode")).map(str::to_owned))
-            .flatten()
+        let v = daneel_json::parse_bytes(line).map_err(|_| Unreadable::Io)?;
+        if s(v.get("type")) != Some("permission-mode") {
+            return Ok(None);
+        }
+        s(v.get("permissionMode"))
+            .map(|m| Some(m.to_owned()))
+            .ok_or(Unreadable::Io)
     };
-    while end > 0 {
+    while end > from {
         if std::time::Instant::now() >= until {
             return Err(Unreadable::TooSlow);
         }
-        let start = end.saturating_sub(CHUNK);
+        let start = end.saturating_sub(CHUNK).max(from);
         block.clear();
         block.resize((end - start) as usize, 0);
         f.seek(SeekFrom::Start(start)).map_err(|_| Unreadable::Io)?;
@@ -1117,13 +1130,13 @@ pub fn last_mode(path: &std::path::Path, from: u64) -> Result<Option<String>, Un
         block.extend_from_slice(&carry);
         let mut cut = block.len();
         while let Some(i) = block[..cut].iter().rposition(|&b| b == b'\n') {
-            if let Some(m) = of(&block[i + 1..cut]) {
+            if let Some(m) = of(&block[i + 1..cut])? {
                 return Ok(Some(m));
             }
             cut = i;
         }
-        if start == 0 {
-            return Ok(of(&block[..cut]));
+        if start == from {
+            return of(&block[..cut]);
         }
         if cut > LINE_MOST {
             return Err(Unreadable::TooMany);
@@ -1946,12 +1959,23 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             if !resumed_with(&g.session, &g.model, &g.effort) {
                 but.push("its model or effort flag did not reach Claude");
             }
-            let mode = crate::usage::projects()
-                .and_then(|pr| transcript_of(&pr, &g.session))
-                .map(|p| last_mode(&p, 0));
+            // what the resumed Claude wrote since the TERM (the length the last look saw), given it a few seconds to write it
+            let from = g.seal.main_len();
+            let path = crate::usage::projects().and_then(|pr| transcript_of(&pr, &g.session));
+            let mut mode = None;
+            for _ in 0..40 {
+                mode = path.as_deref().zip(from).map(|(p, f)| last_mode(p, f));
+                if !matches!(mode, Some(Ok(None))) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
             match mode {
                 Some(Ok(Some(m))) if m == g.mode => {}
                 Some(Ok(Some(_))) => but.push("its permission mode is another one"),
+                Some(Ok(None)) => {
+                    but.push("its permission mode is not yet known: the resumed Claude has written none since the restart")
+                }
                 _ => but.push("its permission mode could not be read"),
             }
             if but.is_empty() {
