@@ -301,6 +301,30 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
         "{v}"
     );
     assert!(!out.contains("SECRETWORD"), "{out}");
+    // and the whole command that would bring the conversation back by hand, before anyone says yes: its folder (Claude's, as tmux reads
+    // it), the sync program and what the stop file would hold
+    let folder = l.h.tmux(
+        "host-c",
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("%{t}"),
+            "#{pane_current_path}",
+        ],
+    );
+    let by_hand = v
+        .get("data")
+        .and_then(|d| d.get("resume"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    assert!(
+        !folder.is_empty()
+            && by_hand.starts_with(&format!("cd {folder} && "))
+            && by_hand.contains(" wrap-strict --resume ")
+            && by_hand.ends_with(" --model claude-opus-5-6 --effort low"),
+        "{folder} {v}"
+    );
     // the checks before the TERM are the dry run's too: the lease, the works, the shell, the words
     let names: Vec<&str> = v
         .get("data")
@@ -578,6 +602,7 @@ const SID2: &str = "6b2d4f8c-3e5a-4b7c-8d9e-1f2a3b4c5d6e";
 const SID3: &str = "7c3e5a9d-4f6b-4c8d-9e0f-2a3b4c5d6e7f";
 const SID4: &str = "8d4f6b0e-5a7c-4d9e-8f1a-3b4c5d6e7f80";
 const SID5: &str = "9e5a7c1f-6b8d-4e0f-9a2b-4c5d6e7f8091";
+const SID6: &str = "af6b8d2a-7c9e-4f1a-8b3c-5d6e7f8091a2";
 
 /// The restart itself, from the lead's pane: the stand-in Claude ended by its one TERM (its trap marks the lease released, as SessionEnd's
 /// push would), the same pane respawned through the login shell with the strict wrap's `--resume ID --model M --effort E`, the
@@ -903,6 +928,56 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     );
     let (rc, text) = l.daneel_as(By::Menu(None), &["--json", "restart", "clear"]);
     assert_eq!(rc, 0, "{text}");
+    // an end whose answer is lost (here the agent's call that marks the pane outlives its limit: whether its TERM went is not known to the
+    // restart): the mark and remain-on-exit are given back, and the answer says the resume only for where Claude does not run already
+    let lost = window(&l, &stand_in_with(&l.h, "idle-d", "exit 0"));
+    ready_pane(&l, &lost, SID6, now);
+    daneel_lab::until(
+        "the lost-answer pane passes the checks",
+        Duration::from_secs(20),
+        Duration::from_millis(200),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&lost)]);
+            if r.0 == Some(0) {
+                Ok(())
+            } else {
+                Err(r.1.to_string())
+            }
+        },
+    );
+    stall_the_mark(&l);
+    let (rc, v, _) = restart_in_pane(&l, &lead, &["host-c", &number(&lost)], "");
+    unstall(&l);
+    assert_eq!(rc, Some(3), "{v}");
+    let said = v.to_string();
+    assert!(
+        said.contains("term")
+            && said.contains("if Claude does not run there already")
+            && said.contains(&format!("--resume {SID6}")),
+        "{v}"
+    );
+    assert_eq!(
+        (
+            opt(&lost, "@daneel_moving").as_str(),
+            opt(&lost, "remain-on-exit").as_str()
+        ),
+        ("", "off")
+    );
+    assert_eq!(
+        l.h.tmux(
+            "host-c",
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                &lost,
+                "#{pane_dead}|#{pane_current_command}"
+            ]
+        ),
+        "0|claude"
+    );
+    let (rc, text) = l.daneel_as(By::Menu(None), &["--json", "restart", "clear"]);
+    assert_eq!(rc, 0, "{text}");
     // its TERM left the lease released, and no wrap took it since: the next one must wait for its own
     std::fs::remove_file(l.h.path("released")).expect("released");
     // a service that ends between the TERM and the respawn (a deploy, a reload, a crash: here killed while it waits for the release): the
@@ -1055,6 +1130,27 @@ fn ready_pane(l: &Lab, pane: &str, sid: &str, now: u64) {
 "#,
     )
     .expect("transcript");
+}
+
+/// The guard's tmux (the service's) made to hang after the end's mark, its one call that sets remain-on-exit on, until `unstall`: the
+/// agent's limit kills it, so end-agent answers an error with the mark on, as an answer lost on its way would leave it.
+fn stall_the_mark(l: &Lab) {
+    let (guard, real) = (l.h.path("guard/tmux"), l.h.path("guard/tmux-real"));
+    std::fs::copy(&guard, &real).expect("copy");
+    // written aside and renamed over the guard: no moment without a tmux there
+    let next = l.h.path("guard/tmux-next");
+    daneel_lab::write_program(
+        &next,
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *'remain-on-exit on'*) '{r}' \"$@\"; exec sleep 30 ;; esac\nexec '{r}' \"$@\"\n",
+            r = real.display()
+        ),
+    );
+    std::fs::rename(&next, &guard).expect("rename");
+}
+
+fn unstall(l: &Lab) {
+    std::fs::rename(l.h.path("guard/tmux-real"), l.h.path("guard/tmux")).expect("unstall");
 }
 
 /// The stand-in whose TERM ends it with its lease still held (its last turns not pushed: the restart waits for the release).
