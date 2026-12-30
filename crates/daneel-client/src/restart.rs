@@ -1185,8 +1185,59 @@ fn person_at(config: &daneel_core::config::Config, pane: u32) -> String {
 /// zsh has exactly one child, Claude's, and the idle one none). A pane whose own process is no shell has no such rule. Claude's child is the
 /// one whose tree holds a process named claude or .claude-wrapped, or bwrap (it may run one).
 fn beside_of(ps: &str, pane_pid: u32) -> Result<(), String> {
-    let _ = (ps, pane_pid, SHELLS);
-    Ok(())
+    let rows: Vec<(u32, u32, &str, &str)> = ps
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            Some((
+                f.next()?.parse().ok()?,
+                f.next()?.parse().ok()?,
+                f.next()?,
+                f.next()?,
+            ))
+        })
+        .collect();
+    let Some(&(_, _, _, own)) = rows.iter().find(|r| r.0 == pane_pid) else {
+        return Err("the pane's process is not among them".into());
+    };
+    if !SHELLS.contains(&own.trim_start_matches('-')) {
+        return Ok(());
+    }
+    let agent = |c: &str| matches!(c, "claude" | ".claude-wrapped" | "bwrap");
+    // whether `pid`'s tree holds Claude: by parents, at most 64 up (a tree of rows, no cycle in a ps answer but a bound anyway)
+    let holds = |top: u32| {
+        rows.iter().filter(|r| agent(r.3)).any(|r| {
+            let mut p = r.0;
+            for _ in 0..64 {
+                if p == top {
+                    return true;
+                }
+                match rows.iter().find(|q| q.0 == p) {
+                    Some(q) if q.1 != p => p = q.1,
+                    _ => return false,
+                }
+            }
+            false
+        })
+    };
+    let kids: Vec<&(u32, u32, &str, &str)> = rows
+        .iter()
+        .filter(|r| r.1 == pane_pid && !r.2.starts_with('Z'))
+        .collect();
+    let mut claude = false;
+    let mut others = Vec::new();
+    for k in kids {
+        if !claude && holds(k.0) {
+            claude = true;
+        } else {
+            others.push(format!("{} ({})", k.0, daneel_proto::clean(k.3)));
+        }
+    }
+    if others.is_empty() {
+        Ok(())
+    } else {
+        Err(others.join(", "))
+    }
 }
 
 /// `beside_of` of the pane now: one tmux call for its pid, one ps.
