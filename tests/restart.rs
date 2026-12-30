@@ -928,6 +928,8 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     );
     let (rc, text) = l.daneel_as(By::Menu(None), &["--json", "restart", "clear"]);
     assert_eq!(rc, 0, "{text}");
+    // its TERM left the lease released, and no wrap took it since: the next one must wait for its own
+    std::fs::remove_file(l.h.path("released")).expect("released");
     // an end whose answer is lost (here the agent's call that marks the pane outlives its limit: whether its TERM went is not known to the
     // restart): the mark and remain-on-exit are given back, and the answer says the resume only for where Claude does not run already
     let lost = window(&l, &stand_in_with(&l.h, "idle-d", "exit 0"));
@@ -978,8 +980,6 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     );
     let (rc, text) = l.daneel_as(By::Menu(None), &["--json", "restart", "clear"]);
     assert_eq!(rc, 0, "{text}");
-    // its TERM left the lease released, and no wrap took it since: the next one must wait for its own
-    std::fs::remove_file(l.h.path("released")).expect("released");
     // a service that ends between the TERM and the respawn (a deploy, a reload, a crash: here killed while it waits for the release): the
     // stop file, with the resume, was written before the TERM; doctor and the next service's start name the pane, and no restart runs over it
     let cut = window(&l, &stand_in_holding(&l.h));
