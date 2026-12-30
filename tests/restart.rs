@@ -248,31 +248,7 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     let (rc, v, _) = restart_from(&l, &lead, &["host-c", &t]);
     assert_eq!((rc, code(&v)), (Some(7), Some("not_restarter")), "{v}");
     // given as the bar's menu gives it: a job of the terminal server (the test itself is nobody: no pane, no terminal)
-    let (rc, text) = l.daneel_as(
-        By::Menu(None),
-        &[
-            "--json",
-            "role",
-            "host-c",
-            &server,
-            &number(&lead),
-            "lead",
-            "on",
-        ],
-    );
-    assert_eq!(rc, 0, "{text}");
-    daneel_lab::until(
-        "the lead's pane shows its role",
-        Duration::from_secs(15),
-        Duration::from_millis(50),
-        || {
-            let v = l.h.tmux(
-                "host-c",
-                &["display-message", "-p", "-t", &lead, "#{@daneel_roles}"],
-            );
-            if v.contains("+lead") { Ok(()) } else { Err(v) }
-        },
-    );
+    give_lead(&l, &server, &lead);
     // everything as it must be
     let (rc, v, out) = daneel_lab::until(
         "the lead's role is confirmed",
@@ -677,19 +653,7 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     let service = l.service();
     l.wait("every host", |v| served(v) && ok(v, "host-c"));
     // given as the bar's menu gives it: a job of the terminal server (the test itself is nobody: no pane, no terminal)
-    let (rc, text) = l.daneel_as(
-        By::Menu(None),
-        &[
-            "--json",
-            "role",
-            "host-c",
-            &server,
-            &number(&lead),
-            "lead",
-            "on",
-        ],
-    );
-    assert_eq!(rc, 0, "{text}");
+    give_lead(&l, &server, &lead);
     // the checks pass first (the role confirmed), then the restart itself
     daneel_lab::until(
         "the checks pass",
@@ -1134,7 +1098,41 @@ fn ready_pane(l: &Lab, pane: &str, sid: &str, now: u64) {
     .expect("transcript");
 }
 
-/// The guard's tmux (the service's) made to hang after the end's mark, its one call that sets remain-on-exit on, until `unstall`: the
+/// The lead's role given as the bar's menu gives it, and waited for on its pane: the CLI's own wait for the answer is 4 × the peer timeout
+/// (2 s) and past it the CLI says the role may still be set (exit 124), which a busy builder met at the service's start (round 19 of 20 on 30
+/// Dec): what the tests need is the role on the pane, not the answer within 2 s.
+fn give_lead(l: &Lab, server: &str, lead: &str) {
+    let (rc, text) = l.daneel_as(
+        By::Menu(None),
+        &[
+            "--json",
+            "role",
+            "host-c",
+            server,
+            lead.trim_start_matches('%'),
+            "lead",
+            "on",
+        ],
+    );
+    assert!(
+        rc == 0 || (rc == 124 && text.contains("\"code\":\"timeout\"")),
+        "{rc} {text}"
+    );
+    daneel_lab::until(
+        "the lead's pane shows its role",
+        Duration::from_secs(20),
+        Duration::from_millis(50),
+        || {
+            let v = l.h.tmux(
+                "host-c",
+                &["display-message", "-p", "-t", lead, "#{@daneel_roles}"],
+            );
+            if v.contains("+lead") { Ok(()) } else { Err(v) }
+        },
+    );
+}
+
+/// The guard's tmux (the service's) made to hang after the end's mark, its one call that sets remain-on-exit on, for as long as the `Stalled` guard lives: the
 /// agent's limit kills it, so end-agent answers an error with the mark on, as an answer lost on its way would leave it.
 fn stall_the_mark(l: &Lab) {
     let (guard, real) = (l.h.path("guard/tmux"), l.h.path("guard/tmux-real"));
@@ -1163,10 +1161,13 @@ impl<'a> Stalled<'a> {
 
 impl Drop for Stalled<'_> {
     fn drop(&mut self) {
-        let _ = std::fs::rename(
+        let back = std::fs::rename(
             self.0.h.path("guard/tmux-real"),
             self.0.h.path("guard/tmux"),
         );
+        if !std::thread::panicking() {
+            back.expect("unstall");
+        }
     }
 }
 

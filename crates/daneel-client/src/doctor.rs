@@ -165,7 +165,7 @@ fn stopped_line((lines, left): &(usize, Option<crate::restart::Left>), now: i64)
                 "compare" => "it came back, but not as it was (its model, effort or permission mode): look at the pane".to_owned(),
                 "refused" => "nothing was ended (the line written before its TERM could not be taken away)".to_owned(),
                 _ => format!(
-                    "the pane may be dead, a bare shell, or show the command to resume. To resume its conversation there: tmux respawn-pane -t %{p} if it is dead, run in it {r} (not if Claude runs there already), and if its move mark is still on, tmux set -pu -t %{p} @daneel_moving \\; set -pu -t %{p} remain-on-exit",
+                    "the pane may be dead, a bare shell, or show the command to resume. To resume its conversation there: tmux respawn-pane -t %{p} \"$SHELL\" -l if it is dead, run in it {r} (not if Claude runs there already), and if its move mark is still on, tmux set -pu -t %{p} @daneel_moving \\; set -pu -t %{p} remain-on-exit",
                     p = l.pane,
                     r = l.resume
                 ),
@@ -186,7 +186,7 @@ fn stopped_line((lines, left): &(usize, Option<crate::restart::Left>), now: i64)
                 ""
             };
             format!(
-                "warn  restart: a restart in place of pane %{p} of {h} wrote its line before its TERM {m} min ago and never ended (its service stopped, was killed or crashed{going}): the pane may be dead or a bare shell, its move mark and remain-on-exit still on. To resume its conversation there: tmux respawn-pane -t %{p} if it is dead, run in it {r} (not if Claude runs there already), then tmux set -pu -t %{p} @daneel_moving \\; set -pu -t %{p} remain-on-exit; every restart is refused until daneel restart clear",
+                "warn  restart: a restart in place of pane %{p} of {h} wrote its line before its TERM {m} min ago and never ended (its service stopped, was killed or crashed{going}): the pane may be dead or a bare shell, its move mark and remain-on-exit still on. To resume its conversation there: tmux respawn-pane -t %{p} \"$SHELL\" -l if it is dead, run in it {r} (not if Claude runs there already), then tmux set -pu -t %{p} @daneel_moving \\; set -pu -t %{p} remain-on-exit; every restart is refused until daneel restart clear",
                 p = l.pane,
                 h = l.host,
                 m = age / 60,

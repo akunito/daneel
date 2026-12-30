@@ -32,13 +32,15 @@ pub const SUBAGENTS_MOST: usize = 8192;
 /// audit of c0344723, M2), and that line is read as any other. One past LINE_MOST is unread, as any other.
 const BLOB: &[u8] = br#"{"type":"api-request-blob","#;
 
-/// Whether `line` (without its newline) is one JSON object that closes at its end, strings and their escapes followed; no allocation.
+/// Whether `line` (without its newline) is one JSON object that closes at its end, strings and their escapes followed; no allocation. A
+/// string's closing quote is followed by `:`, `,`, `}` or `]` in JSON: a blob cut inside a string turns the scan's string state round, and
+/// the record joined after it then fails at its first quote (`{"t`), whatever its text holds (the re-audit of 0886fb3f, 1).
 fn closes_at_end(line: &[u8]) -> bool {
     let end = line
         .iter()
         .rposition(|b| !b.is_ascii_whitespace())
         .map_or(0, |i| i + 1);
-    let (mut depth, mut in_str, mut esc) = (0u32, false, false);
+    let (mut depth, mut in_str, mut esc, mut closed) = (0u32, false, false, false);
     for (i, &b) in line[..end].iter().enumerate() {
         if in_str {
             if esc {
@@ -47,8 +49,15 @@ fn closes_at_end(line: &[u8]) -> bool {
                 esc = true;
             } else if b == b'"' {
                 in_str = false;
+                closed = true;
             }
             continue;
+        }
+        if closed && !b.is_ascii_whitespace() {
+            if !matches!(b, b':' | b',' | b'}' | b']') {
+                return false;
+            }
+            closed = false;
         }
         match b {
             b'"' => in_str = true,
@@ -152,6 +161,8 @@ pub struct Reader {
     /// Past this the reading stops: TooSlow (None: no bound, tests).
     until: Option<std::time::Instant>,
     lines: u32,
+    /// Bytes read since the clock was looked at.
+    since: usize,
     last_main: Option<Vec<u8>>,
     /// CronCreate's tool_use id, whether its result came, and the cron id it names (a result with none: a cron not known, counted).
     crons: Vec<(String, bool, Option<String>)>,
@@ -189,11 +200,15 @@ impl Reader {
             if n == 0 {
                 return Ok(());
             }
-            // the clock every 256 lines and after each line past 1 MiB (a line may be 32 MiB: the audit of c0344723, L1); a long line's skip
-            // below looks at it as it goes
+            // the clock every 256 lines and each MiB read (a line may be 32 MiB: the audit of c0344723, L1, and its re-audit); a long
+            // line's skip below looks at it as it goes
             self.lines = self.lines.wrapping_add(1);
-            if (self.lines.is_multiple_of(256) || n > 1 << 20) && self.late() {
-                return Err(Unreadable::TooSlow);
+            self.since += n;
+            if self.lines.is_multiple_of(256) || self.since >= 1 << 20 {
+                self.since = 0;
+                if self.late() {
+                    return Err(Unreadable::TooSlow);
+                }
             }
             if self.line.last() != Some(&b'\n') && n > LINE_MOST {
                 loop {
@@ -1079,12 +1094,22 @@ fn typed(words: &[&str]) -> String {
     out
 }
 
-/// What the pane shows when the lease is not released: the resume as a person would type it, one of the pane's words, so with no `'`.
+/// What the pane shows when the lease is not released: the resume as a person would type it, one of the pane's words, so with no `'`:
+/// each character but `A-Z a-z 0-9 _ . / = : , + -` after a backslash (`[1m]`, a glob to zsh, as `\\[1m\\]`).
 fn unreleased_said(resume: &[&str]) -> String {
-    format!(
-        "daneel: restart in place stopped (its lease was not released). To resume here: {}",
-        typed(resume)
-    )
+    let mut out = String::from(
+        "daneel: restart in place stopped (its lease was not released). To resume here:",
+    );
+    for w in resume {
+        out.push(' ');
+        for c in w.chars() {
+            if !(c.is_ascii_alphanumeric() || "_./=:,+-".contains(c)) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The STEP of the stop file's line written before the TERM, the resume's words after it.
@@ -1658,8 +1683,9 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         let why = match step {
             "end" => why,
             "term" => format!(
-                "{why}; if Claude does not run there already, to resume its conversation: in that pane (tmux respawn-pane -t %{} first if it is dead), or in a new one where it is gone, {by_hand}",
-                g.pane
+                "{why}; if Claude does not run there already, to resume its conversation: in that pane (tmux respawn-pane -t %{} {} -l first if it is dead), or in a new one where it is gone, {by_hand}",
+                g.pane,
+                typed(&[words[0]])
             ),
             _ => format!("{why}; to resume its conversation there: {resume}"),
         };
