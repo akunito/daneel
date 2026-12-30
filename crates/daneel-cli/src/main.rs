@@ -3877,6 +3877,10 @@ fn restart(a: &Args, host: &str, pane: &str) -> Result<Output, Error> {
         ("pane", Value::Int(i64::from(pane))),
         ("checks", pair(&r.checks)),
         ("give", pair(&r.give)),
+        (
+            "resume",
+            r.resume.as_deref().map_or(Value::Null, Value::from),
+        ),
         ("steps", pair(&r.steps)),
         (
             "refused",
@@ -3918,6 +3922,9 @@ fn restart(a: &Args, host: &str, pane: &str) -> Result<Output, Error> {
                 "would restart {host} {pane}: claude --resume with {}\n",
                 give.join(" ")
             ));
+            if let Some(h) = &r.resume {
+                text.push_str(&format!("by hand: {h}\n"));
+            }
             Ok(Output::ok(text, json))
         }
         Some(("restarted", _)) => {

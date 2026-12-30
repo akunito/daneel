@@ -1352,6 +1352,8 @@ struct Ready<'a> {
     /// The resume, as the respawn gives it and as a person would type it.
     words: Vec<String>,
     resume: String,
+    /// The dry run's: `cd FOLDER && ` and the resume, as a person would type them.
+    by_hand: String,
     /// The shell that shows the resume when the release does not come.
     shown: Vec<String>,
 }
@@ -1487,9 +1489,32 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
         );
     }
     let owned = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<String>>();
+    // what would bring it back by hand, for the dry run: Claude's folder (as tmux reads it: the folder its conversation is looked for in),
+    // then the resume; a folder that cannot be read or holds a control character is said so, never guessed
+    let folder = daneel_transport::local_tmux(
+        g.config,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("%{}", g.pane),
+            "#{pane_current_path}",
+        ],
+        std::time::Duration::from_secs(2),
+    )
+    .map(|s| s.trim_end_matches('\n').to_owned())
+    .filter(|s| s.starts_with('/') && !s.chars().any(char::is_control));
+    let by_hand = match folder {
+        Some(f) => format!("cd {} && {}", typed(&[f.as_str()]), typed(&resume)),
+        None => format!(
+            "{} (its folder could not be read: run it in Claude's folder)",
+            typed(&resume)
+        ),
+    };
     Ok(Ready {
         words: owned(&words),
         shown: owned(&shown),
+        by_hand,
         resume: typed(&resume),
         steps,
         sync,
@@ -1498,18 +1523,25 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
     })
 }
 
-/// The dry run's look at what `ready` checks: each check as a step said it, the refusal last where there is one (and its name).
-pub fn before_term(g: &Go<'_>) -> (Vec<(&'static str, String)>, Option<&'static str>) {
+/// The dry run's look at what `ready` checks: each check as a step said it, the refusal last where there is one (and its name), and where
+/// none, the command that would bring the conversation back by hand.
+pub fn before_term(
+    g: &Go<'_>,
+) -> (
+    Vec<(&'static str, String)>,
+    Option<&'static str>,
+    Option<String>,
+) {
     match ready(g) {
-        Ok(r) => (r.steps, None),
+        Ok(r) => (r.steps, None, Some(r.by_hand)),
         Err((mut steps, Outcome::Refused(step, why))) => {
             // a step that refuses has said it already (the lease); one that refuses before it says, says it here
             if steps.last().is_none_or(|(n, _)| *n != step) {
                 steps.push((step, why));
             }
-            (steps, Some(step))
+            (steps, Some(step), None)
         }
-        Err((steps, _)) => (steps, Some("ready")),
+        Err((steps, _)) => (steps, Some("ready"), None),
     }
 }
 
@@ -1531,6 +1563,8 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         words,
         resume,
         shown,
+        // the dry run's: a restart says the resume in each stop instead
+        by_hand: _,
     } = r;
     let (words, shown): (Vec<&str>, Vec<&str>) = (
         words.iter().map(String::as_str).collect(),
@@ -1568,12 +1602,15 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         crate::move_here::END_WAIT_S,
         Some(&[]),
     );
-    // after the end the conversation runs nowhere: each stop past it says how to resume it there (F5 of 30 Dec; doctor says it too)
+    // after the end the conversation runs nowhere: each stop past it says how to resume it there (F5 of 30 Dec; doctor says it too); after a
+    // lost answer Claude may run there still, or its pane may be gone with the mark given back
     let stopped = |mut steps: Vec<_>, step: &'static str, why: String| {
-        let why = if step == "end" {
-            why
-        } else {
-            format!("{why}; to resume its conversation there: {resume}")
+        let why = match step {
+            "end" => why,
+            "term" => format!(
+                "{why}; if Claude does not run there already, to resume its conversation (in that pane, or in a new one where it is gone): {resume}"
+            ),
+            _ => format!("{why}; to resume its conversation there: {resume}"),
         };
         let why = if stop(&g.host.name, g.pane, &g.session, step) {
             why
@@ -1597,9 +1634,23 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         Ok(daneel_transport::MoveEnded::ServerChanged) => {
             return unstopped(steps, "end", "the tmux server is another one".into());
         }
-        // the TERM may have gone: what runs there is not known
-        // the TERM may have gone and Claude ended: a step of its own, which says the resume (the audit of e1d6a26c, L6)
-        Err(e) => return stopped(steps, "term", e.message),
+        // the TERM may have gone and Claude ended, or not: a step of its own, which says the resume (the audit of e1d6a26c, L6); the mark and
+        // remain-on-exit given back where they are still this restart's, else they stay on a Claude that may still run (the audit of bec4a4e0)
+        Err(e) => {
+            drop(daneel_transport::remote_unmark_moved(
+                g.config,
+                g.host,
+                &g.server,
+                g.pane,
+                &nonce,
+                std::time::Duration::from_secs(10),
+            ));
+            return stopped(
+                steps,
+                "term",
+                format!("{}: whether its TERM went is not known", e.message),
+            );
+        }
     }
     // the push of its last turns: Move's rule, a release follows only a push that worked
     let start = std::time::Instant::now();

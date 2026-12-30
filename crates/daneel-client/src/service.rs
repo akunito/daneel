@@ -3997,12 +3997,15 @@ fn restart_checks(config: &Config, a: &Asked) -> String {
     };
     // the dry run meets every refusal the restart knows before its TERM: the lease, the works, the shell, the words
     if !a.go {
-        let (steps, refused) = crate::restart::before_term(&g);
+        let (steps, refused, by_hand) = crate::restart::before_term(&g);
         for (name, said) in &steps {
             out.push_str(&format!("check {name}\t{said}\n"));
         }
         if let Some(name) = refused {
             out.push_str(&format!("refused {name}\n"));
+        }
+        if let Some(h) = by_hand {
+            out.push_str(&format!("resume\t{h}\n"));
         }
         return out;
     }
@@ -4090,6 +4093,8 @@ pub struct RestartSaid {
     pub checks: Vec<(String, String)>,
     pub give: Vec<(String, String)>,
     pub refused: Option<String>,
+    /// The dry run's command that would bring the conversation back by hand (none from an older service, or where a check refused).
+    pub resume: Option<String>,
     /// The restart's steps (`go` only), each with what it said.
     pub steps: Vec<(String, String)>,
     /// `restarted`, `restarted_but`, `refused` or `stopped`, and its words (`go` only).
@@ -4234,6 +4239,7 @@ pub fn restart_now(
         checks: Vec::new(),
         give: Vec::new(),
         refused: None,
+        resume: None,
         steps: Vec::new(),
         outcome: None,
     };
@@ -4256,6 +4262,8 @@ pub fn restart_now(
             r.give.push((n.to_owned(), v.to_owned()));
         } else if let Some(x) = l.strip_prefix("refused ") {
             r.refused = Some(x.to_owned());
+        } else if let Some(x) = l.strip_prefix("resume\t") {
+            r.resume = Some(x.to_owned());
         }
     }
     Ok(r)
