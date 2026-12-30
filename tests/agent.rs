@@ -7059,6 +7059,59 @@ fn prompt_hook_passes_a_held_sessions_prompt_typed_through_a_client() {
         hook(&typed).1.contains("block"),
         "no key since the last prompt that passed"
     );
+    // the rule's edges, from the client's own time (the audit of prompt-hold, 1 and 7)
+    let act: u64 = s
+        .ok(&["list-clients", "-F", "#{client_activity}"])
+        .lines()
+        .next()
+        .and_then(|l| l.trim().parse().ok())
+        .expect("client_activity");
+    let passed = |v: String| {
+        s.ok(&["set-option", "-p", "-t", &pane, "@daneel_passed", &v]);
+    };
+    let roles = |v: String| {
+        s.ok(&["set-option", "-p", "-t", &pane, "@daneel_roles", &v]);
+    };
+    // a key in the same second as the last prompt that passed was that prompt's; one second later counts
+    passed(format!("s-1 {act} -"));
+    assert!(hook(&typed).1.contains("block"), "the same second");
+    passed(format!("s-1 {} -", act - 1));
+    assert!(!hook(&typed).1.contains("block"), "a second later");
+    // another conversation's last prompt says nothing
+    passed(format!("s-9 {} -", act - 1));
+    assert!(hook(&typed).1.contains("block"), "another conversation's");
+    // a key from before the hold was set (the menu's own, say) is not one for it
+    roles(format!("c:s-1%{}!paused", act * 1000));
+    passed(format!("s-1 {} -", act - 1));
+    assert!(hook(&typed).1.contains("block"), "a key before the hold");
+    roles(format!("c:s-1%{}!paused", (act - 1) * 1000));
+    passed(format!("s-1 {} -", act - 1));
+    assert!(!hook(&typed).1.contains("block"), "a key after the hold");
+    roles("c:s-1%5!paused".to_owned());
+    // past 10 s only a turn's end just before the prompt counts (a message queued while that turn ran is sent at its end)
+    std::thread::sleep(std::time::Duration::from_secs(6)); // sleep: the key must be over 10 s old; nothing to wait for
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let end = |at: u64| {
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &pane,
+            "@daneel_stop",
+            &format!("1 {at} s-1 p-1 claude-opus-5-6 low default 0 0 200000"),
+        ]);
+    };
+    passed(format!("s-1 {} p-1", act - 1));
+    assert!(hook(&typed).1.contains("block"), "a key over 10 s old");
+    end(now);
+    passed(format!("s-1 {} p-1", act - 1));
+    assert!(!hook(&typed).1.contains("block"), "the turn ended just now");
+    end(now - 20);
+    passed(format!("s-1 {} p-1", act - 1));
+    assert!(hook(&typed).1.contains("block"), "the turn ended long ago");
     // a read-only client of the pane (View only, a Peek): its key reaches nothing, and counts for nothing
     let ro = start("hook-ro");
     ro.ok(&[
@@ -7101,6 +7154,11 @@ fn prompt_hook_takes_no_call_of_a_nested_agent() {
     std::fs::create_dir_all(&bin).expect("mkdir");
     let done = root.join("done");
     let stop = r#"{"session_id":"s-1","transcript_path":"/x/t.jsonl","cwd":"/x","prompt_id":"p-1","hook_event_name":"Stop","permission_mode":"default","effort":{"level":"low"},"model":"claude-opus-5-6","background_tasks":[],"session_crons":[],"context_window":{"context_window_size":200000}}"#;
+    std::fs::write(
+        root.join("start.json"),
+        r#"{"session_id":"s-1","hook_event_name":"SessionStart","source":"startup"}"#,
+    )
+    .expect("write");
     std::fs::write(root.join("ups.json"), prompt_with_id("p-1", "words")).expect("write");
     std::fs::write(root.join("stop.json"), stop).expect("write");
     let path = std::env::var_os("PATH").expect("PATH");
@@ -7113,7 +7171,7 @@ fn prompt_hook_takes_no_call_of_a_nested_agent() {
         let script = format!(
             r#"#!/bin/sh
 case ${{NEST-}} in
-hook | stay) for e in ups stop; do PATH='{path}' XDG_STATE_HOME='{state}' sh '{agent}' prompt-hook <'{root}/'$e.json >/dev/null; done; touch '{done}'; [ "$NEST" = stay ] || exit 0 ;;
+hook | stay) for e in start ups stop; do PATH='{path}' XDG_STATE_HOME='{state}' sh '{agent}' prompt-hook <'{root}/'$e.json >>'{root}/out'; done; touch '{done}'; [ "$NEST" = stay ] || exit 0 ;;
 wrap) NEST=hook '{bin}/.claude-wrapped' ;;
 tool) NEST=hook setsid sh -c "exec '{bin}/claude'" </dev/null ;;
 tool-bg) NEST=hook setsid sh -c "'{bin}/claude' & wait" </dev/null ;;
@@ -7140,7 +7198,16 @@ exec sleep 600
             for o in ["@daneel_stop", "@daneel_prompt"] {
                 s.ok(&["set-option", "-pu", "-t", &pane, o]);
             }
+            s.ok(&[
+                "set-option",
+                "-p",
+                "-t",
+                &pane,
+                "@daneel_roles_told",
+                "c:s-1%x",
+            ]);
             let _ = std::fs::remove_file(&done);
+            let _ = std::fs::remove_file(root.join("out"));
             s.ok(&[
                 "respawn-pane",
                 "-k",
@@ -7160,22 +7227,41 @@ exec sleep 600
                     }
                 },
             );
-            let own = opt("@daneel_prompt") == "s-1 p-1" && opt("@daneel_stop").starts_with("1 ");
-            let dropped = opt("@daneel_prompt").is_empty() && opt("@daneel_stop").is_empty();
+            // a held prompt is the pane's too (`s-1 p-1 held`); the start of a new conversation takes the told mark away
+            let own = opt("@daneel_prompt").starts_with("s-1 p-1")
+                && opt("@daneel_stop").starts_with("1 ")
+                && opt("@daneel_roles_told").is_empty();
+            let dropped = opt("@daneel_prompt").is_empty()
+                && opt("@daneel_stop").is_empty()
+                && opt("@daneel_roles_told") == "c:s-1%x";
             assert!(own || dropped, "{what}: neither the pane's nor nothing");
-            seen.push((what, own));
+            let out = std::fs::read_to_string(root.join("out")).unwrap_or_default();
+            seen.push((what, own, out.contains("\"decision\":\"block\"")));
         }
         seen
     };
-    assert_eq!(
-        rows(std::path::Path::new(AGENT)),
+    let want = |held: bool| {
         [
-            ("straight", true),
-            ("behind a wrapper", true),
-            ("nested in a tool", false),
-            ("nested in a tool's background", false)
+            ("straight", true, held),
+            ("behind a wrapper", true, held),
+            ("nested in a tool", false, held),
+            ("nested in a tool's background", false, held),
         ]
-    );
+    };
+    assert_eq!(rows(std::path::Path::new(AGENT)), want(false));
+    // a hold of the conversation refuses a nested agent's prompt too (its writes stay out): a pane's agent taken for nested by mistake (a
+    // wrapper through setsid, su -c or runuser) must not make the hold refuse nothing (the audit of prompt-hold, 5)
+    role_texts(&state, "daneel-role-texts 1\npaused\t\t\n", 0o600);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &pane,
+        "@daneel_roles",
+        "c:s-1%5!paused",
+    ]);
+    assert_eq!(rows(std::path::Path::new(AGENT)), want(true));
+    s.ok(&["set-option", "-pu", "-t", &pane, "@daneel_roles"]);
     // the check taken out: every call is the pane's (the rows above can tell)
     let text = std::fs::read_to_string(AGENT).expect("agent");
     let from = "ph_nested() {\n";
@@ -7187,8 +7273,9 @@ exec sleep 600
 
 /// A prompt a hold refuses has no turn and no Stop, while the state hook (another hook of the same event, run beside this one) may already
 /// have set the pane busy, or set it after this one: the pane would stay busy (the audit of the hook's wiring, P2). The refusal leaves the
-/// state as it was (busy read: idle), at once and once more after the state hook could have written; not where a turn runs (the prompt before
-/// has no record of its end), nor once a newer prompt came. `@daneel_refused` is there while that second look is to come.
+/// state as it was (busy, ask or an odd word read: idle), at once and once more after the state hook could have written; not where a turn
+/// runs (the last prompt that passed has no record of its end and the pane is busy), not where that is not known (a prompt with no id), nor
+/// once a newer prompt came. `@daneel_refused` is there while that second look is to come.
 #[test]
 fn prompt_hook_leaves_a_held_panes_state_as_it_was() {
     if !tmux_present() {
@@ -7208,6 +7295,31 @@ fn prompt_hook_leaves_a_held_panes_state_as_it_was() {
     let set = |o: &str, v: &str| {
         s.ok(&["set-option", "-p", "-t", &pane, o, v]);
     };
+    let refused = |id: &str| {
+        let (_, out) = hook(&prompt_with_id(id, "<task-notification>r"));
+        assert!(out.contains("block"), "{id}: {out}");
+    };
+    // the state as a late state hook writes it, and in the same call whether the second look is still to come (else the step proves nothing)
+    let late = |v: &str| {
+        let o = s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &pane,
+            "@claude",
+            v,
+            ";",
+            "show-options",
+            "-pqv",
+            "-t",
+            &pane,
+            "@daneel_refused",
+        ]);
+        assert!(
+            !o.trim().is_empty(),
+            "the second look came before the late write"
+        );
+    };
     let looked = |what: &str| {
         until(
             what,
@@ -7224,46 +7336,65 @@ fn prompt_hook_leaves_a_held_panes_state_as_it_was() {
     };
     role_texts(&state, "daneel-role-texts 1\npaused\t\t\n", 0o600);
     set("@daneel_roles", "c:s-1%5!paused");
-    // the state hook first: busy read, idle at once
+    // no prompt passed in this conversation yet, the state hook first: busy read, idle at once
     set("@claude", "busy");
-    let (_, out) = hook(&prompt_with_id("p-2", "<task-notification>a"));
-    assert!(out.contains("block"), "{out}");
+    refused("p-2");
     assert_eq!(opt("@claude"), "idle");
     assert_eq!(opt("@daneel_prompt"), "s-1 p-2 held");
     looked("the second look");
     assert_eq!(opt("@claude"), "idle");
     // the state hook after it: done as it was, after the second look
     set("@claude", "done");
-    let (_, out) = hook(&prompt_with_id("p-3", "<task-notification>b"));
-    assert!(out.contains("block"), "{out}");
-    set("@claude", "busy");
+    refused("p-3");
+    late("busy");
     looked("the second look over a late busy");
     assert_eq!(opt("@claude"), "done");
+    // an odd word read: idle
+    set("@claude", "x;y");
+    refused("p-3b");
+    late("busy");
+    looked("the second look over an odd word");
+    assert_eq!(opt("@claude"), "idle");
     // a newer prompt came before the second look (the person's, passed): its busy stays
     set("@claude", "done");
-    let (_, out) = hook(&prompt_with_id("p-4", "<task-notification>c"));
-    assert!(out.contains("block"), "{out}");
+    refused("p-4");
     set("@daneel_prompt", "s-1 p-5");
-    set("@claude", "busy");
+    late("busy");
     looked("the second look after a newer prompt");
     assert_eq!(opt("@claude"), "busy");
-    // a turn runs (p-5 has no record of its end): its busy stays, and no second look
-    let (_, out) = hook(&prompt_with_id("p-6", "<task-notification>d"));
-    assert!(out.contains("block"), "{out}");
-    assert_eq!(
-        (opt("@claude"), opt("@daneel_refused")),
-        ("busy".to_owned(), String::new())
-    );
+    // a turn runs (p-5 passed, no record of its end, the pane busy): two refused prompts in it leave its busy, and no second look
+    set("@daneel_passed", "s-1 1798560000 p-5");
+    for id in ["p-6", "p-6b"] {
+        refused(id);
+        assert_eq!(
+            (opt("@claude"), opt("@daneel_refused")),
+            ("busy".to_owned(), String::new()),
+            "{id}"
+        );
+    }
+    // that turn interrupted (no Stop; the state hook said done): none runs
+    set("@claude", "done");
+    refused("p-7");
+    late("busy");
+    looked("the second look after an interrupt");
+    assert_eq!(opt("@claude"), "done");
     // its end recorded: none runs, idle again
-    set("@daneel_prompt", "s-1 p-5");
     set(
         "@daneel_stop",
         "1 1798560000 s-1 p-5 claude-opus-5-6 low default 0 0 200000",
     );
-    let (_, out) = hook(&prompt_with_id("p-7", "<task-notification>e"));
-    assert!(out.contains("block"), "{out}");
+    set("@claude", "busy");
+    refused("p-8");
     assert_eq!(opt("@claude"), "idle");
-    looked("the last second look");
+    looked("the second look after the end");
+    // the last prompt that passed had no id (no jq): whether a turn runs is not known, the state is left
+    set("@daneel_passed", "s-1 1798560000 -");
+    set("@claude", "busy");
+    refused("p-9");
+    assert_eq!(
+        (opt("@claude"), opt("@daneel_refused")),
+        ("busy".to_owned(), String::new())
+    );
 }
 
 /// A frozen tmux server holds the hook up no longer than its own limit (2 s a call): it gives up and the prompt passes, even on a pane that
