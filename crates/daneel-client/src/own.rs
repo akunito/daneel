@@ -516,7 +516,8 @@ pub struct Continued {
     /// The sync command the lease was asked of: the tab runs that one.
     sync: String,
     real: std::path::PathBuf,
-    /// The group its tab has on its own machine (snapshot4, as the panel's row has it), by the name rule: the tab here opens in it.
+    /// The group the panel's row has (a view tab here's where one shows it, else its own machine's, snapshot4), by the name rule: the tab here
+    /// opens in it.
     group: Option<String>,
 }
 
@@ -559,8 +560,8 @@ pub(crate) fn continue_folder(
 
 /// Continue here, first half: the folder checked as the agent's new checks one (folder.rs), then the lease asked (its refusal is the panel's to
 /// say, and no tab opens). Takes up to continue_here's deadline and changes nothing: the panel runs it on a thread. `host`: where the session
-/// ended or runs; one of `sync = false` is refused before anything is run. `group`: the row's, the group of its tab there (groups.md §2: the
-/// group follows the conversation); nothing is asked of that machine for it.
+/// ended or runs; one of `sync = false` is refused before anything is run. `group`: the row's (groups.md §2: the group follows the conversation;
+/// a view tab here's where one shows it, else that machine's word); nothing is asked of that machine for it.
 pub fn continue_ask(
     config: &Config,
     host: &str,

@@ -1246,8 +1246,8 @@ mod tests {
         assert_eq!(why(&p, Do::Continue), Some(t::OPEN_THERE.en.to_owned()));
     }
 
-    /// The group follows the conversation (groups.md §2): Continue here carries the group the row says its tab has on its own machine
-    /// (snapshot4), only a name by the bar's rule; none, null, or a name the rule refuses carry none.
+    /// The group follows the conversation (groups.md §2): Continue here carries the row's group (a view tab here's where one shows it, else
+    /// its own machine's, snapshot4), only a name by the bar's rule; none, null, or a name the rule refuses carry none.
     #[test]
     fn continue_here_carries_the_rows_group() {
         const ID: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";

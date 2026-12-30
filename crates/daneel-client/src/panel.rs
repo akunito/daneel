@@ -1131,7 +1131,7 @@ mod tests {
         assert_eq!(of("\"ses_1\""), None);
     }
 
-    /// A row tells "its machine said no group" (snapshot4's null) from "it said nothing" (an agent of before, no key), for `group::tag_rows`.
+    /// A row tells "its machine said no group" (snapshot4's null) from "it said nothing" (an agent of before, no key).
     #[test]
     fn a_row_tells_a_group_said_none_from_one_not_said() {
         let said = |group: &str| {

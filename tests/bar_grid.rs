@@ -5406,21 +5406,70 @@ fn a_view_tab_draws_in_its_sessions_group_and_gives_it_its_own() {
         &["show-options", "-wqv", "-t", "main:view-b", "@daneel_gslot"],
         |t| !t.trim().is_empty(),
     );
-    assert_eq!(
-        d.here(&["show-options", "-wqv", "-t", "main:view-b", "@daneel_group"]),
-        ""
+    // a real group, taken: what every menu, fold and drop and bar.nix's name read
+    let option = |o: &str| {
+        d.here(&["show-options", "-wqv", "-t", "main:view-b", o])
+            .trim()
+            .to_owned()
+    };
+    d.until(
+        &["show-options", "-wqv", "-t", "main:view-b", "@daneel_group"],
+        |t| t.trim() == "ops",
     );
-    d.here(&[
-        "set-option",
-        "-w",
-        "-t",
-        "main:view-b",
-        "@daneel_group",
-        "web",
-    ]);
+    assert_eq!(option("@daneel_gtaken"), "ops");
+    // a person gives it web (daneel group set, as the menus): its own (the mark still says ops: web is not the name taken), and the session's only name on this server
+    let id = d.here(&["display-message", "-p", "-t", "main:view-b", "#{window_id}"]);
+    let id = id.trim().to_owned();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a command of the lab's daneel that ends at once: one tmux call"
+    )]
+    let o = d
+        .lab
+        .daneel(&["group", "set", "web", &id])
+        .output()
+        .expect("group set");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(option("@daneel_gtaken"), "ops");
     d.until(&["show-options", "-gqv", "@daneel_gauto"], |t| {
         t.contains(" web#") && !t.contains("ops")
     });
+    // host-b's record still pushed: ops is gone by the rule, not with the lease
+    assert!(
+        d.here(&["display-message", "-p", "#{DANEEL_RMT}"])
+            .contains("␟host-b␟")
+    );
+    // taken out by a person: none, and nothing taken again, even when host-b's group changes there (ops2 pushed by the service, then a
+    // layout after it: host-a's new group zz is the barrier)
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a command of the lab's daneel that ends at once: one tmux call"
+    )]
+    let o = d
+        .lab
+        .daneel(&["group", "clear", &id])
+        .output()
+        .expect("group clear");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(option("@daneel_gtaken"), "-");
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "ops2"],
+    );
+    // its machine's word as the service pushes it (ls has it as none now: the view tab here stands over it)
+    d.until(&["display-message", "-p", "#{DANEEL_RMT}"], |t| {
+        t.contains("␟ops2␟")
+    });
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "zz"],
+    );
+    let kept = d.until(&["show-options", "-gqv", "@daneel_gauto"], |t| {
+        t.contains(" zz#")
+    });
+    assert!(!kept.contains("ops2"), "{kept}");
+    assert_eq!(option("@daneel_group"), "");
+    assert_eq!(option("@daneel_gslot"), "");
 }
 
 /// host-b's window `main:0` into `group` on host-b, as a person there would put it; then the menu of this machine's group `label` (`▾ web`),

@@ -169,7 +169,12 @@ pub fn read_args(nonce: &str) -> Vec<String> {
         let _ = write!(window, "\t#{{{o}}}");
     }
     // whether its ask plate is the picture's to draw (bar.nix); the session of another machine a view shows (own.rs)
-    window.push_str("\t#{E:@daneel_gasked}\t#{@daneel_target}");
+    // a view's target only while its view is there (own.rs SHOWN_TARGET: a tab whose view ended beside a pane of here is a tab of here)
+    let _ = write!(
+        window,
+        "\t#{{E:@daneel_gasked}}\t{}",
+        crate::own::SHOWN_TARGET
+    );
     // a pane in it that is no view of its machine (bar.nix hiddenTab): such a tab is never hidden with its host. Its panes are looked at
     // only for a tab of a machine while a client hides one (audit: else every pane of every window, at each layout)
     let _ = write!(
@@ -181,6 +186,8 @@ pub fn read_args(nonce: &str) -> Vec<String> {
     // configuration draws machine blocks (bar.nix @daneel_mblocks): a new binary under a configuration not loaded again since would draw
     // such a block with a blank name (its formats read @daneel_group)
     window.push_str("\t#{?#{&&:#{@daneel_host},#{@daneel_mblocks}},##m:#{@daneel_host},}");
+    // whether its group was taken from its session's machine (`TAKEN`)
+    let _ = write!(window, "\t#{{{TAKEN}}}");
     let mut session =
         s("S\t#{session_id}\t#{?session_grouped,#{session_group},}\t#{status}\t#{?#{@away},1,}");
     for o in SESSION_OPTIONS {
@@ -275,7 +282,14 @@ struct Window<'a> {
     here: bool,
     /// Its machine's block key where it is a view tab (`MACHINE`), else empty.
     mkey: &'a str,
+    /// `TAKEN` as it holds.
+    taken: &'a str,
 }
+
+/// A view tab's group taken from its session's own machine: the name the layout took. The tab's group equal to it: taken, kept in step with
+/// that machine; another group: a person's (a set writes nothing more: group.rs `step_args`); none with `-`: a person took it out (a clear
+/// writes `-`), none here over that machine's word; none with anything else: nothing taken yet, the layout takes.
+pub(crate) const TAKEN: &str = "@daneel_gtaken";
 
 #[derive(Default)]
 struct Read<'a> {
@@ -323,6 +337,8 @@ struct Read<'a> {
     clients: Vec<Client<'a>>,
     sessions: Vec<Session<'a>>,
     windows: Vec<Window<'a>>,
+    /// The view tabs whose taken group changes now (`TAKEN`): the window and its group there, none to unset.
+    takes: Vec<(&'a str, Option<&'a str>)>,
 }
 
 fn state(word: &str) -> Option<AgentState> {
@@ -449,6 +465,7 @@ fn parse<'a>(out: &'a str, nonce: &str, now: u64) -> Read<'a> {
                     target: f.next().unwrap_or(""),
                     here: f.next().is_some_and(|h| !h.is_empty()),
                     mkey: f.next().filter(|k| k.starts_with(MACHINE)).unwrap_or(""),
+                    taken: f.next().unwrap_or(""),
                 });
             }
             _ => {}
@@ -466,31 +483,41 @@ fn parse<'a>(out: &'a str, nonce: &str, now: u64) -> Read<'a> {
             }
         }
     }
-    // one session, one group on one screen, as group.rs `pane_group` has it for ls and the panel: a group given to a view tab
-    // here wins, and its session's record takes it (its pill in another session draws in it); a view tab of none is drawn in the group its
-    // session has on its own machine. A drawing only: the tab's @daneel_group stays unset, and the group menus take its session there.
+    // one session, one group on one screen, as group.rs `pane_group` has it for ls and the panel: a group a person gave a view tab here wins,
+    // and its session's record takes it (its pill in another session draws in it); the first such tab in the server's order, as ls's Tags
     for r in &mut read.remote {
+        // a person's word: a group given, or none (`-`, taken out)
+        let person = |w: &Window| {
+            (!w.group.is_empty() && w.taken != w.group) || (w.group.is_empty() && w.taken == "-")
+        };
         if let Some(w) = read
             .windows
             .iter()
-            .find(|w| !w.group.is_empty() && targets(w.target, r))
+            .find(|w| person(w) && targets(w.target, r))
         {
-            r.group = Some(w.group);
+            r.group = (!w.group.is_empty()).then_some(w.group);
         }
     }
-    for w in read
-        .windows
-        .iter_mut()
-        .filter(|w| w.group.is_empty() && !w.target.is_empty())
-    {
-        if let Some(g) = read
-            .remote
-            .iter()
-            .find(|r| targets(w.target, r))
-            .and_then(|r| r.group)
+    // a view tab of no group of its own takes the group its session has on its own machine as a real one (`TAKEN`: every menu, fold and
+    // drop reads @daneel_group, and a group only drawn had no name there: audit of the first build), kept in step while it is the name
+    // taken; a tab a person took out (`-`) takes nothing, by the record: the pass above gave it that person's none. Only while the lease
+    // runs and its record is there: what is not known is not written.
+    if read.lease {
+        for w in read
+            .windows
+            .iter_mut()
+            .filter(|w| !w.target.is_empty() && (w.group.is_empty() || w.taken == w.group))
         {
-            w.group = g;
-            w.group_width = daneel_term::columns(g).min(usize::from(u16::MAX)) as u16;
+            let Some(r) = read.remote.iter().find(|r| targets(w.target, r)) else {
+                continue;
+            };
+            let now = (!w.group.is_empty()).then_some(w.group);
+            if r.group == now {
+                continue;
+            }
+            w.group = r.group.unwrap_or("");
+            w.group_width = daneel_term::columns(w.group).min(usize::from(u16::MAX)) as u16;
+            read.takes.push((w.id, r.group));
         }
     }
     // a view tab in no group stands in its machine's block (the owner's report, 31 Dec): its key is its group for the layout, its alias the
@@ -690,6 +717,31 @@ fn plan_sized(
     let mut record: Option<Vec<(String, String)>> = None;
     if !read.ours {
         return (commands, frames);
+    }
+    for &(id, group) in &read.takes {
+        match group {
+            Some(g) => {
+                commands.push(words(&[
+                    "set-option",
+                    "-wq",
+                    "-t",
+                    id,
+                    crate::group::OPTION,
+                    g,
+                ]));
+                commands.push(words(&["set-option", "-wq", "-t", id, TAKEN, g]));
+            }
+            None => {
+                commands.push(words(&[
+                    "set-option",
+                    "-wqu",
+                    "-t",
+                    id,
+                    crate::group::OPTION,
+                ]));
+                commands.push(words(&["set-option", "-wqu", "-t", id, TAKEN]));
+            }
+        }
     }
     if read.at != read.settings {
         commands.push(words(&[
@@ -1987,14 +2039,14 @@ mod tests {
             for o in WINDOW_OPTIONS {
                 let _ = write!(out, "\t{}", of(&id, o));
             }
-            // not asked, no target; a pane of here in it, when the test says so; a view tab's machine key, as tmux makes it
+            // not asked, no target; a pane of here in it, when the test says so; a view tab's machine key, as tmux makes it; its taken mark
             let host = of(&id, "host");
             let mkey = if host.is_empty() {
                 String::new()
             } else {
                 format!("{MACHINE}{host}")
             };
-            let _ = writeln!(out, "\t\t\t{}\t{mkey}", of(&id, "here"));
+            let _ = writeln!(out, "\t\t\t{}\t{mkey}\t{}", of(&id, "here"), of(&id, "taken"));
         }
         for &(id, .., group) in windows {
             let _ = writeln!(out, "{NONCE}@{id}\n{group}");
@@ -3108,16 +3160,17 @@ mod tests {
                             .iter()
                             .find(|(w, _)| format!("@{w}") == id)
                             .map_or("", |x| x.1);
-                        // `read` ends a W line with asked, target, here and the machine key: the target is this one's
-                        let mut end = l.rsplitn(5, '\t');
-                        let (mkey, here, _, asked) =
-                            (end.next(), end.next(), end.next(), end.next());
+                        // `read` ends a W line with asked, target, here, the machine key and taken: the target is this one's
+                        let mut end = l.rsplitn(6, '\t');
+                        let (taken, mkey, here, _, asked) =
+                            (end.next(), end.next(), end.next(), end.next(), end.next());
                         format!(
-                            "{}\t{}\t{t}\t{}\t{}\n",
+                            "{}\t{}\t{t}\t{}\t{}\t{}\n",
                             end.next().unwrap_or(""),
                             asked.unwrap_or(""),
                             here.unwrap_or(""),
-                            mkey.unwrap_or("")
+                            mkey.unwrap_or(""),
+                            taken.unwrap_or("")
                         )
                     }
                     _ => format!("{l}\n"),
@@ -3487,10 +3540,12 @@ mod tests {
         assert!(all.contains("|o0]") && all.contains("|o1]"), "{all}");
     }
 
-    /// A view tab and its session stand under one group on one screen: a view tab with no group of its own is drawn in the group
-    /// its session has on its own machine (its record); a group given to the view tab here wins, and the session's record takes it too, so
+    /// A view tab and its session stand under one group on one screen: a view tab with no group of its own takes the group its session has
+    /// on its own machine (its record) as a real one, `@daneel_group` and `TAKEN` 1 written, and is laid out in it at once; while the mark is
+    /// 1 it follows that machine (there none: unset); a group given to the view tab here wins, and the session's record takes it too, so
     /// that its own machine's group is no group of this screen (its pill in another session draws in the view tab's). Negatives: a view of a
-    /// session of no group, and no view, leave the tab in none.
+    /// session of no group, and no view, leave the tab in none; a tab a person took out (`-`) takes nothing; past the lease nothing is
+    /// written.
     #[test]
     fn a_view_tab_and_its_session_have_one_group() {
         let windows = [(0, 0, true, "", ""), (5, 1, false, "", "")];
@@ -3503,11 +3558,62 @@ mod tests {
             "",
             "a view of host-b's session in ops: {w:?}"
         );
+        assert_eq!(value(&w, "@5", crate::group::OPTION), "ops", "{w:?}");
+        assert_eq!(value(&w, "@5", TAKEN), "ops", "{w:?}");
         assert!(value(&w, "", crate::group::KEPT).contains(" ops#"), "{w:?}");
         for t in [&[(5, "host-b/100-200/8")][..], &[]] {
             let out = remoted(&base, NOW + 30, "", TWO, t, "");
-            assert_eq!(value(&groups(&out), "@5", "@daneel_gslot"), "", "{t:?}");
+            let w = groups(&out);
+            assert_eq!(value(&w, "@5", "@daneel_gslot"), "", "{t:?}");
+            assert!(
+                !w.contains_key(&("@5".to_owned(), crate::group::OPTION.to_owned())),
+                "{t:?}: {w:?}"
+            );
         }
+        // taken out by a person: nothing taken; past the lease: nothing written
+        let out_ = read(120, ("side", ""), &windows, &[("@5", "taken", "-")]);
+        let out = remoted(&out_, NOW + 30, "", TWO, &[(5, "host-b/100-200/7")], "");
+        let w = groups(&out);
+        assert!(
+            !w.contains_key(&("@5".to_owned(), crate::group::OPTION.to_owned())),
+            "{w:?}"
+        );
+        assert_eq!(value(&w, "@5", "@daneel_gslot"), "");
+        let out = remoted(&base, NOW - 1, "", TWO, &[(5, "host-b/100-200/7")], "");
+        assert!(!groups(&out).contains_key(&("@5".to_owned(), crate::group::OPTION.to_owned())));
+        // taken before: in step (ops again: nothing written), and host-b's session in no group now: unset with its mark (nothing taken: the
+        // next group there is taken again); a person's group (web over a taken ops) is not followed
+        let taken = [(0, 0, true, "", ""), (5, 1, false, "", "ops")];
+        let out_ = read(120, ("side", ""), &taken, &[("@5", "taken", "ops")]);
+        let out = remoted(&out_, NOW + 30, "", TWO, &[(5, "host-b/100-200/7")], "");
+        let w = groups(&out);
+        assert!(
+            !w.contains_key(&("@5".to_owned(), crate::group::OPTION.to_owned())),
+            "{w:?}"
+        );
+        let out = remoted(&out_, NOW + 30, "", TWO, &[(5, "host-b/100-200/8")], "");
+        let w = groups(&out);
+        assert_eq!(
+            w.get(&("@5".to_owned(), crate::group::OPTION.to_owned()))
+                .map(String::as_str),
+            Some(""),
+            "{w:?}"
+        );
+        assert_eq!(
+            w.get(&("@5".to_owned(), TAKEN.to_owned()))
+                .map(String::as_str),
+            Some(""),
+            "{w:?}"
+        );
+        assert_eq!(value(&w, "@5", "@daneel_gslot"), "");
+        let given = [(0, 0, true, "", ""), (5, 1, false, "", "web")];
+        let out_ = read(120, ("side", ""), &given, &[("@5", "taken", "ops")]);
+        let out = remoted(&out_, NOW + 30, "", TWO, &[(5, "host-b/100-200/8")], "");
+        let w = groups(&out);
+        assert!(
+            !w.contains_key(&("@5".to_owned(), crate::group::OPTION.to_owned())),
+            "{w:?}"
+        );
         let windows = [(0, 0, true, "", ""), (5, 1, false, "", "web")];
         let base = read(120, ("side", ""), &windows, &[]);
         let out = remoted(&base, NOW + 30, "", TWO, &[(5, "host-b/100-200/7")], "");

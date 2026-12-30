@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 /// The window option that says a tab's group.
 pub const OPTION: &str = "@daneel_group";
+use crate::bar_layout::TAKEN;
 const HEADER: &str = "daneel-groups 1";
 const SLOTS: u8 = 8;
 /// Read at most of the state file.
@@ -604,9 +605,13 @@ fn given(config: &Config, windows: &[&str]) -> Result<Vec<(String, Option<String
 /// Bytes that one command list's arguments may take, each with its NUL: they go to the server in one message of 16 KiB less its two headers
 /// (measured on 3.8a: 16364 passes, one more is refused). With every tab moved and a long name that is some 70 tabs.
 const LIST_MOST: usize = 16364;
+/// And words: 1000 of them go, a few more are "command too long" (measured on 3.8a, bar_layout MOST_WORDS); a clear's step has 18 or 19.
+const WORDS_MOST: usize = 1000;
 
+/// A list's size as `fits` counts it: its bytes, or its words scaled to the bytes' limit, whichever is nearer its own limit.
 fn bytes(args: &[&str]) -> usize {
-    args.iter().map(|a| a.len() + 1).sum()
+    let b: usize = args.iter().map(|a| a.len() + 1).sum();
+    b.max(args.len() * LIST_MOST / WORDS_MOST)
 }
 
 /// A list past `LIST_MOST` is refused before it is sent, saying for how many of its tabs it would have held. `ends`: the bytes up to the end
@@ -652,9 +657,25 @@ fn step_args<'a>(
         if !args.is_empty() {
             args.push(";");
         }
+        // a person's none is kept as none (bar_layout TAKEN `-`: the layout takes nothing again for that tab); a group given needs no word,
+        // as it differs from the name taken (or is that one: then it goes on following that machine)
         match value {
             Some(v) => args.extend(["set-option", "-w", "-t", target, OPTION, v]),
-            None => args.extend(["set-option", "-w", "-u", "-t", target, OPTION]),
+            None => args.extend([
+                "set-option",
+                "-w",
+                "-u",
+                "-t",
+                target,
+                OPTION,
+                ";",
+                "set-option",
+                "-w",
+                "-t",
+                target,
+                TAKEN,
+                "-",
+            ]),
         }
         if step.after.is_some() {
             args.extend([";", "move-window", "-a", "-s", target, "-t", after]);
@@ -1432,8 +1453,9 @@ pub(crate) struct FarTab {
 }
 
 /// The groups' tabs on the other machines of the configuration that the service lists and still believes (`HostPanes::counts`), in its
-/// order, one a tab (far.rs `tab_of`), by a name the bar's rule takes; a tab that a view tab here of the same group shows (`views`: their
-/// targets, whichever of its panes, and their groups here) is left out, as that view's tab is listed in it here.
+/// order, one a tab (far.rs `tab_of`), by a name the bar's rule takes; a tab that a view tab here in a group shows (`views`: their targets,
+/// whichever of its panes, and their groups here) is left out whatever that group: the session stands here under the view tab's group (one
+/// name on one screen), listed in it as that view's tab.
 pub(crate) fn far_tabs(
     config: &Config,
     hosts: &[crate::panel::HostPanes],
@@ -1469,7 +1491,7 @@ pub(crate) fn far_tabs(
                 continue;
             };
             let tab = tab_of(p);
-            if taken.contains(&tab) || viewed.contains(&(tab, group)) {
+            if taken.contains(&tab) || viewed.iter().any(|v| v.0 == tab) {
                 continue;
             }
             taken.push(tab);
@@ -1738,9 +1760,10 @@ fn far_json(
 /// The group a pane's JSON ends with, `None` to keep what it has. This machine's panes: what its tmux holds now (a cached report is up to a
 /// poll old: audit). Another machine's: the group the person gave a view tab here that shows it (`here`) wins, so that one session never
 /// stands under two names on one screen; where no view tab here has one, what that machine said itself (snapshot4, null
-/// included) stands, and where it said nothing (an agent of before, no key), none.
-fn pane_group(mine: bool, said: Option<&Value>, here: Value) -> Option<Value> {
-    if !mine && said.is_some() && matches!(here, Value::Null) {
+/// included) stands, and where it said nothing (an agent of before, no key), none. `out`: a view tab here that a person took out of its
+/// group: none, over what that machine said.
+fn pane_group(mine: bool, said: Option<&Value>, here: Value, out: bool) -> Option<Value> {
+    if !mine && said.is_some() && matches!(here, Value::Null) && !out {
         None
     } else {
         Some(here)
@@ -1771,12 +1794,14 @@ impl Tags {
             return None;
         }
         let nonce = daneel_proto::nonce();
-        let mut args = vec![
-            "list-windows",
-            "-a",
-            "-F",
-            "#{window_id}\t#{@daneel_target}",
-        ];
+        // a view's target only while its view is there (own.rs SHOWN_TARGET: a tab whose view ended is a tab of here), and whether a person
+        // took its group out (bar_layout TAKEN `-`: none here, standing over that machine's word)
+        let format = format!(
+            "#{{window_id}}\t{}\t#{{{}}}",
+            crate::own::SHOWN_TARGET,
+            crate::bar_layout::TAKEN
+        );
+        let mut args = vec!["list-windows", "-a", "-F", format.as_str()];
         if kept {
             args.extend([
                 ";",
@@ -1808,20 +1833,34 @@ impl Tags {
             ..Tags::default()
         };
         for l in listed.lines() {
-            let (id, target) = l.split_once('\t').unwrap_or((l, ""));
-            let Some(g) = groups.get(id) else { continue };
+            let mut f = l.split('\t');
+            let (id, target, taken) = (
+                f.next().unwrap_or(""),
+                f.next().unwrap_or(""),
+                f.next().unwrap_or(""),
+            );
+            let Some(g) = groups.get(id) else {
+                // taken out by a person: none here (""), the first view tab of a session in the server's order, as the bar's
+                if !target.is_empty() && taken == "-" {
+                    t.shown.entry(target.to_owned()).or_default();
+                }
+                continue;
+            };
             if target.is_empty() {
                 if let Some(n) = id.strip_prefix('@').and_then(|n| n.parse().ok()) {
                     t.own.insert(n, g.clone());
                 }
             } else {
-                t.shown.insert(target.to_owned(), g.clone());
+                t.shown
+                    .entry(target.to_owned())
+                    .or_insert_with(|| g.clone());
             }
         }
         Some(t)
     }
 
-    /// The group of a pane: this machine's (`mine`) by its tab's number, another's by host, server (`PID-START`) and pane.
+    /// The group of a pane: this machine's (`mine`) by its tab's number, another's by host, server (`PID-START`) and pane; `Some("")`: a view
+    /// tab here that a person took out of its group (none here, over what that machine says).
     pub fn of(
         &self,
         mine: bool,
@@ -1843,8 +1882,8 @@ impl Tags {
     }
 }
 
-/// `ls --json`: each pane of this machine's tmux gets the group of its tab (`group`, null in none); another machine's pane keeps the group its
-/// own machine said (snapshot4), and only where it said nothing (an agent of before) gets the group of a view tab here that shows it (`pane_group`).
+/// `ls --json`: each pane of this machine's tmux gets the group of its tab (`group`, null in none); another machine's pane gets the group of a
+/// view tab here that shows it, where it has one or a person took it out (none), else keeps the group its own machine said (`pane_group`).
 /// Two calls of tmux; null everywhere when tmux does not answer.
 pub fn tag_panes(config: &Config, json: &mut Value) {
     let local = config
@@ -1895,17 +1934,19 @@ pub fn tag_panes(config: &Config, json: &mut Value) {
             let Value::Object(p) = p else { continue };
             let int = |k: &str| p.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.as_i64());
             let (window, pane) = (int("window_id").unwrap_or(-1), int("pane_id").unwrap_or(-1));
-            let here = tags
-                .of(mine, &name, server.as_deref(), pane, window)
+            let of = tags.of(mine, &name, server.as_deref(), pane, window);
+            let out = of == Some("");
+            let here = of
+                .filter(|g| !g.is_empty())
                 .map_or(Value::Null, Value::from);
             match p.iter_mut().find(|(k, _)| k == "group") {
                 Some((_, v)) => {
-                    if let Some(new) = pane_group(mine, Some(v), here) {
+                    if let Some(new) = pane_group(mine, Some(v), here, out) {
                         *v = new;
                     }
                 }
                 None => {
-                    if let Some(new) = pane_group(mine, None, here) {
+                    if let Some(new) = pane_group(mine, None, here, out) {
                         p.push(("group".to_owned(), new));
                     }
                 }
@@ -1955,8 +1996,10 @@ pub fn tag_rows(
         for p in &mut h.panes {
             // `pane_group`'s rule, as `ls --json` has it: a group here, of this machine's tab or of a view tab here that shows another's pane,
             // wins; with none here the row keeps what its answer brought (this machine's: a test's own; another's: what it said, snapshot4)
-            if let Some(g) = tags.of(mine, &h.name, server.as_deref(), p.pane_id, p.tab) {
-                p.group = Some(g.to_owned());
+            match tags.of(mine, &h.name, server.as_deref(), p.pane_id, p.tab) {
+                Some("") => p.group = None,
+                Some(g) => p.group = Some(g.to_owned()),
+                None => {}
             }
             if let Some(g) = &p.group
                 && !names.contains(g)
@@ -2016,8 +2059,8 @@ mod tests {
     }
 
     /// Other machines' tabs of the groups, one a tab with the word of its pane that needs you most, only of machines the service still
-    /// believes and not this one; a tab a view here shows is left out of that view's group only. Negatives: with the first pane's word, tab 5
-    /// said busy; with the views taken whatever their group, tab 5 was left out of web by a view that is in api here.
+    /// believes and not this one; a tab a view here in a group shows is left out whatever that group (it stands here under the view's).
+    /// Negatives: with the first pane's word, tab 5 said busy; a view of another server's pane leaves it.
     #[test]
     fn other_machines_tabs_are_listed_once_each_by_their_most_urgent_pane() {
         let c = crate::bar_menu::far::tests::config();
@@ -2042,8 +2085,8 @@ mod tests {
         assert_eq!(web(&[("host-b/1-2/11", "web")]), 0, "a view's tab twice");
         assert_eq!(
             web(&[("host-b/1-2/11", "api")]),
-            1,
-            "a view of another group here"
+            0,
+            "a view in another group here: the session stands in api here"
         );
         assert_eq!(web(&[("host-b/9-9/11", "web")]), 1, "another server's");
     }
@@ -2054,24 +2097,41 @@ mod tests {
     #[test]
     fn whose_group_a_pane_shows() {
         let live = || Value::from("ops");
-        assert_eq!(pane_group(true, Some(&Value::Null), live()), Some(live()));
         assert_eq!(
-            pane_group(true, Some(&Value::from("old")), live()),
+            pane_group(true, Some(&Value::Null), live(), false),
             Some(live())
         );
-        assert_eq!(pane_group(true, None, live()), Some(live()));
         assert_eq!(
-            pane_group(false, Some(&Value::from("web")), live()),
+            pane_group(true, Some(&Value::from("old")), live(), false),
             Some(live())
         );
-        assert_eq!(pane_group(false, Some(&Value::Null), live()), Some(live()));
-        assert_eq!(pane_group(false, None, live()), Some(live()));
+        assert_eq!(pane_group(true, None, live(), false), Some(live()));
         assert_eq!(
-            pane_group(false, Some(&Value::from("web")), Value::Null),
+            pane_group(false, Some(&Value::from("web")), live(), false),
+            Some(live())
+        );
+        assert_eq!(
+            pane_group(false, Some(&Value::Null), live(), false),
+            Some(live())
+        );
+        assert_eq!(pane_group(false, None, live(), false), Some(live()));
+        assert_eq!(
+            pane_group(false, Some(&Value::from("web")), Value::Null, false),
             None
         );
-        assert_eq!(pane_group(false, Some(&Value::Null), Value::Null), None);
-        assert_eq!(pane_group(false, None, Value::Null), Some(Value::Null));
+        assert_eq!(
+            pane_group(false, Some(&Value::Null), Value::Null, false),
+            None
+        );
+        assert_eq!(
+            pane_group(false, None, Value::Null, false),
+            Some(Value::Null)
+        );
+        // a view tab here a person took out of its group: none, over what that machine said
+        assert_eq!(
+            pane_group(false, Some(&Value::from("web")), Value::Null, true),
+            Some(Value::Null)
+        );
     }
 
     use super::*;

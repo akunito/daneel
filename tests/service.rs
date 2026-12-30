@@ -1720,7 +1720,9 @@ fn a_view_tab_heres_group_is_its_sessions() {
         "host-c",
         &["new-window", "-d", "-t", "main:", "-n", "other"],
     );
-    daneel_lab::view_tab(|a| l.h.tmux("host-c", a), "main:other", "host-b/1-2/999");
+    // the negative: a view of another pane of the same server
+    let other = format!("{}/999", target.rsplit_once('/').expect("a key").0);
+    daneel_lab::view_tab(|a| l.h.tmux("host-c", a), "main:other", &other);
     l.h.tmux(
         "host-c",
         &[
@@ -1755,9 +1757,60 @@ fn a_view_tab_heres_group_is_its_sessions() {
         Some(Some("web".to_owned())),
         "the view tab's: {v}"
     );
+    // two view tabs of one session in two groups: the first in the server's order, as the bar takes it
     l.h.tmux(
         "host-c",
-        &["set-option", "-wu", "-t", "main:view-b", "@daneel_group"],
+        &["new-window", "-d", "-t", "main:", "-n", "view-c"],
+    );
+    daneel_lab::view_tab(|a| l.h.tmux("host-c", a), "main:view-c", &target);
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-w",
+            "-t",
+            "main:view-c",
+            "@daneel_group",
+            "zz",
+        ],
+    );
+    let (_, v) = l.ls();
+    assert_eq!(
+        group_of(&v),
+        Some(Some("web".to_owned())),
+        "the first view tab's: {v}"
+    );
+    l.h.tmux("host-c", &["kill-window", "-t", "main:view-c"]);
+    // taken out by a person (daneel group clear): none here, over host-b's ops
+    let id = l.h.tmux(
+        "host-c",
+        &["display-message", "-p", "-t", "main:view-b", "#{window_id}"],
+    );
+    let o = l
+        .daneel(&["group", "clear", id.trim()])
+        .output()
+        .expect("group clear");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(
+        l.h.tmux(
+            "host-c",
+            &[
+                "show-options",
+                "-wqv",
+                "-t",
+                "main:view-b",
+                "@daneel_gtaken"
+            ]
+        )
+        .trim(),
+        "-"
+    );
+    let (_, v) = l.ls();
+    assert_eq!(group_of(&v), Some(None), "taken out by a person: {v}");
+    // that mark gone (a tab of before): host-b's word again
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-wu", "-t", "main:view-b", "@daneel_gtaken"],
     );
     let (_, v) = l.ls();
     assert_eq!(
