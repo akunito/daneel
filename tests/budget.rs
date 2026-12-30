@@ -294,6 +294,11 @@ fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
     let (v, text) = both(&l, &["doctor"], None);
     assert!(line(&text).is_some(), "{text}");
     assert_eq!(int(&v, "with_stop"), Some(0), "{v}");
+    // a record of its conversation that is no record (another shape): none either (restart refuses it as bad_record)
+    set(&pane, "@daneel_stop", "2 1798560000 s-1 p-7 x");
+    let (v, text) = both(&l, &["doctor"], None);
+    assert!(line(&text).is_some(), "{text}");
+    assert_eq!(int(&v, "with_stop"), Some(0), "{v}");
     // its own record: nothing said
     set(
         &pane,
@@ -338,7 +343,19 @@ fn doctor_says_a_wired_prompt_hook_that_left_no_record() {
     // all wired, and Claude Code's hooks turned off in the same file
     unset("@daneel_stop");
     wire_with(&l, &all, cmd, r#","disableAllHooks":true"#);
-    let (_, text) = both(&l, &["doctor"], None);
+    let (v, text) = both(&l, &["doctor"], None);
+    let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
+    assert!(said.contains("disableAllHooks"), "{said}");
+    assert_eq!(
+        hook(&v).get("disabled").and_then(Value::as_bool),
+        Some(true),
+        "{v}"
+    );
+    // said with no turn yet too: with every hook off nothing on a pane ever shows one (the re-audit of doctor-stop, 1)
+    unset("@daneel_prompt");
+    set(&pane, "@claude", "idle");
+    let (v, text) = both(&l, &["doctor"], None);
+    assert_eq!(int(&v, "turned"), Some(0), "{v}");
     let said = line(&text).unwrap_or_else(|| panic!("no hook line:\n{text}"));
     assert!(said.contains("disableAllHooks"), "{said}");
     let refused = l.h.refused();
