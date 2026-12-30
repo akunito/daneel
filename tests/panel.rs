@@ -559,7 +559,26 @@ fn errors_are_errors() {
     }
 }
 
-/// D3 for the panel: a host that does not answer, and a service that has only just started, hide nothing else and delay no key.
+/// Once the service answers (`asks` is the service's alone, never a host's): how soon a service answers at its start is not what the tests
+/// that start one are about, and under load its first answer came after the panel's wait of 5 s (a round red on "the service does not
+/// answer"); the panel asks again on its own, so this is the state it waits for.
+fn serving(l: &Lab) {
+    daneel_lab::until(
+        "the service answers",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let o = l.daneel(&["--json", "asks"]).output().expect("spawn");
+            match o.status.success() {
+                true => Ok(()),
+                false => Err(String::from_utf8_lossy(&o.stdout).into_owned()),
+            }
+        },
+    );
+}
+
+/// D3 for the panel: a host that does not answer, and a service that has answered once but knows no host yet, hide nothing else and delay
+/// no key.
 #[test]
 fn a_frozen_host_delays_no_key() {
     // the lab's panes run its fake agent (a row each); panel.show_shells would list shells too (ANSWER panel-shells (b))
@@ -576,6 +595,7 @@ fn a_frozen_host_delays_no_key() {
     s.ok(&["set-option", "-g", "window-style", "fg=white,bg=black"]);
     let frozen = l.h.freeze_tmux("host-a");
     let svc = l.service();
+    serving(&l);
     run(&s, &l.h.path(""), &l.h.runtime());
     // One is there, the other not yet known: `ls` would have to ask both.
     wait_for(&s, |t| t.contains("host-a … not") && t.contains("0 claude"));
@@ -609,6 +629,7 @@ fn a_frozen_host_delays_no_key() {
     let text = std::fs::read_to_string(&config).expect("read");
     std::fs::write(&config, text.replace("3000", "3001")).expect("write");
     let svc = l.service();
+    serving(&l);
     wait_for(&s, |t| !t.contains("service") && !t.contains("not known"));
     // Here it is the service that has not.
     std::fs::write(&config, &text).expect("write");
@@ -616,6 +637,7 @@ fn a_frozen_host_delays_no_key() {
     wait_for(&s, |t| t.contains("old settings: daneel client reload"));
     drop(svc);
     let _svc = l.service();
+    serving(&l);
     wait_for(&s, |t| !t.contains("service") && !t.contains("not known"));
     // Other keys are not another configuration.
     let keys = text.replace("\"panel\":{", "\"panel\":{\"preset\":\"vim\",");

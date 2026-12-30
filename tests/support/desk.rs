@@ -68,11 +68,12 @@ pub fn bar_on(tmux: &dyn Fn(&[&str]) -> String, conf: &str) {
     }
     // the prefix keys as the bar's line binds them, by this build (a stub binds none). --load's own bound is 900 ms (a configuration's load
     // waits on it); on two busy CPUs it ran out in 1 of about 100 setups (27 Dec), which no test here is about: that one failure, and no
-    // other, is tried again, at most 10 times
+    // other, is tried again, at most 10 times. It is exit 1 (HostTimeout) with "did not answer in time" (audit: the pattern wanted exit 3,
+    // which is no tmux server, and never matched)
     tmux(&[
         "run-shell",
         &format!(
-            "n=0; while :; do e=$('{daneel}' keys apply --load 2>&1 >/dev/null); r=$?; case $r:$e in 3:*'in time'*) [ $n -lt 9 ] || break ;; *) break ;; esac; n=$((n + 1)); done; [ -z \"$e\" ] || printf '%s\\n' \"$e\" >&2; exit $r"
+            "n=0; while :; do e=$('{daneel}' keys apply --load 2>&1 >/dev/null); r=$?; case $r:$e in 1:*'did not answer in time'*) [ $n -lt 9 ] || break ;; *) break ;; esac; n=$((n + 1)); done; [ -z \"$e\" ] || printf '%s\\n' \"$e\" >&2; exit $r"
         ),
     ]);
     tmux(&["set-option", "-g", "prefix", "C-b"]);

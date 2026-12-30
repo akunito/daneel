@@ -252,6 +252,26 @@ pub fn parse(out: &str) -> Option<Server> {
 /// The options and the prefix table, in one call to tmux. A server with no prefix table at all (`unbind -a -T prefix`) refuses the
 /// list-keys, and is asked again without it.
 pub fn read(socket: &Path, deadline: Duration) -> Option<Server> {
+    match read_until(socket, Instant::now() + deadline) {
+        Read::Server(s) => Some(*s),
+        Read::None | Read::Late => None,
+    }
+}
+
+/// What `read_until` found: the server, no server, or no answer in time (a server that is slow is not one that is gone).
+enum Read {
+    Server(Box<Server>),
+    None,
+    Late,
+}
+
+/// `read` by `until`: a timeout ends it (the second call, without the table, is only for a server that refused the list-keys, and never
+/// after a timeout: its answer would be an empty table, and a binding of the person's would be recorded as none), and the second gets only
+/// what is left of the bound (audit: each call had the whole bound, twice the time with a server that hangs).
+fn read_until(socket: &Path, until: Instant) -> Read {
+    if !socket.exists() {
+        return Read::None;
+    }
     let (f, t) = (read_format(), table_format());
     let both = [
         "display-message",
@@ -264,9 +284,42 @@ pub fn read(socket: &Path, deadline: Duration) -> Option<Server> {
         "-F",
         &t,
     ];
-    daneel_transport::local_tmux_at(socket, &both, deadline)
-        .or_else(|| daneel_transport::local_tmux_at(socket, &both[..3], deadline))
-        .and_then(|o| parse(&o))
+    let mut said = None;
+    for args in [&both[..], &both[..3]] {
+        match tmux_by(socket, args, until) {
+            Err(()) => return Read::Late,
+            Ok(Some(o)) => {
+                said = Some(o);
+                break;
+            }
+            Ok(None) => {}
+        }
+    }
+    match said.and_then(|o| parse(&o)) {
+        Some(s) => Read::Server(Box::new(s)),
+        None => Read::None,
+    }
+}
+
+/// tmux at `socket` by `until`: its output when it succeeded, `None` when it failed, `Err` when it did not end in time.
+fn tmux_by(socket: &Path, args: &[&str], until: Instant) -> Result<Option<String>, ()> {
+    let left = until.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(());
+    }
+    let mut c = std::process::Command::new("tmux");
+    c.args(["-N", "-u", "-S"])
+        .arg(socket)
+        .args(args)
+        .env_remove("TMUX");
+    match daneel_transport::run_with(&mut c, std::process::Stdio::null(), left, 4 << 20) {
+        Ok(f) => Ok(f
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&f.stdout).into_owned())),
+        Err(daneel_transport::RunError::Timeout) => Err(()),
+        Err(_) => Ok(None),
+    }
 }
 
 /// One line of tmux's own table.
@@ -637,12 +690,18 @@ pub fn apply(
         json: Value::object([("keys", Value::Array(Vec::new()))]),
         outcome,
     };
-    let Some(s) = read(socket, left()) else {
-        // asked only when nothing answered: a tmux that does not start is not a server that is down
-        return match tmux_runs(left()) {
-            Some(why) => Err(Error::new(Code::Spawn, format!("cannot run tmux: {why}"))),
-            None => Ok(nothing("no tmux server answered\n", Outcome::NoServer)),
-        };
+    let s = match read_until(socket, until) {
+        Read::Server(s) => *s,
+        // a server that is slow (a busy machine) is not one that is down (a desk's setup under load got "no tmux server answered", exit 3,
+        // from a server that was there)
+        Read::Late => return Err(Error::new(Code::HostTimeout, "tmux did not answer in time")),
+        Read::None => {
+            // asked only when nothing answered: a tmux that does not start is not a server that is down
+            return match tmux_runs(left()) {
+                Some(why) => Err(Error::new(Code::Spawn, format!("cannot run tmux: {why}"))),
+                None => Ok(nothing("no tmux server answered\n", Outcome::NoServer)),
+            };
+        }
     };
     if s.options.iter().all(|o| o.cmd.is_empty()) {
         return Ok(nothing(
@@ -1227,5 +1286,51 @@ mod tests {
             "{}",
             p.lines
         );
+    }
+
+    /// A server that does not answer within the bound is said so, not as no server: under load the desk's setup got "no tmux server answered"
+    /// (exit 3) from `keys apply --load`, which its retry of "in time" does not take. A socket nobody listens on is still no server.
+    #[test]
+    fn a_server_that_does_not_answer_in_time_is_not_a_missing_one() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("keysslow");
+        let pid = t.ok(&["display-message", "-p", "#{pid}"]).trim().to_owned();
+        let kill = |sig: &str| {
+            let st = std::process::Command::new("kill")
+                .args([sig, &pid])
+                .status()
+                .expect("kill");
+            assert!(st.success(), "kill {sig}");
+        };
+        kill("-STOP");
+        let got = super::apply(
+            None,
+            Path::new(t.sock()),
+            None,
+            true,
+            Duration::from_millis(300),
+        );
+        kill("-CONT");
+        match got {
+            Err(e) => assert_eq!(e.code, Code::HostTimeout, "{}", e.message),
+            Ok(a) => panic!("no error: {}", a.text),
+        }
+        // no socket, with time or none; a socket whose server is gone (refused at once, so a long bound costs nothing and a slow spawn under
+        // load is not taken for a late server): no server, not a slow one
+        let gone = t.root().join("nobody");
+        let stale = t.root().join("stale");
+        drop(std::os::unix::net::UnixListener::bind(&stale).expect("bind"));
+        for (socket, bound) in [(&gone, 300), (&gone, 0), (&stale, 5000)] {
+            let got = super::apply(None, socket, None, true, Duration::from_millis(bound))
+                .expect("no error");
+            assert!(
+                got.outcome == super::Outcome::NoServer,
+                "{} {bound}: {}",
+                socket.display(),
+                got.text
+            );
+        }
     }
 }
