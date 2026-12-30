@@ -592,13 +592,16 @@ pub fn pane_said(line: &str) -> Option<PaneSaid> {
 }
 
 /// The prompt box as a capture of the pane's screen shows it (measured on 2.1.354: typed text follows `❯` and a no-break space in the default
-/// colour; a dialog shows `enter to confirm` and `esc to …`; the free prompt's footer `? for shortcuts` or the mode line). No prompt
-/// suggestion appeared in the lab, so text there, whatever it is, is unsent text.
+/// colour; a dialog shows `enter to confirm` and `esc to …`; the free prompt's footer `? for shortcuts` or the mode line; a turn that runs
+/// shows the same empty box and mode line, with `esc to interrupt` in the footer below the box). No prompt suggestion appeared in the lab, so
+/// text there, whatever it is, is unsent text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Free,
     Typed,
     Dialog,
+    /// A turn runs: a Stop another hook blocked goes on so, its record written and the pane done (the audit of the hook's wiring).
+    Turn,
     Unknown,
 }
 
@@ -612,13 +615,17 @@ pub fn input_of(screen: &str) -> Input {
     let footer = screen.lines().any(|l| {
         l.contains("? for shortcuts") || l.contains("mode on") || l.contains("(shift+tab to cycle)")
     });
-    let Some(prompt) = screen
-        .lines()
-        .rev()
-        .find_map(|l| l.trim_start().strip_prefix("❯\u{a0}"))
-    else {
+    // read from the bottom: the footer's lines come before the box's
+    let mut turn = false;
+    let Some(prompt) = screen.lines().rev().find_map(|l| {
+        turn |= l.contains("esc to interrupt");
+        l.trim_start().strip_prefix("❯\u{a0}")
+    }) else {
         return Input::Unknown;
     };
+    if turn {
+        return Input::Turn;
+    }
     if !prompt.trim().is_empty() {
         return Input::Typed;
     }
@@ -860,6 +867,7 @@ pub fn decide(f: &Facts) -> Decision {
             Input::Free => "free".into(),
             Input::Typed => "unsent text".into(),
             Input::Dialog => "a dialog".into(),
+            Input::Turn => "a turn runs".into(),
             Input::Unknown => "not seen".into(),
         },
     );
@@ -2689,7 +2697,7 @@ mod tests {
         );
         assert_eq!(with(&|f| f.held = true), Some("held"));
         assert_eq!(with(&|f| f.stopped = true), Some("stopped"));
-        for i in [Input::Typed, Input::Dialog, Input::Unknown] {
+        for i in [Input::Typed, Input::Dialog, Input::Turn, Input::Unknown] {
             assert_eq!(with(&|f| f.input = Some(i)), Some("input"), "{i:?}");
         }
         assert_eq!(with(&|f| f.input = None), Some("input"));
@@ -2831,7 +2839,10 @@ mod tests {
         // a turn that runs (measured on 2.1.354, a lab Claude waiting for its background agent): an empty box and the mode line, as when it
         // is idle, but `esc to interrupt` in the footer; a Stop another hook blocks goes on so, with its record written and the pane done
         let turn = "✻ Waiting for 1 background agent to finish\n● Agent \"probe sub\" finished · 8s\n✶ Galloping…\n  ⎿  Tip: Set COLORTERM=truecolor for richer colors\n❯\u{a0} \n  ⏸ manual mode on · /tasks to see subagents · esc to interrupt\n";
-        assert_ne!(input_of(turn), Input::Free);
+        assert_eq!(input_of(turn), Input::Turn);
+        // the words in the conversation above the box are no footer
+        let said = format!("● press esc to interrupt it\n{free}");
+        assert_eq!(input_of(&said), Input::Free);
     }
 
     #[test]
