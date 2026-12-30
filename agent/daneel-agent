@@ -1880,7 +1880,7 @@ end_on() {
 	deadline=$7
 	now=$(date +%s)
 	found=$(tq_both -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; \
-		list-panes -a -f "#{==:#{pane_id},%$pane}" -F 'p#{pane_pid}|#{@claude}|#{@claude_session}|#{@daneel_moving}' \; \
+		list-panes -a -f "#{==:#{pane_id},%$pane}" -F 'p#{pane_pid}|#{@claude}|#{@claude_session}|#{@daneel_hold_exit}|#{@daneel_moving}' \; \
 		show-options -pqv -t "%$pane" remain-on-exit)
 	rc=$?
 	mark_found || return 1
@@ -1898,9 +1898,14 @@ end_on() {
 	state=${line%%|*}
 	line=${line#*|}
 	session_=${line%%|*}
+	line=${line#*|}
+	hold=${line%%|*}
 	moving=${line#*|}
 	[ "$session_" = "$sid" ] || { printf 'NO not_that_session\n'; exit 0; }
 	case $state in idle | done) ;; '') printf 'NO no_state\n'; exit 0 ;; blocked*) printf 'NO asking\n'; exit 0 ;; *) printf 'NO working\n'; exit 0 ;; esac
+	# a lost end answer's hold (unmark-moved hold): its OLD is the pane's own, not the `on` it kept; a stale move mark's OLD comes after it
+	# and wins (it is the later word). The marking call takes the hold away: the new mark carries OLD.
+	case $hold in '') ;; on | off | failed | key | failed-key) own=$hold ;; -) own= ;; *) printf 'NO moving\n'; exit 0 ;; esac
 	# another move's mark, unless older than a move's longest path (5 min). Taken over, its own OLD is the pane's own remain-on-exit, not the
 	# value found now, which is the on that move set (hunt: a second move gave the pane back as on); an OLD that is none of the words refuses.
 	# Only a mark in the shape the agent writes is taken over (NONCE of 8 to 32 of 0-9 a-z, EPOCH digits, OLD): it goes into the marking
@@ -1958,7 +1963,7 @@ end_on() {
 	# The checks again and the marks in one call; display tells which mark stands after it (this one only where all held).
 	found=$(tq_both -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; \
 		if-shell -F -t "%$pane" "#{&&:#{==:#{pane_id},%$pane},#{&&:#{==:#{pid}-#{start_time},$server},#{&&:#{==:#{@claude_session},$sid},#{&&:#{m/r:^(idle|done)\$,#{@claude}},#{==:#{@daneel_moving},$moving}}}}}" \
-		"set-option -p -t %$pane @daneel_moving $mark ; set-option -p -t %$pane remain-on-exit on" \; \
+		"set-option -p -t %$pane @daneel_moving $mark ; set-option -p -t %$pane remain-on-exit on ; set-option -pu -t %$pane @daneel_hold_exit" \; \
 		display-message -p -t "%$pane" 'm#{@daneel_moving}')
 	rc=$?
 	mark_found || return 1
@@ -1985,7 +1990,7 @@ end_on() {
 end_restore() {
 	if [ -n "$4" ]; then r_="set-option -p -t %$3 remain-on-exit $4"; else r_="set-option -pu -t %$3 remain-on-exit"; fi
 	# shellcheck disable=SC2086 # $limit is a command and its arguments
-	$limit tmux -N -u "$1" "$2" $r_ \; set-option -pu -t "%$3" @daneel_moving >/dev/null 2>&1
+	$limit tmux -N -u "$1" "$2" $r_ \; set-option -pu -t "%$3" @daneel_moving \; set-option -pu -t "%$3" @daneel_hold_exit >/dev/null 2>&1
 }
 
 # close-moved SERVER PANE SESSION NONCE: the tab that a move left, closed once the tab on the other machine answered; only where the mark is
@@ -2082,11 +2087,14 @@ close_moved_on() {
 }
 
 
-# unmark-moved SERVER PANE NONCE: a move that ended Claude here but opened nothing on the other machine gives the pane back (re-audit R5):
-# only where the mark is that move's, remain-on-exit as the pane had it and the mark gone; the pane, dead or not, is left. `OK given_back`,
-# or `OK left` where the mark is not that move's.
+# unmark-moved SERVER PANE NONCE [hold]: a move that ended Claude here but opened nothing on the other machine gives the pane back (re-audit
+# R5): only where the mark is that move's, remain-on-exit as the pane had it and the mark gone; the pane, dead or not, is left. `OK given_back`,
+# or `OK left` where the mark is not that move's. With `hold` (an end whose answer was lost: Claude may still run there, and its exit would
+# close the pane, scrollback and all): the mark goes but remain-on-exit stays on, with the pane's own beside it (`@daneel_hold_exit` OLD, `-`
+# for unset), in one call that checks the mark again; given back by the next verb that writes the pane (end_restore, end-agent's mark), and
+# named by doctor with the one tmux line that gives it back. Nothing in the poll writes it. `OK held`.
 unmark_moved_verb() {
-	[ $# -eq 3 ] || fail bad_pane 2
+	case $# in 3) ;; 4) [ "$4" = hold ] || fail bad_pane 2 ;; *) fail bad_pane 2 ;; esac
 	case $1 in '' | *[!0-9-]*) fail bad_server 2 ;; esac
 	case $2 in '' | *[!0-9]*) fail bad_pane 2 ;; esac
 	case $3 in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
@@ -2109,6 +2117,17 @@ unmark_moved_on() {
 	case $line in p*) moving=${line#p} ;; *) exit 21 ;; esac
 	case $moving in "$5:"*) ;; *) printf 'OK left\n'; exit 0 ;; esac
 	own=${moving##*:}
+	if [ "${6-}" = hold ]; then
+		case $own in on | off | failed | key | failed-key | -) ;; *) own=- ;; esac
+		found=$(tq_both -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; \
+			if-shell -F -t "%$4" "#{&&:#{==:#{pane_id},%$4},#{==:#{@daneel_moving},$moving}}" \
+			"set-option -p -t %$4 @daneel_hold_exit $own ; set-option -pu -t %$4 @daneel_moving" \; \
+			list-panes -a -f "#{==:#{pane_id},%$4}" -F 'p#{@daneel_moving}|#{@daneel_hold_exit}')
+		rc=$?
+		mark_found || return 1
+		case ${found_rest%%"$NL"*} in "p|$own") printf 'OK held\n' ;; *) printf 'OK left\n' ;; esac
+		exit 0
+	fi
 	[ "$own" != - ] || own=
 	end_restore "$1" "$2" "$4" "$own"
 	printf 'OK given_back\n'

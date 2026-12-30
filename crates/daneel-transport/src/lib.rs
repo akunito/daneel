@@ -18,7 +18,7 @@ pub use local::{
 };
 pub use run::{Finished, RunError, run, run_with};
 pub use ssh::{
-    Ended, GROUP_MAX, Grouped, How, MoveEnded, Offered, Retitled, Role, WORKS_MOST,
+    Ended, GROUP_MAX, Grouped, How, MoveEnded, Offered, Retitled, Role, Unmarked, WORKS_MOST,
     close_moved as remote_close_moved, close_view, end_agent as remote_end_agent,
     group as remote_group, group_name_ok, history as remote_history, key_file,
     move_works as remote_move_works, offered_in, offered_key, paste as remote_paste, private_dir,

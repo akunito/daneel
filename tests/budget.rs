@@ -172,6 +172,103 @@ fn wire(l: &Lab, events: &[&str], command: &str) {
     wire_with(l, events, command, "");
 }
 
+/// A pane that keeps remain-on-exit on after an end whose answer was lost (`@daneel_hold_exit`, the agent's `unmark-moved … hold`) is named by
+/// doctor with the one tmux line that gives it back, and that line does; a value the agent never writes is no hold. Nothing where none holds.
+#[test]
+fn doctor_names_a_held_pane_with_the_line_that_gives_it_back() {
+    let Some(l) = Lab::with("holdex", r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}}"#,
+            h.path("host-c/tmux").display()
+        )
+    }) else {
+        return;
+    };
+    let pane = l.h.tmux(
+        "host-c",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            "sleep 600",
+        ],
+    );
+    let pane = pane.trim().to_owned();
+    let odd = l.h.tmux(
+        "host-c",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            "sleep 600",
+        ],
+    );
+    let odd = odd.trim().to_owned();
+    let held = |text: &str| {
+        text.lines()
+            .filter(|l| l.starts_with("warn  hold: "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let (v, text) = both(&l, &["doctor"], None);
+    assert!(held(&text).is_empty(), "{text}");
+    assert_eq!(
+        v.get("held_exit").map(ToString::to_string).as_deref(),
+        Some("[]"),
+        "{v}"
+    );
+    for (p, o, w) in [
+        (&pane, "remain-on-exit", "on"),
+        (&pane, "@daneel_hold_exit", "off"),
+        (&odd, "@daneel_hold_exit", "maybe"),
+    ] {
+        l.h.tmux("host-c", &["set-option", "-p", "-t", p, o, w]);
+    }
+    let (v, text) = both(&l, &["doctor"], None);
+    let lines = held(&text);
+    assert_eq!(lines.len(), 1, "{text}");
+    let n = pane.trim_start_matches('%');
+    assert!(
+        lines[0].starts_with(&format!("warn  hold: pane {pane} keeps remain-on-exit on")),
+        "{}",
+        lines[0]
+    );
+    assert_eq!(
+        v.get("held_exit").map(ToString::to_string),
+        Some(format!(r#"[{{"pane":{n},"own":"off"}}]"#)),
+        "{v}"
+    );
+    // the line, run as it is said (its `\;` is tmux's own separator): the pane's own back, the hold gone
+    let said = lines[0]
+        .split_once("give it back: tmux ")
+        .expect("the line")
+        .1;
+    let words: Vec<&str> = said
+        .split(' ')
+        .map(|w| if w == "\\;" { ";" } else { w })
+        .collect();
+    l.h.tmux("host-c", &words);
+    let opt = |o: &str| {
+        l.h.tmux("host-c", &["show-options", "-pqv", "-t", &pane, o])
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(
+        (opt("remain-on-exit"), opt("@daneel_hold_exit")),
+        ("off".to_owned(), String::new())
+    );
+    let (_, text) = both(&l, &["doctor"], None);
+    assert!(held(&text).is_empty(), "{text}");
+}
+
 /// The prompt hook fails open without a word (no tmux or jq on the PATH Claude Code gives its hooks): where Claude Code's settings wire it,
 /// a Claude pane here has had a turn (its prompt, or done) and none has a turn's record of its own conversation, `doctor` says so in one
 /// line, by what the panes show; a hook not wired for Stop or for UserPromptSubmit, or hooks disabled, said as that. Nothing where nothing

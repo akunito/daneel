@@ -1929,8 +1929,9 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
         Ok(daneel_transport::MoveEnded::ServerChanged) => {
             return unstopped(steps, "end", "the tmux server is another one".into());
         }
-        // the TERM may have gone and Claude ended, or not: a step of its own, which says the resume (the audit of e1d6a26c, L6); the mark and
-        // remain-on-exit given back where they are still this restart's, else they stay on a Claude that may still run (the audit of bec4a4e0)
+        // the TERM may have gone and Claude ended, or not: a step of its own, which says the resume (the audit of e1d6a26c, L6); the mark goes
+        // where it is still this restart's (else it stays on a Claude that may still run: the audit of bec4a4e0), and remain-on-exit stays on
+        // with the pane's own beside it (`hold`): a Claude that ends later leaves its pane and text, not a closed tab (audit of c0344723, L6)
         Err(e) => {
             drop(daneel_transport::remote_unmark_moved(
                 g.config,
@@ -1938,6 +1939,7 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
                 &g.server,
                 g.pane,
                 &nonce,
+                true,
                 std::time::Duration::from_secs(10),
             ));
             return stopped(
@@ -2073,6 +2075,7 @@ fn respawn(g: &Go<'_>, nonce: &str, words: &[&str]) -> Result<Option<String>, da
             &g.server,
             g.pane,
             nonce,
+            false,
             std::time::Duration::from_secs(10),
         ));
     }

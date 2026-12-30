@@ -443,9 +443,27 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         text.push_str(l);
         text.push('\n');
     }
+    let held = held_exit(config);
+    for (pane, own) in &held {
+        text.push_str(&held_line(*pane, own));
+        text.push('\n');
+    }
     let data = Value::object([
         ("hosts", Value::Array(checks)),
         ("prompt_hook", hook),
+        (
+            "held_exit",
+            Value::Array(
+                held.iter()
+                    .map(|(p, own)| {
+                        Value::object([
+                            ("pane", Value::Int(i64::from(*p))),
+                            ("own", Value::from(own.as_str())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
         ("tmux_other", Value::Array(skewed)),
         ("tmux_menu_crash", Value::Array(crash)),
         (
@@ -671,6 +689,46 @@ impl Hooks {
             Hooks::CannotTell(why) => Some(format!("info  {host}: hooks: cannot tell ({why})")),
         }
     }
+}
+
+/// This machine's panes that keep remain-on-exit on after an end whose answer was lost (the agent's `unmark-moved … hold`): `@daneel_hold_exit`
+/// is the pane's own value (`-`: unset). Nothing in the poll gives it back; the next restart or move of that pane does, or the person with
+/// the line `held_line` says. One tmux call; none where tmux does not answer.
+fn held_exit(config: &Config) -> Vec<(u32, String)> {
+    let Some(out) = daneel_transport::local_tmux(
+        config,
+        &["list-panes", "-a", "-F", "#{pane_id}\t#{@daneel_hold_exit}"],
+        Duration::from_secs(2),
+    ) else {
+        return Vec::new();
+    };
+    let mut held: Vec<(u32, String)> = Vec::new();
+    for l in out.lines() {
+        let Some((id, own)) = l.split_once('\t') else {
+            continue;
+        };
+        let Some(id) = id.strip_prefix('%').and_then(|n| n.parse().ok()) else {
+            continue;
+        };
+        // a pane listed by each session of a group once; only the values the agent writes
+        if matches!(own, "-" | "on" | "off" | "failed" | "key" | "failed-key")
+            && !held.iter().any(|h| h.0 == id)
+        {
+            held.push((id, own.to_owned()));
+        }
+    }
+    held
+}
+
+fn held_line(pane: u32, own: &str) -> String {
+    let back = if own == "-" {
+        format!("set-option -pu -t %{pane} remain-on-exit")
+    } else {
+        format!("set-option -p -t %{pane} remain-on-exit {own}")
+    };
+    format!(
+        "warn  hold: pane %{pane} keeps remain-on-exit on after a restart or move whose end was not answered, so that its Claude, should it end later, leaves the pane and its text; once you have seen it, give it back: tmux {back} \\; set-option -pu -t %{pane} @daneel_hold_exit"
+    )
 }
 
 /// The prompt hook fails open without a word (it exits 0 where it finds no tmux or jq on the PATH Claude Code gives its hooks), and

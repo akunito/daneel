@@ -5258,8 +5258,18 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
         mark(s.sock(), &["end-agent", "1-1", &p1, SID, "nonce0001", "2"]),
         (Some(20), String::new())
     );
+    // a lost end answer's hold beside it: the stale mark's OLD is the later word and wins; the marking call takes the hold away
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p1}"),
+        "@daneel_hold_exit",
+        "failed",
+    ]);
     // the end: Claude gone, the pane kept dead, the mark this move's
     assert_eq!(end(&p1, SID), (Some(0), "OK ended\n".into()));
+    assert_eq!(opt(&p1, "@daneel_hold_exit"), "");
     assert_eq!(
         s.ok(&[
             "display-message",
@@ -5277,11 +5287,32 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
         "{}",
         opt(&p1, "@daneel_moving")
     );
-    // past the deadline: not_ended, the mark and remain-on-exit back as they were, the stand-in still there (one TERM only)
+    // past the deadline: not_ended, the mark and remain-on-exit back as they were, the stand-in still there (one TERM only); the pane held
+    // by a lost end answer before (remain-on-exit on, its own off beside it): its own is that off, never the on found, and the hold goes
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p2}"),
+        "remain-on-exit",
+        "on",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p2}"),
+        "@daneel_hold_exit",
+        "off",
+    ]);
     assert_eq!(end(&p2, SID), (Some(0), "OK not_ended\n".into()));
     assert_eq!(
-        (opt(&p2, "@daneel_moving"), opt(&p2, "remain-on-exit")),
-        (String::new(), String::new())
+        (
+            opt(&p2, "@daneel_moving"),
+            opt(&p2, "remain-on-exit"),
+            opt(&p2, "@daneel_hold_exit")
+        ),
+        (String::new(), "off".to_owned(), String::new())
     );
     assert_eq!(
         s.ok(&[
@@ -5853,6 +5884,84 @@ fn close_moved_closes_only_the_tab_its_move_left() {
     assert_eq!(
         mark(s.sock(), &["unmark-moved", "1-1", &p2, "nonce0004"]),
         (Some(20), String::new())
+    );
+    // unmark-moved hold (a lost end answer): the mark goes, remain-on-exit stays on, the pane's own kept beside it; another move's nonce and
+    // a word that is not `hold` leave everything; a later end_restore (close-moved's left, here a plain unmark of a new mark) gives it back
+    let opt = |o: &str| {
+        s.ok(&["show-options", "-pqv", "-t", &format!("%{p2}"), o])
+            .trim()
+            .to_owned()
+    };
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p2}"),
+        "@daneel_moving",
+        "nonce0006:1:off",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p2}"),
+        "remain-on-exit",
+        "on",
+    ]);
+    assert_eq!(
+        mark(s.sock(), &["unmark-moved", id, &p2, "nonce0006", "keep"]),
+        (Some(2), "ERR bad_pane\n".into())
+    );
+    assert_eq!(
+        mark(s.sock(), &["unmark-moved", id, &p2, "nonce0007", "hold"]),
+        (Some(0), "OK left\n".into())
+    );
+    assert_eq!(opt("@daneel_moving"), "nonce0006:1:off");
+    assert_eq!(
+        mark(s.sock(), &["unmark-moved", id, &p2, "nonce0006", "hold"]),
+        (Some(0), "OK held\n".into())
+    );
+    assert_eq!(
+        (
+            opt("@daneel_moving"),
+            opt("remain-on-exit"),
+            opt("@daneel_hold_exit")
+        ),
+        (String::new(), "on".to_owned(), "off".to_owned())
+    );
+    // unset before the move: `-`
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p2}"),
+        "@daneel_moving",
+        "nonce0008:1:-",
+    ]);
+    assert_eq!(
+        mark(s.sock(), &["unmark-moved", id, &p2, "nonce0008", "hold"]),
+        (Some(0), "OK held\n".into())
+    );
+    assert_eq!(opt("@daneel_hold_exit"), "-");
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{p2}"),
+        "@daneel_moving",
+        "nonce0009:1:off",
+    ]);
+    assert_eq!(
+        mark(s.sock(), &["unmark-moved", id, &p2, "nonce0009"]),
+        (Some(0), "OK given_back\n".into())
+    );
+    assert_eq!(
+        (
+            opt("@daneel_moving"),
+            opt("remain-on-exit"),
+            opt("@daneel_hold_exit")
+        ),
+        (String::new(), "off".to_owned(), String::new())
     );
     // its own move, dead, alone, the session id cleared: closed
     s.ok(&[

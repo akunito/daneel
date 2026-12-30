@@ -1361,20 +1361,36 @@ pub fn unmark_moved(
     server: &str,
     pane: u32,
     nonce: &str,
+    hold: bool,
     deadline: Duration,
-) -> Result<bool, Error> {
+) -> Result<Unmarked, Error> {
     if !move_words_ok(server, "00000000-0000-0000-0000-000000000000", nonce) {
         return Err(Error::new(Code::Usage, "not a move's words"));
     }
     let p = pane.to_string();
-    match change(config, host, &["unmark-moved", server, &p, nonce], deadline)?.as_str() {
-        "OK given_back" => Ok(true),
-        "OK left" => Ok(false),
+    let mut args = vec!["unmark-moved", server, &p, nonce];
+    if hold {
+        args.push("hold");
+    }
+    match change(config, host, &args, deadline)?.as_str() {
+        "OK given_back" => Ok(Unmarked::GivenBack),
+        "OK held" => Ok(Unmarked::Held),
+        "OK left" => Ok(Unmarked::Left),
         _ => Err(Error::new(
             Code::AgentError,
             "its agent said something else",
         )),
     }
+}
+
+/// What `unmark-moved` did: the pane's own remain-on-exit given back and the mark gone; with `hold` (an end whose answer was lost), the mark
+/// gone and remain-on-exit kept on, the pane's own beside it (`@daneel_hold_exit`), so that a Claude still running there keeps its pane at
+/// its exit; or nothing, the mark being no longer that move's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unmarked {
+    GivenBack,
+    Held,
+    Left,
 }
 
 /// The words a move sends, checked as the agent checks them, before ssh.

@@ -399,7 +399,8 @@ pub trait Ways {
     fn look(&mut self, pane: &str) -> Tab;
     fn close(&mut self) -> Result<bool, Error>;
     /// host-b's pane back as it was before the end, the mark gone: after a failure past the end.
-    fn unmark(&mut self) -> Result<bool, Error>;
+    /// `hold`: an end whose answer was lost (Claude may still run there): remain-on-exit stays on, its own value kept beside it.
+    fn unmark(&mut self, hold: bool) -> Result<daneel_transport::Unmarked, Error>;
     /// A step.
     fn say(&mut self, kind: Kind, what: &str);
     /// The end: `short` where it is seen, `whole` where it can be read.
@@ -476,11 +477,16 @@ fn never_reached(e: &Error) -> bool {
 }
 
 /// A failure past the end with nothing opened here (re-audit R5): host-b's pane gets back its own remain-on-exit and loses this move's
-/// mark (the agent's `unmark-moved`, only where the mark is this move's), and the outcome says so after `what`.
-fn back(w: &mut impl Ways, host: &str, short: &str, what: &str) {
-    let back = match w.unmark() {
-        Ok(true) => format!("; {host}'s tab is given back"),
-        Ok(false) => String::new(),
+/// mark (the agent's `unmark-moved`, only where the mark is this move's), and the outcome says so after `what`. `hold`: the end's answer was
+/// lost, so Claude may still run there: its pane keeps remain-on-exit on, so that its exit leaves the pane and its text (the 15:35 rule).
+fn back(w: &mut impl Ways, host: &str, short: &str, what: &str, hold: bool) {
+    use daneel_transport::Unmarked;
+    let back = match w.unmark(hold) {
+        Ok(Unmarked::GivenBack) => format!("; {host}'s tab is given back"),
+        Ok(Unmarked::Held) => format!(
+            "; {host}'s tab is given back, kept open should Claude still end there (`daneel doctor` there gives the line that ends that)"
+        ),
+        Ok(Unmarked::Left) => String::new(),
         // no answer in time, a connection lost once it ran, an answer too large: it may be given back already
         Err(e) if crate::far_group::maybe_done(&e) => format!(
             "; {host}'s tab may or may not be given back ({}): if not, Move is refused there for 5 minutes",
@@ -571,6 +577,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                     "{host} did not answer: Claude may or may not have ended there; nothing was opened here; {}",
                     go_on(host, &plan.id)
                 ),
+                true,
             );
             return Outcome::EndedThere;
         }
@@ -594,6 +601,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                     &format!(
                         "Claude has ended on {host}, and it is open on {who} now: nothing was opened here"
                     ),
+                    false,
                 );
                 return Outcome::EndedThere;
             }
@@ -607,6 +615,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                         not_held(&l, host),
                         go_on(host, &plan.id)
                     ),
+                    false,
                 );
                 return Outcome::EndedThere;
             }
@@ -626,6 +635,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                     RELEASE_MOST.as_secs(),
                     go_on(host, &plan.id)
                 ),
+                false,
             );
             return Outcome::EndedThere;
         }
@@ -659,6 +669,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                     "Claude has ended on {host}; the tab here did not open: {why}; {}",
                     go_on(host, &plan.id)
                 ),
+                false,
             );
             return Outcome::EndedThere;
         }
@@ -678,6 +689,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                         wrap_said(code),
                         go_on(host, &plan.id)
                     ),
+                    false,
                 );
                 return Outcome::Unanswered;
             }
@@ -690,6 +702,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                         "Claude has ended on {host}; the tab here closed before it answered; {}",
                         go_on(host, &plan.id)
                     ),
+                    false,
                 );
                 return Outcome::Unanswered;
             }
@@ -1138,13 +1151,14 @@ impl Ways for Real<'_> {
         )
     }
 
-    fn unmark(&mut self) -> Result<bool, Error> {
+    fn unmark(&mut self, hold: bool) -> Result<daneel_transport::Unmarked, Error> {
         daneel_transport::remote_unmark_moved(
             self.config,
             self.host,
             &self.plan.server,
             self.plan.pane,
             &self.plan.nonce,
+            hold,
             CLOSE_DEADLINE,
         )
     }
@@ -1291,7 +1305,7 @@ mod tests {
         looks: Vec<Tab>,
         looked: usize,
         close: Option<Result<bool, Error>>,
-        unmark: Option<Result<bool, Error>>,
+        unmark: Option<Result<daneel_transport::Unmarked, Error>>,
         calls: Vec<&'static str>,
         said: Vec<(Kind, String)>,
         /// The outcome's short words.
@@ -1324,9 +1338,14 @@ mod tests {
             self.calls.push("close");
             self.close.take().unwrap_or(Ok(true))
         }
-        fn unmark(&mut self) -> Result<bool, Error> {
-            self.calls.push("unmark");
-            self.unmark.take().unwrap_or(Ok(true))
+        fn unmark(&mut self, hold: bool) -> Result<daneel_transport::Unmarked, Error> {
+            use daneel_transport::Unmarked;
+            self.calls.push(if hold { "unmark-hold" } else { "unmark" });
+            self.unmark.take().unwrap_or(Ok(if hold {
+                Unmarked::Held
+            } else {
+                Unmarked::GivenBack
+            }))
         }
         fn say(&mut self, kind: Kind, what: &str) {
             self.said.push((kind, what.to_owned()));
@@ -1589,14 +1608,29 @@ mod tests {
             );
             assert!(!s.calls.contains(&"close"), "{said}: {:?}", s.calls);
             assert!(!s.calls.contains(&"look"), "{said}: {:?}", s.calls);
-            // past the end, host-b's pane is given back; before it (refused, never reached, not ended) nothing is asked of it
-            let unmarked = s.calls.contains(&"unmark");
+            // past the end, host-b's pane is given back; before it (refused, never reached, not ended) nothing is asked of it; an end
+            // whose answer was lost holds it (remain-on-exit kept on, its own beside it: Claude may still run there), every other gives it back
+            let unmarked = s.calls.contains(&"unmark") || s.calls.contains(&"unmark-hold");
             assert_eq!(
                 unmarked,
                 want == Outcome::EndedThere,
                 "{said}: {:?}",
                 s.calls
             );
+            assert_eq!(
+                s.calls.contains(&"unmark-hold"),
+                said.contains("may or may not have ended"),
+                "{said}: {:?}",
+                s.calls
+            );
+            if s.calls.contains(&"unmark-hold") {
+                assert!(
+                    last(&s)
+                        .1
+                        .contains("kept open should Claude still end there"),
+                    "{said}"
+                );
+            }
             let (k, t) = last(&s);
             assert_eq!(k, Kind::Failure, "{said}");
             assert!(t.contains(said), "{said}: {t}");
@@ -1647,7 +1681,7 @@ mod tests {
             last(&s).1
         );
         let mut s = Script {
-            unmark: Some(Ok(false)),
+            unmark: Some(Ok(daneel_transport::Unmarked::Left)),
             ..past()
         };
         go(&plan(), &mut s);
