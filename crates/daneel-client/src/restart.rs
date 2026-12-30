@@ -615,15 +615,38 @@ pub fn input_of(screen: &str) -> Input {
     let footer = screen.lines().any(|l| {
         l.contains("? for shortcuts") || l.contains("mode on") || l.contains("(shift+tab to cycle)")
     });
-    // read from the bottom: the footer's lines come before the box's
-    let mut turn = false;
-    let Some(prompt) = screen.lines().rev().find_map(|l| {
-        turn |= l.contains("esc to interrupt");
-        l.trim_start().strip_prefix("❯\u{a0}")
-    }) else {
-        return Input::Unknown;
+    // read from the bottom: the footer's lines come before the box's, taken without their blanks (a footer a narrow pane wrapped, not
+    // measured: about 62 columns at 2.1.354); then the few lines above the box for a spinner's line, a glyph and a word ending in `…`
+    // (`✶ Galloping…` mid-turn, measured; `✻ Crunched for 0s · done` and `✻ Waiting for …` after it have none): a cover for the screens no
+    // capture has (a build with the hint in the spinner line, a thinking phase), refused, which is the safe side
+    let mut lines = screen.lines().rev();
+    let mut below = Vec::new();
+    let prompt = loop {
+        let Some(l) = lines.next() else {
+            return Input::Unknown;
+        };
+        if let Some(p) = l.trim_start().strip_prefix("❯\u{a0}") {
+            break p;
+        }
+        below.push(l);
     };
-    if turn {
+    // in the screen's order, so that a wrapped footer joins up
+    let below: String = below
+        .iter()
+        .rev()
+        .flat_map(|l| l.chars())
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let spinner = lines.take(8).any(|l| {
+        let mut c = l.trim_start().chars();
+        matches!(c.next(), Some('·' | '✢' | '✳' | '✶' | '✻' | '✽' | '*'))
+            && c.next() == Some(' ')
+            && c.as_str()
+                .split(' ')
+                .next()
+                .is_some_and(|w| w.len() > '…'.len_utf8() && w.ends_with('…'))
+    });
+    if spinner || below.contains("esctointerrupt") {
         return Input::Turn;
     }
     if !prompt.trim().is_empty() {
@@ -1081,7 +1104,9 @@ fn again(g: &Go<'_>) -> Result<(), String> {
     let input = daneel_transport::local_tmux(g.config, &["capture-pane", "-p", "-t", &target], t)
         .map(|s| input_of(&s));
     if input != Some(Input::Free) {
-        return Err("its prompt box is not free now: a draft, a dialog, or not read".into());
+        return Err(
+            "its prompt box is not free now: a draft, a dialog, a turn running, or not read".into(),
+        );
     }
     let files = crate::usage::projects()
         .and_then(|pr| transcript_of(&pr, &g.session))
