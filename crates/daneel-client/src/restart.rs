@@ -1079,6 +1079,14 @@ fn typed(words: &[&str]) -> String {
     out
 }
 
+/// What the pane shows when the lease is not released: the resume as a person would type it, one of the pane's words, so with no `'`.
+fn unreleased_said(resume: &[&str]) -> String {
+    format!(
+        "daneel: restart in place stopped (its lease was not released). To resume here: {}",
+        typed(resume)
+    )
+}
+
 /// The STEP of the stop file's line written before the TERM, the resume's words after it.
 const GOING: &str = "going";
 
@@ -1503,10 +1511,7 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
         "--effort",
         &g.effort,
     ];
-    let said = format!(
-        "daneel: restart in place stopped (its lease was not released). To resume here: {}",
-        typed(&resume)
-    );
+    let said = unreleased_said(&resume);
     let shown = [
         shell.as_str(),
         "-l",
@@ -1853,6 +1858,30 @@ mod tests {
 
     /// A word with a `'` is typed so that a shell reads it back as it is (a folder may hold one; the audit of c0344723, M1).
     #[test]
+    fn a_model_word_with_brackets_can_be_shown_in_the_pane() {
+        // `[1m]`: a word a shell would glob, said in the pane that shows the resume, which takes no `'` (the re-audit of 0886fb3f, 2)
+        let resume = [
+            "/s/sync",
+            "wrap-strict",
+            "--resume",
+            "5a1c3e7b-2d4f-4a6b-9c8d-0e1f2a3b4c5d",
+            "--model",
+            "claude-opus-5-6[1m]",
+            "--effort",
+            "low",
+        ];
+        let said = unreleased_said(&resume);
+        assert!(
+            daneel_transport::restart_words_ok(&["/bin/sh", &said]),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(r"--model claude-opus-5-6\[1m\] --effort low"),
+            "{said}"
+        );
+    }
+
+    #[test]
     fn typed_words_keep_a_quote_a_word() {
         assert_eq!(typed(&["/x/it's"]), r#"'/x/it'\''s'"#);
         assert_eq!(typed(&["/tmp/a'$(cmd)'"]), r#"'/tmp/a'\''$(cmd)'\'''"#);
@@ -2195,6 +2224,11 @@ mod tests {
                 r#"{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"x","run_in_background":true}}"#,
             );
         assert_eq!(seen(&[assistant(false, "m", ""), cut]).unread, 1);
+        // cut inside a string, and the joined record's text with an odd count of escaped quotes (the scan's string state turned back the
+        // right way inside it; the re-audit of 0886fb3f, 1)
+        let flipped = blob("a").trim_end_matches("\"}}").to_owned()
+            + r#"{"type":"assistant","isSidechain":false,"message":{"content":[{"type":"text","text":"{{\" ok"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"x","run_in_background":true}}]}}"#;
+        assert_eq!(seen(&[assistant(false, "m", ""), flipped]).unread, 1);
         assert_eq!(
             seen(&[assistant(false, "m", ""), blob(&"a".repeat(LINE_MOST))]).unread,
             1
