@@ -15,13 +15,16 @@ use std::io::{BufRead, Read};
 /// MiB: the audit of 30 Dec), as a stream, but for this long at most: past it nothing is said (and the restart refused). Measured on 30
 /// Dec in release on a laptop with other work running, over the 40 transcripts there past 64 MiB: the slowest 8.9 s (a 212 MiB one and
 /// its sub-agents; most lines with a marker are parsed), 350 MiB with 519 sub-agents 8.0 s, 396 MiB 0.4 s; at most 28 MB of memory; every
-/// blob scanned for its end since (the audit of c0344723, M2).
+/// blob scanned for its end since (the audit of c0344723, M2). `Reader::finish` after it is not timed: bounded by IDS_MOST (background
+/// × ended compares at worst: about 1e9 short ones, seconds; not measured).
 pub const READ_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 /// Ids of crons, deletes and background starts kept at most over all files (each a tool_use id, about 30 bytes): more refuses.
 pub const IDS_MOST: usize = 1 << 16;
 /// A line longer than this is not parsed, and counted as unread: its markers may stand past any prefix (an assistant line's `"type"` comes
-/// after its content: the audit, 2.1.358). The memory bound: one line is held at a time. Measured on 30 Dec over 21 GB of transcripts: 3
-/// lines past 4 MiB that are no API request's copy, the largest 14 MiB (a sub-agent's user line); none past 16 MiB.
+/// after its content: the audit, 2.1.358). The memory bound: the line read (LINE_MOST and its newline), the last main assistant line's
+/// copy (as long), and one line's parse tree (some times the line's length: not measured), so about three LINE_MOST and that tree at worst;
+/// the ids besides (IDS_MOST). Measured on 30 Dec over 21 GB of transcripts: 3 lines past 4 MiB that are no API request's copy, the largest
+/// 14 MiB (a sub-agent's user line); none past 16 MiB.
 pub const LINE_MOST: usize = 32 << 20;
 /// Sub-agents' transcripts read at most; more refuses (the time bound is the real one: 519 of them beside a session in real use, measured
 /// on 30 Dec).
@@ -670,6 +673,60 @@ pub struct Facts {
     pub input: Option<Input>,
     /// settings.json's `model` (the saved default: the only place a `[1m]` was kept, measured).
     pub settings_model: Option<String>,
+    /// What the checks began on, for their last look before the TERM.
+    pub seal: Seal,
+}
+
+/// A file by its path, length and last change.
+type FileMark = (std::path::PathBuf, u64, Option<std::time::SystemTime>);
+
+/// What a restart's checks began on, taken before the transcript is read (a turn may run while it is read, up to READ_FOR): the pane's
+/// state, conversation, turn's record, prompt and window as `gather` read them, and the transcript's files, its sub-agents' too, by length
+/// and last change, in order (their count with them). `again` compares with it last before the TERM (the audit of the upgrade, 30 Dec, M1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Seal {
+    pane: [String; 5],
+    files: Vec<FileMark>,
+}
+
+impl Seal {
+    fn pane_of(p: &PaneSaid) -> [String; 5] {
+        [
+            p.state.clone(),
+            p.session.clone(),
+            p.stop.clone(),
+            p.prompt.clone(),
+            p.window.clone(),
+        ]
+    }
+}
+
+/// The session's file and its sub-agents' (`agent-*.jsonl`, by name), each by length and last change (a file that cannot be looked at:
+/// `u64::MAX` and none, never equal to one that can).
+fn files_of(main: &std::path::Path) -> Vec<FileMark> {
+    let mark = |p: std::path::PathBuf| {
+        let (len, at) = std::fs::symlink_metadata(&p)
+            .map_or((u64::MAX, None), |m| (m.len(), m.modified().ok()));
+        (p, len, at)
+    };
+    let mut subs: Vec<std::path::PathBuf> =
+        std::fs::read_dir(main.with_extension("").join("subagents"))
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name()
+                            .map(|n| n.to_string_lossy())
+                            .is_some_and(|n| n.starts_with("agent-") && n.ends_with(".jsonl"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+    subs.sort();
+    let mut out = Vec::with_capacity(subs.len() + 1);
+    out.push(mark(main.to_path_buf()));
+    out.extend(subs.into_iter().map(mark));
+    out
 }
 
 /// The decision: each check with its answer, what would be given back, and the first refusal.
@@ -953,6 +1010,7 @@ pub fn gather(config: &daneel_core::config::Config, pane: u32) -> Facts {
         ..Facts::default()
     };
     let Some(p) = &f.pane else { return f };
+    f.seal.pane = Seal::pane_of(p);
     f.input = daneel_transport::local_tmux(config, &["capture-pane", "-p", "-t", &target], t)
         .map(|screen| input_of(&screen));
     let session = p.session.clone();
@@ -967,10 +1025,106 @@ pub fn gather(config: &daneel_core::config::Config, pane: u32) -> Facts {
             .is_none_or(|d| there(d.join(&session)));
     f.stopped = crate::terminal::state_path(STOP_FILE).is_none_or(there);
     if let Some(projects) = crate::usage::projects() {
-        f.transcript = transcript_of(&projects, &session).map(|path| read_session(&path));
+        let path = transcript_of(&projects, &session);
+        // before the read, never after it: what changes while it is read is seen by `again`
+        f.seal.files = path.as_deref().map(files_of).unwrap_or_default();
+        f.transcript = path.map(|path| read_session(&path));
         f.settings_model = settings_model(&projects);
     }
     f
+}
+
+/// The checks' last look, last before the stop file's line and the TERM: the pane's state, conversation, turn's record, prompt and window
+/// as the seal has them, its prompt box free, and the transcript's files as they were before it was read; else what changed. What is
+/// left after it: the stop file's line (one file made) and end-agent's start, whose own look is the last (the conversation, its state, its
+/// mark, what runs under it, a person at the pane's window). Measured on 30 Dec in the lab (the go test's 5 restarts, a debug build, a
+/// laptop at a load of about 6): from this look's end to the stand-in's TERM, 156 to 170 ms. In real use end-agent counts what runs under
+/// Claude before its look at the pane's clients, which can take a second and more (the agent's own word), so the time is longer there. A
+/// turn begun in it is still seen by end-agent (its state is no more idle), and so is a person typing through a client (within 60 s); a
+/// draft put in by send-keys or a paste leaves no client's activity and is not seen.
+fn again(g: &Go<'_>) -> Result<(), String> {
+    let target = format!("%{}", g.pane);
+    let t = std::time::Duration::from_secs(2);
+    let p = daneel_transport::local_tmux(
+        g.config,
+        &["display-message", "-p", "-t", &target, &pane_format()],
+        t,
+    )
+    .as_deref()
+    .and_then(pane_said)
+    .ok_or_else(|| "the pane could not be read again".to_owned())?;
+    if Seal::pane_of(&p) != g.seal.pane {
+        return Err(
+            "the pane changed since its checks began: its state, conversation, turn's record, prompt or window".into(),
+        );
+    }
+    let input = daneel_transport::local_tmux(g.config, &["capture-pane", "-p", "-t", &target], t)
+        .map(|s| input_of(&s));
+    if input != Some(Input::Free) {
+        return Err("its prompt box is not free now: a draft, a dialog, or not read".into());
+    }
+    let files = crate::usage::projects()
+        .and_then(|pr| transcript_of(&pr, &g.session))
+        .as_deref()
+        .map(files_of)
+        .unwrap_or_default();
+    if files != g.seal.files {
+        return Err(
+            "its transcript changed since it was read: a turn may have run meanwhile".into(),
+        );
+    }
+    Ok(())
+}
+
+/// The mode of the session's file's last `permission-mode` line, read from its end back a MiB at a time, for the compare after a restart:
+/// the compare needs nothing else, and the whole file read again could pass READ_FOR after a good restart, which would then stop all later
+/// ones (the audit of the upgrade, 30 Dec, L1). Within READ_FOR; a line past LINE_MOST refuses (what it is cannot be told).
+pub fn last_mode(path: &std::path::Path) -> Result<Option<String>, Unreadable> {
+    use std::io::{Seek, SeekFrom};
+    const CHUNK: u64 = 1 << 20;
+    let until = std::time::Instant::now() + READ_FOR;
+    let mut f = std::fs::File::open(path).map_err(|_| Unreadable::Io)?;
+    let mut end = f.seek(SeekFrom::End(0)).map_err(|_| Unreadable::Io)?;
+    // the start of a line whose beginning is not read yet, then the chunk before it
+    let mut carry: Vec<u8> = Vec::new();
+    let mut block: Vec<u8> = Vec::with_capacity(CHUNK as usize);
+    let of = |line: &[u8]| -> Option<String> {
+        if !has(line, br#""type":"permission-mode""#) {
+            return None;
+        }
+        let v = daneel_json::parse_bytes(line).ok()?;
+        (s(v.get("type")) == Some("permission-mode"))
+            .then(|| s(v.get("permissionMode")).map(str::to_owned))
+            .flatten()
+    };
+    while end > 0 {
+        if std::time::Instant::now() >= until {
+            return Err(Unreadable::TooSlow);
+        }
+        let start = end.saturating_sub(CHUNK);
+        block.clear();
+        block.resize((end - start) as usize, 0);
+        f.seek(SeekFrom::Start(start)).map_err(|_| Unreadable::Io)?;
+        f.read_exact(&mut block).map_err(|_| Unreadable::Io)?;
+        block.extend_from_slice(&carry);
+        let mut cut = block.len();
+        while let Some(i) = block[..cut].iter().rposition(|&b| b == b'\n') {
+            if let Some(m) = of(&block[i + 1..cut]) {
+                return Ok(Some(m));
+            }
+            cut = i;
+        }
+        if start == 0 {
+            return Ok(of(&block[..cut]));
+        }
+        if cut > LINE_MOST {
+            return Err(Unreadable::TooMany);
+        }
+        carry.clear();
+        carry.extend_from_slice(&block[..cut]);
+        end = start;
+    }
+    Ok(None)
 }
 
 /// The session's file, then its sub-agents' (`<session>/subagents/agent-*.jsonl` beside it, plain files), into one reader.
@@ -1033,6 +1187,8 @@ pub struct Go<'a> {
     pub model: String,
     pub effort: String,
     pub mode: String,
+    /// What the checks began on (`gather`'s), for their last look.
+    pub seal: Seal,
 }
 
 /// How long the new Claude has to show the conversation in the pane again (Move's tab gets as long).
@@ -1590,6 +1746,11 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
             typed(&resume)
         ),
     };
+    // last before the TERM: what the checks began on, again (the audit of the upgrade, 30 Dec, M1)
+    if let Err(why) = again(g) {
+        return refused(steps, "again", why);
+    }
+    steps.push(("again", "nothing changed since the checks began".into()));
     Ok(Ready {
         words: owned(&words),
         shown: owned(&shown),
@@ -1777,9 +1938,12 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             if !resumed_with(&g.session, &g.model, &g.effort) {
                 but.push("its model or effort flag did not reach Claude");
             }
-            match gather(g.config, g.pane).transcript {
-                Some(Ok(seen)) if seen.mode.as_deref() == Some(g.mode.as_str()) => {}
-                Some(Ok(_)) => but.push("its permission mode is another one"),
+            let mode = crate::usage::projects()
+                .and_then(|pr| transcript_of(&pr, &g.session))
+                .map(|p| last_mode(&p));
+            match mode {
+                Some(Ok(Some(m))) if m == g.mode => {}
+                Some(Ok(Some(_))) => but.push("its permission mode is another one"),
                 _ => but.push("its permission mode could not be read"),
             }
             if but.is_empty() {
@@ -2323,6 +2487,49 @@ mod tests {
             s.requested_model = Some(m.into());
         }
         decide(&f).refused
+    }
+
+    /// The compare after a restart reads the last permission mode from the file's end, not the whole file again (the audit of the upgrade,
+    /// L1: past READ_FOR a good restart would come back as changed): the last one, across a chunk's edge too; none where there is none.
+    #[test]
+    fn the_compare_reads_the_last_mode_from_the_end() {
+        let root = std::env::temp_dir().join(format!("daneel-restart-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("root");
+        let f = root.join("s.jsonl");
+        let mode = |m: &str| format!(r#"{{"type":"permission-mode","permissionMode":"{m}"}}"#);
+        let filler = format!(
+            r#"{{"type":"user","message":{{"content":"{}"}}}}"#,
+            "a".repeat(4000)
+        );
+        let mut lines = vec![mode("default")];
+        // past one chunk of the backward read, so that a line meets its edge
+        for _ in 0..600 {
+            lines.push(filler.clone());
+        }
+        lines.push(mode("plan"));
+        for _ in 0..300 {
+            lines.push(filler.clone());
+        }
+        std::fs::write(&f, lines.join("\n") + "\n").expect("write");
+        assert_eq!(last_mode(&f), Ok(Some("plan".to_owned())));
+        // the mode line across the first chunk's edge: the last line takes all but `k` bytes of that chunk (the audit of restart-stale, L1)
+        let ml = mode("acceptEdits").len();
+        for k in [2usize, 3, 10, ml, ml + 1, ml + 2] {
+            let l = [
+                mode("default"),
+                mode("acceptEdits"),
+                "x".repeat((1 << 20) - k),
+            ];
+            std::fs::write(&f, l.join("\n") + "\n").expect("write");
+            assert_eq!(last_mode(&f), Ok(Some("acceptEdits".to_owned())), "{k}");
+        }
+        // no newline at its end
+        std::fs::write(&f, [mode("default"), mode("plan")].join("\n")).expect("write");
+        assert_eq!(last_mode(&f), Ok(Some("plan".to_owned())));
+        std::fs::write(&f, filler.clone() + "\n").expect("write");
+        assert_eq!(last_mode(&f), Ok(None));
+        std::fs::remove_dir_all(&root).expect("clean");
     }
 
     fn good() -> Facts {

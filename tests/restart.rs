@@ -199,6 +199,236 @@ fn refused(v: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+/// `lab`'s, with a lease that waits while `hold` is there, after leaving `asked`: the moment between the checks' first look and their last.
+fn lab_holding(name: &str) -> Option<Lab> {
+    let l = Lab::with(name, r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        let stub = h.path("sync");
+        daneel_lab::write_program(
+            &stub,
+            &format!(
+                "#!/bin/sh\ncase $1 in\nlease) if [ -e {hold} ]; then : >{asked}; while [ -e {hold} ]; do sleep 0.05; done; fi; echo 'held LAB 2 1200 yes' ;;\n*) exit 9 ;;\nesac\n",
+                hold = q(&h.path("hold").to_string_lossy()),
+                asked = q(&h.path("asked").to_string_lossy()),
+            ),
+        );
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}},"sync":{{"command":"{}"}},"roles":{{"lead":{{"holders":"one","mark":"L"}}}},"restart":{{"by":"role:lead"}}"#,
+            h.path("host-c/tmux").display(),
+            stub.display()
+        )
+    })?;
+    sync_name(&l);
+    Some(l)
+}
+
+/// `screen`'s stand-in with its prompt box drawn last, the cursor in it: what a person types there echoes into the box (the tty's echo).
+fn screen_last(l: &Lab) -> String {
+    let claude = daneel_lab::fake_agent(&l.h.path("bin"));
+    let fifo = l.h.path("bin/idle-last");
+    let script = format!(
+        "printf '%s\\n%s\\n%s' '● Reply 2.' '  ? for shortcuts' \"❯{nb}\"; [ -p {f} ] || mkfifo {f}; exec 9<>{f}; read -r _ <&9",
+        nb = '\u{a0}',
+        f = q(&fifo.to_string_lossy())
+    );
+    format!("exec {} -c {}", q(&claude.to_string_lossy()), q(&script))
+}
+
+/// A pane of `screen_last` made ready for a restart of conversation `sid`: idle, its turn's record of prompt p-7, its transcript.
+fn ready_last(l: &Lab, sid: &str) -> String {
+    let pane = window(l, &screen_last(l));
+    set(l, &pane, "@claude_session", sid);
+    set(l, &pane, "@claude", "idle");
+    set(l, &pane, "@daneel_prompt", &format!("{sid} p-7"));
+    set(
+        l,
+        &pane,
+        "@daneel_stop",
+        &format!("1 1798560000 {sid} p-7 claude-opus-5-6 low acceptEdits 0 0 1000000"),
+    );
+    let project = l.h.path(".claude/projects/-work");
+    std::fs::create_dir_all(&project).expect("project");
+    std::fs::write(
+        project.join(format!("{sid}.jsonl")),
+        r#"{"type":"permission-mode","permissionMode":"acceptEdits"}
+{"type":"assistant","isSidechain":false,"requestedModel":"claude-opus-5-6","effort":"low","message":{"model":"claude-opus-5-6","content":[{"type":"text","text":"SECRETWORD"}]}}
+"#,
+    )
+    .expect("transcript");
+    pane
+}
+
+/// What changes between the checks' first look and the TERM is looked at again, last before the TERM: a draft typed into the box, a turn
+/// that came and went (its record, its prompt), its state turned done, its pane joined into another window, the transcript grown, a
+/// sub-agent's file new; each refuses at `again`, the dry run and the
+/// restart alike, the restart with nothing written and no TERM (the audit of the upgrade, 30 Dec, M1). Nothing changed: it passes.
+#[test]
+fn what_changed_since_the_checks_began_refuses_before_the_term() {
+    let Some(l) = lab_holding("restartagain") else {
+        return;
+    };
+    let lead = window(&l, "sleep 600");
+    set(&l, &lead, "@claude_session", "c-lead");
+    let server =
+        l.h.tmux("host-c", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let _service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    give_lead(&l, &server, &lead);
+    let project = l.h.path(".claude/projects/-work");
+    let (hold, asked) = (l.h.path("hold"), l.h.path("asked"));
+    // the dry run (or the restart, `extra` empty) of `pane`, with `change` made while its lease is asked
+    let run = |pane: &str, extra: &str, change: &dyn Fn()| {
+        std::fs::write(&hold, "").expect("hold");
+        let _ = std::fs::remove_file(&asked);
+        let t = pane.trim_start_matches('%').to_owned();
+        std::thread::scope(|s| {
+            let r = s.spawn(|| restart_in_pane(&l, &lead, &["host-c", &t], extra));
+            daneel_lab::until(
+                "the checks ask the lease",
+                Duration::from_secs(30),
+                Duration::from_millis(20),
+                || {
+                    if asked.exists() {
+                        Ok(())
+                    } else {
+                        Err(String::new())
+                    }
+                },
+            );
+            change();
+            std::fs::remove_file(&hold).expect("release the hold");
+            r.join().expect("the run")
+        })
+    };
+    let again = |v: &Value| refused(v) == Some("again");
+    // a new pane passes the checks once a poll has seen it with its options (before: no_pane, or changed), the hold not there
+    let polled = |pane: &str| {
+        daneel_lab::until(
+            "the new pane passes the checks",
+            Duration::from_secs(20),
+            Duration::from_millis(200),
+            || {
+                let r = restart_from(&l, &lead, &["host-c", pane.trim_start_matches('%')]);
+                if r.0 == Some(0) {
+                    Ok(())
+                } else {
+                    Err(r.1.to_string())
+                }
+            },
+        );
+    };
+    // nothing changed: the dry run passes (the hold itself refuses nothing)
+    let calm = ready_last(&l, "11111111-2222-4333-8444-555555555555");
+    polled(&calm);
+    let (rc, v, _) = run(&calm, "--dry-run", &|| {});
+    assert_eq!(rc, Some(0), "{v}");
+    // a draft typed into the box meanwhile
+    let draft = ready_last(&l, "22222222-3333-4444-8555-666666666666");
+    polled(&draft);
+    let (rc, v, _) = run(&draft, "--dry-run", &|| {
+        l.h.press_when("host-c", &draft, "? for shortcuts", &["-l", "a draft"]);
+        daneel_lab::until(
+            "the draft shows",
+            Duration::from_secs(10),
+            Duration::from_millis(20),
+            || {
+                let c = l.h.tmux("host-c", &["capture-pane", "-p", "-t", &draft]);
+                if c.contains("a draft") {
+                    Ok(())
+                } else {
+                    Err(c)
+                }
+            },
+        );
+    });
+    assert!(rc == Some(7) && again(&v), "{v}");
+    // a turn came and went: a new prompt and its record
+    let sid = "33333333-4444-4555-8666-777777777777";
+    let turn = ready_last(&l, sid);
+    polled(&turn);
+    let (rc, v, _) = run(&turn, "--dry-run", &|| {
+        set(&l, &turn, "@daneel_prompt", &format!("{sid} p-8"));
+        set(
+            &l,
+            &turn,
+            "@daneel_stop",
+            &format!("1 1798560100 {sid} p-8 claude-opus-5-6 low acceptEdits 0 1 1000000"),
+        );
+    });
+    assert!(rc == Some(7) && again(&v), "{v}");
+    // the transcript grew, the pane as it was
+    let sid = "44444444-5555-4666-8777-888888888888";
+    let grew = ready_last(&l, sid);
+    polled(&grew);
+    let (rc, v, _) = run(&grew, "--dry-run", &|| {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(project.join(format!("{sid}.jsonl")))
+            .expect("open");
+        std::io::Write::write_all(
+            &mut f,
+            b"{\"type\":\"user\",\"message\":{\"content\":\"x\"}}\n",
+        )
+        .expect("append");
+    });
+    assert!(rc == Some(7) && again(&v), "{v}");
+    // a sub-agent's file new
+    let sid = "55555555-6666-4777-8888-999999999999";
+    let sub = ready_last(&l, sid);
+    polled(&sub);
+    let (rc, v, _) = run(&sub, "--dry-run", &|| {
+        let d = project.join(sid).join("subagents");
+        std::fs::create_dir_all(&d).expect("subagents");
+        std::fs::write(d.join("agent-a1.jsonl"), "{\"type\":\"user\"}\n").expect("agent");
+    });
+    assert!(rc == Some(7) && again(&v), "{v}");
+    // its state another (a turn's end seen as done), and its pane joined into another window
+    let done = ready_last(&l, "77777777-8888-4999-8aaa-bbbbbbbbbbbb");
+    polled(&done);
+    let (rc, v, _) = run(&done, "--dry-run", &|| set(&l, &done, "@claude", "done"));
+    // the pane's compare, not the box's (a joined pane is resized: the re-audit of restart-stale)
+    assert!(
+        rc == Some(7) && again(&v) && v.to_string().contains("the pane changed"),
+        "{v}"
+    );
+    let moved = ready_last(&l, "88888888-9999-4aaa-8bbb-cccccccccccc");
+    polled(&moved);
+    // into another window (break-pane of a window's only pane keeps that window's id: 20 rounds of 20 on 3.8a, 30 Dec)
+    let other = window(&l, "sleep 600");
+    let (rc, v, _) = run(&moved, "--dry-run", &|| {
+        l.h.tmux("host-c", &["join-pane", "-d", "-s", &moved, "-t", &other]);
+    });
+    // the pane's compare, not the box's (a joined pane is resized: the re-audit of restart-stale)
+    assert!(
+        rc == Some(7) && again(&v) && v.to_string().contains("the pane changed"),
+        "{v}"
+    );
+    // the restart itself: refused at the same step, no stop file, its Claude still running
+    let sid = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+    let real = ready_last(&l, sid);
+    polled(&real);
+    let (rc, v, _) = run(&real, "", &|| {
+        set(&l, &real, "@daneel_prompt", &format!("{sid} p-8"));
+    });
+    assert!(
+        rc == Some(7) && v.to_string().contains("refused: again"),
+        "{v}"
+    );
+    assert!(!l.h.path("state/daneel/restart-stopped").exists());
+    assert_eq!(
+        l.h.tmux(
+            "host-c",
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                &real,
+                "#{pane_dead}|#{pane_current_command}|#{@daneel_moving}"
+            ]
+        ),
+        "0|claude|"
+    );
+}
+
 /// The lead's pane may check a restart of another idle Claude pane: everything said, the model and the effort it would give back, nothing
 /// of the conversation; each thing that is not sure refuses it, with its check; another process with the lead's $TMUX_PANE, the lead's own
 /// pane and a private pane are refused before any check.
@@ -312,7 +542,7 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
                 .collect()
         })
         .unwrap_or_default();
-    for want in ["lease", "works", "person", "beside"] {
+    for want in ["lease", "works", "person", "beside", "again"] {
         assert!(names.contains(&want), "{want}: {v}");
     }
     // a pane whose Claude still runs a command: the dry run refuses it, as the restart would before its TERM (it once said "would restart")
