@@ -11,14 +11,24 @@
 
 use std::io::{BufRead, Read};
 
-/// Past this the transcript and its sub-agents' are not read (and the restart refused): days of a busy session are tens of MiB, read in
-/// about a second.
-pub const MOST_BYTES: u64 = 256 << 20;
+/// The transcript and its sub-agents' are read whole, however big (9 of the 19 sessions in real use on a person's machine are past 256
+/// MiB: the audit of 30 Dec), as a stream, but for this long at most: past it nothing is said (and the restart refused). Measured on 30
+/// Dec in release on a laptop with other work running, over the 43 transcripts there past 64 MiB: the slowest 8.8 s (216 MiB and its
+/// sub-agents; most lines with a marker are parsed), 350 MiB with 519 sub-agents 8.0 s, 396 MiB 0.4 s; at most 23 MB of memory.
+pub const READ_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+/// Ids of crons, deletes and background starts kept at most over all files (each a tool_use id, about 30 bytes): more refuses.
+pub const IDS_MOST: usize = 1 << 16;
 /// A line longer than this is not parsed, and counted as unread: its markers may stand past any prefix (an assistant line's `"type"` comes
-/// after its content: the audit, 2.1.358).
-pub const LINE_MOST: usize = 4 << 20;
-/// Sub-agents' transcripts read at most; more refuses.
-pub const SUBAGENTS_MOST: usize = 256;
+/// after its content: the audit, 2.1.358). The memory bound: one line is held at a time. Measured on 30 Dec over 21 GB of transcripts: 3
+/// lines past 4 MiB that are no API request's copy, the largest 14 MiB (a sub-agent's user line); none past 16 MiB.
+pub const LINE_MOST: usize = 32 << 20;
+/// Sub-agents' transcripts read at most; more refuses (the time bound is the real one: 519 of them beside a session in real use, measured
+/// on 30 Dec).
+pub const SUBAGENTS_MOST: usize = 8192;
+/// How a copy of an API request begins (`api-request-blob`: its `type` first, measured on 256 of 256 such lines of a session in real use, 30
+/// Dec; up to 8 MiB each with screenshots in its tool results). The reader parses no such line (its type is none of those it reads), so one
+/// longer than LINE_MOST is skipped as one it read, not counted unread.
+const BLOB: &[u8] = br#"{"type":"api-request-blob","#;
 
 /// What the transcript says, as far as a restart needs it.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -41,7 +51,10 @@ pub struct Seen {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Unreadable {
-    TooBig,
+    /// Not read within READ_FOR.
+    TooSlow,
+    /// More sub-agents' files, or more ids, than are kept.
+    TooMany,
     Io,
 }
 
@@ -64,6 +77,23 @@ fn has(hay: &[u8], needle: &[u8]) -> bool {
 }
 
 const NOTICE: &str = "<task-notification>";
+/// Whether any of MARKERS is in `hay`: one pass, each byte that begins a marker tried against the markers that begin with it (nine passes
+/// were most of the time on lines without one).
+fn any_marker(hay: &[u8]) -> bool {
+    const FIRST: [bool; 256] = {
+        let mut t = [false; 256];
+        let mut i = 0;
+        while i < MARKERS.len() {
+            t[MARKERS[i][0] as usize] = true;
+            i += 1;
+        }
+        t
+    };
+    hay.iter().enumerate().any(|(i, &b)| {
+        FIRST[b as usize] && MARKERS.iter().any(|m| m[0] == b && hay[i..].starts_with(m))
+    })
+}
+
 /// Any of these in a line makes it parsed; a line with none says nothing a restart needs.
 const MARKERS: [&[u8]; 9] = [
     br#""type":"assistant""#,
@@ -81,7 +111,9 @@ const MARKERS: [&[u8]; 9] = [
 #[derive(Default)]
 pub struct Reader {
     seen: Seen,
-    total: u64,
+    /// Past this the reading stops: TooSlow (None: no bound, tests).
+    until: Option<std::time::Instant>,
+    lines: u32,
     last_main: Option<Vec<u8>>,
     /// CronCreate's tool_use id, whether its result came, and the cron id it names (a result with none: a cron not known, counted).
     crons: Vec<(String, bool, Option<String>)>,
@@ -95,7 +127,19 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// Reads `r` to its end; `main`: the session's own file (its last main line gives the model). At most MOST_BYTES over all files.
+    /// A reader that stops at `until`.
+    pub fn until(until: std::time::Instant) -> Self {
+        Reader {
+            until: Some(until),
+            ..Reader::default()
+        }
+    }
+
+    fn late(&self) -> bool {
+        self.until.is_some_and(|u| std::time::Instant::now() >= u)
+    }
+
+    /// Reads `r` to its end; `main`: the session's own file (its last main line gives the model). Until the reader's time is up.
     pub fn feed(&mut self, mut r: impl BufRead, main: bool) -> Result<(), Unreadable> {
         loop {
             self.line.clear();
@@ -107,7 +151,12 @@ impl Reader {
             if n == 0 {
                 return Ok(());
             }
-            self.total += n as u64;
+            // the clock every 256 lines (a long line's skip below looks at it as it goes)
+            self.lines = self.lines.wrapping_add(1);
+            if self.lines.is_multiple_of(256) && self.late() {
+                return Err(Unreadable::TooSlow);
+            }
+            let blob = self.line.starts_with(BLOB);
             if self.line.last() != Some(&b'\n') && n > LINE_MOST {
                 loop {
                     let buf = r.fill_buf().map_err(|_| Unreadable::Io)?;
@@ -119,13 +168,15 @@ impl Reader {
                         None => (buf.len(), false),
                     };
                     r.consume(used);
-                    self.total += used as u64;
-                    if self.total > MOST_BYTES {
-                        return Err(Unreadable::TooBig);
+                    if self.late() {
+                        return Err(Unreadable::TooSlow);
                     }
                     if end {
                         break;
                     }
+                }
+                if blob {
+                    continue;
                 }
                 self.seen.unread += 1;
                 // what it said is not known: it may be a tool call after the record
@@ -135,12 +186,12 @@ impl Reader {
                 }
                 continue;
             }
-            if self.total > MOST_BYTES {
-                return Err(Unreadable::TooBig);
+            if blob {
+                continue;
             }
             // a result names its call only by id: a line that names a cron call's id still waiting for its result is read too
             let pending = |id: &str| !id.is_empty() && has(&self.line, id.as_bytes());
-            if !MARKERS.iter().any(|m| has(&self.line, m))
+            if !any_marker(&self.line)
                 && !self.crons.iter().any(|(t, came, _)| !came && pending(t))
                 && !self.deleting.iter().any(|(t, _)| pending(t))
             {
@@ -157,6 +208,14 @@ impl Reader {
                 continue;
             };
             self.line_of(&v, main);
+            let kept = self.crons.len()
+                + self.deleting.len()
+                + self.deleted.len()
+                + self.background.len()
+                + self.ended.len();
+            if kept > IDS_MOST {
+                return Err(Unreadable::TooMany);
+            }
         }
     }
 
@@ -380,9 +439,14 @@ fn s(x: Option<&daneel_json::Value>) -> Option<&str> {
     x.and_then(daneel_json::Value::as_str)
 }
 
-/// One file read whole as the session's own (tests, and a session with no sub-agents).
+/// One file read whole as the session's own (tests, and a session with no sub-agents), within READ_FOR.
 pub fn read(r: impl BufRead) -> Result<Seen, Unreadable> {
-    let mut rd = Reader::default();
+    read_within(r, READ_FOR)
+}
+
+/// `read`, within `d`.
+pub fn read_within(r: impl BufRead, d: std::time::Duration) -> Result<Seen, Unreadable> {
+    let mut rd = Reader::until(std::time::Instant::now() + d);
     rd.feed(r, true)?;
     Ok(rd.finish())
 }
@@ -703,7 +767,8 @@ pub fn decide(f: &Facts) -> Decision {
         seen.is_some(),
         match &f.transcript {
             None => "none".into(),
-            Some(Err(Unreadable::TooBig)) => "too big".into(),
+            Some(Err(Unreadable::TooSlow)) => format!("not read within {} s", READ_FOR.as_secs()),
+            Some(Err(Unreadable::TooMany)) => "too many sub-agents or entries".into(),
             Some(Err(Unreadable::Io)) => "unreadable".into(),
             Some(Ok(_)) => "read".into(),
         },
@@ -863,7 +928,7 @@ pub fn read_session(path: &std::path::Path) -> Result<Seen, Unreadable> {
             .map(|f| std::io::BufReader::with_capacity(1 << 16, f))
             .map_err(|_| Unreadable::Io)
     };
-    let mut rd = Reader::default();
+    let mut rd = Reader::until(std::time::Instant::now() + READ_FOR);
     rd.feed(open(path)?, true)?;
     let dir = path.with_extension("").join("subagents");
     match std::fs::read_dir(&dir) {
@@ -881,7 +946,7 @@ pub fn read_session(path: &std::path::Path) -> Result<Seen, Unreadable> {
                 }
                 n += 1;
                 if n > SUBAGENTS_MOST {
-                    return Err(Unreadable::TooBig);
+                    return Err(Unreadable::TooMany);
                 }
                 rd.feed(open(&e.path())?, false)?;
             }
@@ -1978,7 +2043,7 @@ mod tests {
         assert_eq!(s.requested_model.as_deref(), Some("claude-opus-5-6"));
     }
 
-    /// Past MOST_BYTES nothing is said; a line past LINE_MOST is not parsed and counts as unread, its marker first or last.
+    /// Past its time nothing is said; a line past LINE_MOST is not parsed and counts as unread, its marker first or last.
     #[test]
     fn the_bounds_refuse_rather_than_guess() {
         for long in [
@@ -1996,6 +2061,26 @@ mod tests {
             let s = seen(&[assistant(false, "m", ""), long]);
             assert_eq!((s.unread, s.requested_model.as_deref()), (1, None));
         }
+        // a copy of an API request is no line the reader reads, however long: by its first bytes only, and a blob named later is unread
+        let blob = |x: &str| {
+            format!(
+                r#"{{"type":"api-request-blob","sessionId":"s","message":{{"x":"{x}","y":"run_in_background"}}}}"#
+            )
+        };
+        let s = seen(&[
+            assistant(false, "m", ""),
+            blob(&"a".repeat(LINE_MOST)),
+            blob(""),
+        ]);
+        assert_eq!(
+            (s.unread, s.background, s.requested_model.as_deref()),
+            (0, 0, Some("m"))
+        );
+        let late = format!(
+            r#"{{"sessionId":"s","x":"{}","type":"api-request-blob"}}"#,
+            "a".repeat(LINE_MOST)
+        );
+        assert_eq!(seen(&[assistant(false, "m", ""), late]).unread, 1);
         struct Endless;
         impl std::io::Read for Endless {
             fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
@@ -2004,7 +2089,38 @@ mod tests {
             }
         }
         let r = std::io::BufReader::new(Endless);
-        assert_eq!(read(r), Err(Unreadable::TooBig));
+        assert_eq!(
+            read_within(r, std::time::Duration::from_millis(200)),
+            Err(Unreadable::TooSlow)
+        );
+        // an endless stream of lines, each short and without a marker, too
+        struct Lines;
+        impl std::io::Read for Lines {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                for (i, x) in b.iter_mut().enumerate() {
+                    *x = if i % 64 == 63 { b'\n' } else { b'a' };
+                }
+                Ok(b.len())
+            }
+        }
+        let r = std::io::BufReader::new(Lines);
+        assert_eq!(
+            read_within(r, std::time::Duration::from_millis(200)),
+            Err(Unreadable::TooSlow)
+        );
+        // more ids than are kept: background starts with no end, IDS_MOST and one
+        let bash = |i: usize| {
+            assistant(
+                false,
+                "m",
+                &format!(
+                    r#"{{"type":"tool_use","id":"t{i}","name":"Bash","input":{{"command":"x","run_in_background":true}}}}"#
+                ),
+            )
+        };
+        let many: Vec<String> = (0..=IDS_MOST).map(bash).collect();
+        let r = std::io::Cursor::new(many.join("\n") + "\n");
+        assert_eq!(read(r), Err(Unreadable::TooMany));
     }
 
     /// The decision's refusal with no record and the transcript's model `m` (the record's rule for a word, there too).
@@ -2105,7 +2221,7 @@ mod tests {
         assert_eq!(with(&|f| f.input = None), Some("input"));
         assert_eq!(with(&|f| f.transcript = None), Some("transcript"));
         assert_eq!(
-            with(&|f| f.transcript = Some(Err(Unreadable::TooBig))),
+            with(&|f| f.transcript = Some(Err(Unreadable::TooSlow))),
             Some("transcript")
         );
         // with no record of this turn the transcript's counts decide; with one, Claude's own lists alone (a wakeup of last week is gone)

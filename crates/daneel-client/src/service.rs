@@ -4097,16 +4097,17 @@ pub struct RestartSaid {
 }
 
 /// The longest a restart takes in the service: the checks, the lease, the end (20 s), the release (150 s), the new Claude (90 s).
-// the checks (a transcript read whole), the lease (10 s), the works (10 s), the end (20 s and its margin, 20 s), the release (150 s, its last
+// the checks (a transcript read whole, 30 s at most: restart::READ_FOR), the lease (10 s), the works (10 s), the end (20 s and its margin, 20 s), the release (150 s, its last
 // ask 10 s more), the respawn (asked again for 5 s, an ask in flight then and the last one 10 s each, the unmark after them 10 s: 35 s), the
-// new Claude (90 s, each look 2 s), the lease and ps again (15 s), and a margin: 420 s, by the constants (the audit, M1: 330 was under that
-// sum). Past it the client says the restart may still be going on.
-pub(crate) const RESTART_MOST: Duration = Duration::from_secs(420);
+// new Claude (90 s, each look 2 s), the lease and ps again (15 s), the transcript again for the compare's mode (30 s), and a margin: 480 s, by the
+// constants (the audit, M1: 330 was under that sum; 420 before the two reads had a bound of their own, 30 Dec). Past it the client says the restart may
+// still be going on.
+pub(crate) const RESTART_MOST: Duration = Duration::from_secs(480);
 
-/// The longest the dry run takes: the checks (2 s and 2 s of tmux, a transcript read whole), the lease (10 s), the works (10 s), the person
+/// The longest the dry run takes: the checks (2 s and 2 s of tmux, a transcript read whole: 30 s at most), the lease (10 s), the works (10 s), the person
 /// (2 s), what runs beside (2 s of tmux, 5 s of ps), the shell (2 s), and a margin (the audit of 30 Dec: 30 s was under the lease and the
 /// works with the checks).
-const RESTART_CHECKS_MOST: Duration = Duration::from_secs(60);
+const RESTART_CHECKS_MOST: Duration = Duration::from_secs(90);
 
 pub fn restart_now(
     config: &Config,
