@@ -1944,6 +1944,40 @@ mod tests {
         std::fs::remove_dir_all(&root).expect("clean");
     }
 
+    /// A transcript past 256 MiB is read whole (the sessions in real use are: 9 of 19 on a person's machine, measured by the audit of 30 Dec),
+    /// its last main line's model given.
+    #[test]
+    fn a_transcript_past_256_mib_is_read_whole() {
+        // lines without a marker (a user's text), 300 MiB of them, then the last main line
+        struct Big(u64, Vec<u8>, usize);
+        impl std::io::Read for Big {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                if self.2 == self.1.len() {
+                    if self.0 == 0 {
+                        return Ok(0);
+                    }
+                    self.0 -= 1;
+                    self.2 = 0;
+                    if self.0 == 0 {
+                        self.1 = (assistant(false, "claude-opus-5-6", "") + "\n").into_bytes();
+                    }
+                }
+                let n = b.len().min(self.1.len() - self.2);
+                b[..n].copy_from_slice(&self.1[self.2..self.2 + n]);
+                self.2 += n;
+                Ok(n)
+            }
+        }
+        let line = format!(
+            r#"{{"type":"user","message":{{"content":"{}"}}}}"#,
+            "a".repeat(64 << 10)
+        ) + "\n";
+        let lines = (300 << 20) / line.len() as u64 + 1;
+        let r = std::io::BufReader::with_capacity(1 << 16, Big(lines, line.into_bytes(), 0));
+        let s = read(r).expect("read whole");
+        assert_eq!(s.requested_model.as_deref(), Some("claude-opus-5-6"));
+    }
+
     /// Past MOST_BYTES nothing is said; a line past LINE_MOST is not parsed and counts as unread, its marker first or last.
     #[test]
     fn the_bounds_refuse_rather_than_guess() {
