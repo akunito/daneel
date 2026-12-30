@@ -1069,6 +1069,7 @@ fn stop(host: &str, pane: u32, session: &str, step: &str) -> bool {
 fn typed(words: &[&str]) -> String {
     let plain = |w: &str| {
         !w.is_empty()
+            && !w.starts_with('=')
             && w.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_./=:,+-".contains(&b))
     };
@@ -1095,15 +1096,17 @@ fn typed(words: &[&str]) -> String {
 }
 
 /// What the pane shows when the lease is not released: the resume as a person would type it, one of the pane's words, so with no `'`:
-/// each character but `A-Z a-z 0-9 _ . / = : , + -` after a backslash (`[1m]`, a glob to zsh, as `\\[1m\\]`).
+/// each character but `A-Z a-z 0-9 _ . / = : , + -` after a backslash, and a word's first `=` (`[1m]`, a glob to zsh, as `\[1m\]`).
+/// Measured on tmux 3.8a (30 Dec, a lab server): through if-shell's single quotes `claude-opus-5-6\[1m\] =x` reaches the program as it
+/// is.
 fn unreleased_said(resume: &[&str]) -> String {
     let mut out = String::from(
         "daneel: restart in place stopped (its lease was not released). To resume here:",
     );
     for w in resume {
         out.push(' ');
-        for c in w.chars() {
-            if !(c.is_ascii_alphanumeric() || "_./=:,+-".contains(c)) {
+        for (i, c) in w.chars().enumerate() {
+            if !(c.is_ascii_alphanumeric() || "_./=:,+-".contains(c)) || (i == 0 && c == '=') {
                 out.push('\\');
             }
             out.push(c);
@@ -1882,7 +1885,7 @@ mod tests {
         read(std::io::Cursor::new(lines.join("\n") + "\n")).expect("read")
     }
 
-    /// A word with a `'` is typed so that a shell reads it back as it is (a folder may hold one; the audit of c0344723, M1).
+    /// A model word with brackets in the pane's text, after backslashes (no `'`, which the pane's words refuse; the re-audit of 0886fb3f).
     #[test]
     fn a_model_word_with_brackets_can_be_shown_in_the_pane() {
         // `[1m]`: a word a shell would glob, said in the pane that shows the resume, which takes no `'` (the re-audit of 0886fb3f, 2)
@@ -1907,8 +1910,12 @@ mod tests {
         );
     }
 
+    /// A word with a `'` is typed so that a shell reads it back as it is (a folder may hold one; the audit of c0344723, M1); a word that
+    /// begins with `=` is quoted (zsh's EQUALS expands it).
     #[test]
     fn typed_words_keep_a_quote_a_word() {
+        assert_eq!(typed(&["=x"]), "'=x'");
+        assert!(unreleased_said(&["=x"]).ends_with(r" \=x"));
         assert_eq!(typed(&["/x/it's"]), r#"'/x/it'\''s'"#);
         assert_eq!(typed(&["/tmp/a'$(cmd)'"]), r#"'/tmp/a'\''$(cmd)'\'''"#);
         assert_eq!(typed(&["/plain/x", "a b"]), "/plain/x 'a b'");
