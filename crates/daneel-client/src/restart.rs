@@ -1086,7 +1086,8 @@ fn again(g: &Go<'_>) -> Result<(), String> {
 /// The mode of the session's file's last `permission-mode` line, read from its end back a MiB at a time, for the compare after a restart:
 /// the compare needs nothing else, and the whole file read again could pass READ_FOR after a good restart, which would then stop all later
 /// ones (the audit of the upgrade, 30 Dec, L1). Within READ_FOR; a line past LINE_MOST refuses (what it is cannot be told).
-pub fn last_mode(path: &std::path::Path) -> Result<Option<String>, Unreadable> {
+pub fn last_mode(path: &std::path::Path, from: u64) -> Result<Option<String>, Unreadable> {
+    let _ = from;
     use std::io::{Seek, SeekFrom};
     const CHUNK: u64 = 1 << 20;
     let until = std::time::Instant::now() + READ_FOR;
@@ -1947,7 +1948,7 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             }
             let mode = crate::usage::projects()
                 .and_then(|pr| transcript_of(&pr, &g.session))
-                .map(|p| last_mode(&p));
+                .map(|p| last_mode(&p, 0));
             match mode {
                 Some(Ok(Some(m))) if m == g.mode => {}
                 Some(Ok(Some(_))) => but.push("its permission mode is another one"),
@@ -2519,7 +2520,7 @@ mod tests {
             lines.push(filler.clone());
         }
         std::fs::write(&f, lines.join("\n") + "\n").expect("write");
-        assert_eq!(last_mode(&f), Ok(Some("plan".to_owned())));
+        assert_eq!(last_mode(&f, 0), Ok(Some("plan".to_owned())));
         // the mode line across the first chunk's edge: the last line takes all but `k` bytes of that chunk (the audit of restart-stale, L1)
         let ml = mode("acceptEdits").len();
         for k in [2usize, 3, 10, ml, ml + 1, ml + 2] {
@@ -2529,13 +2530,38 @@ mod tests {
                 "x".repeat((1 << 20) - k),
             ];
             std::fs::write(&f, l.join("\n") + "\n").expect("write");
-            assert_eq!(last_mode(&f), Ok(Some("acceptEdits".to_owned())), "{k}");
+            assert_eq!(last_mode(&f, 0), Ok(Some("acceptEdits".to_owned())), "{k}");
         }
         // no newline at its end
         std::fs::write(&f, [mode("default"), mode("plan")].join("\n")).expect("write");
-        assert_eq!(last_mode(&f), Ok(Some("plan".to_owned())));
+        assert_eq!(last_mode(&f, 0), Ok(Some("plan".to_owned())));
         std::fs::write(&f, filler.clone() + "\n").expect("write");
-        assert_eq!(last_mode(&f), Ok(None));
+        assert_eq!(last_mode(&f, 0), Ok(None));
+        // a last mode line that cannot be read, or whose mode is no string: not known, never the older one (the audit of 23a24378)
+        let bad = format!(
+            "{}\n{}\n",
+            mode("plan"),
+            r#"{"type":"permission-mode","permissionMode":"acc"#
+        );
+        std::fs::write(&f, bad).expect("write");
+        assert!(last_mode(&f, 0).is_err());
+        let odd = format!(
+            "{}\n{}\n",
+            mode("plan"),
+            r#"{"type":"permission-mode","permissionMode":7}"#
+        );
+        std::fs::write(&f, odd).expect("write");
+        assert!(last_mode(&f, 0).is_err());
+        // only what came after `from` (the file's length before the TERM): a mode line before it says nothing of the resumed Claude
+        let before = mode("plan") + "\n";
+        let after = filler.clone() + "\n";
+        std::fs::write(&f, before.clone() + &after).expect("write");
+        assert_eq!(last_mode(&f, before.len() as u64), Ok(None));
+        std::fs::write(&f, before.clone() + &mode("acceptEdits") + "\n" + &after).expect("write");
+        assert_eq!(
+            last_mode(&f, before.len() as u64),
+            Ok(Some("acceptEdits".to_owned()))
+        );
         std::fs::remove_dir_all(&root).expect("clean");
     }
 
