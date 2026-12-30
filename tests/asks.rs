@@ -2711,9 +2711,9 @@ fn count_tmux_calls(l: &Lab) -> std::path::PathBuf {
 fn asks_place_nobody_without_a_reviewer() {
     for reviewer in [false, true] {
         let l = if reviewer {
-            with_reviewer("askplace")
+            with_reviewer("placerev")
         } else {
-            with_this_machine("asksplace")
+            with_this_machine("placenone")
         };
         let Some(l) = l else {
             return;
@@ -2737,5 +2737,8 @@ fn asks_place_nobody_without_a_reviewer() {
             "reviewer {reviewer}: {} walks",
             walks()
         );
+        // this lab's service ran its tmux through the counting one (its polls), so no walk is no walk seen, not none counted
+        let all = std::fs::read_to_string(&calls).unwrap_or_default();
+        assert!(all.contains("list-panes"), "{all}");
     }
 }
