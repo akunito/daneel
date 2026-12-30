@@ -6627,6 +6627,15 @@ fn prompt_hook_records_a_stop_for_restart() {
         quiet
     );
     assert_eq!(opt("@daneel_stop"), "");
+    // a prompt with no session to bind it to: the prompt of before goes too (the audit of the thaw, 5)
+    s.ok(&["set-option", "-p", "-t", &pane, "@daneel_prompt", "s-1 p-7"]);
+    assert_eq!(
+        h(
+            r#"{"session_id":"bad id","hook_event_name":"UserPromptSubmit","prompt_id":"p-8","prompt":"x"}"#
+        ),
+        quiet
+    );
+    assert_eq!(opt("@daneel_prompt"), "");
 }
 
 /// The roles' texts as the service writes them (roles.rs `texts`): 0600.
@@ -7489,8 +7498,8 @@ fn prompt_hook_gives_up_on_a_frozen_server() {
             .trim_end()
             .to_owned()
     };
-    // the hook on the frozen server, then the thaw: its answer and how long it took
-    let frozen = |input: &str| {
+    // the hook on the frozen server, then `held` more of the freeze, then the thaw: its answer and how long it took
+    let frozen = |input: &str, held: std::time::Duration| {
         use std::io::Write;
         kill("-STOP");
         let t = std::time::Instant::now();
@@ -7506,11 +7515,13 @@ fn prompt_hook_gives_up_on_a_frozen_server() {
             .env("TMUX_PANE", &pane)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("spawn agent");
         let _ = c.stdin.take().expect("stdin").write_all(input.as_bytes());
         let out = c.wait_with_output().expect("agent");
         let took = t.elapsed();
+        std::thread::sleep(held); // sleep: the freeze itself is what is tested; nothing to wait for
         kill("-CONT");
         (
             out.status.code(),
@@ -7521,7 +7532,9 @@ fn prompt_hook_gives_up_on_a_frozen_server() {
     // a prompt: the turn's record of before is no longer this prompt's, so the prompt of before goes (its unset, sent without waiting, is
     // applied at the thaw: a killed client's command is in the socket already, measured by the upgrade audit with SIGSTOP and SIGCONT)
     s.ok(&["set-option", "-p", "-t", &pane, "@daneel_prompt", "s-1 p-1"]);
-    let (rc, out, took) = frozen(&task);
+    // frozen past the unset's own limit too (its client killed at 2 s while the server sleeps): tmux applies a killed client's command at the
+    // thaw, which is what the cure rests on (the audit of the thaw, 1)
+    let (rc, out, took) = frozen(&task, std::time::Duration::from_millis(2500));
     assert_eq!((rc, out), (Some(0), String::new()));
     // one read killed at its 2 s and nothing waited for after it (a second call there made it 4 s: the re-audit of prompt-hold, 2)
     assert!(took < std::time::Duration::from_millis(3500), "{took:?}");
@@ -7544,7 +7557,7 @@ fn prompt_hook_gives_up_on_a_frozen_server() {
         "1 1798560000 s-1 p-1 claude-opus-5-6 low default 0 0 200000",
     ]);
     let stop = r#"{"session_id":"s-1","transcript_path":"/x/t.jsonl","cwd":"/x","prompt_id":"p-1","hook_event_name":"Stop","permission_mode":"default","effort":{"level":"low"},"model":"claude-opus-5-6","background_tasks":[{"id":"b1"}],"session_crons":[],"context_window":{"context_window_size":200000}}"#;
-    let (rc, out, took) = frozen(stop);
+    let (rc, out, took) = frozen(stop, std::time::Duration::ZERO);
     assert_eq!((rc, out), (Some(0), String::new()));
     assert!(took < std::time::Duration::from_millis(3500), "{took:?}");
     until(
