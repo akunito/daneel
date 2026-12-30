@@ -1877,6 +1877,76 @@ fn doctor_of(l: &Lab, name: &str) -> (Option<String>, Value) {
     )
 }
 
+/// Doctor says per machine whether its hooks report, from the service's last answer: host-a with two agents in front, one with a state and
+/// one without, is "some" with a warning line; given a state too, "all", no line; host-b, its one agent with a state, "all", no line. Without the
+/// service: cannot tell, each machine an info line. Negative: the line names host-a only.
+#[test]
+fn doctor_says_whether_each_machines_hooks_report() {
+    let Some(l) = Lab::new("dhook", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let agent = l.h.as_agent("host-a", "sleep 600; true");
+    l.h.tmux("host-a", &["respawn-pane", "-k", "-t", "main:0", &agent]);
+    let b = l.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            &agent,
+        ],
+    );
+    let b = b.trim_end_matches('\n').to_owned();
+    l.set_state("host-a", "idle");
+    l.set_state("host-b", "idle");
+    let hooks = |v: &Value, name: &str| -> Option<String> {
+        v.get("data")?
+            .get("hosts")?
+            .as_array()?
+            .iter()
+            .find(|h| h.get("host").and_then(Value::as_str) == Some(name))?
+            .get("hooks")?
+            .get("report")?
+            .as_str()
+            .map(str::to_owned)
+    };
+    let doctor = || {
+        let o = l.daneel(&["--json", "doctor"]).output().expect("doctor");
+        parse(String::from_utf8(o.stdout).expect("utf-8").trim_end()).expect("JSON")
+    };
+    let text = || {
+        String::from_utf8(l.daneel(&["doctor"]).output().expect("doctor").stdout).expect("utf-8")
+    };
+    let v = doctor();
+    assert_eq!(hooks(&v, "host-a").as_deref(), Some("cannot_tell"), "{v}");
+    let t = text();
+    assert!(
+        t.contains("info  host-a: hooks: cannot tell (no service)")
+            && t.contains("info  host-b: hooks: cannot tell (no service)"),
+        "{t}"
+    );
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let v = doctor();
+    assert_eq!(hooks(&v, "host-a").as_deref(), Some("some"), "{v}");
+    assert_eq!(hooks(&v, "host-b").as_deref(), Some("all"), "{v}");
+    let t = text();
+    assert!(t.contains("warn  host-a: hooks: 1 of its 2 agents"), "{t}");
+    assert!(!t.contains("host-b: hooks"), "{t}");
+    l.h.tmux("host-a", &["set-option", "-p", "-t", &b, "@claude", "done"]);
+    l.wait("host-a's second state", |v| {
+        host(v, "host-a")
+            .is_some_and(|h| h.to_string().matches("\"why\":\"in_front\"").count() == 2)
+    });
+    let v = doctor();
+    assert_eq!(hooks(&v, "host-a").as_deref(), Some("all"), "{v}");
+    assert!(!text().contains("hooks:"), "no line when all report");
+}
+
 /// sshd reads a key's options, the forced command among them, when a connection is authenticated, and polls keep the service's shared connection
 /// alive: after a deploy it went on with the agent of before (transport ssh.rs RENEW_AFTER). Here the forced command names another agent under a
 /// live connection: polls keep the old one, the doctor (a new connection) gets the new one and says what the service still heard, and once the
