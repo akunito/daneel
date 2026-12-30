@@ -2691,16 +2691,19 @@ fn a_mark_asked_as_its_ask_is_shown_finds_the_pane() {
 fn count_tmux_calls(l: &Lab) -> std::path::PathBuf {
     let guard = l.h.path("guard/tmux");
     let real = l.h.path("guard/tmux-real");
-    std::fs::rename(&guard, &real).expect("rename");
+    std::fs::copy(&guard, &real).expect("copy");
     let calls = l.h.path("tmux-calls");
+    // written aside and renamed over the guard: no moment without a tmux there
+    let next = l.h.path("guard/tmux-next");
     daneel_lab::write_program(
-        &guard,
+        &next,
         &format!(
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\nexec '{}' \"$@\"\n",
             calls.display(),
             real.display()
         ),
     );
+    std::fs::rename(&next, &guard).expect("rename");
     calls
 }
 

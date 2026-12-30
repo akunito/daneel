@@ -1599,12 +1599,16 @@ fn the_registry_ranges_are_what_validation_keeps() {
                     "1".into(),
                 ],
             ),
-            // with no roles configured only none: a role of one holder is the next test's
+            // with no roles configured none or a conversation id: a role of one holder is the next test's
             Kind::Role => (
-                vec!["\"none\"".into()],
+                vec![
+                    "\"none\"".into(),
+                    "\"0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3\"".into(),
+                    "\"ses_0a1b2c3d4e5f\"".into(),
+                ],
                 vec![
                     "\"role:nobody\"".into(),
-                    "\"0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3\"".into(),
+                    "\"a b\"".into(),
                     "\"role:\"".into(),
                     "\"\"".into(),
                     "1".into(),

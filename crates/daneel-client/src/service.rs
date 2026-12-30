@@ -4098,8 +4098,9 @@ pub struct RestartSaid {
 
 /// The longest a restart takes in the service: the checks, the lease, the end (20 s), the release (150 s), the new Claude (90 s).
 // the checks (a transcript read whole), the lease (10 s), the works (10 s), the end (20 s and its margin, 20 s), the release (150 s, its last
-// ask 10 s more), the respawn (10 s), the new Claude (90 s, each look 2 s), the lease and ps again (15 s), and a margin: 420 s, by the
-// constants (the audit, M1: 330 was under that sum). Past it the client says the restart may still be going on.
+// ask 10 s more), the respawn (asked again for 5 s, an ask in flight then and the last one 10 s each, the unmark after them 10 s: 35 s), the
+// new Claude (90 s, each look 2 s), the lease and ps again (15 s), and a margin: 420 s, by the constants (the audit, M1: 330 was under that
+// sum). Past it the client says the restart may still be going on.
 pub(crate) const RESTART_MOST: Duration = Duration::from_secs(420);
 
 /// The longest the dry run takes: the checks (2 s and 2 s of tmux, a transcript read whole), the lease (10 s), the works (10 s), the shell
@@ -4162,17 +4163,17 @@ pub fn restart_now(
         }
         "ERR not_restarter no_holder" => {
             return Err(who(
-                "nobody holds the role restart.by names now, or its holder is not confirmed yet (daneel role)",
+                "nobody holds the role restart.by names now, or its holder is not confirmed yet (daneel role); restart.by may name a conversation id instead",
             ));
         }
         "ERR not_restarter other" => {
             return Err(who(
-                "this pane is not the pane of the role restart.by names",
+                "this pane is not the pane restart.by names (its role's holder, or its conversation)",
             ));
         }
         "ERR not_restarter twice" => {
             return Err(who(
-                "another pane carries that role's conversation too: nothing is restarted until one of them is gone",
+                "another pane carries the conversation restart.by names too: nothing is restarted until one of them is gone",
             ));
         }
         "ERR not_restarter self" => return Err(who("a pane never restarts its own session")),

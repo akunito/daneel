@@ -108,7 +108,7 @@ codes! {
     Timeout "timeout" Timeout TIMEOUT detail "what was waited for did not come in time"
     NotReviewer "not_reviewer" NotReviewer NOT_REVIEWER detail "only the pane of the conversation that asks.reviewer names may review an ask"
     NoAsk "no_ask" NoAsk NO_ASK detail "that pane has no open ask"
-    NotRestarter "not_restarter" Refused NOT_RESTARTER detail "only the pane of the confirmed holder of the role restart.by names may restart another session in place"
+    NotRestarter "not_restarter" Refused NOT_RESTARTER detail "only the pane restart.by names (its role's confirmed holder, or that conversation) may restart another session in place"
     RestartStopped "restart_stopped" Human RESTART_STOPPED detail "the restart stopped after Claude was ended, or came back changed: a person looks at the pane, then daneel restart clear"
     RestartRefused "restart_refused" Refused RESTART_REFUSED detail "that session is not restarted in place now: one of its checks refuses it (daneel restart --dry-run says which)"
     Refused "refused" Refused PRIVATE_REFUSED detail "only a shell's pane of this machine may take a private mark off or see the marks"

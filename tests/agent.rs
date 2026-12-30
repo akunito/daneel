@@ -5565,9 +5565,10 @@ fn restart_pane_respawns_only_its_own_dead_pane() {
     );
     assert_eq!(opt(&live, "@daneel_moving"), "");
     assert!(!out.exists());
-    // its own dead pane: respawned with the words as they are, the mark gone, remain-on-exit its own
+    // its own dead pane, asked with keep: respawned with the words as they are, the mark gone, remain-on-exit its own (keep holds only on
+    // running)
     assert_eq!(
-        verb(&dead, "nonce0005", &words),
+        verb(&dead, "nonce0005", &kept),
         (Some(0), "OK respawned\n".into())
     );
     let said = daneel_lab::until(

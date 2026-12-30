@@ -2040,7 +2040,7 @@ close_moved_on() {
 	busy=
 	if [ "$dead" != 1 ]; then
 		# shellcheck disable=SC2086 # $limit is a command and its arguments
-		kids=$({ $limit ps -A -o ppid= && echo ok; } 2>/dev/null | awk -v p="$ppid_" '$0 == "ok" { ok = 1; next } $1 == p { n++ } END { if (ok) print n + 0 }')
+		kids=$({ $limit ps -A -o ppid=,stat= && echo ok; } 2>/dev/null | awk -v p="$ppid_" '$0 == "ok" { ok = 1; next } $1 == p && $2 !~ /^Z/ { n++ } END { if (ok) print n + 0 }')
 		[ "$kids" = 0 ] || busy=1
 	fi
 	# someone at it there (end-agent's rule: a client not read-only on that window, input in the last 60 s; re-audit H3/R2)
@@ -2121,7 +2121,8 @@ unmark_moved_on() {
 # empty or that id. A dead pane: respawn-pane without -k, which tmux refuses for a pane that runs (one brought back meanwhile is not
 # replaced by this call; the restart asks again for 5 s on `running`, and a pane brought back to an idle shell under the same mark is then
 # respawned by the rule below). A pane whose shell outlived its Claude (a tab's `zsh -l -i -c 'claude; exec zsh -l'`, and what a restart leaves: the audit's
-# H2): only that shell, idle (no process under it, as close-moved's rule) and nobody at it (end-agent's rule), respawned with -k in the call
+# H2): only that shell, idle (no process under it, as close-moved's rule; a zombie child runs nothing and does not count: with it counted the
+# short-child test stayed `running` for 5 s in the builders' sandbox, whose /bin/sh is busybox, not measured why) and nobody at it (end-agent's rule), respawned with -k in the call
 # that checks the mark and the shell's pid again. Then the mark goes and remain-on-exit is the pane's own again. `OK respawned`, `NO not_ours`
 # (another mark or none: left), `NO not_that_session`, `NO running` (anything else runs there: left, its mark given back), `NO changed`
 # (the pane changed between the look and the call: left, its mark given back). `keep` before the words: the restart asks again on `running`
@@ -2207,7 +2208,12 @@ restart_pane_on() {
 		found=$(tq_both -N -u "$sock1" "$sock2" display-message -p '#{pid}-#{start_time}' \; respawn-pane -t "%$pane" "$@" 2>&1)
 		rc=$?
 		mark_found || return 1
-		[ "$rc" = 0 ] || { printf 'NO refused\n'; exit 0; }
+		# brought back meanwhile (respawn-pane without -k refuses a pane that runs): asked again as a running one, the mark kept with `keep`
+		if [ "$rc" != 0 ]; then
+			[ -n "$rp_keep" ] || end_restore "$sock1" "$sock2" "$pane" "$own"
+			printf 'NO running\n'
+			exit 0
+		fi
 		end_restore "$sock1" "$sock2" "$pane" "$own"
 		printf 'OK respawned\n'
 		exit 0
@@ -2217,7 +2223,7 @@ restart_pane_on() {
 	case ${cmd#-} in sh | bash | zsh | dash | ksh | mksh | ash) ;; *) busy=1 ;; esac
 	if [ -z "$busy" ]; then
 		# shellcheck disable=SC2086 # $limit is a command and its arguments
-		kids=$({ $limit ps -A -o ppid= && echo ok; } 2>/dev/null | awk -v p="$ppid_" '$0 == "ok" { ok = 1; next } $1 == p { n++ } END { if (ok) print n + 0 }')
+		kids=$({ $limit ps -A -o ppid=,stat= && echo ok; } 2>/dev/null | awk -v p="$ppid_" '$0 == "ok" { ok = 1; next } $1 == p && $2 !~ /^Z/ { n++ } END { if (ok) print n + 0 }')
 		[ "$kids" = 0 ] || busy=1
 	fi
 	for c in $at; do

@@ -312,7 +312,7 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
                 .collect()
         })
         .unwrap_or_default();
-    for want in ["lease", "works"] {
+    for want in ["lease", "works", "person"] {
         assert!(names.contains(&want), "{want}: {v}");
     }
     // a pane whose Claude still runs a command: the dry run refuses it, as the restart would before its TERM (it once said "would restart")
@@ -345,6 +345,45 @@ fn a_restart_is_checked_only_from_the_leads_pane() {
     assert_eq!((rc, refused(&v)), (Some(7), Some("works")), "{v}");
     assert!(v.to_string().contains("1 still run"), "{v}");
     l.h.tmux("host-c", &["kill-pane", "-t", &working]);
+    // a shell that runs its Claude and, beside it, a job of its own (a person's `sleep 600 &`, a prompt's helper): refused before anything
+    // is ended, the job named; after the TERM it would keep the shell from being given the resume (the coordinator's note of 30 Dec 02:45)
+    let job = window(
+        &l,
+        &format!(
+            "exec /bin/sh -i -c {}",
+            q(&format!(
+                "sleep 600 & {}",
+                screen(&l, "").trim_start_matches("exec ")
+            ))
+        ),
+    );
+    for (k, val) in [
+        ("@claude_session", "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d"),
+        ("@claude", "idle"),
+        ("@daneel_prompt", "4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-7"),
+        (
+            "@daneel_stop",
+            "1 1798560000 4f0b2d6a-1c3e-4a5b-8d7c-9e0f1a2b3c4d p-7 claude-opus-5-6 low acceptEdits 0 0 1000000",
+        ),
+    ] {
+        set(&l, &job, k, val);
+    }
+    let (rc, v, _) = daneel_lab::until(
+        "the poll shows the pane with a job beside its Claude",
+        Duration::from_secs(10),
+        Duration::from_millis(100),
+        || {
+            let r = restart_from(&l, &lead, &["host-c", &number(&job)]);
+            if refused(&r.1).is_some() {
+                Ok(r)
+            } else {
+                Err(r.1.to_string())
+            }
+        },
+    );
+    assert_eq!((rc, refused(&v)), (Some(7), Some("beside")), "{v}");
+    assert!(v.to_string().contains("(sleep)"), "{v}");
+    l.h.tmux("host-c", &["kill-pane", "-t", &job]);
     // another process of the user's with the lead's $TMUX and $TMUX_PANE: refused
     let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
     let o = l
@@ -782,7 +821,8 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     assert_eq!(mode.ok(), Some(true));
     // a tab's shell that outlives its Claude and starts a child as it draws its prompt (starship, atuin: a child of `zsh -l` on a person's
     // machine): the respawn asks again while the child runs, the mark kept between its asks, and restarts once the shell is idle
-    let short = window(&l, &under_shell(&l.h, 1));
+    // 3 s: past the first ask on a slow round too, inside the asks' 5 s (the audit of e1d6a26c, L9)
+    let short = window(&l, &under_shell(&l.h, 3));
     ready_pane(&l, &short, SID4, now);
     daneel_lab::until(
         "the short-child pane passes the checks",
@@ -1031,4 +1071,69 @@ fn stand_in_with(h: &daneel_lab::Hosts, fifo: &str, on_term: &str) -> String {
             f = q(&fifo.to_string_lossy()),
         ),
     )
+}
+
+/// restart.by may name a conversation id, as asks.reviewer does: only the pane that carries it passes the restarter's rule, another pane is
+/// refused (`other`), and a second pane that carries it too stops it (`twice`).
+#[test]
+fn restart_by_a_conversation_id_is_the_reviewers_rule() {
+    let Some(l) = Lab::with("restartid", r#"{"interval_ms":500}"#, &["host-c"], |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":false}},"restart":{{"by":"c-lead-1"}}"#,
+            h.path("host-c/tmux").display()
+        )
+    }) else {
+        return;
+    };
+    let lead = window(&l, "sleep 600");
+    set(&l, &lead, "@claude_session", "c-lead-1");
+    let other = window(&l, "sleep 600");
+    set(&l, &other, "@claude_session", "c-other");
+    let target = window(&l, &screen(&l, ""));
+    set(&l, &target, "@claude_session", SID);
+    set(&l, &target, "@claude", "idle");
+    let _service = l.service();
+    l.wait("every host", |v| served(v) && ok(v, "host-c"));
+    let t = target.trim_start_matches('%').to_owned();
+    let gate = |from: &str| restart_from(&l, from, &["host-c", &t]).1;
+    // the lead's pane passes the restarter's rule (what refuses after it is a check's)
+    let v = daneel_lab::until(
+        "the poll shows the lead's conversation",
+        Duration::from_secs(15),
+        Duration::from_millis(200),
+        || {
+            let v = gate(&lead);
+            if code(&v) == Some("not_restarter") {
+                Err(v.to_string())
+            } else {
+                Ok(v)
+            }
+        },
+    );
+    assert_ne!(code(&v), Some("not_restarter"), "{v}");
+    // another pane: not that conversation's
+    let v = gate(&other);
+    assert_eq!(code(&v), Some("not_restarter"), "{v}");
+    assert!(
+        v.to_string().contains("not the pane restart.by names"),
+        "{v}"
+    );
+    // a second pane carrying the id: refused while it is there
+    set(&l, &other, "@claude_session", "c-lead-1");
+    let v = daneel_lab::until(
+        "the poll shows the copy",
+        Duration::from_secs(15),
+        Duration::from_millis(200),
+        || {
+            let v = gate(&lead);
+            if v.to_string().contains("carries the conversation") {
+                Ok(v)
+            } else {
+                Err(v.to_string())
+            }
+        },
+    );
+    assert_eq!(code(&v), Some("not_restarter"), "{v}");
+    let refused = l.h.refused();
+    assert!(refused.is_none(), "{refused:?}");
 }

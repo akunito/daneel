@@ -165,8 +165,9 @@ fn stopped_line((lines, left): &(usize, Option<crate::restart::Left>), now: i64)
                 "compare" => "it came back, but not as it was (its model, effort or permission mode): look at the pane".to_owned(),
                 "refused" => "nothing was ended (the line written before its TERM could not be taken away)".to_owned(),
                 _ => format!(
-                    "the pane may be a bare shell or show the command to resume; to resume its conversation there, run in it {} (not if Claude runs there already)",
-                    l.resume
+                    "the pane may be dead, a bare shell, or show the command to resume. To resume its conversation there: tmux respawn-pane -t %{p} if it is dead, run in it {r} (not if Claude runs there already), and if its move mark is still on, tmux set -pu -t %{p} @daneel_moving \\; set -pu -t %{p} remain-on-exit",
+                    p = l.pane,
+                    r = l.resume
                 ),
             };
             format!(
@@ -779,6 +780,44 @@ mod tests {
             !clean.contains("(next) shadows"),
             "a line without the binding: {clean}"
         );
+    }
+
+    /// The stop file's line names the pane, the step and the resume where one is needed, for every step a restart can stop at.
+    #[test]
+    fn the_stop_files_line_says_each_step() {
+        let left = |stage: Option<&str>| crate::restart::Left {
+            at: 1000,
+            host: "host-c".into(),
+            pane: 4,
+            session: "s-1".into(),
+            resume: "/bin/sync wrap-strict --resume s-1".into(),
+            stage: stage.map(str::to_owned),
+        };
+        let line = |stage| stopped_line(&(2, Some(left(stage))), 1000 + 600);
+        let cut = line(None);
+        assert!(
+            cut.contains("pane %4 of host-c")
+                && cut.contains("never ended")
+                && cut.contains("--resume s-1"),
+            "{cut}"
+        );
+        for (stage, says, resume) in [
+            ("respawn", "stopped at respawn", true),
+            ("release", "stopped at release", true),
+            ("back", "stopped at back", true),
+            ("term", "stopped at term", true),
+            ("end", "still ran after its one TERM", false),
+            ("compare", "not as it was", false),
+            ("refused", "nothing was ended", false),
+        ] {
+            let l = line(Some(stage));
+            assert!(
+                l.contains("pane %4 of host-c") && l.contains(says) && l.contains("10 min ago"),
+                "{l}"
+            );
+            assert_eq!(l.contains("--resume s-1"), resume, "{l}");
+        }
+        assert!(stopped_line(&(3, None), 0).contains("3 lines"));
     }
 
     #[test]

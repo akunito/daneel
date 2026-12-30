@@ -106,7 +106,7 @@ usage: daneel [--json] [--config FILE] COMMAND
                           conversation asks.reviewer names only; at most 200 characters, no control or invisible one; it ends with its ask.
                           Never an answer: it goes to no pane. Exit 5 not the reviewer, 6 no such open ask
   restart HOST PANE [--dry-run]  this machine's idle Claude session in PANE ended and the same conversation resumed in the same pane
-                          (its model and effort given back), from the pane of the role restart.by names only, never over its own;
+                          (its model and effort given back), from the pane restart.by names only (a role's or a conversation's), never over its own;
                           --dry-run: each check and what it said, nothing done. No text of the conversation. Exit 0 restarted (or
                           would be), 7 not that pane or refused, 3 stopped after the end or back changed (the stop file: a person looks)
   restart clear           takes the stop file away, from a person only (a shell's pane, or outside tmux)

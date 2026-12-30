@@ -1009,7 +1009,11 @@ pub fn stopped_now() -> Option<(usize, Option<Left>)> {
         .take(1 << 20)
         .read_to_end(&mut b)
         .ok()?;
-    let text = String::from_utf8_lossy(&b);
+    Some(stopped_of(&String::from_utf8_lossy(&b)))
+}
+
+/// `stopped_now` of the stop file's text: its lines, and the last restart that wrote its line before its TERM with the step after it.
+pub fn stopped_of(text: &str) -> (usize, Option<Left>) {
     let lines: Vec<&str> = text.lines().collect();
     let last = lines.iter().rposition(|l| left(l).is_some()).and_then(|i| {
         let mut l = left(lines[i])?;
@@ -1023,7 +1027,7 @@ pub fn stopped_now() -> Option<(usize, Option<Left>)> {
         }
         Some(l)
     });
-    Some((lines.len(), last))
+    (lines.len(), last)
 }
 
 /// A stop file's line, if it is a `going` one.
@@ -1113,8 +1117,9 @@ fn lease_said(l: &crate::move_here::Leased) -> String {
     }
 }
 
-/// Whether a person typed at the pane within the last minute, as the agent's end and respawn judge it: a client that can type, its window the
-/// pane's, the pane its window's active one, its activity under 60 s old. One tmux call.
+/// Whether a person typed at the pane's window within the last minute, as the agent's end judges it before the TERM (end_on's at_it: a client
+/// that can type, its window the pane's, its activity under 60 s old; the respawn's rule also wants the pane its window's active one). One
+/// tmux call.
 fn person_at(config: &daneel_core::config::Config, pane: u32) -> String {
     let target = format!("%{pane}");
     let Some(said) = daneel_transport::local_tmux(
@@ -1137,15 +1142,16 @@ fn person_at(config: &daneel_core::config::Config, pane: u32) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let mut pane_at: Option<(bool, &str)> = None;
+    let mut pane_at: Option<&str> = None;
     let mut newest: Option<u64> = None;
     for l in said.lines() {
         if let Some(a) = l.strip_prefix('a') {
             let (active, win) = a.split_once('|').unwrap_or((a, ""));
-            pane_at = Some((active == "1", win));
+            let _ = active;
+            pane_at = Some(win);
         }
     }
-    let Some((active, win)) = pane_at else {
+    let Some(win) = pane_at else {
         return "not known (no such pane)".into();
     };
     for l in said.lines() {
@@ -1159,7 +1165,6 @@ fn person_at(config: &daneel_core::config::Config, pane: u32) -> String {
         if let Ok(at) = at.parse::<u64>()
             && ro != "1"
             && cw == win
-            && active
             && now.saturating_sub(at) < 60
         {
             newest = Some(newest.map_or(at, |n| n.max(at)));
@@ -1172,6 +1177,37 @@ fn person_at(config: &daneel_core::config::Config, pane: u32) -> String {
         ),
         None => "nobody typed there in the last minute".into(),
     }
+}
+
+/// Whether the pane's shell runs anything beside its Claude, from `ps -A -o pid=,ppid=,stat=,comm=` lines: `Ok(())`, or what runs beside it
+/// (`PID (NAME)`, each). The rule is the agent's for the respawn after the TERM (a child of the shell, a zombie none), so a shell that would
+/// stop there is refused before anything is ended (the coordinator's note of 30 Dec 02:45, measured on a person's machine: each Claude's
+/// zsh has exactly one child, Claude's, and the idle one none). A pane whose own process is no shell has no such rule. Claude's child is the
+/// one whose tree holds a process named claude or .claude-wrapped, or bwrap (it may run one).
+fn beside_of(ps: &str, pane_pid: u32) -> Result<(), String> {
+    let _ = (ps, pane_pid, SHELLS);
+    Ok(())
+}
+
+/// `beside_of` of the pane now: one tmux call for its pid, one ps.
+fn beside_now(config: &daneel_core::config::Config, pane: u32) -> Result<(), String> {
+    let target = format!("%{pane}");
+    let pid = daneel_transport::local_tmux(
+        config,
+        &["display-message", "-p", "-t", &target, "#{pane_pid}"],
+        std::time::Duration::from_secs(2),
+    )
+    .and_then(|s| s.trim().parse::<u32>().ok())
+    .ok_or_else(|| "the pane's process could not be read".to_owned())?;
+    let ps = daneel_transport::run(
+        std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,stat=,comm="]),
+        std::time::Duration::from_secs(5),
+        8 << 20,
+    )
+    .ok()
+    .filter(|f| f.status.success())
+    .ok_or_else(|| "the processes could not be read".to_owned())?;
+    beside_of(&String::from_utf8_lossy(&ps.stdout), pid)
 }
 
 /// The shells whose `-c` the respawn's two scripts are written for (POSIX: `"$@"; exec "$0" -l`): a person's fish or csh would run them
@@ -1241,6 +1277,19 @@ fn ready<'a>(g: &Go<'a>) -> Result<Ready<'a>, Done> {
     }
     // F4 of 30 Dec: said, never refused here; the agent's end and respawn refuse while a person typed there within a minute
     steps.push(("person", person_at(g.config, g.pane)));
+    // a shell that runs anything beside its Claude would stop the restart at its respawn, after the TERM: refused before it, the thing named
+    match beside_now(g.config, g.pane) {
+        Ok(()) => steps.push(("beside", "nothing runs beside its Claude".into())),
+        Err(what) => {
+            return refused(
+                steps,
+                "beside",
+                format!(
+                    "its shell runs {what} beside its Claude: after the TERM the pane could not be given the resume"
+                ),
+            );
+        }
+    }
     let shell = daneel_transport::local_tmux(
         g.config,
         &["show-options", "-gv", "default-shell"],
@@ -1415,7 +1464,8 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             return unstopped(steps, "end", "the tmux server is another one".into());
         }
         // the TERM may have gone: what runs there is not known
-        Err(e) => return stopped(steps, "end", e.message),
+        // the TERM may have gone and Claude ended: a step of its own, which says the resume (the audit of e1d6a26c, L6)
+        Err(e) => return stopped(steps, "term", e.message),
     }
     // the push of its last turns: Move's rule, a release follows only a push that worked
     let start = std::time::Instant::now();
@@ -1490,17 +1540,19 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
     }
 }
 
-/// How many times the respawn asks again on `running`, 250 ms apart.
+/// How many times the respawn asks again on `running`, 250 ms apart, and for how long at most.
 const RESPAWN_AGAIN: u32 = 20;
+const RESPAWN_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The pane respawned with `words`, asked again for 5 s on `running` (the wrap that ran Claude still leaving after the release; a shell that
 /// outlived it starting its prompt's helpers: the audit of 30 Dec on a person's zsh with starship and atuin), each ask but the last with `keep`, so that
 /// the mark the next ask needs stays (the audit of 30 Dec, F1: given back at the first `running`, the second ask met none, `not_ours`, and the
 /// pane was left a bare shell); the last gives it back. Nothing else is done to the pane meanwhile.
 fn respawn(g: &Go<'_>, nonce: &str, words: &[&str]) -> Result<Option<String>, daneel_core::Error> {
-    let mut tries = 0;
-    loop {
-        let last = tries == RESPAWN_AGAIN;
+    let (start, mut tries) = (std::time::Instant::now(), 0);
+    let r = loop {
+        // the last ask: after RESPAWN_AGAIN of them, or once RESPAWN_FOR has passed (an ask may take its 10 s: the bound of RESTART_MOST)
+        let last = tries == RESPAWN_AGAIN || start.elapsed() >= RESPAWN_FOR;
         match daneel_transport::restart_pane(
             g.config, g.host, &g.server, g.pane, &g.session, nonce, !last, words,
         ) {
@@ -1508,9 +1560,22 @@ fn respawn(g: &Go<'_>, nonce: &str, words: &[&str]) -> Result<Option<String>, da
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
-            r => return r,
+            r => break r,
         }
+    };
+    // an ask kept the mark and a later one did not give it back (it failed, or the agent's refused): the mark and remain-on-exit go back
+    // here, only where the mark is still this restart's (the audit of e1d6a26c, M2); after a respawn the agent took it away itself
+    if !matches!(r, Ok(None)) {
+        drop(daneel_transport::remote_unmark_moved(
+            g.config,
+            g.host,
+            &g.server,
+            g.pane,
+            nonce,
+            std::time::Duration::from_secs(10),
+        ));
     }
+    r
 }
 
 /// Whether a process runs with `--resume SESSION --model MODEL --effort EFFORT` among its words (`ps -ww -o args`: BSD's ps cuts lines at
@@ -1553,6 +1618,41 @@ mod tests {
 
     fn seen(lines: &[String]) -> Seen {
         read(std::io::Cursor::new(lines.join("\n") + "\n")).expect("read")
+    }
+
+    /// A shell that runs its Claude (by its name, or a wrap above it) and nothing else passes; one with a job beside it is refused with that
+    /// job named; a zombie child is none; a pane whose own process is no shell has no such rule.
+    #[test]
+    fn a_shell_with_a_job_beside_its_claude_is_refused() {
+        let alone = "10 1 Ss zsh\n11 10 S+ wrap\n12 11 Sl+ .claude-wrapped\n";
+        assert_eq!(beside_of(alone, 10), Ok(()));
+        let job = format!("{alone}13 10 S sleep\n");
+        let why = beside_of(&job, 10).expect_err("a job beside it");
+        assert!(why.contains("13 (sleep)"), "{why}");
+        assert_eq!(beside_of(&format!("{alone}14 10 Z sleep\n"), 10), Ok(()));
+        assert_eq!(beside_of("20 1 Sl+ claude\n21 20 S node\n", 20), Ok(()));
+        // a login shell's name, and a shell with two children of which none is Claude's
+        let login = "30 1 Ss -zsh\n31 30 S+ claude\n32 30 S atuin\n";
+        assert!(
+            beside_of(login, 30)
+                .expect_err("a helper")
+                .contains("32 (atuin)")
+        );
+        assert!(beside_of("40 1 Ss bash\n41 40 S a\n42 40 S b\n", 40).is_err());
+    }
+
+    /// The stop file's last restart: cut off where its going line is the last, else the step written after it; lines of an earlier restart
+    /// before it count as lines only.
+    #[test]
+    fn the_stop_files_last_restart_and_its_step() {
+        let going = "1798560000 host-c 4 s-1 going /bin/sync wrap-strict --resume s-1 --model m --effort low";
+        assert_eq!(stopped_of(going).1.map(|l| l.stage), Some(None));
+        let text =
+            format!("1798550000 host-c 3 s-0 end\n{going}\n1798560010 host-c 4 s-1 respawn\n");
+        let (n, l) = stopped_of(&text);
+        let l = l.expect("a restart");
+        assert_eq!((n, l.pane, l.stage.as_deref()), (3, 4, Some("respawn")));
+        assert_eq!(stopped_of("1798550000 host-c 3 s-0 end\n"), (1, None));
     }
 
     /// A stop file's `going` line (written before the TERM) is a restart cut off, with its resume whole; any other step's line is not.
