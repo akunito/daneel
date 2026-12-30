@@ -2805,7 +2805,10 @@ fn asks_in(
         (Some(pid), Some(pane), Some(ASK_TEXT), None) => (caller_in(pid, pane), true),
         _ => (None, false),
     };
-    let withhold = withheld(config, caller_place(config, hosts, states, caller, asker));
+    // without a reviewer nothing is withheld from anyone: the caller is not placed, so no list of panes and no ps on this one loop (a
+    // terminal server that hangs held every other request behind it: the audit of 30 Dec, L2)
+    let withhold = config.asks_reviewer.is_some()
+        && withheld(config, caller_place(config, hosts, states, caller, asker));
     // the inbox's lock apart from the hosts': the order is a state, then the inbox (the poll loop's see_asks), never the other way
     let questions = if ask_text {
         let privacy = lock(&toasting.asks).privacy();
