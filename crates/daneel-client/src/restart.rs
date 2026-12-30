@@ -1805,6 +1805,14 @@ mod tests {
         read(std::io::Cursor::new(lines.join("\n") + "\n")).expect("read")
     }
 
+    /// A word with a `'` is typed so that a shell reads it back as it is (a folder may hold one; the audit of c0344723, M1).
+    #[test]
+    fn typed_words_keep_a_quote_a_word() {
+        assert_eq!(typed(&["/x/it's"]), r#"'/x/it'\''s'"#);
+        assert_eq!(typed(&["/tmp/a'$(cmd)'"]), r#"'/tmp/a'\''$(cmd)'\'''"#);
+        assert_eq!(typed(&["/plain/x", "a b"]), "/plain/x 'a b'");
+    }
+
     /// A shell that runs its Claude (by its name, or a wrap above it) and nothing else passes; one with a job beside it is refused with that
     /// job named; a zombie child is none; a pane whose own process is no shell has no such rule.
     #[test]
@@ -2090,8 +2098,13 @@ mod tests {
         ) + "\n";
         let lines = (300 << 20) / line.len() as u64 + 1;
         let r = std::io::BufReader::with_capacity(1 << 16, Big(lines, line.into_bytes(), 0));
-        let s = read(r).expect("read whole");
-        assert_eq!(s.requested_model.as_deref(), Some("claude-opus-5-6"));
+        // no time bound here: a debug build on a busy builder is not what READ_FOR is for (the audit of c0344723, L2)
+        let mut rd = Reader::default();
+        rd.feed(r, true).expect("read whole");
+        assert_eq!(
+            rd.finish().requested_model.as_deref(),
+            Some("claude-opus-5-6")
+        );
     }
 
     /// Past its time nothing is said; a line past LINE_MOST is not parsed and counts as unread, its marker first or last.
@@ -2112,7 +2125,9 @@ mod tests {
             let s = seen(&[assistant(false, "m", ""), long]);
             assert_eq!((s.unread, s.requested_model.as_deref()), (1, None));
         }
-        // a copy of an API request is no line the reader reads, however long: by its first bytes only, and a blob named later is unread
+        // a copy of an API request is no line the reader reads: by its first bytes, and only where its object closes at the line's end (one
+        // cut by a crash and joined with the next record is read, here unread; the audit of c0344723, M2); one past LINE_MOST is unread, and
+        // a blob named later too
         let blob = |x: &str| {
             format!(
                 r#"{{"type":"api-request-blob","sessionId":"s","message":{{"x":"{x}","y":"run_in_background"}}}}"#
@@ -2120,12 +2135,23 @@ mod tests {
         };
         let s = seen(&[
             assistant(false, "m", ""),
-            blob(&"a".repeat(LINE_MOST)),
-            blob(""),
+            blob(r#"a\"}]{b"#),
+            blob(&"a".repeat(1 << 20)),
         ]);
         assert_eq!(
             (s.unread, s.background, s.requested_model.as_deref()),
             (0, 0, Some("m"))
+        );
+        let cut = blob("a").trim_end_matches("\"}}").to_owned()
+            + &assistant(
+                false,
+                "m",
+                r#"{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"x","run_in_background":true}}"#,
+            );
+        assert_eq!(seen(&[assistant(false, "m", ""), cut]).unread, 1);
+        assert_eq!(
+            seen(&[assistant(false, "m", ""), blob(&"a".repeat(LINE_MOST))]).unread,
+            1
         );
         let late = format!(
             r#"{{"sessionId":"s","x":"{}","type":"api-request-blob"}}"#,
