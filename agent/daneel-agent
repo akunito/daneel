@@ -2518,11 +2518,13 @@ unrename_on() {
 # two marked kinds and what no key of a person came before (key age over 2 s: measured, a typed prompt's is 0.1 to 1.0 s, through an outer
 # server's client too, send-keys' 5.8 s and more, a notification's 8.9 s and more). A key that came after the last prompt that passed
 # (`@daneel_passed` = `SESSION EPOCH PROMPT_ID`, whole seconds, so strictly later: a key in its second was its own) and after the hold was
-# set counts for longer: 10 s (chosen, not measured: a hook that runs late), or any age where the prompt comes within 10 s of the end of
-# that last prompt's turn (a message queued while it ran; whether Claude Code sends one then or at once is not measured, either passes).
+# set counts for longer: 10 s (chosen, not measured: a hook that runs late), or any age where it came at or before the recorded end of that
+# last prompt's turn, the end not ahead of now and the prompt within 10 s of it (a message queued while it ran; whether Claude Code sends
+# one then or at once is not measured, either passes).
 # A refused prompt has no turn, while the state hook beside this one may have set the pane busy, or does after it: its state goes back to
 # what it was (busy, ask or an odd word read: idle) at once and at a second look 2 s later, unless a turn may run (the last prompt that
-# passed has no record of its end and the pane reads busy or ask; or that prompt had no id, so it is not known) or a newer prompt came
+# passed has no record of its end and the pane reads busy or ask; without jq there is never a record, so a state hook that wrote busy
+# before this read wins) or a newer prompt came
 # (`@daneel_prompt` is no longer the held one, `SESSION PROMPT_ID held`, which no record matches). An interrupted turn (no Stop) whose
 # pane the state hook already set busy for the refused prompt stays busy.
 # A nested agent's call (a `claude -p` a tool of the pane's agent started: the pane's TMUX_PANE and the person's hooks) writes nothing of
@@ -2681,7 +2683,8 @@ prompt_hook_verb() {
 	ph_r=$(tq_quiet -N -u -S "$ph_sock" display-message -p -t "$ph_pane" "v#{s/$ctl/%/:@daneel_roles}$US#{s/$ctl/%/:@daneel_roles_told}" \; \
 		display-message -p -t "$ph_pane" "w#{pane_pid}$US#{s/$ctl/%/:@claude}$US#{s/$ctl/%/:@daneel_stop}$US#{s/$ctl/%/:@daneel_passed}" \; \
 		list-clients -F "c#{pane_id} #{client_readonly} #{client_activity}") || {
-		# killed at the limit: a second call would only wait as long again (a frozen server takes no unset either)
+		# killed at the limit: a second call would only wait as long again (a frozen server takes no unset either); a server slow past 2 s
+		# that answers later so keeps the prompt of before, which restart in place may then trust while this turn runs: rare, and accepted
 		[ $? = 137 ] && exit 0
 		ph_unread
 	}

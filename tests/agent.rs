@@ -7114,7 +7114,7 @@ fn prompt_hook_passes_a_held_sessions_prompt_typed_through_a_client() {
     std::thread::sleep(std::time::Duration::from_secs(6)); // sleep: the key must be over 10 s old; nothing to wait for
     let now = epoch();
     assert!(
-        after(p(act - 1), Some((now - 20).to_string())),
+        after(p(act - 1), Some(act.to_string())),
         "the turn ended long ago"
     );
     assert!(
@@ -7322,7 +7322,7 @@ exec sleep 600
 /// A prompt a hold refuses has no turn and no Stop, while the state hook (another hook of the same event, run beside this one) may already
 /// have set the pane busy, or set it after this one: the pane would stay busy (the audit of the hook's wiring, P2). The refusal leaves the
 /// state as it was (busy, ask or an odd word read: idle), at once and once more after the state hook could have written; not where a turn
-/// runs (the last prompt that passed has no record of its end and the pane is busy), not where that is not known (a prompt with no id), nor
+/// runs (the last prompt that passed has no record of its end and the pane is busy), whatever the prompt's id, nor
 /// once a newer prompt came. `@daneel_refused` is there while that second look is to come.
 #[test]
 fn prompt_hook_leaves_a_held_panes_state_as_it_was() {
@@ -7514,5 +7514,6 @@ fn prompt_hook_gives_up_on_a_frozen_server() {
         ),
         (Some(0), String::new())
     );
-    assert!(took < std::time::Duration::from_secs(6), "{took:?}");
+    // one read killed at its 2 s and nothing after it (a second call there made it 4 s: the re-audit of prompt-hold, 2)
+    assert!(took < std::time::Duration::from_millis(3500), "{took:?}");
 }
