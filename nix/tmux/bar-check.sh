@@ -1166,7 +1166,8 @@ for t in $TMUXES; do
   # a view's window that holds a pane of this machine too (a shell joined into it): drawn all the same, the agent of here and its ask with it
   here=$(ti split-window -d -P -F '#{pane_id}' -t main:4 /bin/sh); layout
   eq 9 lines || { echo "$t: a hidden machine's tab that holds a pane of here has no line: $(lines) lines" >&2; exit 1; }
-  redraw; await "the tab with a pane of here, shown" 5 on_screen five
+  # drawn: it has a line of the layout (a hidden one has none); in host-b's block, after this machine's tabs, so past the four lines shown
+  [ -n "$(ti show -wqv -t main:4 @daneel_gline)" ] || { echo "$t: the tab with a pane of here has no line of the layout" >&2; exit 1; }
   ti kill-pane -t "$here"; layout
   eq 8 lines || { echo "$t: the view hidden again took room: $(lines) lines" >&2; exit 1; }
   # the current tab is drawn all the same

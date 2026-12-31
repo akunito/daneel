@@ -112,7 +112,11 @@ let
   # or, where that says nothing, as the last pill before it. Empty in the form off, where no group is shown and none changes. Ids and numbers
   # only.
   giOf = w: "#{W:#{?#{==:#{window_id},${w}},#{@daneel_gi},}}";
-  sourceGi = giOf (var "S");
+  # a tab in a machine's block (its key `#m:HOST`, bar_layout MACHINE) is in no group: it leaves none
+  sourceGi = "#{W:#{?#{&&:#{==:#{window_id},${var "S"}},#{!:#{m:##m:*,#{@daneel_gkey}}}},#{@daneel_gi},}}";
+  # whether a window stands in a machine's block, and the block's name as drawn: a drop there is refused (daneel group drop), and said so
+  inMachine = w: "#{m:##m:*,#{W:#{?#{==:#{window_id},${w}},#{@daneel_gkey},}}}";
+  blockName = w: "#{W:#{?#{==:#{window_id},${w}},#{q/h:@daneel_gbname},}}";
   takenFrom = "#{s/^=//:DND_GT}";
   atName = "#{W:#{?#{&&:#{==:#{@daneel_gi},${var "GN"}},#{@daneel_gct}},=#{window_id},}}";
   atPill = n: "#{W:#{?#{==:#{window_index},${n}},#{?#{m:?*,#{@daneel_gi}},#{window_id},none},}}";
@@ -168,15 +172,15 @@ let
     # is read again as a format: its ordinal is an option anything on the server can set.
     ''if -F "#{&&:${var "GC"},#{!=:${var "GR"},${var "GG"}}}" { ${set "GG" (var "GR")} ; ${set "GO" "#{W:#{?#{&&:#{E:@daneel_chosen},#{!=:#{@daneel_gi},${giOf "#{s/^=//:DND_GR}"}}},x,}}"} }''
     (set "GH" "#{?${same (var "GT") "none"},${var "S"},${takenFrom}}")
-    (set "GW" "#{?${same (var "GT") "none"},leaves,#{?#{m:*@*,${var "GT"}},joins,}}")
+    (set "GW" "#{?${same (var "GT") "none"},leaves,#{?#{m:*@*,${var "GT"}},#{?${inMachine takenFrom},no,joins},}}")
   ];
   groupDrop = s: b: g: ''if -F "${var g}" { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_group_cmd} drop '${var s}' '${var b}' '${var g}' >/dev/null 2>&1 || :" }'';
   # q/h: a window with no group of its own would show the session's, as the bar's header does (bar.nix); only a window of a group is asked
-  groupSays = "release ${var "GW"} #{W:#{?#{==:#{window_id},${var "GH"}},#{q/h:@daneel_group},}}";
+  groupSays = "#{?${same (var "GW") "no"},release: ${blockName (var "GH")} is no group,release ${var "GW"} #{W:#{?#{==:#{window_id},${var "GH"}},#{q/h:@daneel_group},}}}";
   # only what a release there does (`zone`): a tab of another machine or of several panes is swapped, and nothing goes into itself
   # A chosen tab (GC: how many are chosen, set at the lift) speaks for the selection, by GR as the release does (dropChosen): a group's name or
   # end they all join; on the dragged tab's own place what it alone would do; else the place's group they all take, or the caret they move to.
-  joinsSays = "#{?${var "GO"},release: ${var "GC"} tabs join #{W:#{?#{==:#{window_id},#{s/^=//:DND_GR}},#{q/h:@daneel_group},}},release outside the bar cancels}";
+  joinsSays = "#{?${inMachine "#{s/^=//:DND_GR}"},release: ${blockName "#{s/^=//:DND_GR}"} is no group,#{?${var "GO"},release: ${var "GC"} tabs join #{W:#{?#{==:#{window_id},#{s/^=//:DND_GR}},#{q/h:@daneel_group},}},release outside the bar cancels}}";
   chosenSays = "#{?#{m:=*,${var "GR"}},${joinsSays},#{?${stays},#{?${var "GW"},${groupSays},release outside the bar cancels},#{?#{m:@*,${var "GR"}},${joinsSays},#{?${same (var "GR") "none"},release: ${var "GC"} tabs leave their groups,release moves ${var "GC"} tabs here}}}}";
   says = "#{?${pOn},esc cancels · the zone is chosen at release,#{?${var "A"},esc cancels#{?${isSource},,#{?#{||:${mirror},${var "Q"}}, · release in the middle swaps, · release in a zone drops}},#{?${var "T"},release outside the bar cancels,#{?${var "GC"},${chosenSays},#{?${var "GW"},${groupSays},release outside the bar cancels}}}}}";
   # By its option (@daneel_drag_says), never written out: a status line draws the hint in several places, and one with a % past 8191 bytes

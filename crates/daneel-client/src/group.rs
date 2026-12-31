@@ -1150,30 +1150,36 @@ pub fn fold_at(config: &Config, ordinal: &str, session: &str) -> Result<(), Erro
     Ok(())
 }
 
-/// The machine whose block the window stands in on the bar (bar_layout `MACHINE`, by its `@daneel_gkey`, the one source the layout writes),
-/// where it stands in one: a view tab of that machine in no group. A machine's block is no group: no fold in it, never a drop's or a
-/// `group set`'s target. Filtered by id: `-t` of a window that is gone answers with the current one (measured on 3.7b).
+/// The name drawn on the machine's block the window stands in on the bar (bar_layout MACHINE, by its `@daneel_gkey`, the one source the
+/// layout writes; the name its `@daneel_gbname`, the machine's alias), where it stands in one: a view tab of that machine in no group. A
+/// machine's block is no group: no fold in it, never a drop's or a `group set`'s target. Filtered by id: a window that is gone gives none.
 pub fn machine_block(config: &Config, window: &str) -> Option<String> {
     // it goes into a format: `@` and digits only
     if !number_after('@', window) {
         return None;
     }
     let filter = format!("#{{==:#{{window_id}},{window}}}");
-    let k = tmux(
+    let listed = tmux(
         config,
-        &["list-windows", "-a", "-f", &filter, "-F", "#{@daneel_gkey}"],
+        &[
+            "list-windows",
+            "-a",
+            "-f",
+            &filter,
+            "-F",
+            "#{@daneel_gkey}\u{1f}#{@daneel_gbname}",
+        ],
     )
     .ok()?;
-    let k = k.lines().next()?;
-    k.strip_prefix(crate::bar_layout::MACHINE)
-        .filter(|h| !h.is_empty())
-        .map(str::to_owned)
+    let (key, name) = listed.lines().next()?.split_once('\u{1f}')?;
+    let host = key.strip_prefix(crate::bar_layout::MACHINE)?;
+    (!host.is_empty()).then(|| if name.is_empty() { host } else { name }.to_owned())
 }
 
 /// The refusal of a drop on a machine's block.
-pub fn no_group_block(host: &str) -> Error {
+pub fn no_group_block(name: &str) -> Error {
     usage(&format!(
-        "{host}'s block holds its view tabs in no group, and is no group: drop it on a group's name, or use Put in group ▸"
+        "{name}'s block holds its view tabs in no group, and is no group: drop it on a group's name, or use Put in group ▸"
     ))
 }
 

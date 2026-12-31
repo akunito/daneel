@@ -80,7 +80,13 @@ pub struct Input<'a> {
     pub remote: &'a [Remote<'a>],
     /// The blocks that only other machines' sessions are in, in their order (crate::blocks): the width of each one's name, for the side column.
     pub blocks: &'a [u16],
+    /// The first of `blocks` that is a machine's (crate::blocks puts groups first). A group of here that is a machine's block (its name
+    /// starts with `MACHINE`) is drawn before it, after the groups only other machines hold: the panel's order.
+    pub machines_from: u16,
 }
+
+/// A machine's block key (`#m:HOST`, bar_layout writes it as a view tab's group): never a group's name (config.rs valid_group refuses `#`).
+pub const MACHINE: &str = "#m:";
 
 /// Where a remote session's pill went.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -338,43 +344,28 @@ impl Layout {
             );
         } else {
             self.pills_of(input, Some(None), &mut pen);
+            // this machine's groups, the groups only other machines hold, this session's machine blocks, the other machines' blocks
+            let machine = |s: &Self, g: u16| {
+                input.tabs[s.groups[usize::from(g)].first_tab as usize]
+                    .group
+                    .is_some_and(|n| n.starts_with(MACHINE))
+            };
+            let split = input.machines_from.min(input.blocks.len() as u16);
             for g in 0..self.groups.len() as u16 {
-                let name = input.tabs[self.groups[usize::from(g)].first_tab as usize].group;
-                let of = |r: &Remote| Some(*r) == name.map(Remote::Group);
-                if self.groups[usize::from(g)].folded {
-                    self.fold(input, g, &mut pen);
-                    // inside the folded entry, as the group's tabs are
-                } else {
-                    pen.folded = false;
-                    if input.form == Form::Header {
-                        self.push(Holds::Header { group: g }, true);
-                    }
-                    self.pills_of(input, Some(Some(g)), &mut pen);
-                    // after the block's last tab, on its line and the lines after it
-                    self.remote_of(input, of, Holds::Pills { group: Some(g) }, false, &mut pen);
+                if !machine(self, g) {
+                    self.group_block(input, g, &mut pen);
                 }
             }
-            for b in 0..input.blocks.len() as u16 {
-                if !input.remote.contains(&Remote::Block(b)) {
-                    continue;
+            for b in 0..split {
+                self.remote_block(input, b, &mut pen);
+            }
+            for g in 0..self.groups.len() as u16 {
+                if machine(self, g) {
+                    self.group_block(input, g, &mut pen);
                 }
-                pen.folded = false;
-                if input.form == Form::Header {
-                    self.push(Holds::RemoteHeader { block: b }, false);
-                }
-                let first = self.lines.len();
-                self.remote_of(
-                    input,
-                    |r| *r == Remote::Block(b),
-                    Holds::Remote { block: b },
-                    true,
-                    &mut pen,
-                );
-                if input.form == Form::Side
-                    && let Some(line) = self.lines.get_mut(first)
-                {
-                    line.side = SideName::Remote(b);
-                }
+            }
+            for b in split..input.blocks.len() as u16 {
+                self.remote_block(input, b, &mut pen);
             }
             self.cap_remote();
         }
@@ -383,6 +374,48 @@ impl Layout {
         }
         self.rows = self.rows_max.min(self.lines.len() as u16);
         self.show(input.top);
+    }
+
+    /// A group of this session: its tabs (or its folded entry), then its other machines' pills.
+    fn group_block(&mut self, input: &Input, g: u16, pen: &mut Pen) {
+        let name = input.tabs[self.groups[usize::from(g)].first_tab as usize].group;
+        let of = |r: &Remote| Some(*r) == name.map(Remote::Group);
+        if self.groups[usize::from(g)].folded {
+            self.fold(input, g, pen);
+            // inside the folded entry, as the group's tabs are
+        } else {
+            pen.folded = false;
+            if input.form == Form::Header {
+                self.push(Holds::Header { group: g }, true);
+            }
+            self.pills_of(input, Some(Some(g)), pen);
+            // after the block's last tab, on its line and the lines after it
+            self.remote_of(input, of, Holds::Pills { group: Some(g) }, false, pen);
+        }
+    }
+
+    /// A block only other machines' sessions are in.
+    fn remote_block(&mut self, input: &Input, b: u16, pen: &mut Pen) {
+        if !input.remote.contains(&Remote::Block(b)) {
+            return;
+        }
+        pen.folded = false;
+        if input.form == Form::Header {
+            self.push(Holds::RemoteHeader { block: b }, false);
+        }
+        let first = self.lines.len();
+        self.remote_of(
+            input,
+            |r| *r == Remote::Block(b),
+            Holds::Remote { block: b },
+            true,
+            pen,
+        );
+        if input.form == Form::Side
+            && let Some(line) = self.lines.get_mut(first)
+        {
+            line.side = SideName::Remote(b);
+        }
     }
 
     /// The windows with their group, and the groups in the order of their first tab.
@@ -725,6 +758,7 @@ mod tests {
             groups,
             remote: &[],
             blocks: &[],
+            machines_from: 0,
         }
     }
 

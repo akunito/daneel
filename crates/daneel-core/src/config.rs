@@ -1484,7 +1484,7 @@ pub fn valid_group(name: &str) -> bool {
 
 /// What draws nothing or turns the text around: every format character (Unicode's Cf), the line and paragraph separators, the blank letters
 /// and the combining grapheme joiner; and U+FFFD, which is what a byte that is not UTF-8 reads as. Variation selectors stay: emoji have them.
-fn unseen(c: char) -> bool {
+pub fn unseen(c: char) -> bool {
     matches!(
         c,
         '\u{AD}'

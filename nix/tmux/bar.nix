@@ -116,7 +116,8 @@ let
   nameCurrent = "#{window_index} ${cell "@daneel_gshown_c"}";
   # the machine, before that: 8 columns of it whatever it is called
   machine = styled: let s = x: if styled == null then "" else x; in
-    "#{?#{&&:#{@daneel_host},#{!:#{@daneel_gnochip}}},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{p/8/:#{=/#{?#{e|<|:8,#{w:${hostLabel}}},7,8}/…:${hostLabel}}}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";
+    # the chip's second lookup only on a view tab: a tab of here pays one, as before (checks.tmux-bar's bound on the worst form at 60 tabs)
+    "#{?#{@daneel_host},#{?#{@daneel_gnochip},,${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{p/8/:#{=/#{?#{e|<|:8,#{w:${hostLabel}}},7,8}/…:${hostLabel}}}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} },}";
 
   # The mark from one evaluation of the state, by a chain of anchored s/// (≈ 4 µs a rule; m/r and (.*) captures cost far more), and the
   # name's colour and weight from one more: four evaluations a tab were ≈ 120 µs of it (D3 frame cost). A state is whatever another
@@ -391,7 +392,7 @@ let
   # q/h as the header's: a name is drawn, and `#[range=user|g0';x;']` in one drew a range of its own (measured on 3.8a). With it a # counts
   # twice for `p`; a group's name has none (group.rs refuses it).
   sideName = colour:
-    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:#{q/h:@daneel_gbname}}},#{=/7/…:#{q/h:@daneel_gbname}},#{q/h:@daneel_gbname}}}";
+    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}}},#{=/7/…:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}},#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}}}";
   side = "#{?#{@daneel_gfirst},${sideName "#{E:@daneel_gcolour}"},#{?#{&&:#{m:?*,#{@daneel_gi}},#{==:#{@daneel_gline},#{@daneel_bar_top}}},${sideName dim},${sideShort}}}";
   leftmost = "#{==:#{@daneel_gcol},#{e|+|:#{@daneel_gside},1}}";
   # what stands before a pill; `blank`: the drag's caret may stand there
@@ -400,8 +401,8 @@ let
     let one = o: style: sign: "#{?#{@daneel_${o}}, ${style}${sign}#{@daneel_${o}}#[fg=default]#[bg=default]#[nobold],}";
     in one "gca" "#[fg=${ground}]#[bg=${asks}]#[bold]" "!" + one "gce" "#[fg=${error}]" "✗" + one "gcd" "#[fg=${done}]" "✓" + one "gcw" "#[fg=${working}]" "⧗";
   # a group's header line (column 0), or its folded entry, a pill-wide one
-  header = "${onGround}${wholeLine} ${groupRange}#[fg=#{E:@daneel_gcolour}]#[bold]▾ #{q/h:@daneel_gbname}#[nobold]#[fg=${dim}] #{@daneel_gct}#[fg=default]${counts}#[norange]";
-  entryName = "#{?#{@daneel_gm},#{=/#{@daneel_gm}/…:#{q/h:@daneel_gbname}},#{q/h:@daneel_gbname}}";
+  header = "${onGround}${wholeLine} ${groupRange}#[fg=#{E:@daneel_gcolour}]#[bold]▾ #{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}#[nobold]#[fg=${dim}] #{@daneel_gct}#[fg=default]${counts}#[norange]";
+  entryName = "#{?#{@daneel_gm},#{=/#{@daneel_gm}/…:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}},#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}}";
   entry = "#[bg=default]#{?#{==:#{@daneel_ghc},#{e|+|:#{@daneel_gside},1}}, ${sideBlank}, }"
     + "${groupRange}#[fg=${pill}]${lcap}#[bg=${picPaper pill}]#[fg=#{E:@daneel_gcolour}]▸ ${entryName}#[fg=${text}] #{@daneel_gct}"
     + lib.replaceStrings [ "#[bg=default]" "#[fg=default]" ] [ "#[bg=${picPaper pill}]" "#[fg=${text}]" ] counts
@@ -1108,7 +1109,7 @@ let
     ++ map (k: undoKeys.back { } "root:${k}") hover.moveKeys ++ hover.undo
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") (backOf barKept) undoKeys.asked ]
-    ++ traces ++ unseen ++ unwclaude ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "gpill_r" "gpill_c" "gpill_dr" "gpill_dc" "tab_rest" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+    ++ traces ++ unseen ++ unwclaude ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "mblocks" "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "gpill_r" "gpill_c" "gpill_dr" "gpill_dc" "tab_rest" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of

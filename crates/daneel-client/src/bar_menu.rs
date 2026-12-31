@@ -162,14 +162,25 @@ pub fn is_machine_block(config: &Config, session: &str, on: &str) -> bool {
     let Some(n) = on.strip_prefix('g').and_then(|n| n.parse::<u32>().ok()) else {
         return false;
     };
-    read(config, session)
-        .ok()
-        .and_then(|tabs| {
-            tabs.iter()
-                .find(|t| t.gi == Some(n))
-                .map(|t| format!("@{}", t.id))
-        })
-        .is_some_and(|w| group::machine_block(config, &w).is_some())
+    // one call: the block's key on a tab of it (the ordinal into the format as a number only)
+    let filter = format!("#{{==:#{{@daneel_gi}},{n}}}");
+    tmux(
+        config,
+        &[
+            "list-windows",
+            "-t",
+            session,
+            "-f",
+            &filter,
+            "-F",
+            "#{@daneel_gkey}",
+        ],
+    )
+    .is_ok_and(|k| {
+        k.lines()
+            .next()
+            .is_some_and(|k| k.starts_with(crate::bar_layout::MACHINE))
+    })
 }
 
 /// The group that the menu is of: its name was clicked, and the menu acts on it alone.

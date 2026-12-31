@@ -430,6 +430,7 @@ mod tests {
             groups: &groups,
             remote: &[],
             blocks: &[],
+            machines_from: 0,
         })
     }
 
@@ -465,6 +466,7 @@ mod tests {
             groups: &groups,
             remote: &remote,
             blocks: &[3, 6],
+            machines_from: 1,
         });
         let far = Far {
             slots: &[2, 5, 0, 0],

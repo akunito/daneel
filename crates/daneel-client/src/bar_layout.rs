@@ -87,9 +87,9 @@ const W_PLATE: usize = 16;
 const W_KEY: usize = 17;
 const W_NAME: usize = 18;
 const W_NOCHIP: usize = 19;
-/// A machine's block key (`#m:HOST`): a view tab of another machine in no group stands in it, with that machine's remote pills in no group,
-/// as crate::blocks orders them. Never a group's name (the name rule refuses `#`): not saved, not renamed, not a target of `group set`.
-pub(crate) const MACHINE: &str = "#m:";
+/// A view tab of another machine in no group stands in that machine's block (its key `MACHINE`), with that machine's remote pills in no
+/// group, drawn after the groups only other machines hold (grid `machines_from`). Not saved, renamed, folded or a target of `group set`.
+pub(crate) use crate::grid::MACHINE;
 
 const SESSION_OPTIONS: [&str; 48] = [
     "@daneel_glines",
@@ -815,6 +815,7 @@ fn plan_sized(
             groups: &groups,
             remote: &far.input,
             blocks: &far.widths,
+            machines_from: far.machines_from,
         });
         // a group's other machines' sessions are counted with its tabs (a header's and a folded entry's counts, and the entry's width)
         if !far.records.is_empty() {
@@ -844,6 +845,15 @@ fn plan_sized(
             layout.show(grid::follow_top(layout.top, line, lines, read.rows_max));
         }
 
+        // each block's key, name and chip rule, once a block (DANEEL_ALIASES is read for a machine's)
+        let named: Vec<(&str, &str, bool)> = layout
+            .groups
+            .iter()
+            .map(|b| {
+                let key = tabs[b.first_tab as usize].group.unwrap_or("");
+                (key, shown_name(read.aliases, key), no_chip(&read, key))
+            })
+            .collect();
         let mut want: Vec<[String; WINDOW_OPTIONS.len()]> = vec![Default::default(); mine.len()];
         for (n, (w, want)) in layout.windows.iter().zip(&mut want).enumerate() {
             want[W_LINE] = number(w.line);
@@ -861,10 +871,14 @@ fn plan_sized(
             if let Some(g) = w.group {
                 want[W_GI] = number(g);
                 let block = &layout.groups[usize::from(g)];
-                let key = tabs[block.first_tab as usize].group.unwrap_or("");
-                want[W_KEY] = key.to_owned();
-                want[W_NAME] = shown_name(read.aliases, key).to_owned();
-                want[W_NOCHIP] = flag(no_chip(&read, key));
+                // only a machine's block: a group is named by its @daneel_group (bar.nix falls back to it), and three options more on
+                // every grouped window made every lookup of a redraw dearer (checks.tmux-bar, the worst form at 60 tabs: 6.17 -> 6.43)
+                let (key, name, nochip) = named[usize::from(g)];
+                if key.starts_with(MACHINE) {
+                    want[W_KEY] = key.to_owned();
+                    want[W_NAME] = name.to_owned();
+                    want[W_NOCHIP] = flag(nochip);
+                }
                 if block.first_tab as usize == n {
                     let c = block.counts;
                     want[W_CT] = number(block.tabs);
@@ -1219,6 +1233,8 @@ struct Far<'a> {
     records: Vec<&'a crate::remote::Record<'a>>,
     input: Vec<Remote<'a>>,
     widths: Vec<u16>,
+    /// The first of `widths`' blocks that is a machine's (grid `machines_from`).
+    machines_from: u16,
     /// Each block's name as its line shows it: a group's, or its machine's alias.
     names: Vec<&'a str>,
     /// The colour slot of each record (its group's, the server's colours: `group::slots`; 0: in no group) and of each block (0: a machine's).
@@ -1261,6 +1277,7 @@ impl<'a> Far<'a> {
             widths: Vec::new(),
             names: Vec::new(),
             slots: Vec::new(),
+            machines_from: 0,
             blocks: Vec::new(),
         };
         if read.rpaint.is_none() {
@@ -1303,6 +1320,10 @@ impl<'a> Far<'a> {
             blocks(None, &local, &held)
         };
         let rest = &order[local.len().min(order.len())..];
+        far.machines_from = rest
+            .iter()
+            .position(|b| matches!(b, B::Machine(_)))
+            .unwrap_or(rest.len()) as u16;
         // the form off has no groups: no colour either
         let slot = |g: Option<&str>| g.filter(|_| read.form != Form::Off).map_or(0, slot_of);
         for b in rest {
@@ -3247,12 +3268,11 @@ mod tests {
         assert_eq!(value(&w, "@3", "@daneel_gbname"), "desk-a", "its alias");
         assert_eq!(value(&w, "@4", "@daneel_gkey"), "#m:host-b");
         assert_eq!(value(&w, "@4", "@daneel_gbname"), "host-b");
-        assert_eq!(
-            value(&w, "@5", "@daneel_gkey"),
-            "web",
-            "a view tab in a group stays in it"
-        );
-        assert_eq!(value(&w, "@5", "@daneel_gbname"), "web");
+        // a view tab in a group stays in it: a group has no key or name of its own (bar.nix draws its @daneel_group)
+        assert_eq!(value(&w, "@5", "@daneel_gkey"), "", "{w:?}");
+        assert_eq!(value(&w, "@5", "@daneel_gbname"), "");
+        assert!(!value(&w, "@5", "@daneel_gi").is_empty());
+        assert_ne!(value(&w, "@5", "@daneel_gi"), value(&w, "@3", "@daneel_gi"));
         let (a, b) = (
             value(&w, "@3", "@daneel_gslot"),
             value(&w, "@4", "@daneel_gslot"),
@@ -3278,7 +3298,11 @@ mod tests {
         let base = read(120, ("side", ""), &named, &[("@4", "host", "host-b")]);
         let out = remoted(&base, NOW + 30, "", TWO, &[(4, "host-b/100-200/7")], "");
         let w = written(&options_of(&plan_at(&out, NONCE, &Looks::default(), NOW)));
-        assert_eq!(value(&w, "@6", "@daneel_gkey"), "host-b");
+        assert_eq!(
+            value(&w, "@6", "@daneel_gkey"),
+            "",
+            "a group: no key, its name is its group"
+        );
         assert_eq!(value(&w, "@4", "@daneel_gkey"), "#m:host-b");
         assert_ne!(
             value(&w, "@6", "@daneel_gi"),
@@ -3297,6 +3321,45 @@ mod tests {
         for id in ["@0", "@1", "@2"] {
             assert_eq!(value(&w, id, "@daneel_gkey"), "", "{id}");
         }
+    }
+
+    /// A machine's block of view tabs stands where crate::blocks puts a machine's: after this machine's groups and the groups only other
+    /// machines hold, whatever its first tab's index (audit: it stood among this machine's groups by its first tab). Negative: with the grid
+    /// drawing groups by first tab alone, host-a's block was on the line after `web`, before `ops`.
+    #[test]
+    fn a_machine_block_comes_after_the_groups_only_other_machines_hold() {
+        let windows = [
+            (0, 0, true, "", ""),
+            (1, 1, false, "", "web"),
+            (2, 2, false, "", ""),
+            (3, 3, false, "", "ops"),
+        ];
+        let base = read(120, ("side", ""), &windows, &[("@2", "host", "host-a")]);
+        let infra = "␞0␟host-b␟100-200␟7␟infra␟0";
+        let out = remoted(&base, NOW + 30, "", infra, &[], "");
+        let plan = plan_at(&out, NONCE, &Looks::default(), NOW);
+        let w = written(&options_of(&plan));
+        let line = |id: &str| {
+            value(&w, id, "@daneel_gline")
+                .parse::<u16>()
+                .expect("a line")
+        };
+        assert!(line("@3") > line("@1"), "{w:?}");
+        assert!(line("@2") > line("@3"), "host-a's block after ops: {w:?}");
+        let env = env_of(&plan);
+        let infra_at = env
+            .iter()
+            .find(|(_, v)| v.contains("▾ infra"))
+            .and_then(|((_, k), _)| {
+                k.trim_start_matches(|c: char| !c.is_ascii_digit())
+                    .parse::<u16>()
+                    .ok()
+            })
+            .expect("infra's block");
+        assert!(
+            line("@2") > infra_at,
+            "host-a's block after infra ({infra_at}): {w:?}"
+        );
     }
 
     /// One pill a session: none where the view tab of that session is in this one (its `@daneel_target`); the one beside it stays.

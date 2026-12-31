@@ -195,6 +195,32 @@ fn view_tabs_in_no_group_stand_in_their_machines_block() {
     assert!(told.contains("host-a's block"), "{told}");
     let groups = d.here.ok(&["list-windows", "-F", "#{@daneel_group}"]);
     assert!(groups.lines().all(str::is_empty), "{groups}");
+    // a tab of here dragged over its name: the hint says it is no group, the release is refused with words, nothing joins it
+    let (fx, fy) = d.at("1 one");
+    let (tx, ty) = d.at("▾ host-a");
+    std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click, and has no option for it
+    d.out
+        .press_when("lab:0", READY, &["-l", &format!("\x1b[<0;{fx};{fy}M")]);
+    d.out.press_when(
+        "lab:0",
+        READY,
+        &["-l", &format!("\x1b[<32;{};{fy}M", fx + 3)],
+    );
+    d.out.press_when(
+        "lab:0",
+        "cancels",
+        &["-l", &format!("\x1b[<32;{};{ty}M", tx + 2)],
+    );
+    let hint = d.out.wait(&SEE, |t| t.contains("is no group"));
+    assert!(hint.contains("release: host-a is no group"), "{hint}");
+    d.out.press_when(
+        "lab:0",
+        "is no group",
+        &["-l", &format!("\x1b[<0;{};{ty}m", tx + 2)],
+    );
+    d.out.wait(&SEE, |t| t.contains("host-a's block holds"));
+    let groups = d.here.ok(&["list-windows", "-F", "#{@daneel_group}"]);
+    assert!(groups.lines().all(str::is_empty), "{groups}");
     // a fold of it does nothing
     let gi = d
         .here

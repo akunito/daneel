@@ -571,15 +571,24 @@ fn hooks_of(heard: Option<&Value>, name: &str, fresh: Duration) -> Hooks {
             Some("in_front" | "wrapper" | "not_said" | "not_in_front") => said += 1,
             Some("no_state") => {
                 silent += 1;
-                // another machine's text: no control character, 32 characters at most, three names (`…` past them)
-                let c: String = p
+                // another machine's text: no control or invisible character (config::unseen, the group name's rule), 32 columns at
+                // most, three names (`…` past them)
+                let (mut c, mut cols, mut buf) = (String::new(), 0, [0u8; 4]);
+                for ch in p
                     .get("command")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .chars()
-                    .filter(|c| !c.is_control())
-                    .take(32)
-                    .collect();
+                {
+                    if ch.is_control() || daneel_core::config::unseen(ch) {
+                        continue;
+                    }
+                    cols += daneel_term::columns(ch.encode_utf8(&mut buf));
+                    if cols > 32 {
+                        break;
+                    }
+                    c.push(ch);
+                }
                 if !c.is_empty() && !programs.contains(&c) {
                     if programs.len() < 3 {
                         programs.push(c);
@@ -981,19 +990,20 @@ mod tests {
             Hooks::None(1, v(&["claude"]))
         );
         assert_eq!(of(true, &[said.clone(), said.clone()]), Hooks::All(1));
-        // another machine's names: no control character, 32 characters, three and `…`
+        // another machine's names: no control or invisible character (U+202E turns the text around), 32 columns (a wide one is two),
+        // three and `…`
         assert_eq!(
             of(
                 true,
                 &[
-                    silent(2, "a\\u001b]52;c;x\\u0007"),
-                    silent(3, &"b".repeat(40)),
+                    silent(2, "a\\u001b]52;c;x\\u0007\\u202e"),
+                    silent(3, &"日".repeat(20)),
                     silent(4, "c"),
                     silent(5, "d"),
                     silent(6, "e")
                 ]
             ),
-            Hooks::None(5, v(&["a]52;c;x", &"b".repeat(32), "c", "…"]))
+            Hooks::None(5, v(&["a]52;c;x", &"日".repeat(16), "c", "…"]))
         );
         assert_eq!(
             of(
