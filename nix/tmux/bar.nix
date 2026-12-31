@@ -989,9 +989,9 @@ let
     # this text draws a machine's block by @daneel_gbname: the layout makes one only where it reads this (bar_layout MACHINE)
     ''set -g @daneel_mblocks 1''
     # A block's name: a machine's by @daneel_gbname (only its tabs have it), a group's by @daneel_group. Behind #{E:} because a #{?} written
-    # where the name stands is scanned whole on every tab, drawn or not: three of them in a side name were 1 % of a redraw (checks.tmux-bar,
-    # 30 and 60 tabs: 8.106 and 6.250; the choice once around the name 8.089 and 6.215; @daneel_group alone 7.955 and 6.191; this way 8.023 and
-    # 6.182, measured 31 Dec).
+    # where the name stands is scanned whole on every tab, drawn or not: nine of them (two side names, the head) were 1 % of a redraw
+    # (checks.tmux-bar, instructions a redraw over tmux's own, 30 tabs and the worst form at 60: 8.106 and 6.250; the choice once around the
+    # name 8.089 and 6.215; @daneel_group alone 7.955 and 6.191; this way 8.023 and 6.182; 3.8a, 2026-12-31, a laptop).
     ''set -g @daneel_bname "${bname}"''
     ''set -g @daneel_tab "${tab (look (picPaper pill))}"''
     ''set -g @daneel_tab_picked "${tab picked}"''
