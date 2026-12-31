@@ -55,7 +55,7 @@ let
   mouseLine = e "+" "#{@daneel_bar_top}" "#{mouse_status_line}";
   # (a loop's tree has the key's mouse too: format.c format_create_add_item)
   isL = "#{&&:#{==:#{@daneel_gline},${mouseLine}},${leftmost}}";
-  groupW = "#{W:#{?${isL},#{w:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}},}}";
+  groupW = "#{W:#{?${isL},#{w:#{E:@daneel_bname}},}}";
   groupCut = "#{e|<|:8,#{?${groupW},${groupW},0}}";
   # A folded entry (bar.nix entry, cut at @daneel_gm) is drawn by its group's first tab, which has @daneel_ghl and @daneel_ghc (0: a header,
   # never cut).
@@ -94,7 +94,7 @@ let
   # a remote pill's hover text: " NAME " (its machine chip is left out, as a view tab's is)
   remote = lib.concatStringsSep " ; " ([ (unset "G") ] ++ span rCol (e "-" (e "+" rW "2") c));
   # an entry's: " ▸ NAME TABS "
-  entry = lib.concatStringsSep " ; " ([ (set "G" "2") ] ++ span (ofG "#{@daneel_ghc}") (e "-" (e "+" (ofG (e "+" "#{w:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}}" "#{w:@daneel_gct}")) "5") c));
+  entry = lib.concatStringsSep " ; " ([ (set "G" "2") ] ++ span (ofG "#{@daneel_ghc}") (e "-" (e "+" (ofG (e "+" "#{w:#{E:@daneel_bname}}" "#{w:@daneel_gct}")) "5") c));
   # A side name: "▾ NAME " over the side column, the blank after it and the leftmost pill, and m cells more to the right.
   side = lib.concatStringsSep " ; " [
     (set "G" "1")
@@ -134,7 +134,7 @@ let
   # undo took that away too; checks.tmux-bar keeps the rename's in place with the hover on.
   hookLines = map (h: "set-hook -g '${h}[17]' '${reset}'") hooks
     ++ [ "set-hook -g 'session-window-changed[17]' 'if -F \"#{!=:${v "KEY"},#{window_id}}\" { ${reset} }'" ];
-  gName = n: "#{p/${n}/:#{?#{e|<|:${n},#{w:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}}},#{=/#{e|-|:${n},1}/…:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}},#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}}}";
+  gName = n: "#{p/${n}/:#{?#{e|<|:${n},#{w:#{E:@daneel_bname}}},#{=/#{e|-|:${n},1}/…:#{E:@daneel_bname}},#{E:@daneel_bname}}}";
   # a pill of the hovered line of the hovering client, as bar.nix draws one (tabs: drawn), but the hovered, covered and leftmost ones
   covered = "#{&&:#{&&:#{==:#{client_name},${v "C"}},#{==:#{@daneel_gline},${v "LINE"}}},#{&&:#{e|>=|:#{@daneel_gcol},${v "F"}},#{e|<|:#{@daneel_gcol},${v "T"}}}}";
   around = pre: body: "${pre}#[range=window|#{window_index}]#[push-default]${body}#[pop-default]#[norange]";
@@ -144,7 +144,7 @@ let
   coveredE = "#{&&:#{&&:#{==:#{client_name},${v "C"}},#{==:#{@daneel_ghl},${v "LINE"}}},#{&&:#{e|>=|:#{@daneel_ghc},${v "F"}},#{e|<|:#{@daneel_ghc},${v "T"}}}}";
   leftE = "#{==:#{@daneel_ghc},${side1}}";
   lead = "#[bg=default]#{?${leftE}, ${sideBlank}, }";
-  entryText = " ▸ #{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}} #{@daneel_gct} ";
+  entryText = " ▸ #{E:@daneel_bname} #{@daneel_gct} ";
   head = "#{?${coveredE},#{?#{==:g#{@daneel_gi}:e:#{@daneel_ghl},${v "KEY"}},${lead}${groupRange}#[fg=${text}]#[bg=${panel}]"
     + "#{p/${v "S"}/:#{?#{e|<|:${v "S"},#{w:${entryText}}},#{=/#{e|-|:${v "S"},1}/…:${entryText}},${entryText}}}#[norange]#[fg=default]#[bg=default],"
     + "#{?${leftE},${lead},}},#{E:@daneel_ghead}}";

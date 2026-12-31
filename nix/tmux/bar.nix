@@ -391,8 +391,9 @@ let
   # above it, else blank. A name has 8 columns at most: `=/7/…` draws 8 (measured).
   # q/h as the header's: a name is drawn, and `#[range=user|g0';x;']` in one drew a range of its own (measured on 3.8a). With it a # counts
   # twice for `p`; a group's name has none (group.rs refuses it).
+  bname = "#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}";
   sideName = colour:
-    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}}},#{=/7/…:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}},#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}}}";
+    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:#{E:@daneel_bname}}},#{=/7/…:#{E:@daneel_bname}},#{E:@daneel_bname}}}";
   side = "#{?#{@daneel_gfirst},${sideName "#{E:@daneel_gcolour}"},#{?#{&&:#{m:?*,#{@daneel_gi}},#{==:#{@daneel_gline},#{@daneel_bar_top}}},${sideName dim},${sideShort}}}";
   leftmost = "#{==:#{@daneel_gcol},#{e|+|:#{@daneel_gside},1}}";
   # what stands before a pill; `blank`: the drag's caret may stand there
@@ -401,8 +402,8 @@ let
     let one = o: style: sign: "#{?#{@daneel_${o}}, ${style}${sign}#{@daneel_${o}}#[fg=default]#[bg=default]#[nobold],}";
     in one "gca" "#[fg=${ground}]#[bg=${asks}]#[bold]" "!" + one "gce" "#[fg=${error}]" "✗" + one "gcd" "#[fg=${done}]" "✓" + one "gcw" "#[fg=${working}]" "⧗";
   # a group's header line (column 0), or its folded entry, a pill-wide one
-  header = "${onGround}${wholeLine} ${groupRange}#[fg=#{E:@daneel_gcolour}]#[bold]▾ #{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}#[nobold]#[fg=${dim}] #{@daneel_gct}#[fg=default]${counts}#[norange]";
-  entryName = "#{?#{@daneel_gm},#{=/#{@daneel_gm}/…:#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}},#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}}";
+  header = "${onGround}${wholeLine} ${groupRange}#[fg=#{E:@daneel_gcolour}]#[bold]▾ #{E:@daneel_bname}#[nobold]#[fg=${dim}] #{@daneel_gct}#[fg=default]${counts}#[norange]";
+  entryName = "#{?#{@daneel_gm},#{=/#{@daneel_gm}/…:#{E:@daneel_bname}},#{E:@daneel_bname}}";
   entry = "#[bg=default]#{?#{==:#{@daneel_ghc},#{e|+|:#{@daneel_gside},1}}, ${sideBlank}, }"
     + "${groupRange}#[fg=${pill}]${lcap}#[bg=${picPaper pill}]#[fg=#{E:@daneel_gcolour}]▸ ${entryName}#[fg=${text}] #{@daneel_gct}"
     + lib.replaceStrings [ "#[bg=default]" "#[fg=default]" ] [ "#[bg=${picPaper pill}]" "#[fg=${text}]" ] counts
@@ -987,6 +988,11 @@ let
     ''set -g @daneel_barmenu_cmd "${program} bar-menu"''
     # this text draws a machine's block by @daneel_gbname: the layout makes one only where it reads this (bar_layout MACHINE)
     ''set -g @daneel_mblocks 1''
+    # A block's name: a machine's by @daneel_gbname (only its tabs have it), a group's by @daneel_group. Behind #{E:} because a #{?} written
+    # where the name stands is scanned whole on every tab, drawn or not: three of them in a side name were 1 % of a redraw (checks.tmux-bar,
+    # 30 and 60 tabs: 8.106 and 6.250; the choice once around the name 8.089 and 6.215; @daneel_group alone 7.955 and 6.191; this way 8.023 and
+    # 6.182, measured 31 Dec).
+    ''set -g @daneel_bname "${bname}"''
     ''set -g @daneel_tab "${tab (look (picPaper pill))}"''
     ''set -g @daneel_tab_picked "${tab picked}"''
     ''set -g @daneel_tab_picked_current "${tab pickedCurrent}"''
@@ -1109,7 +1115,7 @@ let
     ++ map (k: undoKeys.back { } "root:${k}") hover.moveKeys ++ hover.undo
     # an older Daneel's press there (menu, above)
     ++ [ (undoKeys.back { } "root:MouseDown3StatusDefault") (backOf barKept) undoKeys.asked ]
-    ++ traces ++ unseen ++ unwclaude ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "mblocks" "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "gpill_r" "gpill_c" "gpill_dr" "gpill_dc" "tab_rest" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+    ++ traces ++ unseen ++ unwclaude ++ outgrown ++ unrelayout ++ [ "set-hook -gu 'session-window-changed[11]'" "set-hook -gu 'client-detached[16]'" ] ++ map (o: "set -gu @daneel_${o}") ([ "mblocks" "bname" "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "gpill_r" "gpill_c" "gpill_dr" "gpill_dc" "tab_rest" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" "rpaint" "open_cmd" "menu_cmd" "khint" "kstrip" "kstrip_cols" ] ++ markNames) ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # What draws the bar, each where it is still Daneel's: a configuration's own lines may have set it again before these. In the kept part of
