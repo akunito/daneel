@@ -125,14 +125,30 @@ fn view_tabs_in_no_group_stand_in_their_machines_block() {
     // its name's right click: what the bar's own menu gives (`daneel menu bar`: its menu, or with no service the message that says so, which
     // own::tell shows with display-message where no service takes a toast): the lines it changes on the screen, the same
     let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
-    let before = d.out.ok(&SEE);
+    // the screen without the clock at the end of its last line: a minute that turns between two captures is no change (seen in 1 of 20 rounds)
+    let clockless = |t: &str| -> String {
+        t.lines()
+            .map(|l| {
+                let l = l.trim_end();
+                let b = l.as_bytes();
+                let clock = b.len() >= 5
+                    && b[b.len() - 3] == b':'
+                    && [1, 2, 4, 5]
+                        .iter()
+                        .all(|&k| b[b.len() - k].is_ascii_digit());
+                if clock { &l[..l.len() - 5] } else { l }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let before = clockless(&d.out.ok(&SEE));
     let given = || {
         daneel_lab::until(
             "the bar's menu or its message",
             std::time::Duration::from_secs(20),
             std::time::Duration::from_millis(20),
             || {
-                let now = d.out.ok(&SEE);
+                let now = clockless(&d.out.ok(&SEE));
                 let new: Vec<&str> = now
                     .lines()
                     .filter(|l| !before.lines().any(|b| b == *l))
@@ -147,7 +163,7 @@ fn view_tabs_in_no_group_stand_in_their_machines_block() {
     };
     // with no service it is a message (display-message, tmux's display-time): it ends by itself, and the screen is as before
     let away = || {
-        d.out.wait(&SEE, |t| t == before);
+        d.out.wait(&SEE, |t| clockless(t) == before);
     };
     d.here.ok(&[
         "run-shell",

@@ -1966,7 +1966,7 @@ fn doctor_says_whether_each_machines_hooks_report() {
     );
     assert!(
         t.contains(
-            "warn  host-a: hooks: 1 of its 2 agents say a state; the other 1 (claude) have none yet"
+            "warn  host-a: hooks: 1 of its 2 agents say a state; the other 1 (claude) has none yet"
         ),
         "{t}"
     );
