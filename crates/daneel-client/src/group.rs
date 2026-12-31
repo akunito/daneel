@@ -690,7 +690,10 @@ fn regroup(
         To::Of(other) => {
             // the group may be gone since the release; a machine's block is no group, said
             let Some(name) = groups.get(other) else {
+                let tabs: Vec<&str> = given.iter().map(|(t, _)| t.as_str()).collect();
                 return match machine_block(config, other) {
+                    // a tab that stands in that block already stays
+                    Some(_) if in_block_of(config, other, &tabs) => Ok(()),
                     Some(host) => Err(no_group_block(&host)),
                     None => Ok(()),
                 };
@@ -921,9 +924,19 @@ pub fn drop_chosen(
             Dropped::Join(other, _) => Some(other),
             Dropped::Leave => None,
         })
-        .and_then(|other| machine_block(config, other))
+        .and_then(|other| machine_block(config, other).map(|h| (other, h)))
     {
-        let why = no_group_block(&host);
+        // the chosen tabs (the dragged one alone where it is not chosen) that all stand in that block already: they stay, nothing said
+        let chosen = crate::select::chosen(client, session).unwrap_or_default();
+        let picked: Vec<&str> = if chosen.iter().any(|c| c == source) {
+            chosen.iter().map(String::as_str).collect()
+        } else {
+            vec![source]
+        };
+        if in_block_of(config, host.0, &picked) {
+            return Ok(());
+        }
+        let why = no_group_block(&host.1);
         crate::own::tell(
             config,
             client,
@@ -1174,6 +1187,35 @@ pub fn machine_block(config: &Config, window: &str) -> Option<String> {
     let (key, name) = listed.lines().next()?.split_once('\u{1f}')?;
     let host = key.strip_prefix(crate::bar_layout::MACHINE)?;
     (!host.is_empty()).then(|| if name.is_empty() { host } else { name }.to_owned())
+}
+
+/// Whether `on` stands in a machine's block and every one of `windows` in the same (`@daneel_gkey`, the layout's): a drop of them on its
+/// name changes no group, and is no refusal. One call for all.
+pub fn in_block_of(config: &Config, on: &str, windows: &[&str]) -> bool {
+    let Ok(listed) = tmux(
+        config,
+        &[
+            "list-windows",
+            "-a",
+            "-F",
+            "#{window_id}\u{1f}#{@daneel_gkey}",
+        ],
+    ) else {
+        return false;
+    };
+    let key = |w: &str| {
+        listed.lines().find_map(|l| {
+            l.split_once('\u{1f}')
+                .filter(|(id, _)| *id == w)
+                .map(|(_, k)| k)
+        })
+    };
+    match key(on) {
+        Some(k) if k.starts_with(crate::bar_layout::MACHINE) => {
+            windows.iter().all(|w| key(w) == Some(k))
+        }
+        _ => false,
+    }
 }
 
 /// The refusal of a drop on a machine's block.

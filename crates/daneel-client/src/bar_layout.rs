@@ -577,12 +577,16 @@ fn drop_zones(layout: &Layout, tabs: &[Tab], form: Form) -> String {
             grid::Holds::Header { group } => Some(group),
             grid::Holds::Pills { group } => group,
         };
-        let _ = match group {
-            Some(g) => {
-                let first = layout.groups[usize::from(g)].first_tab;
-                write!(out, "{n}=@{} ", tabs[first as usize].id)
+        let first = group.map(|g| &tabs[layout.groups[usize::from(g)].first_tab as usize]);
+        let _ = match first {
+            // a machine's block's pills are of no group (drag.nix atPill); its header line is its name
+            Some(t)
+                if matches!(line.holds, grid::Holds::Header { .. })
+                    || !t.group.is_some_and(|k| k.starts_with(MACHINE)) =>
+            {
+                write!(out, "{n}=@{} ", t.id)
             }
-            None => write!(out, "{n}=none "),
+            _ => write!(out, "{n}=none "),
         };
     }
     out
@@ -3814,6 +3818,25 @@ mod tests {
         assert_eq!(
             zones(120, "header", &DROP, &[]),
             " 0=none 1=@1 2=@1 3=@3 4=@3 "
+        );
+    }
+
+    /// A machine's block (view tabs in no group) is no group: a blank of its pills' lines leaves, as a pill there does (drag.nix atPill); its
+    /// header line is its name.
+    #[test]
+    fn a_drop_on_a_line_of_a_machines_block_leaves() {
+        let windows = [
+            (0, 0, true, "", ""),
+            (1, 1, false, "", ""),
+            (2, 2, false, "", "api"),
+            (3, 3, false, "", ""),
+            (4, 4, false, "", ""),
+        ];
+        let views = [("@3", "host", "host-a"), ("@4", "host", "host-a")];
+        assert_eq!(zones(120, "side", &windows, &views), " 0=none 1=@2 2=none ");
+        assert_eq!(
+            zones(120, "header", &windows, &views),
+            " 0=none 1=@2 2=@2 3=@3 4=none "
         );
     }
 

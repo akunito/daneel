@@ -119,7 +119,9 @@ let
   blockName = w: "#{W:#{?#{==:#{window_id},${w}},#{q/h:@daneel_gbname},}}";
   takenFrom = "#{s/^=//:DND_GT}";
   atName = "#{W:#{?#{&&:#{==:#{@daneel_gi},${var "GN"}},#{@daneel_gct}},=#{window_id},}}";
-  atPill = n: "#{W:#{?#{==:#{window_index},${n}},#{?#{m:?*,#{@daneel_gi}},#{window_id},none},}}";
+  # a pill of a machine's block is a pill of no group (bar_layout MACHINE): a tab moves there, out of its group; only the block's name is
+  # its block (atName), which a drop refuses with words but for a tab that stands in it already
+  atPill = n: "#{W:#{?#{==:#{window_index},${n}},#{?#{m:?*,#{@daneel_gi}},#{?#{m:##m:*,#{@daneel_gkey}},none,#{window_id}},none},}}";
   onLine = "#{?#{m:* ${var "GK"}=*,#{@daneel_gdrop}},#{s/^.* ${var "GK"}=([^ ]*) .*$/\\\\1/:@daneel_gdrop},}";
   blankInBar = "#{&&:#{==:#{mouse_status_range},},#{e|<|:#{mouse_status_line},#{@daneel_gshown}}}";
   # A blank of the bar is by the pointer, not by the last half that was crossed. GK its layout line. GA the index of the pill to the right
@@ -161,7 +163,8 @@ let
     aimBlank (set "GN" place) (set "GT" pointed)
   ] ++ lib.optional keep (set "GR" (var "GT")) ++ [
     (set "GT" "#{?#{&&:${same (var "GT") "none"},#{==:${sourceGi},}},,${var "GT"}}")
-    (set "GT" "#{?#{&&:#{m:*@*,${var "GT"}},#{==:${giOf takenFrom},${sourceGi}}},,${var "GT"}}")
+    # a target in the block the tab stands in already, a machine's too (its ordinal, not sourceGi): no change
+    (set "GT" "#{?#{&&:#{m:*@*,${var "GT"}},#{==:${giOf takenFrom},${giOf (var "S")}}},,${var "GT"}}")
   ]);
   aimGroup = aimGroupWith false;
   # and for the hint: joins or leaves (GW), and a window that has the name (GH)
@@ -180,7 +183,7 @@ let
   # only what a release there does (`zone`): a tab of another machine or of several panes is swapped, and nothing goes into itself
   # A chosen tab (GC: how many are chosen, set at the lift) speaks for the selection, by GR as the release does (dropChosen): a group's name or
   # end they all join; on the dragged tab's own place what it alone would do; else the place's group they all take, or the caret they move to.
-  joinsSays = "#{?${inMachine "#{s/^=//:DND_GR}"},release: ${blockName "#{s/^=//:DND_GR}"} is no group,#{?${var "GO"},release: ${var "GC"} tabs join #{W:#{?#{==:#{window_id},#{s/^=//:DND_GR}},#{q/h:@daneel_group},}},release outside the bar cancels}}";
+  joinsSays = "#{?${var "GO"},#{?${inMachine "#{s/^=//:DND_GR}"},release: ${blockName "#{s/^=//:DND_GR}"} is no group,release: ${var "GC"} tabs join #{W:#{?#{==:#{window_id},#{s/^=//:DND_GR}},#{q/h:@daneel_group},}}},release outside the bar cancels}";
   chosenSays = "#{?#{m:=*,${var "GR"}},${joinsSays},#{?${stays},#{?${var "GW"},${groupSays},release outside the bar cancels},#{?#{m:@*,${var "GR"}},${joinsSays},#{?${same (var "GR") "none"},release: ${var "GC"} tabs leave their groups,release moves ${var "GC"} tabs here}}}}";
   says = "#{?${pOn},esc cancels · the zone is chosen at release,#{?${var "A"},esc cancels#{?${isSource},,#{?#{||:${mirror},${var "Q"}}, · release in the middle swaps, · release in a zone drops}},#{?${var "T"},release outside the bar cancels,#{?${var "GC"},${chosenSays},#{?${var "GW"},${groupSays},release outside the bar cancels}}}}}";
   # By its option (@daneel_drag_says), never written out: a status line draws the hint in several places, and one with a % past 8191 bytes

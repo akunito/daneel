@@ -245,6 +245,123 @@ fn view_tabs_in_no_group_stand_in_their_machines_block() {
     assert!(keys.lines().all(str::is_empty), "{keys}");
 }
 
+/// A desk with a tab of here and, of host-a, three view tabs in no group (its machine's block) and one in a person's group "web".
+fn machine_block_desk(name: &str) -> Option<Desk> {
+    let d = grid(name, &[("one", "")])?;
+    for (tab, group) in [("va1", ""), ("va2", ""), ("va3", ""), ("vg", "web")] {
+        let made = d.here.ok(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-n",
+            tab,
+            "exec sleep 1000",
+        ]);
+        let made = made.trim();
+        d.here
+            .ok(&["set-option", "-w", "-t", made, "@daneel_host", "host-a"]);
+        if !group.is_empty() {
+            d.here
+                .ok(&["set-option", "-w", "-t", made, "@daneel_group", group]);
+        }
+    }
+    lay_out(&d);
+    d.out.wait(&SEE, |t| {
+        t.contains("▾ host-a") && t.contains("▾ web") && t.contains("va3")
+    });
+    Some(d)
+}
+
+fn index_of(d: &Desk, tab: &str) -> String {
+    let i = d.here.ok(&[
+        "display-message",
+        "-p",
+        "-t",
+        &id(d, tab),
+        "#{window_index}",
+    ]);
+    i.trim().to_owned()
+}
+
+/// What a release where the pointer is would do, once the drag has aimed at `place` (DND_GN): its target and its hint's verb, `GT|GW`.
+fn aim(d: &Desk, place: &str) -> String {
+    let got = d.here.wait(
+        &["display-message", "-p", "#{DND_GN}|#{DND_GT}|#{DND_GW}"],
+        |t| t.split('|').next() == Some(place),
+    );
+    got.trim().split_once('|').map_or("", |x| x.1).to_owned()
+}
+
+/// A pill in a machine's block is a pill of no group: a view tab dragged inside its block moves and is told nothing; on the block's name,
+/// as a tab of it, it stays without words. Negative: with a pill there taken as the block's group
+/// (`@N`), the drag said "host-a is no group" inside the block and the drop was refused (shown red).
+#[test]
+fn a_tab_moves_inside_its_machines_block_without_words() {
+    let Some(d) = machine_block_desk("mbmove") else {
+        return;
+    };
+    lift(&d, "va3");
+    let at = d.at("va1");
+    over(&d, at, "va1");
+    assert_eq!(aim(&d, &index_of(&d, "va1")), "|", "{}", d.out.ok(&SEE));
+    release(&d, at, "va1");
+    // a drop on a pill's name goes after it
+    order(&d, "shell one va1 va3 va2 vg");
+    // lifted and over the block's name: it stays (over its own pill the drag aims at nothing before the release, which then takes the
+    // pill as above: no group, no words)
+    lift(&d, "va1");
+    let (nx, ny) = d.at("▾ host-a");
+    over(&d, (nx + 2, ny), "host-a");
+    let gi = option(&d, "va1", "@daneel_gi");
+    assert_eq!(aim(&d, gi.trim()), "|", "{}", d.out.ok(&SEE));
+    release(&d, (nx + 2, ny), "host-a");
+    lay_out(&d);
+    order(&d, "shell one va1 va3 va2 vg");
+    let groups = d.here.ok(&["list-windows", "-F", "#{@daneel_group}"]);
+    assert_eq!(groups.trim_end(), "\n\n\n\n\nweb", "no group made");
+}
+
+/// Chosen view tabs dropped on a pill of their own machine's block are reordered there. Negative: with the pill taken as the block's group,
+/// the drop of the chosen tabs was refused before any move, and the reorder lost (shown red).
+#[test]
+fn chosen_tabs_are_reordered_inside_their_machines_block() {
+    let Some(d) = machine_block_desk("mbchosen") else {
+        return;
+    };
+    choose(&d, &["va1", "va2"]);
+    lift(&d, "va2");
+    let at = d.at("va3");
+    over(&d, at, "va3");
+    release(&d, at, "va3");
+    order(&d, "shell one va3 va1 va2 vg");
+    let groups = d.here.ok(&["list-windows", "-F", "#{@daneel_group}"]);
+    assert_eq!(groups.trim_end(), "\n\n\n\n\nweb", "no group made");
+}
+
+/// A view tab in a person's group dropped on a pill of its machine's block leaves its group, as on any pill of no group. Negative: with the
+/// pill taken as the block's group, the drag said "host-a is no group" and the tab stayed in its group (shown red).
+#[test]
+fn a_grouped_view_tab_dropped_in_its_machines_block_leaves_its_group() {
+    let Some(d) = machine_block_desk("mbleave") else {
+        return;
+    };
+    lift(&d, "vg");
+    let at = d.at("va3");
+    over(&d, at, "va3");
+    assert_eq!(
+        aim(&d, &index_of(&d, "va3")),
+        "none|leaves",
+        "{}",
+        d.out.ok(&SEE)
+    );
+    release(&d, at, "release leaves web");
+    grouped(&d, "vg", "", "");
+    let groups = d.here.ok(&["list-windows", "-F", "#{@daneel_group}"]);
+    assert!(groups.lines().all(str::is_empty), "{groups}");
+}
+
 /// Every pill's left end is where the layout says its cell begins.
 #[test]
 fn pills_stand_in_columns_and_a_click_selects() {

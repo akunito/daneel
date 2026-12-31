@@ -2073,6 +2073,10 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
             let on = target.trim_start_matches('=');
             match std::env::var("DANEEL_CLIENT") {
                 Ok(client) if !client.is_empty() && on.starts_with('@') => {
+                    // a tab that stands in that block already stays, without words
+                    if group::in_block_of(&c, on, &[window]) {
+                        return Ok(done());
+                    }
                     if let Some(host) = group::machine_block(&c, on) {
                         let why = group::no_group_block(&host);
                         let kind = daneel_client::toast::Kind::Hint;
