@@ -170,7 +170,7 @@ let
     (set "GH" "#{?${same (var "GT") "none"},${var "S"},${takenFrom}}")
     (set "GW" "#{?${same (var "GT") "none"},leaves,#{?#{m:*@*,${var "GT"}},joins,}}")
   ];
-  groupDrop = s: b: g: ''if -F "${var g}" { run-shell -b "#{@daneel_group_cmd} drop '${var s}' '${var b}' '${var g}' >/dev/null 2>&1 || :" }'';
+  groupDrop = s: b: g: ''if -F "${var g}" { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_group_cmd} drop '${var s}' '${var b}' '${var g}' >/dev/null 2>&1 || :" }'';
   # q/h: a window with no group of its own would show the session's, as the bar's header does (bar.nix); only a window of a group is asked
   groupSays = "release ${var "GW"} #{W:#{?#{==:#{window_id},${var "GH"}},#{q/h:@daneel_group},}}";
   # only what a release there does (`zone`): a tab of another machine or of several panes is swapped, and nothing goes into itself

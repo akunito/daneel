@@ -1844,6 +1844,23 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
             .map_err(|e| Error::new(Code::Unknown, e.to_string()))
     };
     let done = match *words {
+        // a machine's block's name (bar_layout MACHINE): no group, so the bar's own menu, as a remote machine's block's name gives
+        ["group", session, on, x] if menus::is_machine_block(&c, session, on) => {
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            let at = daneel_client::menu::At::Column(x);
+            hosts_now(&c, &runtime).and_then(|h| {
+                daneel_client::menu::open(
+                    &c,
+                    &h,
+                    daneel_client::menu::What::Bar,
+                    &client,
+                    at,
+                    &program()?,
+                )
+                .map_err(|e| Error::new(Code::Unknown, e))
+            })
+        }
         [what @ ("tabs" | "group"), session, on, x] => menus::open(
             &c,
             &client,
@@ -2050,8 +2067,22 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["fold-at", ordinal, session] => {
             group::fold_at(&load(a)?, ordinal, session).map(|()| done())
         }
+        // the drag's release runs it with DANEEL_CLIENT (drag.nix groupDrop): a refusal (a machine's block) is said there as a toast
         ["drop", window, session, target] => {
-            group::drop_at(&load(a)?, window, session, target).map(|()| done())
+            let c = load(a)?;
+            let on = target.trim_start_matches('=');
+            match std::env::var("DANEEL_CLIENT") {
+                Ok(client) if !client.is_empty() && on.starts_with('@') => {
+                    if let Some(host) = group::machine_block(&c, on) {
+                        let why = group::no_group_block(&host);
+                        let kind = daneel_client::toast::Kind::Hint;
+                        daneel_client::own::tell(&c, &client, kind, "group", &why.message);
+                        return Ok(done());
+                    }
+                }
+                _ => {}
+            }
+            group::drop_at(&c, window, session, target).map(|()| done())
         }
         ["drop-chosen", client, session, window, place, target] => {
             group::drop_chosen(&load(a)?, client, session, window, place, target).map(|()| done())

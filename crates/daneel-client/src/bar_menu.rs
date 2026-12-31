@@ -156,6 +156,22 @@ pub fn of_selection(tabs: &[Tab], chosen: &[u32], far: usize, clicked: Clicked) 
     }
 }
 
+/// Whether the block `gN` of the session's bar is a machine's (group.rs `machine_block`): a right click on its name gives the bar's own menu,
+/// as a remote machine's block's name does (it has no range of its own).
+pub fn is_machine_block(config: &Config, session: &str, on: &str) -> bool {
+    let Some(n) = on.strip_prefix('g').and_then(|n| n.parse::<u32>().ok()) else {
+        return false;
+    };
+    read(config, session)
+        .ok()
+        .and_then(|tabs| {
+            tabs.iter()
+                .find(|t| t.gi == Some(n))
+                .map(|t| format!("@{}", t.id))
+        })
+        .is_some_and(|w| group::machine_block(config, &w).is_some())
+}
+
 /// The group that the menu is of: its name was clicked, and the menu acts on it alone.
 fn of_group<'a>(targets: &[&'a Tab], clicked: Clicked) -> Option<&'a str> {
     match clicked {
@@ -2007,6 +2023,17 @@ pub fn far_drop(
         .find(|t| t.gi == Some(n))
         .map(|t| format!("@{}", t.id))
         .ok_or_else(|| gone("that group is gone"))?;
+    if let Some(host) = group::machine_block(config, &member) {
+        let why = group::no_group_block(&host);
+        crate::own::tell(
+            config,
+            client,
+            crate::toast::Kind::Hint,
+            "group",
+            &why.message,
+        );
+        return Ok(());
+    }
     let (chosen, keys) = select::chosen_both(client, session).unwrap_or_default();
     let windows: Vec<String> = if keys.contains(&key) {
         chosen

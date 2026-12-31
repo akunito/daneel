@@ -688,9 +688,12 @@ fn regroup(
         To::Named(name) => Some(name),
         To::Nothing => None,
         To::Of(other) => {
-            // the group may be gone since the release
+            // the group may be gone since the release; a machine's block is no group, said
             let Some(name) = groups.get(other) else {
-                return Ok(());
+                return match machine_block(config, other) {
+                    Some(host) => Err(no_group_block(&host)),
+                    None => Ok(()),
+                };
             };
             // a member dropped on its own group's name stays where it is
             if !placed && given.iter().all(|(t, _)| groups.get(t) == Some(name)) {
@@ -912,6 +915,24 @@ pub fn drop_chosen(
     if !number_after('@', source) || !number_after('$', session) {
         return Err(bad());
     }
+    // on a machine's block (bar_layout MACHINE): no group to join, said on the client and nothing moves
+    if let Some(host) = dropped(target)
+        .and_then(|d| match d {
+            Dropped::Join(other, _) => Some(other),
+            Dropped::Leave => None,
+        })
+        .and_then(|other| machine_block(config, other))
+    {
+        let why = no_group_block(&host);
+        crate::own::tell(
+            config,
+            client,
+            crate::toast::Kind::Hint,
+            "group",
+            &why.message,
+        );
+        return Ok(());
+    }
     let to = match target {
         "" => None,
         t => Some(dropped(t).ok_or_else(bad)?),
@@ -1116,6 +1137,10 @@ pub fn fold_at(config: &Config, ordinal: &str, session: &str) -> Result<(), Erro
         .find_map(|l| l.split_once(' ').filter(|&(_, n)| n == ordinal))
         .ok_or_else(gone)?
         .0;
+    // a machine's block: no fold in it (the owner's machine blocks, 31 Dec: not in this cut)
+    if machine_block(config, id).is_some() {
+        return Ok(());
+    }
     let groups = own_groups(config, &[id])?;
     let name = groups.get(id).ok_or_else(gone)?;
     let file = path().ok_or_else(|| Error::new(Code::FileWrite, "no HOME to keep it under"))?;
@@ -1123,6 +1148,33 @@ pub fn fold_at(config: &Config, ordinal: &str, session: &str) -> Result<(), Erro
         .map_err(|(code, why)| Error::new(code, format!("{} {why}", file.display())))?;
     lay_out(config);
     Ok(())
+}
+
+/// The machine whose block the window stands in on the bar (bar_layout `MACHINE`, by its `@daneel_gkey`, the one source the layout writes),
+/// where it stands in one: a view tab of that machine in no group. A machine's block is no group: no fold in it, never a drop's or a
+/// `group set`'s target. Filtered by id: `-t` of a window that is gone answers with the current one (measured on 3.7b).
+pub fn machine_block(config: &Config, window: &str) -> Option<String> {
+    // it goes into a format: `@` and digits only
+    if !number_after('@', window) {
+        return None;
+    }
+    let filter = format!("#{{==:#{{window_id}},{window}}}");
+    let k = tmux(
+        config,
+        &["list-windows", "-a", "-f", &filter, "-F", "#{@daneel_gkey}"],
+    )
+    .ok()?;
+    let k = k.lines().next()?;
+    k.strip_prefix(crate::bar_layout::MACHINE)
+        .filter(|h| !h.is_empty())
+        .map(str::to_owned)
+}
+
+/// The refusal of a drop on a machine's block.
+pub fn no_group_block(host: &str) -> Error {
+    usage(&format!(
+        "{host}'s block holds its view tabs in no group, and is no group: drop it on a group's name, or use Put in group ▸"
+    ))
 }
 
 /// The group of that window, `@N`.

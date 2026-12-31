@@ -116,7 +116,7 @@ let
   nameCurrent = "#{window_index} ${cell "@daneel_gshown_c"}";
   # the machine, before that: 8 columns of it whatever it is called
   machine = styled: let s = x: if styled == null then "" else x; in
-    "#{?#{@daneel_host},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{p/8/:#{=/#{?#{e|<|:8,#{w:${hostLabel}}},7,8}/…:${hostLabel}}}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";
+    "#{?#{&&:#{@daneel_host},#{!:#{@daneel_gnochip}}},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{p/8/:#{=/#{?#{e|<|:8,#{w:${hostLabel}}},7,8}/…:${hostLabel}}}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";
 
   # The mark from one evaluation of the state, by a chain of anchored s/// (≈ 4 µs a rule; m/r and (.*) captures cost far more), and the
   # name's colour and weight from one more: four evaluations a tab were ≈ 120 µs of it (D3 frame cost). A state is whatever another
@@ -391,7 +391,7 @@ let
   # q/h as the header's: a name is drawn, and `#[range=user|g0';x;']` in one drew a range of its own (measured on 3.8a). With it a # counts
   # twice for `p`; a group's name has none (group.rs refuses it).
   sideName = colour:
-    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:#{q/h:@daneel_group}}},#{=/7/…:#{q/h:@daneel_group}},#{q/h:@daneel_group}}}";
+    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:#{q/h:@daneel_gbname}}},#{=/7/…:#{q/h:@daneel_gbname}},#{q/h:@daneel_gbname}}}";
   side = "#{?#{@daneel_gfirst},${sideName "#{E:@daneel_gcolour}"},#{?#{&&:#{m:?*,#{@daneel_gi}},#{==:#{@daneel_gline},#{@daneel_bar_top}}},${sideName dim},${sideShort}}}";
   leftmost = "#{==:#{@daneel_gcol},#{e|+|:#{@daneel_gside},1}}";
   # what stands before a pill; `blank`: the drag's caret may stand there
@@ -400,8 +400,8 @@ let
     let one = o: style: sign: "#{?#{@daneel_${o}}, ${style}${sign}#{@daneel_${o}}#[fg=default]#[bg=default]#[nobold],}";
     in one "gca" "#[fg=${ground}]#[bg=${asks}]#[bold]" "!" + one "gce" "#[fg=${error}]" "✗" + one "gcd" "#[fg=${done}]" "✓" + one "gcw" "#[fg=${working}]" "⧗";
   # a group's header line (column 0), or its folded entry, a pill-wide one
-  header = "${onGround}${wholeLine} ${groupRange}#[fg=#{E:@daneel_gcolour}]#[bold]▾ #{q/h:@daneel_group}#[nobold]#[fg=${dim}] #{@daneel_gct}#[fg=default]${counts}#[norange]";
-  entryName = "#{?#{@daneel_gm},#{=/#{@daneel_gm}/…:#{q/h:@daneel_group}},#{q/h:@daneel_group}}";
+  header = "${onGround}${wholeLine} ${groupRange}#[fg=#{E:@daneel_gcolour}]#[bold]▾ #{q/h:@daneel_gbname}#[nobold]#[fg=${dim}] #{@daneel_gct}#[fg=default]${counts}#[norange]";
+  entryName = "#{?#{@daneel_gm},#{=/#{@daneel_gm}/…:#{q/h:@daneel_gbname}},#{q/h:@daneel_gbname}}";
   entry = "#[bg=default]#{?#{==:#{@daneel_ghc},#{e|+|:#{@daneel_gside},1}}, ${sideBlank}, }"
     + "${groupRange}#[fg=${pill}]${lcap}#[bg=${picPaper pill}]#[fg=#{E:@daneel_gcolour}]▸ ${entryName}#[fg=${text}] #{@daneel_gct}"
     + lib.replaceStrings [ "#[bg=default]" "#[fg=default]" ] [ "#[bg=${picPaper pill}]" "#[fg=${text}]" ] counts
@@ -984,6 +984,8 @@ let
     # `daneel group`, for the click that folds; by an option, as @daneel_rows
     ''set -g @daneel_group_cmd "${program} group"''
     ''set -g @daneel_barmenu_cmd "${program} bar-menu"''
+    # this text draws a machine's block by @daneel_gbname: the layout makes one only where it reads this (bar_layout MACHINE)
+    ''set -g @daneel_mblocks 1''
     ''set -g @daneel_tab "${tab (look (picPaper pill))}"''
     ''set -g @daneel_tab_picked "${tab picked}"''
     ''set -g @daneel_tab_picked_current "${tab pickedCurrent}"''

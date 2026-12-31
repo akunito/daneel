@@ -78,6 +78,131 @@ const TABS: [(&str, &str); 6] = [
     ("foxtrot", ""),
 ];
 
+/// The owner's report (31 Dec), his case: tabs of this machine in no group, then view tabs of two other machines in no group. Each machine's
+/// view tabs stand in that machine's block, named by it (not one run of pills with nothing between them); this machine's tabs stay in
+/// none; no group is made. Where the block's name says the machine whole, its pills have no machine chip. A machine's block is no group: a
+/// right click on its name gives what the bar's own menu gives (here, with no service, the same toast as a right click on the bare bar), a
+/// drop on it is refused with words and puts nothing in a group, a fold of it does nothing. Negative: before the change no `▾ host-a` was
+/// drawn (shown red); with the chip left in, `host-a` was drawn twice.
+#[test]
+fn view_tabs_in_no_group_stand_in_their_machines_block() {
+    let Some(d) = grid("mblocks", &[("one", ""), ("two", ""), ("three", "")]) else {
+        return;
+    };
+    for (tab, host) in [("va1", "host-a"), ("va2", "host-a"), ("vb", "host-b")] {
+        let made = d.here.ok(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-n",
+            tab,
+            "exec sleep 1000",
+        ]);
+        d.here
+            .ok(&["set-option", "-w", "-t", made.trim(), "@daneel_host", host]);
+    }
+    lay_out(&d);
+    let seen = d.out.wait(&SEE, |t| {
+        t.contains("▾ host-a") && t.contains("▾ host-b") && t.contains("vb")
+    });
+    assert_eq!(
+        seen.matches("host-a").count(),
+        1,
+        "the chip goes where the block says it:\n{seen}"
+    );
+    let keys = d.here.ok(&[
+        "list-windows",
+        "-F",
+        "#{window_name}=#{@daneel_gkey}=#{@daneel_group}",
+    ]);
+    assert_eq!(
+        keys.trim(),
+        "shell==\none==\ntwo==\nthree==\nva1=#m:host-a=\nva2=#m:host-a=\nvb=#m:host-b=",
+        "no group made"
+    );
+    // its name's right click: what the bar's own menu gives (`daneel menu bar`: its menu, or with no service the message that says so, which
+    // own::tell shows with display-message where no service takes a toast): the lines it changes on the screen, the same
+    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    let before = d.out.ok(&SEE);
+    let given = || {
+        daneel_lab::until(
+            "the bar's menu or its message",
+            std::time::Duration::from_secs(20),
+            std::time::Duration::from_millis(20),
+            || {
+                let now = d.out.ok(&SEE);
+                let new: Vec<&str> = now
+                    .lines()
+                    .filter(|l| !before.lines().any(|b| b == *l))
+                    .collect();
+                if new.is_empty() {
+                    Err(now.clone())
+                } else {
+                    Ok(new.join("\n"))
+                }
+            },
+        )
+    };
+    // with no service it is a message (display-message, tmux's display-time): it ends by itself, and the screen is as before
+    let away = || {
+        d.out.wait(&SEE, |t| t == before);
+    };
+    d.here.ok(&[
+        "run-shell",
+        &format!(
+            "DANEEL_CLIENT='{}' #{{@daneel_menu_cmd}} bar 3 >/dev/null 2>&1 || :",
+            client.trim()
+        ),
+    ]);
+    let bar = given();
+    away();
+    let (x, y) = d.at("▾ host-a");
+    d.right_click_tab(x + 2, y, "");
+    let again = given();
+    assert_eq!(again, bar, "{}", d.out.ok(&SEE));
+    assert!(!d.out.ok(&SEE).contains("Rename…"));
+    away();
+    // a drop of a tab of here on it: refused with words, nothing in a group
+    let session = d.here.ok(&["display-message", "-p", "#{session_id}"]);
+    let (one, va1) = (id(&d, "one"), id(&d, "va1"));
+    d.here.ok(&[
+        "run-shell",
+        &format!(
+            "DANEEL_CLIENT='{}' #{{@daneel_group_cmd}} drop {one} '{}' {va1}",
+            client.trim(),
+            session.trim()
+        ),
+    ]);
+    let told = d.out.wait(&SEE, |t| t.contains("is no group"));
+    assert!(told.contains("host-a's block"), "{told}");
+    let groups = d.here.ok(&["list-windows", "-F", "#{@daneel_group}"]);
+    assert!(groups.lines().all(str::is_empty), "{groups}");
+    // a fold of it does nothing
+    let gi = d
+        .here
+        .ok(&["display-message", "-p", "-t", &va1, "#{@daneel_gi}"]);
+    d.here.ok(&[
+        "run-shell",
+        &format!(
+            "#{{@daneel_group_cmd}} fold-at {} '{}'",
+            gi.trim(),
+            session.trim()
+        ),
+    ]);
+    lay_out(&d);
+    let seen = d.out.ok(&SEE);
+    assert!(seen.contains("va1") && seen.contains("▾ host-a"), "{seen}");
+    // a configuration that does not draw machine blocks (one loaded before them, under a newer binary): none is made, no blank name
+    d.here.ok(&["set-option", "-gu", "@daneel_mblocks"]);
+    lay_out(&d);
+    d.out
+        .wait(&SEE, |t| !t.contains("▾ host-a") && t.contains("va1"));
+    let keys = d.here.ok(&["list-windows", "-F", "#{@daneel_gkey}"]);
+    assert!(keys.lines().all(str::is_empty), "{keys}");
+}
+
 /// Every pill's left end is where the layout says its cell begins.
 #[test]
 fn pills_stand_in_columns_and_a_click_selects() {
