@@ -340,6 +340,51 @@ fn chosen_tabs_are_reordered_inside_their_machines_block() {
     assert_eq!(groups.trim_end(), "\n\n\n\n\nweb", "no group made");
 }
 
+/// Chosen view tabs dropped on their own machine's block's name stay, without words: no "is no group" in the drag's hint, and the drop
+/// (run as the release runs it) says nothing. Negative: before, both said "host-a is no group" (shown red).
+#[test]
+fn chosen_tabs_dropped_on_their_machines_name_stay_without_words() {
+    let Some(d) = machine_block_desk("mbname") else {
+        return;
+    };
+    // a message stays on the screen while the test reads it
+    d.here.ok(&["set-option", "-g", "display-time", "5000"]);
+    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    let client = client.trim();
+    choose(&d, &["va1", "va2"]);
+    lift(&d, "va2");
+    let (nx, ny) = d.at("▾ host-a");
+    over(&d, (nx + 2, ny), "host-a");
+    let gi = option(&d, "va1", "@daneel_gi");
+    aim(&d, gi.trim());
+    let says = d.here.ok(&[
+        "display-message",
+        "-p",
+        "-c",
+        client,
+        "#{E:@daneel_drag_says}",
+    ]);
+    assert!(!says.contains("is no group"), "{says}");
+    release(&d, (nx + 2, ny), "host-a");
+    order(&d, "shell one va1 va2 va3 vg");
+    // the release's program, run to its end here: it tells nothing
+    let session = d.here.ok(&["display-message", "-p", "#{session_id}"]);
+    d.here.ok(&[
+        "run-shell",
+        &format!(
+            "#{{@daneel_group_cmd}} drop-chosen '{client}' '{}' {} {} ={} >/dev/null 2>&1 || :",
+            session.trim(),
+            id(&d, "va2"),
+            index_of(&d, "va2"),
+            id(&d, "va1")
+        ),
+    ]);
+    lay_out(&d);
+    let seen = d.out.wait(&SEE, |t| t.contains("va3"));
+    assert!(!seen.contains("is no group"), "{seen}");
+    order(&d, "shell one va1 va2 va3 vg");
+}
+
 /// A view tab in a person's group dropped on a pill of its machine's block leaves its group, as on any pill of no group. Negative: with the
 /// pill taken as the block's group, the drag said "host-a is no group" and the tab stayed in its group (shown red).
 #[test]
