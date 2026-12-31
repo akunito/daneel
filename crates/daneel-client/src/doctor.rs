@@ -527,7 +527,7 @@ enum Hooks {
 fn hooks_of(heard: Option<&Value>, name: &str, fresh: Duration) -> Hooks {
     let Some(heard) = heard else {
         return Hooks::CannotTell(
-            "the service did not answer: none running, another configuration, or still starting",
+            "the service did not answer: none running, another configuration, still starting, or a poll is late there",
         );
     };
     let host = heard
@@ -571,9 +571,21 @@ fn hooks_of(heard: Option<&Value>, name: &str, fresh: Duration) -> Hooks {
             Some("in_front" | "wrapper" | "not_said" | "not_in_front") => said += 1,
             Some("no_state") => {
                 silent += 1;
-                let c = p.get("command").and_then(Value::as_str).unwrap_or("");
-                if !c.is_empty() && !programs.iter().any(|x| x == c) {
-                    programs.push(c.to_owned());
+                // another machine's text: no control character, 32 characters at most, three names (`…` past them)
+                let c: String = p
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(32)
+                    .collect();
+                if !c.is_empty() && !programs.contains(&c) {
+                    if programs.len() < 3 {
+                        programs.push(c);
+                    } else if programs.len() == 3 {
+                        programs.push("…".to_owned());
+                    }
                 }
             }
             _ => {}
@@ -602,6 +614,15 @@ impl Hooks {
             ("said", n(said)),
             ("agents", n(of)),
             (
+                "programs",
+                match self {
+                    Hooks::Some(_, _, p) | Hooks::None(_, p) => {
+                        Value::Array(p.iter().map(|s| Value::from(s.as_str())).collect())
+                    }
+                    _ => Value::Array(Vec::new()),
+                },
+            ),
+            (
                 "why",
                 if why.is_empty() {
                     Value::Null
@@ -624,9 +645,10 @@ impl Hooks {
         match self {
             Hooks::All(_) | Hooks::NoAgent => None,
             Hooks::Some(n, of, p) => Some(format!(
-                "warn  {host}: hooks: {n} of its {of} agents say a state; the other {}{} have none yet: started or cleared with no prompt since, started before the hooks were wired, or their hooks do not run; the panel shows them with no state",
+                "warn  {host}: hooks: {n} of its {of} agents say a state; the other {}{} {} none yet: started or cleared with no prompt since, started before the hooks were wired, or their hooks do not run; the panel shows them with no state",
                 of - n,
-                which(p)
+                which(p),
+                if of - n == 1 { "has" } else { "have" }
             )),
             Hooks::None(1, p) => Some(format!(
                 "warn  {host}: hooks: its one agent{} says no state: it has had no prompt since it started or was cleared, or no hook that sets one runs there (not wired, or failing without a word); the panel shows it with no state",
@@ -959,6 +981,20 @@ mod tests {
             Hooks::None(1, v(&["claude"]))
         );
         assert_eq!(of(true, &[said.clone(), said.clone()]), Hooks::All(1));
+        // another machine's names: no control character, 32 characters, three and `…`
+        assert_eq!(
+            of(
+                true,
+                &[
+                    silent(2, "a\\u001b]52;c;x\\u0007"),
+                    silent(3, &"b".repeat(40)),
+                    silent(4, "c"),
+                    silent(5, "d"),
+                    silent(6, "e")
+                ]
+            ),
+            Hooks::None(5, v(&["a]52;c;x", &"b".repeat(32), "c", "…"]))
+        );
         assert_eq!(
             of(
                 true,
@@ -991,6 +1027,15 @@ mod tests {
             some.starts_with("warn  host-b: hooks: 1 of its 3 agents say a state; the other 2 (opencode) have none yet: started or cleared"),
             "{some}"
         );
+        let one_of = Hooks::Some(1, 2, Vec::new())
+            .line("host-b")
+            .expect("a line");
+        assert!(one_of.contains("; the other 1 has none yet:"), "{one_of}");
+        let j = Hooks::Some(1, 3, v(&["opencode"])).json();
+        assert_eq!(
+            j.get("programs").map(|p| p.to_string()).as_deref(),
+            Some(r#"["opencode"]"#)
+        );
         let one = Hooks::None(1, v(&["claude"]))
             .line("host-b")
             .expect("a line");
@@ -1011,11 +1056,11 @@ mod tests {
         );
         assert_eq!(
             Hooks::Some(1, 3, Vec::new()).json().to_string(),
-            r#"{"report":"some","said":1,"agents":3,"why":null}"#
+            r#"{"report":"some","said":1,"agents":3,"programs":[],"why":null}"#
         );
         assert_eq!(
             Hooks::NoAgent.json().to_string(),
-            r#"{"report":"cannot_tell","said":0,"agents":0,"why":"no live agent there"}"#
+            r#"{"report":"cannot_tell","said":0,"agents":0,"programs":[],"why":"no live agent there"}"#
         );
     }
 

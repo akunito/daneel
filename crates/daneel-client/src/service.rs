@@ -4409,12 +4409,12 @@ fn was_suspended(running: Duration, total: Duration) -> bool {
     total > running + Duration::from_secs(1)
 }
 
-/// Older than any poll could leave it: the machine was suspended.
 /// How old a host's answer may be and still be counted (`Limit::answer`), for doctor's look at the service's answer.
 pub(crate) fn answer_limit(config: &Config) -> Duration {
     age_limit(config).answer
 }
 
+/// Older than any poll could leave it: the machine was suspended.
 fn age_limit(config: &Config) -> Limit {
     // a failure's stamp is written after tailscale.program and `ssh -G` have run (each up to its deadline): meanwhile the last one ages
     let asked = if config.tailscale_program.is_some() {
