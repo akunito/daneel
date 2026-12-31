@@ -432,7 +432,7 @@ fn put_in_group_opens_where_the_tab_menu_was() {
     assert_eq!(sub.2 + 1, parent.1, "bottom row\n{seen}");
 }
 
-/// At 80x20 under `lines` status lines, from tabs of no group (three a line, bar.rows_max 12 shows them all) up to `to`.
+/// At 80x20 under `lines` status lines, from tabs of no group (bar.rows_max 12 shows them all) up to `to`.
 fn short_room(d: &Desk, from: usize, to: usize, lines: &str) {
     for n in from..to {
         let name = format!("t{n:02}");
@@ -475,7 +475,9 @@ fn a_tab_menu_in_a_short_room_keeps_close_and_its_border() {
     }
     d.here.ok(&["rename-window", "-t", &w, "vtab"]);
     d.here.ok(&["select-window", "-t", "lab:0"]);
-    short_room(&d, 0, 30, "12");
+    // The view tab, in no group, stands in host-b's block, whose name opens the side column: two tabs a line, not three. Measured at 80x20:
+    // 12 status lines with t00..t17, 13 from t00..t19 (30 and 33 tabs before machine blocks).
+    short_room(&d, 0, 18, "12");
     let local = [
         "Open here",
         "Rename…",
@@ -526,7 +528,7 @@ fn a_tab_menu_in_a_short_room_keeps_close_and_its_border() {
         "8 rows, prefix u"
     );
     close("Close…");
-    short_room(&d, 30, 33, "13");
+    short_room(&d, 18, 20, "13");
     let (items, whole) = open("t03", "t03");
     assert!(whole, "7 rows: no bottom border: {items:?}");
     assert_eq!(items, [&local[..], &["Close…"]].concat(), "7 rows");
