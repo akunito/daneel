@@ -1,7 +1,8 @@
 #!/bin/sh
 # check-land and check-timed stopped from outside in their middle (TERM, INT or HUP to their shell alone, a timeout that signals it alone) end
 # at once and leave no process and no folder of theirs; and scripts/reap.sh ends a process that ignores TERM, one whose parent is gone and one
-# in the foreground, each before its folder goes. Linux: the processes are found by a mark in their environment (/proc).
+# in the foreground, each before its folder goes, also when its shell or its shell's group is KILLed. Linux: the processes are found by a mark
+# in their environment (/proc).
 set -eu
 src=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=reap.sh
@@ -12,51 +13,68 @@ fail() { echo "check-reap: FAIL $*" >&2; exit 1; }
 marked() {
 	{ grep -laxz "REAP_MARK=$1" /proc/[0-9]*/environ 2>/dev/null || :; } | sed 's|^/proc/\([0-9]*\)/environ$|\1|'
 }
-# $1: a mark, $2: TERM, INT, HUP or timeout (a second later), $3: the seconds before it, then the command; stopped once at least $min processes carry the mark
+# what carries the mark $1, ended (a red case leaves nothing either)
+ended() {
+	left=$(marked "$1")
+	# shellcheck disable=SC2086 # a list of pids
+	[ -z "$left" ] || kill -9 $left 2>/dev/null || :
+}
+# $1: a mark, $2: TERM, INT or HUP to the check's shell alone, timeout (8 s from the start, of that shell alone), KILL of that shell alone, or
+# group (KILL of its whole process group: the watchdog's case), then the command; stopped once $min processes carry the mark (polled: at a
+# fixed 3 s a busy builder may still find check-land in its first phase, which has 2 processes in 16 of 40 samples of its first 1.7 s, audit).
+# $rc: its exit code
 stopped() {
-	m=$1 how=$2 after=$3
-	shift 3
+	m=$1 how=$2
+	shift 2
 	mkdir "$t/tmp-$m"
 	# a job of a script ignores INT without -m (reap.sh)
 	set -m
 	if [ "$how" = timeout ]; then
-		REAP_MARK=$m TMPDIR="$t/tmp-$m" timeout --foreground -s TERM "$((after + 1))" "$@" >"$t/$m.out" 2>&1 &
+		REAP_MARK=$m TMPDIR="$t/tmp-$m" timeout --foreground -s TERM 8 "$@" >"$t/$m.out" 2>&1 &
 	else
 		REAP_MARK=$m TMPDIR="$t/tmp-$m" "$@" >"$t/$m.out" 2>&1 &
 	fi
 	p=$!
 	set +m
-	sleep "$after" # sleep: the check is in its middle by then
-	n=$(marked "$m" | wc -l)
-	[ "$n" -ge "$min" ] || { cat "$t/$m.out" >&2; fail "$m: $n processes of it at the stop, not $min: not in its middle"; }
-	[ "$how" = timeout ] || kill -"$how" "$p"
+	n=0
+	until [ "$(marked "$m" | wc -l)" -ge "$min" ]; do
+		sleep 0.1 # sleep: until it is in its middle, 7 s at most (a timeout comes at 8)
+		n=$((n + 1))
+		[ "$n" -lt 70 ] || { cat "$t/$m.out" >&2; ended "$m"; fail "$m: never $min processes of it: not in its middle"; }
+	done
+	case $how in
+	timeout) ;;
+	group) kill -KILL -- "-$p" ;;
+	*) kill -"$how" "$p" ;;
+	esac
 	n=0
 	while kill -0 "$p" 2>/dev/null && ! ps -o stat= -p "$p" | grep -q Z; do
 		sleep 0.1 # sleep: until it ends, 10 s at most; it is a job of another group, the wait below reaps it
 		n=$((n + 1))
-		[ "$n" -lt 100 ] || {
-			left=$(marked "$m")
-			# shellcheck disable=SC2086 # a list of pids
-			kill -9 $left 2>/dev/null || :
-			fail "$m: $how did not end it in 10 s"
-		}
+		[ "$n" -lt 100 ] || { ended "$m"; fail "$m: $how did not end it in 10 s"; }
 	done
 	rc=0
 	wait "$p" || rc=$?
-	left=$(marked "$m")
+	# a KILL leaves the end to the watchdog (a second to see it, 3 more for what ignores TERM); the others are done when the shell is gone
+	case $how in KILL | group) w=80 ;; *) w=0 ;; esac
+	n=0
+	while left=$(marked "$m") && [ -n "$left" ] && [ "$n" -lt "$w" ]; do
+		sleep 0.1 # sleep: until the watchdog has ended them
+		n=$((n + 1))
+	done
 	if [ -n "$left" ]; then
 		# shellcheck disable=SC2086
 		ps -o pid,ppid,pgid,stat,args -p "$(echo $left | tr ' ' ,)" >&2 || :
-		# shellcheck disable=SC2086
-		kill -9 $left 2>/dev/null || :
+		ended "$m"
 		fail "$m: processes left after $how: $left"
 	fi
 	[ -z "$(ls -A "$t/tmp-$m")" ] || fail "$m: left in its TMPDIR after $how: $(ls -A "$t/tmp-$m")"
 }
 
-# reap.sh alone: a child that ignores TERM (KILL after 3 s), one whose parent is gone (the group finds it), one in the foreground, and one that
-# looks for the folder a second after its TERM
-cat >"$t/held" <<'EOF'
+# reap.sh alone, run by /bin/sh (in the Nix sandbox busybox, whose -m is off without a tty: reap.sh runs it again by bash): a child that ignores
+# TERM (KILL after 3 s), one whose parent is gone (the group finds it), one in the foreground, one that looks for a file of the folder a second
+# after its TERM; by TERM to the shell, and by KILL of the shell alone and of its group (the watchdog)
+cat >"$t/held" <<'HELD'
 set -eu
 src=$1
 . "$src/reap.sh"
@@ -66,21 +84,24 @@ echo "$t" >"$2/folder"
 (trap 'sleep 1; [ -e "$t/mine" ] && echo there >"$2/seen"; exit 0' TERM; sleep 60 & wait) & # sleep: as above, and then a second
 sh -c 'sleep 60 & exit 0' # sleep: as above, its parent gone
 sleep 60 # sleep: as above, in the foreground
-EOF
-mkdir "$t/held.out"
-min=5
-stopped m1 TERM 1 sh "$t/held" "$src" "$t/held.out"
-[ "$rc" = 143 ] || fail "reap.sh: TERM gave $rc"
-[ "$(cat "$t/held.out/seen" 2>/dev/null)" = there ] || fail "reap.sh: the folder was gone before a process that still ran"
-[ ! -e "$(cat "$t/held.out/folder")" ] || fail "reap.sh: the folder is still there"
-echo "check-reap: reap.sh ends a process that ignores TERM, one whose parent is gone, one in the foreground, before the folder ok"
+HELD
+min=7
+for how in TERM KILL group; do
+	mkdir "$t/held-$how"
+	stopped "held-$how" "$how" /bin/sh "$t/held" "$src" "$t/held-$how"
+	case $how:$rc in TERM:143 | KILL:137 | group:137) ;; *) cat "$t/held-$how.out" >&2; fail "reap.sh: $how gave $rc" ;; esac
+	[ "$(cat "$t/held-$how/seen" 2>/dev/null)" = there ] || fail "reap.sh, $how: the folder was gone before a process that still ran"
+	[ ! -e "$(cat "$t/held-$how/folder")" ] || fail "reap.sh, $how: the folder is still there"
+done
+echo "check-reap: reap.sh ends a process that ignores TERM, one whose parent is gone, one in the foreground, before the folder, also after a KILL ok"
 
-# the checks themselves, in their middle: check-land runs flake-check and land against a fake nix, check-timed its fakes after rustc
+# the checks themselves, by their first line as the gate runs them, in their middle: check-land runs flake-check and land against a fake nix,
+# check-timed its fakes after rustc
 min=3
 for how in TERM INT HUP timeout; do
-	stopped "land-$how" "$how" 3 sh "$src/check-land"
+	stopped "land-$how" "$how" "$src/check-land"
 	case $how:$rc in TERM:143 | INT:130 | HUP:129 | timeout:124) ;; *) cat "$t/land-$how.out" >&2; fail "check-land after $how: exit code $rc" ;; esac
 done
-stopped timed-TERM TERM 1 sh "$src/check-timed"
+stopped timed-TERM TERM "$src/check-timed"
 [ "$rc" = 143 ] || { cat "$t/timed-TERM.out" >&2; fail "check-timed after TERM: exit code $rc"; }
 echo "check-reap: check-land and check-timed stopped from outside leave nothing behind ok"

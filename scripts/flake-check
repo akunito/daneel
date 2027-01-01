@@ -95,6 +95,7 @@ rest_run() {
 	n=$!
 	wait "$n" || r=$?
 	nd=$n
+	n=
 	if [ "$r" -eq 0 ]; then
 		# {"name":"/nix/store/…drv",…}: names are [a-z0-9-]
 		drvs=$(sed 's/[{}]//g' "$tmp/rest.json" | tr ',' '\n' | sed -n 's|^"\([a-z0-9-]*\)":"\(/nix/store/[^"]*\.drv\)"$|\1 \2|p' | awk '$1 != "timed" && $1 != "tmux-bar" { printf "%s^* ", $2 }')
@@ -105,6 +106,7 @@ rest_run() {
 			n=$!
 			wait "$n" || r=$?
 			nd=$n
+			n=
 		fi
 	fi
 	n=
