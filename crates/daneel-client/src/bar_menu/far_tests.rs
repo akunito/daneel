@@ -174,6 +174,7 @@ fn an_agent_the_service_saw_without_the_verb_is_counted_out() {
         can_group: Some(false),
         can_group_if: None,
         can_move: None,
+        can_close: None,
     };
     let host = c.enabled_hosts().find(|x| x.name == "host-b").expect("b");
     assert_eq!(
@@ -377,6 +378,7 @@ pub(crate) fn host(
         can_group: None,
         can_group_if: Some(true),
         can_move: None,
+        can_close: None,
     }
 }
 

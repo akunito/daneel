@@ -176,6 +176,18 @@ crate::texts! {
     NONE_BUSY = "none working or asking";
     /// the question's line where its tabs are all that the session has
     SESSION_ENDS = "the session ends with them";
+    /// the Close question's line for another machine's session that holds nothing but the tab; {0}: the machine, {1}: the session
+    FAR_SESSION_ENDS = "on {0} the session {1} ends with it";
+    /// the same for a view's session there, which only the second yes ends; {0}: the machine, {1}: the session
+    FAR_SESSION_ENDS_THERE_TOO = "with the second yes, on {0} the session {1} ends too";
+    /// the Close question's line for another machine whose tabs it leaves out; {0}: the machine, {1}: how many tabs, {2}: why
+    FAR_LEFT_OUT_WHY = "{0}: {1} left out: {2}";
+    /// the Close question where its yes would not fit tmux's one command list
+    TOO_MANY_TO_ASK = "too many tabs for one question: choose fewer";
+    /// the Close question's second yes, where it counts view tabs: it ends their sessions on the other machine too; {0}: what, {1}: machines
+    CLOSE_AND_THERE = "Close {0}, and the sessions the views show on {1}";
+    /// the long Close question's line where it counts view tabs: its one yes ends the views here; how to end their sessions there
+    THERE_BY_PILLS = "to end their sessions there too: their pills' Close…, or fewer tabs in one question";
     /// the title of a question that a command opened (`daneel group close|restart`); {0}: the question
     ASKED_BY_COMMAND = "asked by a command: {0}";
     /// that question's first answer; {0}: Keep them or Keep it
@@ -264,7 +276,7 @@ crate::texts! {
     /// the same for Send a message…, which is not built for any tab yet
     FAR_SEND_UNBUILT = "Send a message… · sending is not built yet";
     /// the selection's menu, under its items, where other machines' sessions are chosen: what leaves them out
-    FAR_LEFT_OUT = "Export, Restart, Close and side by side: only on each tab's own machine";
+    FAR_LEFT_OUT = "Export, Restart and side by side: only on each tab's own machine";
     /// Put in group ▸'s line where some chosen sessions cannot be grouped from here; {0} how many can, {1} of how many, {2} why the first
     /// that cannot
     SOME_OF_WHY = "{0} of {1}: {2}";
@@ -337,6 +349,7 @@ crate::texts! {
     FAR_ORDER = "remote tabs keep their machine's order";
 
     @plural SIDE_VIEWS_END "after side by side: joined tabs that another machine was viewing, whose view ended with their window; {0}: their names" = ["the view of {0} from another machine ends", "the views of {0} from other machines end"];
+    @plural VIEWS_HERE_ONLY "the Close question's line where it counts view tabs: its first yes ends the views here only; {0}: how many" = ["{0} view: Close ends it here, its session there stays", "{0} views: Close ends them here, their sessions there stay"];
     @plural VIEWS_STAY "the Restart question's line for tabs that show another machine; {0}: how many" = ["{0} view of another machine is not restarted", "{0} views of other machines are not restarted"];
     @plural PANES_BESIDE "the Restart question's line: panes that go with a restart, beside each tab's first; {0}: how many" = ["{0} pane beside them closes: {1}", "{0} panes beside them close: {1}"];
     @plural AGENT_NOT_FIRST "the Restart question's line: tabs whose agent is in a pane that a restart does not keep; {0}: how many" = ["{1}: {0} agent is not in its first pane, it ends", "{1}: {0} agents are not in their first panes, they end"];

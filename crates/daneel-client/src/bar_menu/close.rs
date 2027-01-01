@@ -9,6 +9,7 @@
 //! press chooses nothing), and takes keys and the mouse (`MOUSE`).
 
 use super::{Entry, Menu, Reach, Tab, client, item, read, run, tmux};
+use crate::far_close::{FarLine, Out};
 use crate::line::{Checked, TmuxLine};
 use crate::own::VIEW_PANE;
 use daneel_core::config::Config;
@@ -201,7 +202,24 @@ pub struct Ask<'a> {
     pub here: &'a str,
     /// The name of the session the tabs are in: a line says `machine · session:number name`.
     pub session: &'a str,
+    /// Other machines' tabs it lists (far_close.rs), each with its machine first, and the machines left out, said.
+    pub far: &'a [FarLine],
+    pub far_out: &'a [Out],
+    /// The far session of each view tab it counts (the tab here, by its window): the second yes ends those there; the first, the safe one,
+    /// only the views here.
+    pub views_far: &'a [(u32, FarLine)],
 }
+
+/// A far line in the question: `host-b · main:3 db`.
+fn far_line(l: &FarLine, does: Option<&daneel_i18n::T>) -> String {
+    let tail = does.map(|d| format!(" · {}", d.get())).unwrap_or_default();
+    format!("{} · {}:{} {}{tail}", l.label, l.session, l.index, l.name)
+}
+
+/// The most a yes's words may hold, bytes and words: tmux's one command list (16 KiB, measured on 3.8a in group.rs `fits`) less the
+/// command's own words, and the menu's other items.
+const YES_BYTES: usize = 12 * 1024;
+const YES_WORDS: usize = 900;
 
 /// The tabs' names, as a warning names them.
 fn named(tabs: &[&Tab]) -> String {
@@ -250,30 +268,73 @@ fn counted<'a>(a: &Ask<'a>) -> Vec<&'a Tab> {
         .collect()
 }
 
-/// What the question's yes runs after `bar-menu`: the act, the session, the server and a token a counted tab.
-fn yes_words(a: &Ask, r: &Reach, counted: &[&Tab]) -> Vec<String> {
-    [a.act.word(), r.session, a.server]
+/// What the question's yes runs after `bar-menu`: the act, the session, the server and a token a counted tab, then a group's
+/// name as `=NAME` and a far token a far line (far_close.rs `token`). `there`: the second yes, where the view tabs' sessions there are
+/// closed in their place (their tabs here end with them).
+fn yes_words(a: &Ask, r: &Reach, counted: &[&Tab], there: bool) -> Vec<String> {
+    let viewed = |t: &&&Tab| there && a.views_far.iter().any(|v| v.0 == t.id);
+    let far: Vec<&FarLine> = a.far.iter().collect();
+    // a view tab's session there is in no group the question was over (the view tab may stand here in a group of this machine's): its token
+    // says so with a `!`, and the agent checks no group for it (audit of the far Close, M2)
+    let mut viewed_far: Vec<&FarLine> = Vec::new();
+    if there {
+        for (_, l) in a.views_far {
+            let same =
+                |f: &&FarLine| f.host == l.host && f.server == l.server && f.window == l.window;
+            if !far.iter().any(same) && !viewed_far.iter().any(same) {
+                viewed_far.push(l);
+            }
+        }
+    }
+    let mut w: Vec<String> = [a.act.word(), r.session, a.server]
         .into_iter()
         .map(str::to_owned)
-        .chain(counted.iter().map(|t| token(t.id, a.panes, a.elsewhere)))
-        .collect()
+        .chain(
+            counted
+                .iter()
+                .filter(|t| !viewed(t))
+                .map(|t| token(t.id, a.panes, a.elsewhere)),
+        )
+        .collect();
+    if !far.is_empty()
+        && let Some(g) = a.group
+    {
+        w.push(format!("={g}"));
+    }
+    w.extend(far.iter().map(|l| crate::far_close::token(l)));
+    w.extend(
+        viewed_far
+            .iter()
+            .map(|l| format!("!{}", crate::far_close::token(l))),
+    );
+    w
 }
 
-/// The question; `None` where it would be over no tab. Every tab it counts has its line, its machine first, and over one tab every pane:
-/// `fit_menu` says whether tmux's menu holds them all, else the question is a popup whose list scrolls (`open_long`).
+/// Whether tmux's one command list holds the yes.
+fn fits_yes(words: &[String]) -> bool {
+    words.len() <= YES_WORDS && words.iter().map(|w| w.len() + 3).sum::<usize>() <= YES_BYTES
+}
+
+/// The question; `None` where it would be over no tab. Every tab it counts has its line, its machine first (this machine's, then each other
+/// machine's under it), and over one tab every pane: `fit_menu` says whether tmux's menu holds them all, else the question is a
+/// popup whose list scrolls (`open_long`). A machine whose tabs are left out says so and why; its last line counts the tabs by machine.
 pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
     let view = |t: &Tab| a.panes.iter().any(|p| p.window == t.id && p.view);
     let counted = counted(a);
-    let first = *counted.first()?;
+    if counted.is_empty() && a.far.is_empty() {
+        return None;
+    }
     // a tab menu's, or one chosen tab: a selection that leaves one view out keeps the selection's form
-    let one = a.targets.len() == 1 && a.group.is_none();
-    let n = counted.len() as u64;
+    let one = a.targets.len() == 1 && a.group.is_none() && a.far.is_empty();
+    // a remote pill's: one far tab alone
+    let one_far = counted.is_empty() && a.far.len() == 1 && a.group.is_none();
+    let n = (counted.len() + a.far.len()) as u64;
     // borders, their blanks and a margin
     let room = a.width.saturating_sub(6).max(4);
-    let what = if one {
-        format!("{} {}", first.index, first.name)
-    } else {
-        text::TABS_PIECE.fill(n, &[&n]).to_string()
+    let what = match (counted.first(), a.far.first()) {
+        (Some(first), _) if one => format!("{} {}", first.index, first.name),
+        (None, Some(f)) if one_far => far_line(f, None),
+        _ => text::TABS_PIECE.fill(n, &[&n]).to_string(),
     };
     let title = match (a.act, a.group) {
         (Act::Close, None) => text::CLOSE_ASK.fill(&[&what]).to_string(),
@@ -296,6 +357,17 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
             None
         }
     };
+    let far_mark = |l: &FarLine| {
+        if l.asks {
+            Some((theme::glyph_char('!'), theme::asks()))
+        } else if l.works {
+            Some((theme::glyph_char('⧗'), theme::working()))
+        } else if l.done {
+            Some((theme::glyph_char('✓'), theme::done()))
+        } else {
+            None
+        }
+    };
     let of = |f: &dyn Fn(&Tab) -> bool| -> Vec<&Tab> {
         counted.iter().copied().filter(|t| f(t)).collect()
     };
@@ -304,15 +376,24 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
 
     let mut facts = Vec::with_capacity(8);
     let (working, asking) = (of(&works), of(&asks));
-    if working.is_empty() && asking.is_empty() {
+    let far_working: Vec<&FarLine> = a.far.iter().filter(|l| l.works && !l.asks).collect();
+    let far_asking: Vec<&FarLine> = a.far.iter().filter(|l| l.asks).collect();
+    if working.is_empty() && asking.is_empty() && far_working.is_empty() && far_asking.is_empty() {
         facts.push(said(None, text::NONE_BUSY.get().to_owned(), text_ink));
     }
-    for (tabs, says) in [
-        (&working, &text::WORKING_TABS),
-        (&asking, &text::ASKING_TABS),
+    for (tabs, far, says) in [
+        (&working, &far_working, &text::WORKING_TABS),
+        (&asking, &far_asking, &text::ASKING_TABS),
     ] {
-        if !tabs.is_empty() {
-            let line = says.fill(&[&tabs.len(), &named(tabs)]).to_string();
+        if !tabs.is_empty() || !far.is_empty() {
+            let mut names = named(tabs);
+            for l in far.iter() {
+                if !names.is_empty() {
+                    names.push_str(", ");
+                }
+                let _ = write!(names, "{} · {}", l.label, l.name);
+            }
+            let line = says.fill(&[&(tabs.len() + far.len()), &names]).to_string();
             facts.push(said(None, line, text_ink));
         }
     }
@@ -321,6 +402,7 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
     let panes_of = |w: u32| a.panes.iter().filter(|p| p.window == w).count();
     // a view's Close takes its pane only: what was split off beside it keeps the tab, and so the session
     if a.act == Act::Close
+        && !counted.is_empty()
         && windows.iter().all(|w| {
             counted
                 .iter()
@@ -328,6 +410,16 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
         })
     {
         facts.push(said(None, text::SESSION_ENDS.get().to_owned(), warn));
+    }
+    // a session there that holds nothing else ends with it
+    for l in a.far.iter().filter(|l| l.alone) {
+        facts.push(said(
+            None,
+            text::FAR_SESSION_ENDS
+                .fill(&[&l.label, &l.session])
+                .to_string(),
+            warn,
+        ));
     }
     let warned = |tabs: Vec<&Tab>, says: &'static daneel_i18n::P, count: usize| {
         let names = named(&tabs);
@@ -368,28 +460,81 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
             None,
         ));
     }
+    // (a): a view tab's Close ends the view here; its session there stays unless the second yes is chosen, which says where
+    let there_too = a.act == Act::Close && !one && !a.views_far.is_empty();
+    if there_too {
+        let v = a.views_far.len() as u64;
+        facts.push(said(
+            None,
+            text::VIEWS_HERE_ONLY.fill(v, &[&v]).to_string(),
+            text_ink,
+        )); // what the second yes ends there besides (audit of the far Close, L3)
+        for (_, l) in a.views_far.iter().filter(|v| v.1.alone) {
+            facts.push(said(
+                None,
+                text::FAR_SESSION_ENDS_THERE_TOO
+                    .fill(&[&l.label, &l.session])
+                    .to_string(),
+                warn,
+            ));
+        }
+    }
+    for o in a.far_out {
+        let tabs = text::TABS_PIECE.fill(o.tabs as u64, &[&o.tabs]).to_string();
+        facts.push(said(
+            None,
+            text::FAR_LEFT_OUT_WHY
+                .fill(&[&o.label, &tabs, &crate::far_close::out_words(o.why)])
+                .to_string(),
+            None,
+        ));
+    }
+    // by machine, where there is more than this one
+    if !a.far.is_empty() {
+        let mut by: Vec<(&str, usize)> = Vec::new();
+        if !counted.is_empty() {
+            by.push((a.here, counted.len()));
+        }
+        for l in a.far {
+            match by.iter_mut().find(|b| b.0 == l.label) {
+                Some(b) => b.1 += 1,
+                None => by.push((&l.label, 1)),
+            }
+        }
+        let mut line = String::new();
+        for (m, c) in by {
+            if !line.is_empty() {
+                line.push_str(" · ");
+            }
+            let tabs = text::TABS_PIECE.fill(c as u64, &[&c]).to_string();
+            let _ = write!(line, "{m}: {tabs}");
+        }
+        facts.push(said(None, line, text_ink));
+    }
 
     // one tab: what stays of it and what goes
-    let panes: Vec<String> = if one {
-        // a view's tab: its Close takes the view's pane only, as the yes does (close_view_pane)
-        let viewed = view(first);
-        a.panes
-            .iter()
-            .filter(|p| p.window == first.id)
-            .enumerate()
-            .map(|(i, p)| {
-                let says = match (a.act, i) {
-                    (Act::Restart, 0) => &text::PANE_STAYS,
-                    (Act::Close, _) if viewed && !p.view => &text::PANE_STAYS,
-                    _ => &text::PANE_CLOSES,
-                };
-                says.fill(&[&p.runs]).to_string()
-            })
-            .collect()
-    } else {
-        Vec::new()
+    let panes: Vec<String> = match counted.first() {
+        Some(first) if one => {
+            // a view's tab: its Close takes the view's pane only, as the yes does (close_view_pane)
+            let viewed = view(first);
+            a.panes
+                .iter()
+                .filter(|p| p.window == first.id)
+                .enumerate()
+                .map(|(i, p)| {
+                    let says = match (a.act, i) {
+                        (Act::Restart, 0) => &text::PANE_STAYS,
+                        (Act::Close, _) if viewed && !p.view => &text::PANE_STAYS,
+                        _ => &text::PANE_CLOSES,
+                    };
+                    says.fill(&[&p.runs]).to_string()
+                })
+                .collect()
+        }
+        _ => Vec::new(),
     };
-    let mut entries = Vec::with_capacity(counted.len() + panes.len() + facts.len() + 4);
+    let mut entries =
+        Vec::with_capacity(counted.len() + a.far.len() + panes.len() + facts.len() + 5);
     for t in &counted {
         let does = if asks(t) {
             Some(&text::TAB_ASKING)
@@ -403,6 +548,18 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
         // the room a line is cut to below
         let fits = room.saturating_sub(2) - if mark(t).is_some() { 2 } else { 0 };
         entries.push(said(mark(t), tab_line(a, t, does, fits), text_ink));
+    }
+    for l in a.far {
+        let does = if l.asks {
+            Some(&text::TAB_ASKING)
+        } else if l.works {
+            Some(&text::TAB_WORKING)
+        } else if l.done {
+            Some(&text::TAB_DONE)
+        } else {
+            None
+        };
+        entries.push(said(far_mark(l), far_line(l, does), text_ink));
     }
     for line in panes {
         entries.push(said(None, format!("  {line}"), text_ink));
@@ -422,22 +579,50 @@ pub fn question(a: &Ask, r: &Reach) -> Option<Menu> {
             }
         }
     }
-    let words = yes_words(a, r, &counted);
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let words = yes_words(a, r, &counted, false);
+    let there_words = there_too.then(|| yes_words(a, r, &counted, true));
     // first of what can be chosen
-    let keep = if counted.len() == 1 {
+    let keep = if counted.len() + a.far.len() == 1 {
         &text::KEEP_ONE
     } else {
         &text::KEEP_THEM
     };
     entries.push(item(keep.get().to_owned(), "n", r.run(&["keep"], &[])));
-    let yes = match (a.act, one) {
+    if !fits_yes(&words) || there_words.as_ref().is_some_and(|w| !fits_yes(w)) {
+        entries.push(said(None, text::TOO_MANY_TO_ASK.get().to_owned(), warn));
+        return Some(Menu {
+            title: cut(&title, room),
+            entries,
+        });
+    }
+    let yes = match (a.act, one || one_far) {
         (Act::Close, true) => text::CLOSE_ONE.get().to_owned(),
         (Act::Restart, true) => text::RESTART_ONE.get().to_owned(),
         (Act::Close, false) => text::CLOSE_YES.fill(&[&what]).to_string(),
         (Act::Restart, false) => text::RESTART_YES.fill(&[&what]).to_string(),
     };
-    entries.push(item(yes, "y", r.run(&words, &[])));
+    let w: Vec<&str> = words.iter().map(String::as_str).collect();
+    entries.push(item(yes, "y", r.run_person(&w)));
+    if let Some(tw) = &there_words {
+        let labels: Vec<&str> =
+            a.views_far
+                .iter()
+                .map(|v| v.1.label.as_str())
+                .fold(Vec::new(), |mut v, l| {
+                    if !v.contains(&l) {
+                        v.push(l);
+                    }
+                    v
+                });
+        let w: Vec<&str> = tw.iter().map(String::as_str).collect();
+        entries.push(item(
+            text::CLOSE_AND_THERE
+                .fill(&[&what, &labels.join(", ")])
+                .to_string(),
+            "t",
+            r.run_person(&w),
+        ));
+    }
     Some(Menu {
         title: cut(&title, room),
         entries,
@@ -507,6 +692,8 @@ pub enum Of<'a> {
     Named(&'a str),
     /// These tabs, `@N,@N…` (the panel's chosen rows: `daneel group windows close @N…`).
     Ids(&'a str),
+    /// Another machine's session by its key, `HOST/SERVER/PANE` (a remote pill's Close…).
+    Far(&'a str),
 }
 
 /// What a question is read from, as it was when it opened.
@@ -522,6 +709,9 @@ struct Read {
     here: String,
     /// The session's name, as its lines say it.
     session: String,
+    far: Vec<FarLine>,
+    far_out: Vec<Out>,
+    views_far: Vec<(u32, FarLine)>,
 }
 
 impl Read {
@@ -540,6 +730,7 @@ fn read_ask(
     what: &str,
     session: &str,
     of: Of<'_>,
+    far: Far<'_>,
 ) -> Result<Read, Error> {
     let act =
         Act::of(what).ok_or_else(|| Error::new(Code::Usage, "bar-menu ask close|restart …"))?;
@@ -562,7 +753,7 @@ fn read_ask(
     let (server, session_name) = (server.to_owned(), session_name.to_owned());
     let tabs = read(config, session)?;
     let window = match of {
-        Of::Chosen | Of::Named(_) | Of::Ids(_) => None,
+        Of::Chosen | Of::Named(_) | Of::Ids(_) | Of::Far(_) => None,
         Of::Group(w) | Of::Tab(w) => super::number(w),
     };
     let group = match of {
@@ -570,13 +761,13 @@ fn read_ask(
             .iter()
             .find(|t| Some(t.id) == window)
             .and_then(|t| t.group.clone()),
-        Of::Named(name) => tabs
-            .iter()
-            .find(|t| t.group.as_deref() == Some(name))
-            .and_then(|t| t.group.clone()),
-        Of::Chosen | Of::Tab(_) | Of::Ids(_) => None,
+        // the door's name, whether or not a tab here has it: a group only another machine has is still the group its agent checks (delta
+        // audit of the far Close, A)
+        Of::Named(name) => Some(name.to_owned()),
+        Of::Chosen | Of::Tab(_) | Of::Ids(_) | Of::Far(_) => None,
     };
-    let ids: Vec<u32> = match of {
+    let mut ids: Vec<u32> = match of {
+        Of::Far(_) => Vec::new(),
         // the group went since its menu: nothing
         Of::Group(_) | Of::Named(_) => tabs
             .iter()
@@ -619,6 +810,21 @@ fn read_ask(
         .self_name
         .clone()
         .unwrap_or_else(daneel_sys::hostname);
+    let (far, far_out, views_far) = if act == Act::Close && config.enabled_hosts().any(|h| !h.local)
+    {
+        far_of(
+            config,
+            client_name,
+            session,
+            of,
+            group.as_deref(),
+            &mut ids,
+            &panes,
+            far,
+        )?
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
     Ok(Read {
         act,
         server,
@@ -629,11 +835,130 @@ fn read_ask(
         elsewhere,
         here,
         session: session_name,
+        far,
+        far_out,
+        views_far,
     })
+}
+
+/// What a question may know of other machines: the service's runtime folder (its listing, none without), and whether far lines
+/// are asked for by a person (the service's `place`, far_close.rs `person`; a command's door asks it where the command runs, a menu's job is
+/// a person's).
+#[derive(Clone, Copy)]
+pub struct Far<'a> {
+    pub runtime: Option<&'a std::path::Path>,
+    pub person: bool,
+    /// Why not a person, as far_close.rs says it (NOT_PERSON, or NO_SERVICE where the service did not answer).
+    pub not: &'static str,
+}
+
+/// A question's far lines, the machines left out, and the view tabs' far sessions.
+type FarParts = (Vec<FarLine>, Vec<Out>, Vec<(u32, FarLine)>);
+
+/// The view tabs among `ids` whose active pane is their view, with the key it shows (`@daneel_target`), as door.rs `viewed` reads them.
+fn view_keys(config: &Config, ids: &[u32]) -> Vec<(u32, String)> {
+    let fmt = format!("#{{window_id}}\t#{{?{VIEW_PANE},#{{@daneel_target}},}}");
+    daneel_transport::local_tmux(
+        config,
+        &["list-windows", "-a", "-F", &fmt],
+        std::time::Duration::from_secs(3),
+    )
+    .unwrap_or_default()
+    .lines()
+    .filter_map(|l| l.split_once('\t'))
+    .filter_map(|(w, k)| Some((super::number(w)?, k)))
+    .filter(|(w, k)| ids.contains(w) && crate::remote::key_parts(k).is_some())
+    .map(|(w, k)| (w, k.to_owned()))
+    .fold(Vec::new(), |mut v, one| {
+        if !v.iter().any(|x: &(u32, String)| x.0 == one.0) {
+            v.push(one);
+        }
+        v
+    })
+}
+
+/// The far lines of a Close question: a selection's chosen remote pills, a group's tabs on other machines (far.rs `there`), a remote pill's
+/// own key; each view tab it counts with its session there (`views_far`). A chosen view tab whose session's pill is chosen too is one line,
+/// the far one (`ids` loses the view tab); a group's far tab that a counted view tab shows is that view tab's, once. Not asked by a person:
+/// none, the machines said (NOT_PERSON).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the question's parts, each read once"
+)]
+fn far_of(
+    config: &Config,
+    client_name: &str,
+    session: &str,
+    of: Of<'_>,
+    group: Option<&str>,
+    ids: &mut Vec<u32>,
+    panes: &[Pane],
+    far: Far<'_>,
+) -> Result<FarParts, Error> {
+    let hosts = super::far_hosts(config, far.runtime);
+    // by the name the door gives, whether or not a tab here has it: a group only another machine has is one too (its driven test was red)
+    let name = match of {
+        Of::Named(n) => Some(n),
+        Of::Group(_) => group,
+        _ => None,
+    };
+    let keys: Vec<String> = match of {
+        Of::Chosen => crate::select::chosen_both(client_name, session)?.1,
+        Of::Group(_) | Of::Named(_) => match (name, &hosts) {
+            (Some(g), Some(h)) => super::far::there(config, h, g)
+                .into_iter()
+                .flat_map(|t| t.keys)
+                .collect(),
+            _ => Vec::new(),
+        },
+        Of::Far(k) => vec![k.to_owned()],
+        Of::Tab(_) | Of::Ids(_) => Vec::new(),
+    };
+    let viewed: Vec<(u32, String)> = view_keys(config, ids)
+        .into_iter()
+        .filter(|(w, _)| panes.iter().any(|p| p.window == *w && p.view))
+        .collect();
+    let (mut lines, mut out) = crate::far_close::lines(config, hosts.as_deref(), &keys);
+    let mut views_far: Vec<(u32, FarLine)> = Vec::new();
+    for (w, k) in &viewed {
+        let (l, _) = crate::far_close::lines(config, hosts.as_deref(), std::slice::from_ref(k));
+        let Some(l) = l.into_iter().next() else {
+            continue;
+        };
+        let same = |f: &FarLine| f.host == l.host && f.server == l.server && f.window == l.window;
+        match of {
+            // both chosen: the pill's line stands for the view tab
+            Of::Chosen if lines.iter().any(same) => ids.retain(|i| i != w),
+            _ => {
+                lines.retain(|f| !same(f));
+                views_far.push((*w, l));
+            }
+        }
+    }
+    if !far.person {
+        for l in lines.drain(..).chain(views_far.drain(..).map(|v| v.1)) {
+            match out
+                .iter_mut()
+                .find(|o| o.label == l.label && o.why == far.not)
+            {
+                Some(o) => o.tabs += 1,
+                None => out.push(Out {
+                    label: l.label.clone(),
+                    why: far.not,
+                    tabs: 1,
+                }),
+            }
+        }
+    }
+    Ok((lines, out, views_far))
 }
 
 /// Opens the question of Close… (`what` = `close`) or Restart…: tmux's menu where it holds every line (`fit_menu`), else a popup whose list
 /// scrolls (`open_long`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the question's parts, each given once"
+)]
 pub fn open_ask(
     config: &Config,
     client_name: &str,
@@ -642,9 +967,10 @@ pub fn open_ask(
     x: &str,
     of: Of<'_>,
     program: &str,
+    far: Far<'_>,
 ) -> Result<(), Error> {
     let c = client(config, client_name)?;
-    let got = read_ask(config, client_name, what, session, of)?;
+    let got = read_ask(config, client_name, what, session, of, far)?;
     let r = Reach {
         program,
         session,
@@ -663,19 +989,30 @@ pub fn open_ask(
         width: c.width,
         here: &got.here,
         session: &got.session,
+        far: &got.far,
+        far_out: &got.far_out,
+        views_far: &got.views_far,
     };
     let Some(mut m) = question(&ask, &r) else {
-        return Ok(());
+        return left_out(&got.far_out);
     };
     if !fit_menu(&mut m, c.height as usize) {
-        return open_long(config, &c, &m, (what, session, of), program, false)
-            .map(drop)
-            .map_err(|e| {
-                Error::new(
-                    Code::Unknown,
-                    format!("tmux did not open the question: {e}"),
-                )
-            });
+        return open_long(
+            config,
+            &c,
+            &m,
+            (what, session, of),
+            program,
+            false,
+            far.person,
+        )
+        .map(drop)
+        .map_err(|e| {
+            Error::new(
+                Code::Unknown,
+                format!("tmux did not open the question: {e}"),
+            )
+        });
     }
     let mut argv = m.argv_for(c.name, "C", &c.pane, c.height);
     let h = u32::try_from(m.entries.len() + 2).unwrap_or(u32::MAX);
@@ -704,16 +1041,41 @@ pub fn fit_menu(m: &mut Menu, rows: usize) -> bool {
 
 /// The words after `bar-menu` that open the long question of `of` in a popup; `mode`: `mouse` (a click answers it), `keys` or `door` (a
 /// command asked for it: daneel-tui's question.rs `Mode::Door`).
-fn long_words<'a>(what: &'a str, session: &'a str, mode: &'a str, of: Of<'a>) -> Vec<&'a str> {
-    let mut w = vec!["ask-long", what, session, mode];
+fn long_words<'a>(
+    what: &'a str,
+    session: &'a str,
+    mode: &'a str,
+    person: bool,
+    of: Of<'a>,
+) -> Vec<&'a str> {
+    // whether the question that opened it was a person's (far lines only then): the popup's own process is always a job of the server
+    let reach = if person { "far" } else { "here" };
+    let mut w = vec!["ask-long", what, session, mode, reach];
     match of {
         Of::Chosen => {}
         Of::Group(m) => w.extend(["group", m]),
         Of::Tab(m) => w.extend(["tab", m]),
         Of::Named(n) => w.extend(["name", n]),
         Of::Ids(l) => w.extend(["ids", l]),
+        Of::Far(k) => w.extend(["far", k]),
     }
     w
+}
+
+/// A question over nothing but other machines' tabs that were all left out (a remote pill's of a machine with an agent of before): the
+/// refusal says which and why.
+fn left_out(out: &[Out]) -> Result<(), Error> {
+    if out.is_empty() {
+        return Ok(());
+    }
+    let mut said = String::new();
+    for o in out {
+        if !said.is_empty() {
+            said.push_str("; ");
+        }
+        let _ = write!(said, "{}: {}", o.label, crate::far_close::out_words(o.why));
+    }
+    Err(Error::new(Code::Refused, said))
 }
 
 /// The question in a popup of its own (`daneel bar-menu ask-long`, daneel-tui's question): as tall as its lines, its rule and its answers and
@@ -727,6 +1089,7 @@ fn open_long(
     (what, session, of): (&str, &str, Of<'_>),
     program: &str,
     door: bool,
+    person: bool,
 ) -> Result<Option<std::process::Child>, String> {
     let title = if door {
         text::ASKED_BY_COMMAND.fill(&[&m.title]).to_string()
@@ -770,7 +1133,7 @@ fn open_long(
         (false, false) => "keys",
     };
     let mut words = vec![program, "bar-menu"];
-    words.extend(long_words(what, session, mode, of));
+    words.extend(long_words(what, session, mode, person, of));
     let line = crate::line::ShellLine::new(words).into_arg();
     let (w, h) = (w.to_string(), h.to_string());
     let env = format!("DANEEL_CLIENT={}", c.name);
@@ -804,9 +1167,10 @@ pub fn open_door(
     session: &str,
     of: Of<'_>,
     program: &str,
+    far: Far<'_>,
 ) -> Result<Option<usize>, Error> {
     let c = client(config, client_name)?;
-    let got = read_ask(config, client_name, what, session, of)?;
+    let got = read_ask(config, client_name, what, session, of, far)?;
     let r = Reach {
         program,
         session,
@@ -825,12 +1189,24 @@ pub fn open_door(
         width: c.width,
         here: &got.here,
         session: &got.session,
+        far: &got.far,
+        far_out: &got.far_out,
+        views_far: &got.views_far,
     };
     let Some(m) = question(&ask, &r) else {
-        return Ok(None);
+        // only other machines' tabs, all left out (asked from an agent's pane, an agent of before): the refusal says which and why
+        return left_out(&got.far_out).map(|()| None);
     };
-    let n = counted(&ask).len();
-    match open_long(config, &c, &m, (what, session, of), program, true) {
+    let n = counted(&ask).len() + got.far.len();
+    match open_long(
+        config,
+        &c,
+        &m,
+        (what, session, of),
+        program,
+        true,
+        far.person,
+    ) {
         Ok(Some(_open)) => Ok(Some(n)),
         Ok(None) => Err(Error::new(
             Code::NoTerminal,
@@ -885,9 +1261,10 @@ pub fn long(
     session: &str,
     of: Of<'_>,
     program: &str,
+    far: Far<'_>,
 ) -> Result<Option<Long>, Error> {
     let c = client(config, client_name)?;
-    let got = read_ask(config, client_name, what, session, of)?;
+    let got = read_ask(config, client_name, what, session, of, far)?;
     let r = Reach {
         program,
         session,
@@ -906,11 +1283,35 @@ pub fn long(
         width: c.width,
         here: &got.here,
         session: &got.session,
+        far: &got.far,
+        far_out: &got.far_out,
+        views_far: &got.views_far,
     };
-    let Some(m) = question(&ask, &r) else {
-        return Ok(None);
+    let Some(mut m) = question(&ask, &r) else {
+        return left_out(&got.far_out).map(|()| None);
     };
-    let words = yes_words(&ask, &r, &counted(&ask));
+    // the popup answers Keep or the yes only: the views' second yes is the menu's; here it is said how to have it
+    if m.entries
+        .iter()
+        .any(|e| matches!(e, Entry::Item { key: "t", .. }))
+    {
+        m.entries
+            .retain(|e| !matches!(e, Entry::Item { key: "t", .. }));
+        let at = m
+            .entries
+            .iter()
+            .position(|e| matches!(e, Entry::Item { .. }))
+            .unwrap_or(m.entries.len());
+        m.entries.insert(
+            at,
+            said(
+                None,
+                text::THERE_BY_PILLS.get().to_owned(),
+                Some(theme::text()),
+            ),
+        );
+    }
+    let words = yes_words(&ask, &r, &counted(&ask), false);
     Ok(Some(Long {
         menu: m,
         words,
@@ -931,8 +1332,12 @@ pub fn answer_yes(
             .into_iter()
             .chain(words.iter().map(String::as_str)),
     );
+    // an empty $TMUX_PANE: the yes is the person's at the question, not the pane's the popup was opened over (the service places it)
     let arg = crate::line::background_arg(
-        &[("DANEEL_CLIENT", crate::line::Value::Text(client_name))],
+        &[
+            ("DANEEL_CLIENT", crate::line::Value::Text(client_name)),
+            ("TMUX_PANE", crate::line::Value::Text("")),
+        ],
         &line,
     );
     tmux(config, &["run-shell", "-b", &arg]).map(drop)
@@ -1066,9 +1471,54 @@ pub fn act(
     what: &str,
     session: &str,
     asked_of: &str,
-    tokens: &[&str],
+    words: &[&str],
+    runtime: Option<&std::path::Path>,
 ) -> Result<(), Error> {
     let act = Act::of(what).ok_or_else(|| Error::new(Code::Usage, "bar-menu close|restart …"))?;
+    // this server's tabs are `@…`; a group's name `=NAME` and other machines' tabs come after them, Close's only
+    let tokens: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| w.starts_with('@'))
+        .collect();
+    let group = words.iter().find_map(|w| w.strip_prefix('='));
+    let far: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !w.starts_with('@') && !w.starts_with('='))
+        .collect();
+    if act != Act::Close && !far.is_empty() {
+        return Err(Error::new(
+            Code::Usage,
+            "bar-menu restart: this machine's tabs only",
+        ));
+    }
+    let here = if tokens.is_empty() {
+        Ok(())
+    } else {
+        act_here(config, client_name, act, session, asked_of, &tokens)
+    };
+    if far.is_empty() {
+        return here;
+    }
+    let said = crate::far_close::act(config, runtime, crate::far_close::caller()?, group, &far);
+    match (here, crate::far_close::told(&said)) {
+        (Ok(()), None) => Ok(()),
+        (Ok(()), Some(t)) => Err(Error::new(Code::PaneGone, t)),
+        (Err(e), None) => Err(e),
+        (Err(e), Some(t)) => Err(Error::new(e.code, format!("{}; {t}", e.message))),
+    }
+}
+
+/// `act`'s part of this server's tabs.
+fn act_here(
+    config: &Config,
+    client_name: &str,
+    act: Act,
+    session: &str,
+    asked_of: &str,
+    tokens: &[&str],
+) -> Result<(), Error> {
     let counted = match act {
         Act::Close => &text::CLOSED_SOME,
         Act::Restart => &text::RESTARTED_SOME,

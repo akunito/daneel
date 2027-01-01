@@ -4130,6 +4130,124 @@ pub fn restart_clear_now(
     }
 }
 
+/// the far tabs being closed now (`HOST/SERVER/@W`), each until its close is said done or `FAR_CLOSE_HOLD` has passed. The service
+/// answers each peer on a thread of its own: two yeses over one tab at once (a double press, the menu's and the door's) find it here, and
+/// the second leaves it (`busy`), so that a tab is closed once and said once.
+static FAR_CLOSING: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+/// Longer than a close takes: the machines side by side, each machine's chunks one after another, a chunk within 5 s and 250 ms a tab (21 s for
+/// 64), and the yes's words hold about 5 chunks: 105 s at worst.
+const FAR_CLOSE_HOLD: Duration = Duration::from_secs(300);
+
+/// `daneel bar-menu close`'s far part, after its header: `CALLER_PID CALLER_PANE place|claim|done KEY…`. `place` and `claim` from a person
+/// only, by the kernel's word for who asks (restart clear's rule, `person`): a guard against a slip, no boundary (any program of this user can
+/// log in there by itself). `place`: `ok person`. `claim`: each key held for this close, `ok`, or `ERR busy KEY…` (those held by another
+/// close; none taken then). `done`: the keys let go, `ok`.
+fn far_close_in(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    args: &str,
+    asker: Option<u32>,
+) -> String {
+    let mut f = args.split(' ');
+    let (Some(pid), Some(at), Some(op)) = (f.next(), f.next(), f.next()) else {
+        return "ERR usage\n".to_owned();
+    };
+    let keys: Vec<&str> = f.collect();
+    let key_ok = |k: &&str| {
+        let mut p = k.split('/');
+        matches!(
+            (p.next(), p.next(), p.next(), p.next()),
+            (Some(h), Some(s), Some(w), None)
+                if daneel_core::config::valid_name(h)
+                    && !s.is_empty()
+                    && s.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+                    && w.strip_prefix('@').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        )
+    };
+    if keys.len() > 1024 || !keys.iter().all(key_ok) || (op != "place" && keys.is_empty()) {
+        return "ERR usage\n".to_owned();
+    }
+    if op == "done" {
+        lock(&FAR_CLOSING).retain(|(k, _)| !keys.contains(&k.as_str()));
+        return "ok\n".to_owned();
+    }
+    if op != "place" && op != "claim" {
+        return "ERR usage\n".to_owned();
+    }
+    let claim = caller_in(pid, at);
+    if ((pid, at) != ("-", "-") && claim.is_none()) || !person(config, hosts, states, claim, asker)
+    {
+        return "ERR refused\n".to_owned();
+    }
+    if op == "place" {
+        return "ok person\n".to_owned();
+    }
+    let now = Instant::now();
+    let mut held = lock(&FAR_CLOSING);
+    held.retain(|(_, at)| now.duration_since(*at) < FAR_CLOSE_HOLD);
+    let busy: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|k| held.iter().any(|(h, _)| h == k))
+        .collect();
+    if !busy.is_empty() {
+        return format!("ERR busy {}\n", busy.join(" "));
+    }
+    held.extend(keys.iter().map(|k| ((*k).to_owned(), now)));
+    "ok\n".to_owned()
+}
+
+/// What the service said of a far close's place or claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FarClaim {
+    Ok,
+    /// Not a person's place: an agent's pane, or a program that left the pane it ran in.
+    Refused,
+    /// Those keys are being closed by another yes.
+    Busy(Vec<String>),
+}
+
+/// `far_close_in` asked: `op` place, claim or done, the caller as `daneel restart clear` gives it.
+pub fn far_close_now(
+    config: &Config,
+    runtime: &Path,
+    caller: Option<(u32, u32)>,
+    op: &str,
+    keys: &[String],
+) -> Result<FarClaim, Error> {
+    let (pid, at) = caller.map_or_else(
+        || ("-".to_owned(), "-".to_owned()),
+        |(p, a)| (p.to_string(), a.to_string()),
+    );
+    let mut line = format!(
+        "{} {pid} {at} {op}",
+        request("far-close", config).trim_end()
+    );
+    for k in keys {
+        line.push(' ');
+        line.push_str(k);
+    }
+    line.push('\n');
+    let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
+        .map_err(|e| Error::new(Code::NoService, format!("no service answers: {e}")))?;
+    let said = String::from_utf8_lossy(&said);
+    match said.as_ref() {
+        "ok\n" | "ok person\n" => Ok(FarClaim::Ok),
+        "ERR refused\n" => Ok(FarClaim::Refused),
+        s if s.starts_with("ERR busy ") && s.ends_with('\n') => Ok(FarClaim::Busy(
+            s["ERR busy ".len()..s.len() - 1]
+                .split(' ')
+                .map(str::to_owned)
+                .collect(),
+        )),
+        _ => Err(Error::new(
+            Code::NoService,
+            "the service does not take it: restart it (it is older, or its configuration changed)",
+        )),
+    }
+}
+
 /// What `daneel restart --dry-run` hears: each check and what it said, what a resume would be given, the first refusal.
 pub struct RestartSaid {
     pub checks: Vec<(String, String)>,
@@ -4922,6 +5040,14 @@ fn answer(
             let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
             let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
             return peer.write_all(restart_clear_in(config, hosts, states, rest, asker).as_bytes());
+        }
+        // a far Close's place, claim and release, from a person only (far_close_in)
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("far-close", config).trim_end())) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            let asker = daneel_sys::peer_pid(std::os::fd::AsFd::as_fd(&peer)).ok();
+            return peer.write_all(far_close_in(config, hosts, states, rest, asker).as_bytes());
         }
         // `daneel restart`: the checks of a restart in place (restart_in); the asker as the kernel says it, as for review
         g if g.ends_with('\n')
@@ -6844,6 +6970,42 @@ mod tests {
         assert!(!state.is_current(Duration::from_secs(229), limit));
     }
 
+    /// The far Close's claim: a tab held by one yes is `busy` for a second until the first says done, and a claim with one busy tab takes
+    /// none of its others; a key of another form, a claim with none, or another word is refused as usage. Negative: with the busy check left
+    /// out, the second claim is `ok` and the assert on it is red.
+    #[test]
+    fn a_far_tab_is_closed_by_one_yes_at_a_time() {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-b":{}}}"#).expect("JSON"),
+        )
+        .expect("valid");
+        let ask = |rest: &str| far_close_in(&config, &[], &[], rest, None);
+        assert_eq!(ask("- - place"), "ok person\n");
+        assert_eq!(ask("- - claim host-b/1-2/@3 host-b/1-2/@4"), "ok\n");
+        assert_eq!(
+            ask("- - claim host-b/1-2/@5 host-b/1-2/@3"),
+            "ERR busy host-b/1-2/@3\n"
+        );
+        // @5 was not taken by the refused claim
+        assert_eq!(ask("- - claim host-b/1-2/@5"), "ok\n");
+        assert_eq!(
+            ask("- - done host-b/1-2/@3 host-b/1-2/@4 host-b/1-2/@5"),
+            "ok\n"
+        );
+        assert_eq!(ask("- - claim host-b/1-2/@3"), "ok\n");
+        assert_eq!(ask("- - done host-b/1-2/@3"), "ok\n");
+        for bad in [
+            "- - claim",
+            "- - claim host-b/1-2/3",
+            "- - claim Host_B/1-2/@3",
+            "- - claim host-b/x/@3",
+            "- - take host-b/1-2/@3",
+            "- -",
+        ] {
+            assert_eq!(ask(bad), "ERR usage\n", "{bad}");
+        }
+    }
+
     /// With tailscale.program set, a failing host's last stamp ages through the two programs' deadlines before the next is written.
     #[test]
     fn the_programs_deadlines_count_in_the_age_limit() {
@@ -6949,6 +7111,7 @@ mod tests {
             can_group: None,
             can_group_if: None,
             can_move: None,
+            can_close: None,
         };
         let asks = Some(AgentState::Blocked(daneel_core::state::Block::Unspecified));
         let here = [host(asks, 0)];

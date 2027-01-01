@@ -130,6 +130,11 @@ fn from(g: daneel_transport::Grouped) -> Outcome {
     }
 }
 
+/// A failed call's outcome, as `failed` says it (far_close.rs takes it too).
+pub fn outcome_of(e: &daneel_core::Error) -> Outcome {
+    failed(e)
+}
+
 /// A call that failed as a whole, said per pane. Not reached is only what ssh says before the command went (no route, no name, the login or
 /// the host key refused): its 255 is also a connection lost after, which may or may not have done it there (audit of B4, R3): Unknown.
 fn failed(e: &daneel_core::Error) -> Outcome {

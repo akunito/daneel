@@ -161,6 +161,11 @@ pub(crate) fn host_json(
                 "move_verb".to_owned(),
                 Value::Bool(r.agent.can(crate::move_here::CAPABILITY)),
             ),
+            // what Close… of another machine's tab asks first (far_close.rs CAPABILITY): an older agent's tabs are counted out with words
+            (
+                "close_verb".to_owned(),
+                Value::Bool(r.agent.can(crate::far_close::CAPABILITY)),
+            ),
             (
                 "panes".to_owned(),
                 Value::Array(

@@ -2984,6 +2984,7 @@ mod tests {
             can_group: None,
             can_group_if: None,
             can_move: None,
+            can_close: None,
         }
     }
 

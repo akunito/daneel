@@ -16,7 +16,10 @@
 //! Other machines: by a group's name the door also takes the group's sessions on every other machine as this machine's service lists them
 //! (`far_keys`: one a tab, by the pane the item holds for), and with `--select` the chosen remote pills; each is listed with its machine. Seen reaches
 //! them as the bar's Mark seen does (their agents' `seen`, over the person's own login), Snooze as the bar's Snooze (this machine's service
-//! keeps the list); close, restart, export and side leave them and say so (only that machine's own bar ends or moves its processes). Without
+//! keeps the list); close lists them in its one question, with their machines, in the first question only and only where the command runs in
+//! a person's place (the service's `place`: from an agent's pane they are left out and said), and closes them there at the yes (far_close.rs);
+//! with none of this machine's the question opens on the caller's client; restart, export and side leave them and say so (only that machine's
+//! own bar ends or moves its processes). Without
 //! the service's listing nothing of theirs is known: this machine's part is done all the same, and the answer says the others were not
 //! checked (`far_checked`), as nothing is split by it (a rename, which would split the group, refuses then: far.rs `everywhere`).
 
@@ -512,6 +515,15 @@ pub fn run(
         ),
     ];
     head.push(("far_checked".to_owned(), Value::Bool(far.checked)));
+    // Close reaches other machines' tabs in its one question; with none of this machine's it opens on the caller's client
+    let mut sessions = sessions;
+    if sessions.is_empty()
+        && act == Act::Close
+        && !far.far.is_empty()
+        && let Some(s) = caller.as_deref().and_then(|c| session_of(config, c).ok())
+    {
+        sessions.push((s, Vec::new()));
+    }
     if sessions.is_empty() && !matches!(act, Act::Seen | Act::Snooze) {
         let mut said = String::new();
         far_left(act, &far, &mut said);
@@ -527,6 +539,7 @@ pub fn run(
     let mut done = match act {
         Act::Close | Act::Restart => ask(
             config,
+            runtime,
             act,
             over,
             &sessions,
@@ -548,7 +561,8 @@ pub fn run(
         )?,
         Act::Side => side(config, over, &sessions, caller.as_deref(), &here, head)?,
     };
-    if !far.far.is_empty() || !far.checked {
+    // Close's question lists them, or says why it leaves them out
+    if act != Act::Close && (!far.far.is_empty() || !far.checked) {
         let elsewhere = far_left(act, &far, &mut done.text);
         if let Value::Object(o) = &mut done.data {
             o.push(("elsewhere".to_owned(), Value::Array(elsewhere)));
@@ -678,9 +692,16 @@ fn side(
     })
 }
 
-/// Close and restart: the question on a client of each session, which a person answers there.
+/// Close and restart: the question on a client of each session, which a person answers there. Other machines' tabs (Close) are in
+/// the first question only, and only where the command runs in a person's place (the service's `place`): from an agent's pane they are
+/// left out and the question says so.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the door's parts, each given once"
+)]
 fn ask(
     config: &Config,
+    runtime: Option<&std::path::Path>,
     act: Act,
     over: Over<'_>,
     sessions: &[(String, Vec<Tab>)],
@@ -701,10 +722,12 @@ fn ask(
     }
     // every session has somebody to ask before any question opens: a refusal leaves no question behind
     let mut on = Vec::with_capacity(sessions.len());
-    for (session, _) in sessions {
+    for (session, tabs) in sessions {
         let client = match over {
             // the selection is that client's, on its own bar; the panel's tabs are asked about where the panel was
             Over::Chosen | Over::Windows(..) => caller.map(str::to_owned),
+            // only other machines' tabs: the caller's client
+            Over::Group(_) if tabs.is_empty() => caller.map(str::to_owned),
             Over::Group(_) => latest(config, session)?,
         };
         let Some(client) = client else {
@@ -734,7 +757,22 @@ fn ask(
             Over::Chosen => super::close::Of::Chosen,
             Over::Windows(..) => super::close::Of::Ids(&ids),
         };
-        let opened = super::close::open_door(config, &client, what, session, of, program);
+        let first =
+            asked.is_empty() && act == Act::Close && config.enabled_hosts().any(|h| !h.local);
+        let (person, not) = if first {
+            match crate::far_close::person(config, runtime, crate::far_close::caller()?) {
+                Ok(p) => (p, crate::far_close::NOT_PERSON),
+                Err(not) => (false, not),
+            }
+        } else {
+            (false, crate::far_close::NOT_PERSON)
+        };
+        let far = super::close::Far {
+            runtime: if first { runtime } else { None },
+            person,
+            not,
+        };
+        let opened = super::close::open_door(config, &client, what, session, of, program, far);
         let n = match opened {
             Ok(Some(n)) => n,
             Ok(None) => continue,

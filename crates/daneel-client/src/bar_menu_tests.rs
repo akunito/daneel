@@ -794,7 +794,7 @@ fn a_selection_lists_other_machines_sessions_machine_first() {
             "-",
             "Restart…  1 of 3",
             "Close…",
-            "Export, Restart, Close and side by side: only on each tab's own machine",
+            "Export, Restart and side by side: only on each tab's own machine",
             "-",
             "End the selection"
         ]
@@ -864,7 +864,7 @@ fn a_selection_of_other_machines_alone_is_grouped_seen_and_snoozed_there() {
             "Export as ▸ · on hc: only on its own machine",
             "-",
             "Restart… · on hc: only on its own machine",
-            "Close… · on hc: only on its own machine",
+            "Close…",
             "-",
             "End the selection"
         ]
@@ -885,7 +885,7 @@ fn a_selection_of_other_machines_alone_is_grouped_seen_and_snoozed_there() {
             _ => None,
         })
         .collect();
-    assert_eq!(greyed, ["e", "R", "X"]);
+    assert_eq!(greyed, ["e", "R"]); // Close reaches other machines' tabs: its question says what it leaves out
     let mut old = far("host-d", 1, "", "");
     old.out = Some(crate::far_group::TOO_OLD);
     let two = [far("host-c", 7, "main:3 db", "done"), old];
@@ -1056,6 +1056,7 @@ fn far_sessions_are_read_by_checked_keys() {
         can_group: None,
         can_group_if: None,
         can_move: None,
+        can_close: None,
     };
     let answered = far_of(&config, &keys, Some(std::slice::from_ref(&h)));
     assert_eq!(answered.len(), 1, "{answered:?}");

@@ -37,6 +37,9 @@ fn asked(act: Act, group: Option<&str>, tabs: &[Tab], panes: &[Pane], rows: usiz
         width: 80,
         here: "host-a",
         session: "main",
+        far: &[],
+        far_out: &[],
+        views_far: &[],
     };
     question(&ask, &REACH).expect("a question")
 }
@@ -193,6 +196,9 @@ fn a_long_session_name_is_cut_before_the_tabs_name() {
         width,
         here: "host-a",
         session,
+        far: &[],
+        far_out: &[],
+        views_far: &[],
     };
     let long = "a-very-long-session-name-of-the-desk";
     let m = question(&ask(long, 50), &REACH).expect("a question");
@@ -249,6 +255,9 @@ fn restart_leaves_views_out_and_says_so() {
         width: 80,
         here: "host-a",
         session: "main",
+        far: &[],
+        far_out: &[],
+        views_far: &[],
     };
     assert!(question(&ask, &REACH).is_none());
 }
@@ -302,6 +311,9 @@ fn the_question_says_what_else_goes() {
         width: 80,
         here: "host-a",
         session: "main",
+        far: &[],
+        far_out: &[],
+        views_far: &[],
     };
     let said = |a: &Ask| lines(&question(a, &REACH).expect("a question"));
     assert_eq!(
@@ -355,6 +367,9 @@ fn the_yes_carries_the_server_and_each_tabs_other_sessions() {
         width: 80,
         here: "host-a",
         session: "main",
+        far: &[],
+        far_out: &[],
+        views_far: &[],
     };
     let m = question(&ask, &REACH).expect("a question");
     let Some(Entry::Item { run, .. }) = m.entries.last() else {
@@ -434,6 +449,9 @@ fn a_line_leaves_room_for_tmuxs_mark_of_a_cut_item() {
         width: 50,
         here: "a-machine-name",
         session: "main",
+        far: &[],
+        far_out: &[],
+        views_far: &[],
     };
     let m = question(&ask, &REACH).expect("a question");
     let first = &lines(&m)[0];
@@ -441,4 +459,182 @@ fn a_line_leaves_room_for_tmuxs_mark_of_a_cut_item() {
     assert_eq!(daneel_term::columns(first), 42, "{first}");
     assert!(first.ends_with('…'), "{first}");
     assert_eq!(daneel_term::columns(&m.title), 44, "{}", m.title);
+}
+
+fn far_tab(label: &str, window: u32, name: &str, works: bool, asks: bool) -> FarLine {
+    FarLine {
+        host: "host-b".into(),
+        label: label.into(),
+        server: "12-34".into(),
+        window,
+        panes: vec![window + 100],
+        sessions: vec!["main".into()],
+        session: "main".into(),
+        index: i64::from(window),
+        name: name.into(),
+        works,
+        asks,
+        done: false,
+        alone: false,
+        said_works: works,
+        said_asks: asks,
+    }
+}
+
+/// What a yes item of the question runs.
+fn run_of(m: &Menu, key: &str) -> String {
+    m.entries
+        .iter()
+        .find_map(|e| match e {
+            Entry::Item { key: k, run, .. } if *k == key => Some(run.as_str().to_owned()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Another machine's tabs in the one question: each under this machine's, its machine first, its mark and state; the busy lines name them
+/// with their machine; a machine left out is said with why; the last fact counts the tabs by machine. The yes carries a group's name and a
+/// token a far tab with no session name in it, and runs with an empty `$TMUX_PANE` (the service places it as the menu's job). Negative:
+/// without far lines none of it is there.
+#[test]
+fn the_question_lists_other_machines_tabs_machine_first_and_counts_by_machine() {
+    let tabs = [tab(1, "alpha", "idle", "")];
+    let panes = [at(1, 1, "idle")];
+    let targets: Vec<&Tab> = tabs.iter().collect();
+    let far = [
+        far_tab("bee", 5, "db", true, false),
+        far_tab("bee", 6, "web", false, true),
+    ];
+    let out = [Out {
+        label: "cee".into(),
+        why: crate::far_close::QUIET,
+        tabs: 2,
+    }];
+    let ask = Ask {
+        act: Act::Close,
+        group: Some("proj"),
+        targets: &targets,
+        panes: &panes,
+        elsewhere: &[],
+        server: SERVER_THEN,
+        rows: 40,
+        width: 100,
+        here: "host-a",
+        session: "main",
+        far: &far,
+        far_out: &out,
+        views_far: &[],
+    };
+    let m = question(&ask, &REACH).expect("a question");
+    let l = lines(&m);
+    let at = |s: &str| {
+        l.iter()
+            .position(|x| x == s)
+            .unwrap_or_else(|| panic!("{s} not in {l:#?}"))
+    };
+    let here = at("host-a · main:1 alpha");
+    let db = at("⧗ bee · main:5 db · working");
+    let web = at("! bee · main:6 web · asking");
+    assert!(here < db && db < web, "{l:#?}");
+    assert!(l.iter().any(|x| x == "1 working: bee · db"), "{l:#?}");
+    assert!(l.iter().any(|x| x == "1 asking: bee · web"), "{l:#?}");
+    assert!(
+        l.iter()
+            .any(|x| x == "-cee: 2 tabs left out: no fresh answer from it now: not closed"),
+        "{l:#?}"
+    );
+    assert!(
+        l.iter().any(|x| x == "host-a: 1 tab · bee: 2 tabs"),
+        "{l:#?}"
+    );
+    let yes = run_of(&m, "y");
+    assert!(
+        yes.contains("=proj")
+            && yes.contains("host-b/12-34/@5/105/w/")
+            && yes.contains("host-b/12-34/@6/106/a/"),
+        "{yes}"
+    );
+    assert!(!yes.contains("main"), "{yes}");
+    assert!(yes.contains("TMUX_PANE="), "{yes}");
+    // no second yes without view tabs
+    assert_eq!(run_of(&m, "t"), "");
+    let none = asked(Act::Close, Some("proj"), &tabs, &panes, 40);
+    let l = lines(&none);
+    assert!(
+        !l.iter()
+            .any(|x| x.contains("bee") || x.contains("by machine") || x.contains("host-a:")),
+        "{l:#?}"
+    );
+    assert!(!run_of(&none, "y").contains("=proj"));
+}
+
+/// A remote pill's Close: the one far tab is the title's, its yes closes that one; a view tab of a group: the first yes ends the view here
+/// (its session there stays, said), the second names the machine and carries the session there in place of the view tab's own token.
+#[test]
+fn a_pills_question_and_a_view_tabs_two_yeses() {
+    let far = [far_tab("bee", 5, "db", false, false)];
+    let ask = Ask {
+        act: Act::Close,
+        group: None,
+        targets: &[],
+        panes: &[],
+        elsewhere: &[],
+        server: SERVER_THEN,
+        rows: 40,
+        width: 100,
+        here: "host-a",
+        session: "main",
+        far: &far,
+        far_out: &[],
+        views_far: &[],
+    };
+    let m = question(&ask, &REACH).expect("a question");
+    assert!(m.title.contains("bee · main:5 db"), "{}", m.title);
+    assert!(run_of(&m, "y").contains("host-b/12-34/@5/105/-/"));
+    // a group with a view tab (window 2) whose session is bee's @5
+    let tabs = [tab(1, "alpha", "idle", ""), tab(2, "db", "idle", "bee")];
+    let panes = [
+        at(1, 1, "idle"),
+        pane("@2|%2|1||daneel").expect("a view pane"),
+    ];
+    let targets: Vec<&Tab> = tabs.iter().collect();
+    let views = [(2, far_tab("bee", 5, "db", false, false))];
+    let ask = Ask {
+        act: Act::Close,
+        group: Some("proj"),
+        targets: &targets,
+        panes: &panes,
+        elsewhere: &[],
+        server: SERVER_THEN,
+        rows: 40,
+        width: 100,
+        here: "host-a",
+        session: "main",
+        far: &[],
+        far_out: &[],
+        views_far: &views,
+    };
+    let m = question(&ask, &REACH).expect("a question");
+    let l = lines(&m);
+    assert!(
+        l.iter()
+            .any(|x| x == "1 view: Close ends it here, its session there stays"),
+        "{l:#?}"
+    );
+    let (first, second) = (run_of(&m, "y"), run_of(&m, "t"));
+    assert!(
+        first.contains("@2/2") && !first.contains("host-b/"),
+        "{first}"
+    );
+    assert!(
+        !second.contains("@2/2")
+            && second.contains("@1/1")
+            && second.contains("host-b/12-34/@5/105/-/"),
+        "{second}"
+    );
+    assert!(
+        l.iter()
+            .any(|x| x.starts_with("Close 2 tabs, and the sessions the views show on bee")),
+        "{l:#?}"
+    );
 }

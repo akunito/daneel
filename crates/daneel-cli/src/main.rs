@@ -1851,6 +1851,7 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
             .map(|p| p.to_string_lossy().into_owned())
             .map_err(|e| Error::new(Code::Unknown, e.to_string()))
     };
+    let rt = runtime();
     let done = match *words {
         // a machine's block's name (bar_layout MACHINE): no group, so the bar's own menu, as a remote machine's block's name gives; the whole
         // block in a larger selection: the selection's, below
@@ -1948,20 +1949,37 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
             let kind = daneel_client::toast::Kind::Result;
             daneel_client::own::tell(&c, &client, kind, "side", &said);
         }),
+        ["export-far", x, key] => menus::open_export_far(&c, &client, x, key, &program()?),
         ["export-menu", session, x, ref windows @ ..] => {
             menus::open_export(&c, &client, session, x, windows, &program()?)
         }
         ["ask", what, session, x] => {
             let of = menus::close::Of::Chosen;
-            menus::close::open_ask(&c, &client, what, session, x, of, &program()?)
+            let far = far_ask(&c, rt.as_deref(), what)?;
+            menus::close::open_ask(&c, &client, what, session, x, of, &program()?, far)
         }
         ["ask", what, session, x, member] => {
             let of = menus::close::Of::Group(member);
-            menus::close::open_ask(&c, &client, what, session, x, of, &program()?)
+            let far = far_ask(&c, rt.as_deref(), what)?;
+            menus::close::open_ask(&c, &client, what, session, x, of, &program()?, far)
         }
         ["ask-tab", what, session, window] => {
             let of = menus::close::Of::Tab(window);
-            menus::close::open_ask(&c, &client, what, session, "C", of, &program()?)
+            let far = far_ask(&c, rt.as_deref(), what)?;
+            menus::close::open_ask(&c, &client, what, session, "C", of, &program()?, far)
+        }
+        // a remote pill's Close…, over its session there (`=`: the client's session, for the question's own tabs' reading)
+        ["ask-far", what @ "close", session, x, key] => {
+            let own;
+            let session = if session == "=" {
+                own = daneel_client::bar_menu::client_session(&c, &client)?;
+                own.as_str()
+            } else {
+                session
+            };
+            let of = menus::close::Of::Far(key);
+            let far = far_ask(&c, rt.as_deref(), what)?;
+            menus::close::open_ask(&c, &client, what, session, x, of, &program()?, far)
         }
         // the question too long for tmux's menu, in the popup that `ask` opens: its yes runs what the menu's yes would
         [
@@ -1969,6 +1987,7 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
             what,
             session,
             mode @ ("mouse" | "keys" | "door"),
+            reach @ ("far" | "here"),
             ref of @ ..,
         ] => {
             use daneel_tui::question::{Answer, Mode};
@@ -1978,11 +1997,18 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
                 ["tab", window] => menus::close::Of::Tab(window),
                 ["name", name] => menus::close::Of::Named(name),
                 ["ids", list] => menus::close::Of::Ids(list),
+                ["far", key] => menus::close::Of::Far(key),
                 _ => {
                     return Err(usage(
-                        "bar-menu ask-long WHAT SESSION mouse|keys|door [group|tab @WINDOW|name NAME|ids @N,@N]",
+                        "bar-menu ask-long WHAT SESSION mouse|keys|door far|here [group|tab @WINDOW|name NAME|ids @N,@N|far KEY]",
                     ));
                 }
+            };
+            // the question that opened this popup was a person's, or far lines are left out (`here`); the popup's own place says nothing
+            let far = menus::close::Far {
+                runtime: rt.as_deref(),
+                person: reach == "far",
+                not: daneel_client::far_close::NOT_PERSON,
             };
             let mode = match mode {
                 "door" => Mode::Door,
@@ -1991,7 +2017,7 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
                 },
             };
             let program = program()?;
-            let got = menus::close::long(&c, &client, what, session, of, &program);
+            let got = menus::close::long(&c, &client, what, session, of, &program, far);
             // the door's popup has no -E and is closed only by close_door: with nothing to ask (the group emptied meanwhile, tmux not
             // answering) it would stay dead until a key, which it would eat (audit)
             if matches!(mode, Mode::Door) && !matches!(got, Ok(Some(_))) {
@@ -2030,7 +2056,7 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
             }
         }
         [what @ ("close" | "restart"), session, server, ref tabs @ ..] => {
-            menus::close::act(&c, &client, what, session, server, tabs)
+            menus::close::act(&c, &client, what, session, server, tabs, rt.as_deref())
         }
         // the question's No
         ["keep"] => Ok(()),
@@ -2045,6 +2071,31 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
         daneel_client::own::tell(&c, &client, kind, "group", &e.message);
     }
     done.map(|()| Output::ok(String::new(), Value::Null))
+}
+
+/// What a Close question may know of other machines: the service's listing, and whether who asks is a person (the service's
+/// `place`); asked only where another machine is configured.
+#[cfg(feature = "client")]
+fn far_ask<'a>(
+    c: &daneel_core::config::Config,
+    rt: Option<&'a std::path::Path>,
+    what: &str,
+) -> Result<daneel_client::bar_menu::close::Far<'a>, Error> {
+    let far = daneel_client::bar_menu::close::Far {
+        runtime: rt,
+        person: false,
+        not: daneel_client::far_close::NOT_PERSON,
+    };
+    // Restart… and a configuration of this machine alone ask no far line: no call to the service (audit NIT)
+    if what != "close" || !c.enabled_hosts().any(|h| !h.local) {
+        return Ok(far);
+    }
+    Ok(
+        match daneel_client::far_close::person(c, rt, daneel_client::far_close::caller()?) {
+            Ok(person) => daneel_client::bar_menu::close::Far { person, ..far },
+            Err(not) => daneel_client::bar_menu::close::Far { not, ..far },
+        },
+    )
 }
 
 /// `daneel group …`: the tabs' groups on this machine's tmux, and each group's colour and fold on this desktop.

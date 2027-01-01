@@ -192,6 +192,14 @@ pub fn open(
                 },
                 columns,
                 out: crate::bar_menu::far::counted_out(conf, Some(hosts)),
+                close_out: crate::far_close::lines(
+                    config,
+                    Some(hosts),
+                    std::slice::from_ref(&target),
+                )
+                .1
+                .first()
+                .map(|o| o.why),
             };
             remote(&far, h, state_of(h, own), &r)
         }
@@ -370,6 +378,18 @@ impl Reach<'_> {
     fn run(&self, args: &[&str]) -> TmuxLine {
         TmuxLine::background(
             &[("DANEEL_CLIENT", Value::Format("#{client_name}"))],
+            &ShellLine::new([self.program].iter().chain(args).copied()),
+        )
+    }
+
+    /// `run` with an empty `$TMUX_PANE`: what only a person may ask (the far Close of another machine's session), placed by the service
+    /// as the menu's job, not as the client's active pane (Private's way).
+    fn run_person(&self, args: &[&str]) -> TmuxLine {
+        TmuxLine::background(
+            &[
+                ("DANEEL_CLIENT", Value::Format("#{client_name}")),
+                ("TMUX_PANE", Value::Text("")),
+            ],
             &ShellLine::new([self.program].iter().chain(args).copied()),
         )
     }
@@ -980,6 +1000,8 @@ pub struct Far<'a> {
     pub columns: u32,
     /// Why it cannot be grouped from here (bar_menu/far.rs `counted_out`).
     pub out: Option<&'static str>,
+    /// Why it cannot be closed from here (far_close.rs: streamed, quiet, a service or agent of before).
+    pub close_out: Option<&'static str>,
 }
 
 /// Why a view or a Peek of a session of `h` cannot be had now, as the panel's row menu says it (daneel-tui rowmenu.rs `why`).
@@ -1115,9 +1137,29 @@ pub fn remote(f: &Far, h: &HostPanes, s: HostState, r: &Reach) -> Menu {
     ));
     let there = m::ONLY_THERE.fill(&[&f.label]).to_string();
     entries.push(grey(m::FAR_SEND_UNBUILT.get(), "m"));
-    entries.push(grey(dim(t::EXPORT_AS.get(), &there), "e"));
+    // its history over the person's own login (the agent's `history`), as the panel's row of another machine exports it
+    entries.push(if f.streamed {
+        grey(dim(t::EXPORT_AS.get(), &there), "e")
+    } else {
+        item(
+            t::EXPORT_AS.get(),
+            "e",
+            r.run(&["bar-menu", "export-far", f.x, &key]),
+        )
+    });
     entries.push(grey(dim(m::RESTART_TABS.get(), &there), "R"));
-    entries.push(grey(dim(m::CLOSE_TABS.get(), &there), "X"));
+    // the one question, its machine first, closed there over the person's own login (bar_menu/close.rs, far_close.rs)
+    entries.push(match f.close_out {
+        Some(id) => grey(
+            dim(m::CLOSE_TABS.get(), crate::far_close::out_words(id)),
+            "X",
+        ),
+        None => item(
+            m::CLOSE_TABS.get(),
+            "X",
+            r.run_person(&["bar-menu", "ask-far", "close", "=", f.x, &key]),
+        ),
+    });
     entries.push(Entry::Line);
     entries.push(item(
         t::HOST.fill(&[&f.label]).to_string(),
@@ -1524,6 +1566,7 @@ mod tests {
             can_group: None,
             can_group_if: None,
             can_move: None,
+            can_close: None,
         }
     }
 
@@ -2135,6 +2178,7 @@ mod tests {
             x: "17",
             columns: 120,
             out: None,
+            close_out: None,
         }
     }
 
@@ -2252,9 +2296,9 @@ mod tests {
                 ("Put in group ▸", "p", false),
                 ("Role ▸", "l", false),
                 ("Send a message… · sending is not built yet", "m", true),
-                ("Export as ▸ · on bee: only on its own machine", "e", true),
+                ("Export as ▸", "e", false),
                 ("Restart… · on bee: only on its own machine", "R", true),
-                ("Close… · on bee: only on its own machine", "X", true),
+                ("Close…", "X", false),
                 ("Host bee ▸", "@", false),
                 ("Hide bee from this bar", "H", false),
                 ("Remote sessions on the bar ▸", "b", false),

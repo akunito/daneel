@@ -4910,7 +4910,7 @@ fn a_chosen_remote_pill_is_in_the_selections_menu() {
     assert!(t.contains("2 tabs · 2 machines"), "{t}");
     assert!(t.contains("host-b · main:0 dbx"), "{t}");
     assert!(
-        t.contains("Export, Restart, Close and side by side: only on each tab's own machine"),
+        t.contains("Export, Restart and side by side: only on each tab's own machine"),
         "{t}"
     );
     assert!(t.contains("Put in group ▸  1 of 2"), "{t}");
@@ -4928,10 +4928,8 @@ fn a_chosen_remote_pill_is_in_the_selections_menu() {
         t.contains("Put in group ▸ · host-b's agent is older: update it there"),
         "{t}"
     );
-    assert!(
-        t.contains("Close… · on host-b: only on its own machine"),
-        "{t}"
-    );
+    // the far Close: its one question says what it leaves out, so the item is not dim here
+    assert!(t.contains("Close…") && !t.contains("Close… ·"), "{t}");
     assert!(
         !t.contains("Remote sessions on the bar"),
         "the pill's own menu: {t}"
@@ -5027,8 +5025,8 @@ fn put_in_group_from_a_remote_pills_menu() {
     let t = d.shows("Put in group ▸");
     for item in [
         "Send a message… · sending is not built yet",
-        "Export as ▸ · on host-b: only on its own machine",
-        "Close… · on host-b: only on its own machine",
+        "Export as ▸",
+        "Close…",
     ] {
         assert!(t.contains(item), "{item}: {t}");
     }
@@ -5115,7 +5113,7 @@ fn a_mixed_selection_dropped_on_a_groups_name_takes_both_parts() {
 fn older_agent() -> String {
     let agent = include_str!("../agent/daneel-agent");
     let older = agent.replacen(
-        ",paste,put,group,group-if,end-agent,close-moved,unmark-moved,move-works,snapshot6,snapshot7,role,restart-pane\n",
+        ",paste,put,group,group-if,end-agent,close-moved,unmark-moved,move-works,snapshot6,snapshot7,role,restart-pane,close-tab\n",
         ",paste,put\n",
         1,
     );
@@ -5208,6 +5206,607 @@ fn a_remote_pill_dropped_on_a_group_joins_it_there_by_the_real_agent() {
     d.out.press_when("lab:0", "Take out of the group", &["o"]);
     d.toast("Out of their groups: 1 tab");
     assert_eq!(far_group_there(&d), "");
+}
+
+/// Close… of a remote pill, the real call over the lab's sshd and the person's own login: the one question names host-b's session machine
+/// first with its state and counts the tabs by machine; its yes, though the client's active pane here runs an agent (the menu's job runs
+/// with an empty `$TMUX_PANE`, so the service places it as the person's), closes that window on host-b's own tmux and nothing else there.
+/// Negative: with the yes run as the client's pane (`run` for `run_person` in bar_menu.rs and menu.rs) the service refuses it and the
+/// window stays (`left: asked from an agent's pane`).
+#[test]
+fn a_remote_pills_close_closes_its_session_there_by_the_real_agent() {
+    let Some((d, _svc)) = far("rmtclose") else {
+        return;
+    };
+    // host-b keeps another tab, so that its session and server stay
+    d.lab.h.tmux(
+        "host-b",
+        &["new-window", "-d", "-t", "main:1", "-n", "keep"],
+    );
+    d.lab.set_state("here", "idle");
+    d.shows("keep");
+    d.right_at(d.at("dbx"), "dbx");
+    d.out.press_when("lab:0", "Close…", &["X"]);
+    d.shows("host-b · main:0 dbx · working");
+    d.out.press_when("lab:0", "host-b: 1 tab", &["y"]);
+    let left = daneel_lab::until(
+        "host-b's dbx closed there",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(50),
+        || {
+            let w = d
+                .lab
+                .h
+                .tmux("host-b", &["list-windows", "-a", "-F", "#{window_name}"]);
+            if w.lines().any(|l| l == "dbx") {
+                Err(w)
+            } else {
+                Ok(w)
+            }
+        },
+    );
+    assert_eq!(left.trim(), "keep");
+    // the next poll has it gone from the bar
+    screen_once(&d.out, |t| !t.contains("dbx"));
+}
+
+/// The far Close leaves what changed since its question and says it (D1): host-b's session idle when asked and working at the yes is left,
+/// and the toast names the machine, the tab and what changed, and that asking again shows it. An older agent there (no close-tab in its
+/// CAPABILITIES) gives words in the pill's menu, not a guess.
+#[test]
+fn a_far_close_leaves_what_changed_since_its_question() {
+    let Some((d, _svc)) = far("rmtcchg") else {
+        return;
+    };
+    d.lab.h.tmux(
+        "host-b",
+        &["new-window", "-d", "-t", "main:1", "-n", "keep"],
+    );
+    d.lab.set_state("host-b", "idle");
+    d.shows("keep");
+    d.right_at(d.at("dbx"), "dbx");
+    d.out.press_when("lab:0", "Close…", &["X"]);
+    d.shows("host-b: 1 tab");
+    assert!(!d.shows("host-b · main:0 dbx").contains("dbx · working"));
+    d.lab.set_state("host-b", "working");
+    d.out.press_when("lab:0", "host-b: 1 tab", &["y"]);
+    d.toast("host-b main:0 dbx: left, it works now");
+    assert!(
+        d.lab
+            .h
+            .tmux("host-b", &["list-windows", "-a", "-F", "#{window_name}"])
+            .lines()
+            .any(|l| l == "dbx")
+    );
+}
+
+/// Export as ▸ of a remote pill, the real call (the agent's `history` over the person's own login, as the panel's row exports another
+/// machine's): a format writes that session's text into a file of export.dir, said in the toast. Negative: the pill's item dim (as before)
+/// leaves the wait for the submenu red.
+#[test]
+fn a_remote_pills_export_writes_its_file_by_the_real_agent() {
+    let Some((d, _svc)) = far("rmtexp") else {
+        return;
+    };
+    d.shows("dbx");
+    d.right_at(d.at("dbx"), "dbx");
+    d.out.press_when("lab:0", "Export as ▸", &["e"]);
+    d.out.press_when("lab:0", "Plain text", &["1"]);
+    d.toast("1 exported");
+    let found = daneel_lab::until(
+        "the file",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(100),
+        || {
+            let mut hit = None;
+            let mut stack = vec![d.lab.h.path("")];
+            while let Some(dir) = stack.pop() {
+                for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    if p.is_dir() && !p.is_symlink() {
+                        stack.push(p);
+                    } else if p.extension().is_some_and(|x| x == "txt")
+                        && p.file_name().is_some_and(|n| {
+                            let n = n.to_string_lossy();
+                            n.contains("host-b") && n.contains("dbx")
+                        })
+                    {
+                        hit = Some(p);
+                    }
+                }
+            }
+            hit.ok_or_else(|| "none yet".to_owned())
+        },
+    );
+    assert!(
+        std::fs::metadata(&found).is_ok_and(|m| m.is_file()),
+        "{found:?}"
+    );
+}
+
+/// A group's Close… over this machine and host-b (one name on two machines is one group): the question lists both, machine first; its yes
+/// closes this machine's tab and, through the agent's group check (`g`), host-b's window of that group; host-b's tab of no group stays.
+#[test]
+fn a_groups_close_reaches_its_tabs_on_another_machine() {
+    let Some((d, _svc)) = far("rmtcgrp") else {
+        return;
+    };
+    d.lab.h.tmux(
+        "host-b",
+        &["new-window", "-d", "-t", "main:1", "-n", "keep"],
+    );
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "web"],
+    );
+    d.group_tab("wtab", "web");
+    d.shows("keep");
+    let menu = daneel_lab::until(
+        "host-b's dbx in the group's question",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(20),
+        || {
+            d.right_at(d.at("▾ web"), "web");
+            d.out.press_when("lab:0", "Close…", &["X"]);
+            let t = d.shows("close ");
+            if t.contains("host-b · main:0 dbx") {
+                Ok(t)
+            } else {
+                d.out.press_when("lab:0", "Keep", &["n"]);
+                screen_once(&d.out, |t| !menu_open(t));
+                Err(t)
+            }
+        },
+    );
+    assert!(menu.contains("here: 1 tab · host-b: 1 tab"), "{menu}");
+    d.out.press_when("lab:0", "host-b: 1 tab", &["y"]);
+    daneel_lab::until(
+        "both closed, host-b's other tab left",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(50),
+        || {
+            let b = d
+                .lab
+                .h
+                .tmux("host-b", &["list-windows", "-a", "-F", "#{window_name}"]);
+            let here = d.here(&["list-windows", "-a", "-F", "#{window_name}"]);
+            if b.trim() == "keep" && !here.lines().any(|l| l == "wtab") {
+                Ok(())
+            } else {
+                Err(format!("host-b: {b} here: {here}"))
+            }
+        },
+    );
+}
+
+/// The door from an agent's pane (its `@claude` said): `daneel group close NAME` over a group only host-b has opens no question for host-b's
+/// tab and says why in words; the window there stays.
+#[test]
+fn the_door_from_an_agents_pane_leaves_another_machines_tabs_and_says_why() {
+    let Some((d, _svc)) = far("rmtcdoor") else {
+        return;
+    };
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-w", "-t", "main:0", "@daneel_group", "web"],
+    );
+    d.lab.set_state("here", "idle");
+    d.shows("dbx");
+    // the service must have seen this pane's state (an agent's) before the door asks it where the caller is
+    d.lab.wait("the service sees here's agent", |v| {
+        lab::state(v, "here") == Some("idle")
+    });
+    let said = d.lab.h.path("door-said");
+    let program = d.lab.daneel(&[]).get_program().to_owned();
+    // run in that pane by respawning it (its pane options, @claude among them, stay): the door is asked from the agent's pane, no key typed
+    let line = format!(
+        "'{}' group close web >'{}' 2>&1; exec /bin/sh",
+        program.to_str().expect("UTF-8"),
+        said.display()
+    );
+    let text = daneel_lab::until(
+        "the door's answer",
+        std::time::Duration::from_secs(30),
+        std::time::Duration::from_millis(100),
+        || {
+            let _ = std::fs::remove_file(&said);
+            d.here(&["respawn-pane", "-k", "-t", "main:0", &line]);
+            let got = daneel_lab::until(
+                "its file",
+                std::time::Duration::from_secs(15),
+                std::time::Duration::from_millis(50),
+                || {
+                    std::fs::read_to_string(&said)
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| "not yet".to_owned())
+                },
+            );
+            // until the service has seen the group there
+            if got.contains("host-b") {
+                Ok(got)
+            } else {
+                Err(got)
+            }
+        },
+    );
+    assert!(text.contains("asked from an agent's pane"), "{text}");
+    assert!(
+        d.lab
+            .h
+            .tmux("host-b", &["list-windows", "-a", "-F", "#{window_name}"])
+            .lines()
+            .any(|l| l == "dbx")
+    );
+}
+
+/// host-a's, host-b's and this machine's tab in the group web, and host-b's second tab `keep`: what the far cases below start from.
+fn far_web(d: &Far) {
+    for host in ["host-a", "host-b"] {
+        d.lab.h.tmux(
+            host,
+            &["set-option", "-w", "-t", "main:0", "@daneel_group", "web"],
+        );
+    }
+    d.lab.h.tmux(
+        "host-b",
+        &["new-window", "-d", "-t", "main:1", "-n", "keep"],
+    );
+    d.group_tab("wtab", "web");
+    d.shows("keep");
+}
+
+/// The group web's Close question, once `ready` holds for it: a right click on `▾ web`, again where no menu came (the bar drawn anew between
+/// the look and the click moves the pill: 3 rounds in 40 with a view tab active), or where the question is not yet the one waited for.
+fn group_question(d: &Far, ready: impl Fn(&str) -> bool) -> String {
+    daneel_lab::until(
+        "the group's question",
+        std::time::Duration::from_secs(40),
+        std::time::Duration::from_millis(20),
+        || {
+            d.right_at(d.at("▾ web"), "web");
+            let mut menu = None;
+            for _ in 0..40 {
+                let t = d.out.ok(&SEE);
+                if menu_open(&t) {
+                    menu = Some(t);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50)); // sleep: a poll of the screen for the menu, 2 s before the click again
+            }
+            let Some(t) = menu else {
+                return Err("no menu after the click".to_owned());
+            };
+            if !t.contains("Close…") {
+                d.out.press_when("lab:0", "╭", &["Escape"]);
+                screen_once(&d.out, |t| !menu_open(t));
+                return Err(t);
+            }
+            d.out.press_when("lab:0", "Close…", &["X"]);
+            let t = d.shows("close ");
+            if ready(&t) {
+                Ok(t)
+            } else {
+                d.out.press_when("lab:0", "close ", &["Escape"]);
+                screen_once(&d.out, |t| !menu_open(t));
+                Err(t)
+            }
+        },
+    )
+}
+
+/// The group's question, once the service lists both other machines' tabs in it.
+fn web_question(d: &Far) -> String {
+    group_question(d, |t| {
+        t.contains("host-a · main:0 logs") && t.contains("host-b · main:0 dbx")
+    })
+}
+
+fn windows_of(d: &Far, host: &str) -> String {
+    d.lab
+        .h
+        .tmux(host, &["list-windows", "-a", "-F", "#{window_name}"])
+}
+
+/// (a) A machine that cannot be reached at the yes, in a close over two machines: nothing is ended there and the toast says it was not
+/// reached; the other machine's tab and this machine's are closed. Negative: with a failed call said as closed (far_close.rs `act`), the
+/// toast's wait is red.
+#[test]
+fn an_unreachable_machine_at_the_yes_ends_nothing_and_the_other_is_done() {
+    let Some((d, _svc)) = far("rmtcunr") else {
+        return;
+    };
+    far_web(&d);
+    web_question(&d);
+    // host-a's ssh goes: its name resolves nowhere now (ssh's own words for a connection never made)
+    let cfg = d.lab.h.ssh_config();
+    let text = std::fs::read_to_string(&cfg).expect("ssh_config");
+    let mut out = String::new();
+    let mut in_a = false;
+    for l in text.lines() {
+        if l.starts_with("Host ") {
+            in_a = l.trim() == "Host host-a";
+        }
+        if in_a && l.trim_start().starts_with("ProxyCommand") {
+            out.push_str("  HostName host-a.invalid\n");
+        } else {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    std::fs::write(&cfg, out).expect("write ssh_config");
+    d.out.press_when("lab:0", "host-b: 1 tab", &["y"]);
+    d.toast("host-a main:0 logs: not closed: not reached");
+    daneel_lab::until(
+        "host-b's and this machine's closed",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(50),
+        || {
+            let (b, here) = (
+                windows_of(&d, "host-b"),
+                d.here(&["list-windows", "-a", "-F", "#{window_name}"]),
+            );
+            if b.trim() == "keep" && !here.lines().any(|l| l == "wtab") {
+                Ok(())
+            } else {
+                Err(format!("{b} / {here}"))
+            }
+        },
+    );
+    assert!(windows_of(&d, "host-a").lines().any(|l| l == "logs"));
+}
+
+/// host-b's agent for close-tab: `after` runs the real one, then the connection ends with no answer (ssh's 255); `before` ends it first.
+/// The mode is a file; with none the real agent answers.
+fn lost_agent(d: &Far) -> std::path::PathBuf {
+    let real = d.lab.h.path("host-b/bin/daneel-agent.real");
+    std::fs::write(&real, include_str!("../agent/daneel-agent")).expect("real agent");
+    let mode = d.lab.h.path("lost-mode");
+    d.lab.h.install_agent(
+        "host-b",
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in close-tab) ;; *) exec sh '{r}' \"$@\" ;; esac\nm=$(cat '{m}' 2>/dev/null)\n[ \"$m\" != before ] || exit 255\n[ \"$m\" = after ] || exec sh '{r}' \"$@\"\nsh '{r}' \"$@\" >/dev/null 2>&1\nexit 255\n",
+            r = real.display(),
+            m = mode.display()
+        ),
+    );
+    mode
+}
+
+/// (b) An answer lost on the way, before the far side acted and after: the toast says "may or may not" each time; before, the tab is still
+/// there and asking again (its answer lost after) closes it once; asking once more, answered, closes nothing more: it is gone, the other tab
+/// stays.
+/// Negative: with a lost connection said as not reached (far_group.rs `failed`), the toast's wait is red.
+#[test]
+fn an_answer_lost_on_the_way_says_may_or_may_not_and_asking_again_does_no_harm() {
+    let Some((d, _svc)) = far("rmtclost") else {
+        return;
+    };
+    d.lab.h.tmux(
+        "host-b",
+        &["new-window", "-d", "-t", "main:1", "-n", "keep"],
+    );
+    let mode = lost_agent(&d);
+    d.shows("keep");
+    let yes = dbx_yes(&d);
+    std::fs::write(&mode, "before").expect("mode");
+    d.right_at(d.at("dbx"), "dbx");
+    d.out.press_when("lab:0", "Close…", &["X"]);
+    d.out.press_when("lab:0", "host-b: 1 tab", &["y"]);
+    d.toast("host-b main:0 dbx: may or may not");
+    assert!(windows_of(&d, "host-b").lines().any(|l| l == "dbx"));
+    std::fs::write(&mode, "after").expect("mode");
+    screen_once(&d.out, |t| !menu_open(t));
+    // the first toast gone first, so that the second wait reads the second close's words (second delta audit)
+    d.until(&["display-message", "-p", "#{DANEEL_TOAST}"], |t| {
+        !t.contains("may or may not")
+    });
+    d.right_at(d.at("dbx"), "dbx");
+    d.out.press_when("lab:0", "Close…", &["X"]);
+    d.out.press_when("lab:0", "host-b: 1 tab", &["y"]);
+    d.toast("host-b main:0 dbx: may or may not");
+    daneel_lab::until(
+        "dbx closed there all the same",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(50),
+        || {
+            let b = windows_of(&d, "host-b");
+            if b.trim() == "keep" { Ok(()) } else { Err(b) }
+        },
+    );
+    // once more with the same tab, answered: it is gone, nothing else there is closed
+    std::fs::write(&mode, "").expect("mode");
+    d.here(&["run-shell", "-b", &yes]);
+    d.toast("is gone");
+    assert_eq!(windows_of(&d, "host-b").trim(), "keep");
+}
+
+/// The Close's yes for host-b's `dbx` as the menu runs it: a job of tmux with an empty $TMUX_PANE (the service places a test's own process
+/// nowhere), its far token made from the service's listing now.
+fn dbx_yes(d: &Far) -> String {
+    let (_, v) = d.lab.ls();
+    let b = lab::host(&v, "host-b").expect("host-b");
+    let s = b.get("server").expect("server");
+    let server = format!(
+        "{}-{}",
+        s.get("pid").and_then(|p| p.as_i64()).expect("pid"),
+        s.get("start_time").and_then(|p| p.as_i64()).expect("start")
+    );
+    let row = b
+        .get("panes")
+        .and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+        .find(|p| p.get("window_name").and_then(|n| n.as_str()) == Some("dbx"))
+        .expect("dbx's row");
+    let int = |k: &str| row.get(k).and_then(|x| x.as_i64()).expect(k);
+    let line = daneel_client::far_close::FarLine {
+        host: "host-b".into(),
+        label: "host-b".into(),
+        server,
+        window: u32::try_from(int("window_id")).expect("tab"),
+        panes: vec![u32::try_from(int("pane_id")).expect("pane")],
+        sessions: vec!["main".into()],
+        session: "main".into(),
+        index: 0,
+        name: "dbx".into(),
+        works: true,
+        asks: false,
+        done: false,
+        alone: false,
+        said_works: true,
+        said_asks: false,
+    };
+    let token = daneel_client::far_close::token(&line);
+    let client = d.here(&["list-clients", "-F", "#{client_name}"]);
+    let client = client.lines().next().expect("a client").to_owned();
+    let program = d.lab.daneel(&[]).get_program().to_owned();
+    let yes = format!(
+        "DANEEL_CLIENT='{client}' TMUX_PANE= '{}' bar-menu close '$0' 1-1 '{token}'",
+        program.to_str().expect("UTF-8")
+    );
+    yes
+}
+
+/// (c) Two yeses at once over the real service (two `bar-menu close` with the same far tab, started together): one close; the other is
+/// told another Close closes it now; host-b's other tab stays. Negative: with the service's busy check out (service.rs far_close_in), the
+/// second's words are not "another Close closes it now".
+#[test]
+fn two_yeses_at_once_close_a_far_tab_once() {
+    let Some((d, _svc)) = far("rmtctwo") else {
+        return;
+    };
+    d.lab.h.tmux(
+        "host-b",
+        &["new-window", "-d", "-t", "main:1", "-n", "keep"],
+    );
+    d.shows("keep");
+    // both in one command list, so that they start together
+    let yes = dbx_yes(&d);
+    d.here(&["run-shell", "-b", &yes, ";", "run-shell", "-b", &yes]);
+    daneel_lab::until(
+        "dbx closed there once, keep left",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(50),
+        || {
+            let b = windows_of(&d, "host-b");
+            if b.trim() == "keep" { Ok(()) } else { Err(b) }
+        },
+    );
+    d.toast("dbx: left, another Close");
+}
+
+/// (d) The second yes, for the session a view tab shows there: a plain Enter as the question opens (nothing is marked: tmux 3.8a marks no
+/// line in a menu with the mouse) and Esc end nothing, here or there; its `t` then ends this machine's tab, the view and the session there,
+/// in one close-tab call (counted by host-b's agent: not a wait), and host-b's other tab stays. Negative: with the second yes first of the
+/// items and the mouse off (close.rs MOUSE, the item order), the Enter closes host-b's session.
+#[test]
+fn the_views_second_yes_is_never_taken_by_enter_or_esc() {
+    let Some((d, _svc)) = far("rmtcview") else {
+        return;
+    };
+    d.lab.h.tmux(
+        "host-b",
+        &["new-window", "-d", "-t", "main:1", "-n", "keep"],
+    );
+    let calls = counting_agent(&d);
+    d.shows("keep");
+    let at = d.at("dbx");
+    d.press_only(at, "dbx");
+    d.release_at(at, "dbx");
+    daneel_lab::until(
+        "the view",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(50),
+        || {
+            if d.views().is_empty() {
+                Err("none".to_owned())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    d.group_tab("wtab", "web");
+    let view = d.here(&["list-windows", "-a", "-F", "#{window_id} #{@daneel_host}"]);
+    let view = view
+        .lines()
+        .find(|l| l.ends_with(" host-b"))
+        .and_then(|l| l.split(' ').next())
+        .expect("the view tab")
+        .to_owned();
+    d.here(&["set-option", "-w", "-t", &view, "@daneel_group", "web"]);
+    for key in ["Enter", "Escape", "t"] {
+        let t = group_question(&d, |t| {
+            t.contains("and the sessions the views show on host-b")
+        });
+        assert!(
+            t.contains("1 view: Close ends it here, its session there stays"),
+            "{t}"
+        );
+        d.out
+            .press_when("lab:0", "and the sessions the views show", &[key]);
+        screen_once(&d.out, |t| !menu_open(t));
+        if key == "t" {
+            break;
+        }
+        assert!(
+            windows_of(&d, "host-b").lines().any(|l| l == "dbx"),
+            "{key}"
+        );
+        assert!(
+            d.here(&["list-windows", "-a", "-F", "#{window_name}"])
+                .lines()
+                .any(|l| l == "wtab"),
+            "{key}"
+        );
+        assert!(!d.views().is_empty(), "{key}");
+    }
+    daneel_lab::until(
+        "dbx, the view and wtab closed, keep left",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(50),
+        || {
+            let (b, here) = (
+                windows_of(&d, "host-b"),
+                d.here(&["list-windows", "-a", "-F", "#{window_name}"]),
+            );
+            if b.trim() == "keep" && !here.lines().any(|l| l == "wtab") && d.views().is_empty() {
+                Ok(())
+            } else {
+                Err(format!("{b} / {here}"))
+            }
+        },
+    );
+    // one call: the `t`'s; an Enter or Esc taken as a yes would have been one before it
+    let n = std::fs::read_to_string(&calls).unwrap_or_default();
+    assert_eq!(n.lines().count(), 1, "{n}");
+}
+
+/// host-b's agent, counting its close-tab calls (a line each in the file it returns) before it runs the real one.
+fn counting_agent(d: &Far) -> std::path::PathBuf {
+    let real = d.lab.h.path("host-b/bin/daneel-agent.real");
+    std::fs::write(&real, include_str!("../agent/daneel-agent")).expect("real agent");
+    let calls = d.lab.h.path("close-tab-calls");
+    d.lab.h.install_agent(
+        "host-b",
+        &format!(
+            "#!/bin/sh\n[ \"$1\" != close-tab ] || echo \"$*\" >>'{c}'\nexec sh '{r}' \"$@\"\n",
+            r = real.display(),
+            c = calls.display()
+        ),
+    );
+    calls
+}
+
+/// An older agent on host-b (no close-tab): the pill's Close… is dim and says why, and asks nothing.
+#[test]
+fn an_older_real_agent_is_not_asked_to_close() {
+    let Some((d, _svc)) = far_agent("rmtcold", Some(&older_agent())) else {
+        return;
+    };
+    d.shows("dbx");
+    d.right_at(d.at("dbx"), "dbx");
+    d.shows("Close… · its daneel-agent is of before close-tab");
 }
 
 /// The negative of the real call: host-b's agent without `group` in its CAPABILITIES line (an older one) is counted out before any call:

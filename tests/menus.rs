@@ -82,6 +82,7 @@ fn host(name: &str, health: Health, age: Option<u64>, panes: Vec<PaneRow>) -> Ho
         can_group: None,
         can_group_if: None,
         can_move: None,
+        can_close: None,
     }
 }
 
@@ -422,6 +423,7 @@ fn remote_menus(r: &Reach) -> Vec<Menu> {
         x: "17",
         columns: 120,
         out: None,
+        close_out: None,
     };
     // a server that answers: Open, View only and Peek run (without one they are dim and run nothing)
     let mut asks = fleet(vec![], vec![pane(2, blocked(), 0)]);

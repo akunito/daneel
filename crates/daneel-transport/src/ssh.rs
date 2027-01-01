@@ -1176,6 +1176,191 @@ pub fn group(
     Ok(group_answers(&f.stdout, panes, only_from.is_some()).unwrap_or_else(unread))
 }
 
+/// One tab of another machine as a Close question listed it: its window (`@N`), its panes, whether it showed one working or asking
+/// (D1), and the sessions that held it there (a view's `_dnl_N` aside).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FarTab {
+    pub window: u32,
+    pub panes: Vec<u32>,
+    pub working: bool,
+    pub asking: bool,
+    pub sessions: Vec<String>,
+}
+
+/// What `daneel-agent close-tab` answered for one tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClosedTab {
+    /// Closed; `last`: a session that held it ended with it.
+    Closed { last: bool },
+    /// `NO @W <id>`: left as it is, and why (`gone`, `at_it`, `moving`, `changed`, `changed panes|sessions|group|working|asking|view`).
+    Left(String),
+    /// Asked, and the answer has no line for it (cut, or exit 20 after the lines before): it may or may not be closed.
+    Unconfirmed,
+    /// Exit 20 before its line: that machine's tmux server is another one now; it was not touched.
+    ServerChanged,
+}
+
+/// At most this many tabs a call, and bytes of stdin, as the agent takes them (close_tab_verb).
+pub const CLOSE_TABS_MAX: usize = 64;
+pub const CLOSE_TABS_BYTES: usize = 16 * 1024;
+
+/// The stdin of close-tab: the group line, the asker's views, a line a tab. `None` where the agent would refuse it (checked here first, so
+/// that a refusal comes before ssh): no tab or over 64, a name that is empty or holds a control character, a group name the agent refuses,
+/// over 16 KiB.
+pub fn close_tabs_input(group: Option<&str>, views: &[u64], tabs: &[FarTab]) -> Option<String> {
+    use std::fmt::Write as _;
+    if tabs.is_empty() || tabs.len() > CLOSE_TABS_MAX {
+        return None;
+    }
+    let mut s = String::with_capacity(64 * tabs.len());
+    if let Some(g) = group {
+        group_name_ok(g).ok()?;
+        let _ = writeln!(s, "g\t{g}");
+    }
+    if !views.is_empty() {
+        s.push_str("v\t");
+        for (i, v) in views.iter().enumerate() {
+            let _ = write!(s, "{}{v}", if i == 0 { "" } else { "," });
+        }
+        s.push('\n');
+    }
+    for t in tabs {
+        if t.panes.is_empty() || t.sessions.is_empty() {
+            return None;
+        }
+        let _ = write!(s, "t\t@{}\t", t.window);
+        for (i, p) in t.panes.iter().enumerate() {
+            let _ = write!(s, "{}{p}", if i == 0 { "" } else { "," });
+        }
+        let shown = match (t.working, t.asking) {
+            (false, false) => "-",
+            (true, false) => "w",
+            (false, true) => "a",
+            (true, true) => "wa",
+        };
+        let _ = write!(s, "\t{shown}");
+        for n in &t.sessions {
+            if n.is_empty() || n.chars().any(char::is_control) {
+                return None;
+            }
+            s.push('\t');
+            s.push_str(n);
+        }
+        s.push('\n');
+    }
+    (s.len() <= CLOSE_TABS_BYTES).then_some(s)
+}
+
+/// `daneel-agent close-tab SERVER` over the person's own login (never the poller's key: its forced list has no close-tab), the
+/// tabs on stdin (`close_tabs_input`). Each asked tab gets one answer, in the order asked; an answer for a tab not asked, or twice, makes
+/// the whole answer unread: every tab Unconfirmed, as its kills may have run.
+pub fn close_tabs(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    group: Option<&str>,
+    views: &[u64],
+    tabs: &[FarTab],
+    deadline: Duration,
+) -> Result<Vec<(u32, ClosedTab)>, Error> {
+    if server.is_empty() || !server.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+        return Err(Error::new(Code::Usage, "not a server id"));
+    }
+    let lines = close_tabs_input(group, views, tabs)
+        .ok_or_else(|| Error::new(Code::Usage, "those tabs cannot be sent in one call"))?;
+    let input: Stdio = memory_file(lines.as_bytes())
+        .map_err(|e| Error::new(Code::Spawn, format!("cannot pass the tabs on: {e}")))?
+        .into();
+    let f = change_run(config, host, &["close-tab", server], input, deadline)?;
+    let asked: Vec<u32> = tabs.iter().map(|t| t.window).collect();
+    let said = close_tab_answers(&f.stdout, &asked);
+    if f.status.code() == Some(20) {
+        // the lines before the exit are true; the rest were not touched
+        return Ok(match said {
+            Some(said) => asked
+                .iter()
+                .map(|&w| {
+                    let got = said.iter().find(|s| s.0 == w).map(|s| s.1.clone());
+                    (w, got.unwrap_or(ClosedTab::ServerChanged))
+                })
+                .collect(),
+            None => asked.iter().map(|&w| (w, ClosedTab::Unconfirmed)).collect(),
+        });
+    }
+    let unread = || asked.iter().map(|&w| (w, ClosedTab::Unconfirmed)).collect();
+    // the lines read before an error are what the agent did (audit of the far Close, L6): they stand, and only the rest may or may not be
+    let partly = |said: &[(u32, ClosedTab)]| {
+        asked
+            .iter()
+            .map(|&w| {
+                let got = said.iter().find(|s| s.0 == w).map(|s| s.1.clone());
+                (w, got.unwrap_or(ClosedTab::Unconfirmed))
+            })
+            .collect()
+    };
+    match (changed(&f), said) {
+        (Ok(l), Some(said)) if l == "OK closed_tabs" && said.len() == asked.len() => Ok(said),
+        (Ok(_), _) => Ok(unread()),
+        (Err(_), Some(said)) if !said.is_empty() => Ok(partly(&said)),
+        (Err(e), _) => Err(e),
+    }
+}
+
+/// The answer lines of close-tab, in the order asked; `None` where a line is for a tab not asked, comes twice or out of order, or is of no
+/// known form. Fewer lines than asked (exit 20 came between) is no error.
+fn close_tab_answers(out: &[u8], asked: &[u32]) -> Option<Vec<(u32, ClosedTab)>> {
+    let mut got: Vec<(u32, ClosedTab)> = Vec::with_capacity(asked.len());
+    for l in String::from_utf8_lossy(out).lines() {
+        // an answered error part-way ends the lines (delta audit, B): those before it stand
+        if l == "OK closed_tabs" || l.starts_with("ERR ") {
+            break;
+        }
+        let (ok, rest) = match l.strip_prefix("OK @") {
+            Some(r) => (true, r),
+            None => (false, l.strip_prefix("NO @")?),
+        };
+        let (w, what) = rest.split_once(' ')?;
+        let w: u32 = w.parse().ok()?;
+        if asked.get(got.len()) != Some(&w) {
+            return None;
+        }
+        let one = match (ok, what) {
+            (true, "closed") => ClosedTab::Closed { last: false },
+            (true, "closed_last") => ClosedTab::Closed { last: true },
+            (false, why)
+                if why.len() <= 32
+                    && why.split(' ').count() <= 2
+                    && why.split(' ').all(|w| daneel_proto::is_token(w, 16)) =>
+            {
+                ClosedTab::Left(why.to_owned())
+            }
+            _ => return None,
+        };
+        got.push((w, one));
+    }
+    Some(got)
+}
+
+#[cfg(test)]
+mod close_tab_tests {
+    /// An answered error part-way (`ERR tmux_timeout` after some tabs): the lines before it are read, the rest are not there (delta audit
+    /// of the far Close, B). Negative: without the stop at `ERR `, the whole answer is unread (None).
+    #[test]
+    fn the_lines_before_an_answered_error_are_read() {
+        let got =
+            super::close_tab_answers(b"OK @3 closed\nNO @4 at_it\nERR tmux_timeout\n", &[3, 4, 5]);
+        assert_eq!(
+            got,
+            Some(vec![
+                (3, super::ClosedTab::Closed { last: false }),
+                (4, super::ClosedTab::Left("at_it".into()))
+            ])
+        );
+        // out of order, or a tab not asked: unread
+        assert_eq!(super::close_tab_answers(b"OK @4 closed\n", &[3, 4]), None);
+    }
+}
+
 /// What `daneel-agent end-agent` answered (Move, plans/move.md): Claude there ended by its one TERM, or not within the deadline (the agent
 /// gave its mark back and sent nothing more), or refused before any signal, with the agent's id.
 #[derive(Clone, Debug, PartialEq, Eq)]

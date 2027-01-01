@@ -18,8 +18,9 @@ pub use local::{
 };
 pub use run::{Finished, RunError, run, run_with};
 pub use ssh::{
-    Ended, GROUP_MAX, Grouped, How, MoveEnded, Offered, Retitled, Role, Unmarked, WORKS_MOST,
-    close_moved as remote_close_moved, close_view, end_agent as remote_end_agent,
+    CLOSE_TABS_BYTES, CLOSE_TABS_MAX, ClosedTab, Ended, FarTab, GROUP_MAX, Grouped, How, MoveEnded,
+    Offered, Retitled, Role, Unmarked, WORKS_MOST, close_moved as remote_close_moved,
+    close_tabs as remote_close_tabs, close_tabs_input, close_view, end_agent as remote_end_agent,
     group as remote_group, group_name_ok, history as remote_history, key_file,
     move_works as remote_move_works, offered_in, offered_key, paste as remote_paste, private_dir,
     rename as remote_rename, restart_pane, restart_words_ok, retitle as remote_retitle,

@@ -23,6 +23,7 @@ mod desktop;
 mod doctor;
 pub mod ended;
 pub mod export;
+pub mod far_close;
 pub mod far_group;
 pub mod find;
 pub mod fix;
@@ -80,11 +81,12 @@ pub use inbox_view::{InboxReader, Material, Waiting};
 pub use line::TmuxLine;
 pub use list::{list, picker};
 pub use service::{
-    Holder, OutcomeAt, Private, RestartSaid, RoleCaller, Running, Unsnoozed, alias_now, asks_now,
-    cached, cached_host, cached_with, connect_now, dismiss_toast, missed_clear, pane_now,
-    panel_now, panel_rows, private_forget_now, private_list_now, private_now, remote_now,
-    restart_clear_now, restart_now, review_now, role_caller, role_list_now, role_now, running,
-    serve, snooze, snooze_why, status_line, toast as send_toast, told,
+    FarClaim, Holder, OutcomeAt, Private, RestartSaid, RoleCaller, Running, Unsnoozed, alias_now,
+    asks_now, cached, cached_host, cached_with, connect_now, dismiss_toast, far_close_now,
+    missed_clear, pane_now, panel_now, panel_rows, private_forget_now, private_list_now,
+    private_now, remote_now, restart_clear_now, restart_now, review_now, role_caller,
+    role_list_now, role_now, running, serve, snooze, snooze_why, status_line, toast as send_toast,
+    told,
 };
 pub use start::{no_service, no_service_in, start, systemctl};
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};

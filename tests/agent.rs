@@ -424,6 +424,8 @@ fn forced_command_allows_only_the_verbs() {
             "daneel-agent close _dnl_1",
             "daneel-agent save-filter install",
             "daneel-agent put 1",
+            // closing another machine's tabs is the person's login's, never the poller key's
+            "daneel-agent close-tab 1-1",
         ] {
             let o = Command::new(shell)
                 .args([AGENT, "forced", s.sock()])
@@ -7721,4 +7723,303 @@ fn prompt_hook_gives_up_on_a_frozen_server() {
             }
         },
     );
+}
+
+/// close-tab closes a tab only as the question listed it, the last look and the kill one tmux call: another server changes nothing
+/// (20); each guard leaves its tab and says which thing changed (D1: a pane that works or asks now and was not shown so); a listed group
+/// is checked; a session that held only that tab ends with it (`closed_last`); a tab that is gone is said so; names only compared in the
+/// shell (a hostile name closes nothing else). Each answered once in its order, then `OK closed_tabs`. Negative: the mutants of
+/// scripts/mutants-close-tab (one a guard) turn their line red.
+#[test]
+fn close_tab_closes_a_tab_only_as_the_question_listed_it() {
+    if !tmux_present() {
+        return;
+    }
+    for shell in shells() {
+        let s = start(&format!("agent-ctab-{shell}"));
+        let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+        let id = id.trim().to_owned();
+        s.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+        for w in 1..=9 {
+            s.ok(&["new-window", "-d", "-t", &format!("lab:{w}")]);
+        }
+        s.ok(&["split-window", "-d", "-t", "lab:2"]);
+        let window = |w: &str| {
+            s.ok(&["display-message", "-p", "-t", w, "#{window_id}"])
+                .trim()
+                .to_owned()
+        };
+        let panes = |w: &str| {
+            s.ok(&["list-panes", "-t", w, "-F", "#{pane_id}"])
+                .lines()
+                .map(|p| p.trim_start_matches('%').to_owned())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let popt = |w: &str, o: &str, v: &str| {
+            s.ok(&["set-option", "-p", "-t", w, o, v]);
+        };
+        popt("lab:3", "@claude", "working");
+        popt("lab:4", "@claude", "blocked_permission");
+        // lab:5 is linked into a second session, named as a hostile name would be
+        let hostile = "a\"b'c;d $(x) #{pid},}";
+        let sid = s.ok(&[
+            "new-session",
+            "-d",
+            "-P",
+            "-F",
+            "#{session_id}",
+            "-s",
+            hostile,
+            "-n",
+            "own",
+        ]);
+        let sid = sid.trim().to_owned();
+        s.ok(&[
+            "link-window",
+            "-d",
+            "-s",
+            "lab:5",
+            "-t",
+            &format!("{sid}:7"),
+        ]);
+        // the name as tmux keeps it (it expands a format in -s: measured on 3.8a), the one the listing would send
+        let hostile = s.ok(&["display-message", "-p", "-t", &sid, "#{session_name}"]);
+        let hostile = hostile.trim_end_matches('\n');
+        assert!(
+            hostile.contains("$(x)") && hostile.ends_with(",}"),
+            "{hostile}"
+        );
+        popt("lab:6", "@daneel_moving", "nonce0001:1:-");
+        s.ok(&["set-option", "-w", "-t", "lab:7", "@daneel_group", "web"]);
+        s.ok(&["set-option", "-w", "-t", "lab:8", "@daneel_group", "db"]);
+        // a view's pane in lab:9, beside its own one, started as own::join starts one: argv words (one string is kept with its quotes,
+        // `"daneel view …"`, which VIEW_COMMAND does not match: measured on 3.8a)
+        s.ok(&[
+            "split-window",
+            "-d",
+            "-t",
+            "lab:9",
+            "daneel",
+            "view",
+            "host-b",
+            "1-1",
+            "3",
+        ]);
+        s.ok(&["new-session", "-d", "-s", "solo"]);
+        let (w1, w2, w3, w4, w5, w6, w7, w8, w9, ws) = (
+            window("lab:1"),
+            window("lab:2"),
+            window("lab:3"),
+            window("lab:4"),
+            window("lab:5"),
+            window("lab:6"),
+            window("lab:7"),
+            window("lab:8"),
+            window("lab:9"),
+            window("solo:0"),
+        );
+        let first = |w: &str| panes(w).split(',').next().unwrap_or("").to_owned();
+        let t =
+            |w: &str, p: &str, shown: &str, names: &str| format!("t\t{w}\t{p}\t{shown}\t{names}\n");
+        // another server: nothing at all
+        let input = t(&w1, &panes("lab:1"), "-", "lab");
+        assert_eq!(
+            mark_in(shell, s.sock(), &["close-tab", "1-1"], input.as_bytes()),
+            (Some(20), String::new()),
+            "{shell}"
+        );
+        assert_eq!(window("lab:1"), w1);
+        let input = [
+            t(&w1, &panes("lab:1"), "-", "lab"),
+            t(&w2, &first("lab:2"), "-", "lab"),
+            t(&w3, &panes("lab:3"), "-", "lab"),
+            t(&w4, &panes("lab:4"), "w", "lab"),
+            t(&w5, &panes("lab:5"), "-", "lab"),
+            // as many sessions, one of another name: it is the names that count, not their number
+            t(&w5, &panes("lab:5"), "-", "lab\tnot-it"),
+            t(&w6, &panes("lab:6"), "-", "lab"),
+            t(&w9, &first("lab:9"), "-", "lab"),
+            t("@9999", "9999", "-", "lab"),
+            t(&ws, &panes("solo:0"), "-", "solo"),
+        ]
+        .concat();
+        let (rc, out) = mark_in(shell, s.sock(), &["close-tab", &id], input.as_bytes());
+        assert_eq!(rc, Some(0), "{shell}: {out}");
+        assert_eq!(
+            out,
+            format!(
+                "OK {w1} closed\nNO {w2} changed panes\nNO {w3} changed working\nNO {w4} changed asking\nNO {w5} changed sessions\nNO {w5} changed sessions\nNO {w6} moving\nNO {w9} changed panes\nNO @9999 gone\nOK {ws} closed_last\nOK closed_tabs\n"
+            ),
+            "{shell}"
+        );
+        let left = s.ok(&["list-windows", "-a", "-F", "#{window_id}"]);
+        for (w, there) in [
+            (&w1, false),
+            (&w2, true),
+            (&w3, true),
+            (&w4, true),
+            (&w5, true),
+            (&w6, true),
+            (&w9, true),
+            (&ws, false),
+        ] {
+            assert_eq!(left.lines().any(|l| l == w), there, "{shell} {w}: {left}");
+        }
+        assert!(
+            !s.ok(&["list-sessions", "-F", "#{session_name}"])
+                .lines()
+                .any(|l| l == "solo"),
+            "{shell}"
+        );
+        // as shown, they go: working shown so, both sessions named, the view's pane listed too (a view is never closed this way)
+        let input = [
+            t(&w3, &panes("lab:3"), "w", "lab"),
+            t(&w4, &panes("lab:4"), "a", "lab"),
+            t(&w5, &panes("lab:5"), "-", &format!("{hostile}\tlab")),
+            t(&w9, &panes("lab:9"), "-", "lab"),
+        ]
+        .concat();
+        let (rc, out) = mark_in(shell, s.sock(), &["close-tab", &id], input.as_bytes());
+        assert_eq!(
+            (rc, out),
+            (
+                Some(0),
+                format!(
+                    "OK {w3} closed\nOK {w4} closed\nOK {w5} closed\nNO {w9} changed view\nOK closed_tabs\n"
+                )
+            ),
+            "{shell}"
+        );
+        // the hostile session lost only that tab
+        assert_eq!(
+            s.ok(&["list-windows", "-t", &sid, "-F", "#{window_name}"])
+                .trim(),
+            "own",
+            "{shell}"
+        );
+        // a group's Close: only a tab still in that group
+        let input = format!(
+            "g\tweb\n{}{}",
+            t(&w7, &panes("lab:7"), "-", "lab"),
+            t(&w8, &panes("lab:8"), "-", "lab")
+        );
+        let (rc, out) = mark_in(shell, s.sock(), &["close-tab", &id], input.as_bytes());
+        assert_eq!(
+            (rc, out),
+            (
+                Some(0),
+                format!("OK {w7} closed\nNO {w8} changed group\nOK closed_tabs\n")
+            ),
+            "{shell}"
+        );
+        assert!(
+            !s.ok(&["show-options", "-wq", "-t", "lab:8"])
+                .contains("@daneel_expect"),
+            "{shell}"
+        );
+        // refused whole before anything is looked at: nothing, a bad line, a second group, 65 tabs, over 16 KiB, a control byte
+        let many: String = (0..65).map(|_| t(&w2, "1", "-", "lab")).collect();
+        for bad in [
+            String::new(),
+            format!("x\t{w2}\n"),
+            format!("t\t{w2}\t\t-\tlab\n"),
+            format!("t\t{w2}\t1\tq\tlab\n"),
+            format!("t\t{w2}\t1\t-\n"),
+            format!("t\t{w2}\t1\t-\tlab\t\tx\n"),
+            format!("g\tweb\ng\tdb\n{}", t(&w2, "1", "-", "lab")),
+            format!("{}g\tweb\n", t(&w2, "1", "-", "lab")),
+            format!("v\t1,,2\n{}", t(&w2, "1", "-", "lab")),
+            format!("g\tw#b\n{}", t(&w2, "1", "-", "lab")),
+            many,
+            format!("t\t{w2}\t1\t-\t{}\n", "n".repeat(16400)),
+            format!("t\t{w2}\t1\t-\tla\u{1b}b\n"),
+        ] {
+            let (rc, out) = mark_in(shell, s.sock(), &["close-tab", &id], bad.as_bytes());
+            assert_eq!(rc, Some(2), "{shell}: {bad:?} {out}");
+            assert!(out.starts_with("ERR bad_"), "{shell}: {out}");
+        }
+        assert_eq!(window("lab:2"), w2, "{shell}");
+    }
+}
+
+/// D3: close-tab leaves a tab somebody is at there (a client not read-only on that window, a key in the last 60 s: end-agent's
+/// rule), but not for a view of the asker's own (its `_dnl_N` given on stdin): that client is the asker's. Negative: without the `v` line
+/// the same view's client refuses it.
+#[test]
+fn close_tab_leaves_a_tab_somebody_is_at_but_not_for_the_askers_own_view() {
+    if !tmux_present() {
+        return;
+    }
+    let a = start("agent-ctab-a");
+    let b = start("agent-ctab-b");
+    let id = b.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim().to_owned();
+    b.ok(&["new-window", "-t", "lab:1"]);
+    let w1 = b.ok(&["display-message", "-p", "-t", "lab:1", "#{window_id}"]);
+    let w1 = w1.trim().to_owned();
+    let p1 = b.ok(&["display-message", "-p", "-t", "lab:1", "#{pane_id}"]);
+    let p1 = p1.trim().trim_start_matches('%').to_owned();
+    // the asker's view there: a session of its own that links the tab in, marked as the agent marks a view's
+    b.ok(&["new-session", "-d", "-s", "_dnl_77", "-n", "x"]);
+    b.ok(&["set-option", "-t", "_dnl_77", "@dnl_agent", "1"]);
+    b.ok(&["link-window", "-s", "lab:1", "-t", "_dnl_77:5"]);
+    b.ok(&["select-window", "-t", "_dnl_77:5"]);
+    b.ok(&["kill-window", "-t", "_dnl_77:x"]);
+    a.ok(&[
+        "respawn-pane",
+        "-k",
+        "-t",
+        "lab:0",
+        &format!(
+            "env -u TMUX tmux -S '{}' -f /dev/null attach -t _dnl_77",
+            b.sock()
+        ),
+    ]);
+    b.wait(&["list-clients", "-F", "#{window_id}"], |o| o.trim() == w1);
+    a.press_when("lab:0", "[_dnl_77]", &["x"]);
+    let input = format!("t\t{w1}\t{p1}\t-\tlab\n");
+    assert_eq!(
+        mark_in("sh", b.sock(), &["close-tab", &id], input.as_bytes()),
+        (Some(0), format!("NO {w1} at_it\nOK closed_tabs\n"))
+    );
+    let own = format!("v\t5,77\n{input}");
+    assert_eq!(
+        mark_in("sh", b.sock(), &["close-tab", &id], own.as_bytes()),
+        (Some(0), format!("OK {w1} closed\nOK closed_tabs\n"))
+    );
+    assert!(
+        !b.ok(&["list-windows", "-a", "-F", "#{window_id}"])
+            .lines()
+            .any(|l| l == w1)
+    );
+}
+
+/// close-tab over a server's last window: the kill ends its last session and the server with it, and the answer still says it was closed
+/// (`closed_last`), not `changed` (audit of the far Close, L5: close-moved measured "no current target" after such a kill).
+#[test]
+fn close_tab_of_a_servers_last_window_says_it_closed() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-ctab-last");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim().to_owned();
+    let w = s.ok(&["display-message", "-p", "-t", "lab:0", "#{window_id}"]);
+    let p = s.ok(&["display-message", "-p", "-t", "lab:0", "#{pane_id}"]);
+    let input = format!(
+        "t\t{}\t{}\t-\tlab\n",
+        w.trim(),
+        p.trim().trim_start_matches('%')
+    );
+    for shell in shells().into_iter().take(1) {
+        assert_eq!(
+            mark_in(shell, s.sock(), &["close-tab", &id], input.as_bytes()),
+            (
+                Some(0),
+                format!("OK {} closed_last\nOK closed_tabs\n", w.trim())
+            ),
+            "{shell}"
+        );
+    }
 }

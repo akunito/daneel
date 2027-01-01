@@ -332,6 +332,16 @@ impl Reach<'_> {
         TmuxLine::background(&who, &self.words(head, ids))
     }
 
+    /// A yes that may reach other machines (the far Close): run with an empty `$TMUX_PANE`, so that the service places it as the menu's
+    /// (a job of the server, no pane: a person's), not as the client's active pane, which may run an agent (menu.rs's Private does the same).
+    fn run_person(&self, head: &[&str]) -> TmuxLine {
+        let who = [
+            ("DANEEL_CLIENT", Value::Format("#{client_name}")),
+            ("TMUX_PANE", Value::Text("")),
+        ];
+        TmuxLine::background(&who, &self.words(head, &[]))
+    }
+
     /// `run` with other machines' sessions after the tabs, by their keys (checked again by the verb: snooze_each).
     fn run_far(&self, head: &[&str], ids: &[u32], keys: &[&str]) -> TmuxLine {
         let who = [("DANEEL_CLIENT", Value::Format("#{client_name}"))];
@@ -768,7 +778,12 @@ pub fn menu_there(
         if of_one {
             words.push(&member);
         }
-        r.run(&words, &[])
+        // Close… may reach other machines: the person's job, placed as the menu's by the service
+        if what == "close" {
+            r.run_person(&words)
+        } else {
+            r.run(&words, &[])
+        }
     };
     entries.push(Entry::Line);
     if local > 0 {
@@ -780,11 +795,8 @@ pub fn menu_there(
     } else if ids.is_empty() {
         entries.push(dim(text::RESTART_TABS.get(), &only_there(far), "R"));
     }
-    if ids.is_empty() {
-        entries.push(dim(text::CLOSE_TABS.get(), &only_there(far), CLOSE_KEY));
-    } else {
-        entries.push(item(text::CLOSE_TABS.get().to_owned(), "X", ask("close")));
-    }
+    // Close… reaches the other machines' sessions too, in the one question (close.rs); what cannot be closed from here is said there
+    entries.push(item(text::CLOSE_TABS.get().to_owned(), "X", ask("close")));
     if !far.is_empty() && !ids.is_empty() {
         entries.push(Entry::Said {
             mark: None,
@@ -953,6 +965,70 @@ pub fn export_menu(targets: &[&Tab], dir: &str, r: &Reach) -> Menu {
         title: text::EXPORT_TABS_TITLE.fill(&[&what]).to_string(),
         entries,
     }
+}
+
+/// A remote pill's Export as ▸ (`daneel bar-menu export-far X KEY`): the three formats over that session by its key, into export.dir.
+pub fn open_export_far(
+    config: &Config,
+    client_name: &str,
+    x: &str,
+    key: &str,
+    program: &str,
+) -> Result<(), Error> {
+    let Some((host, _, _)) = crate::remote::key_parts(key) else {
+        return Err(Error::new(
+            Code::Usage,
+            "bar-menu export-far X HOST/SERVER/PANE",
+        ));
+    };
+    let c = client(config, client_name)?;
+    let label = config
+        .enabled_hosts()
+        .find(|h| h.name == host && !h.local)
+        .map(|h| h.label().to_owned())
+        .ok_or_else(|| {
+            Error::new(
+                Code::Usage,
+                format!("no other machine {host:?} in the configuration"),
+            )
+        })?;
+    let dir = crate::export::place_shown(config.open.export_dir.as_deref())
+        .ok_or_else(|| Error::new(Code::Unknown, "HOME is not set"))?;
+    let session = client_session(config, client_name)?;
+    let r = Reach {
+        program,
+        session: &session,
+        x,
+        snooze: config.snooze_minutes,
+    };
+    use daneel_i18n::rowmenu as row;
+    let mut entries: Vec<Entry> = [
+        (&row::PLAIN_TEXT, "1", "txt"),
+        (&row::MARKDOWN_TRANSCRIPT, "2", "md"),
+        (&row::REBUILT_SCREEN, "3", "ansi"),
+    ]
+    .into_iter()
+    .map(|(label, k, format)| {
+        item(
+            label.get().to_owned(),
+            k,
+            r.run_far(&["export", format], &[], &[key]),
+        )
+    })
+    .collect();
+    entries.push(Entry::Line);
+    entries.push(Entry::Item {
+        label: format!("{}{dir}", row::SAVED_TO.get()),
+        key: "",
+        run: TmuxLine::default(),
+        grey: true,
+        unbuilt: false,
+    });
+    let m = Menu {
+        title: text::EXPORT_TABS_TITLE.fill(&[&label]).to_string(),
+        entries,
+    };
+    show(config, m, &c, x, &[], 1, false)
 }
 
 /// The theme's colour of each slot, as the bar draws it.
@@ -1454,7 +1530,7 @@ pub fn far_groups(config: &Config, hosts: &[crate::panel::HostPanes]) -> Vec<(St
 }
 
 /// The session the client looks at, `$N`.
-fn client_session(config: &Config, client_name: &str) -> Result<String, Error> {
+pub fn client_session(config: &Config, client_name: &str) -> Result<String, Error> {
     let session = tmux(
         config,
         &["display-message", "-p", "-c", client_name, "#{session_id}"],
@@ -1766,8 +1842,12 @@ pub fn export_each(
     windows
         .iter()
         .map(|w| {
-            let (name, server, pane) =
-                crate::own::tab_pane(config, bare(w)).map_err(|m| Error::new(Code::PaneGone, m))?;
+            // another machine's session by its key (a remote pill's Export as ▸): its history over the person's own login, as the panel's row
+            let (name, server, pane) = match crate::remote::key_parts(w) {
+                Some((h, s, p)) => (h.to_owned(), s.to_owned(), p),
+                None => crate::own::tab_pane(config, bare(w))
+                    .map_err(|m| Error::new(Code::PaneGone, m))?,
+            };
             let host = config
                 .enabled_hosts()
                 .find(|h| h.name == name)
