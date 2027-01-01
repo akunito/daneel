@@ -2129,6 +2129,79 @@ mod tests {
         );
     }
 
+    /// The picture's copy of bar.nix hiddenTab (`hides`, given to picture::shapes): two clients of one session, the frame of each by its key.
+    /// A view tab of host-b that client 7.8 hides is drawn in 7.9's frame only; the same tab is drawn in both when it is the session's current
+    /// one, when a pane of here is in it, when the other client hides host-b, or when 7.8 hides another machine. Negatives, each red: `hides`
+    /// always false, without `!w.active`, without `!w.here`, any client's record for this one's.
+    #[test]
+    fn a_view_one_client_hides_is_in_the_other_clients_picture_only() {
+        let none = |_: &Path| false;
+        let p = Pictures {
+            dir: Path::new("/pics"),
+            there: &none,
+            now: 100,
+        };
+        let frames = |hidden: &str, current: u32, here: &str| {
+            let windows = [
+                (0, 0, current == 0, "", ""),
+                (1, 1, current == 1, "", ""),
+                (2, 2, false, "done", ""),
+            ];
+            let base = read(
+                120,
+                ("side", hidden),
+                &windows,
+                &[("@1", "host", "host-b"), ("@1", "here", here)],
+            );
+            let one = pictured(&base, true, true, "");
+            let line = one
+                .lines()
+                .find(|l| l.starts_with("C\t"))
+                .expect("a client")
+                .to_owned();
+            let two = one.replacen(
+                &format!("{line}\n"),
+                &format!(
+                    "{line}\n{}\n",
+                    line.replace("\t7.8\t/dev/pts/9\t", "\t7.9\t/dev/pts/10\t")
+                ),
+                1,
+            );
+            assert_ne!(one, two, "a second client");
+            let (commands, frames) = plan_with(&two, NONCE, &Looks::default(), Some(&p));
+            let key = |c: &str| {
+                frames
+                    .keep
+                    .iter()
+                    .find(|(k, _)| k == c)
+                    .map(|(_, f)| *f)
+                    .unwrap_or_else(|| panic!("no frame of {c}: {commands:?}"))
+            };
+            (key("7.8"), key("7.9"))
+        };
+        let (a, b) = frames("␞7.8 host-b␞", 0, "");
+        assert_ne!(a, b, "7.8 hides host-b's view");
+        assert_eq!(
+            frames("", 0, "").0,
+            b,
+            "7.9's frame is the one nobody hides"
+        );
+        for (case, hidden, current, here) in [
+            ("current", "␞7.8 host-b␞", 1, ""),
+            ("a pane of here", "␞7.8 host-b␞", 0, "1"),
+            ("the other client's", "␞7.9 host-b␞", 0, ""),
+            ("another machine", "␞7.8 host-c␞", 0, ""),
+        ] {
+            let (a, b) = frames(hidden, current, here);
+            if case == "the other client's" {
+                assert_ne!(a, b, "{case}");
+                assert_eq!(a, frames("", 0, "").0, "{case}");
+            } else {
+                assert_eq!(a, b, "{case}");
+            }
+        }
+    }
+
     #[test]
     fn each_client_gets_its_picture_in_the_layouts_list_until_tmux_took_it_and_a_stock_tmux_none() {
         let windows = [
