@@ -239,6 +239,14 @@ fn main() -> ExitCode {
     {
         daneel_tui::set_settle(std::time::Duration::from_millis(ms));
     }
+    // a slow disk under the looks file (group.rs `synced`), for the driven test of a fold that does not wait for it
+    #[cfg(all(feature = "testkit", feature = "client"))]
+    if let Some(ms) = std::env::var("DANEEL_LAB_SYNC_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        daneel_client::group::set_sync_delay(std::time::Duration::from_millis(ms));
+    }
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     // Known before the arguments are checked: the caller gets its error in the form it asked for.
     let json = raw.iter().take_while(|a| *a != "--").any(|a| a == "--json");

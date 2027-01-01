@@ -53,6 +53,9 @@ pub enum Problem {
     OtherVersion,
     /// Not one of ours: its first line is another thing's.
     Foreign,
+    /// Empty, or not ended by a newline (every line `text` writes ends with one): cut, as a power loss between the rename and its sync
+    /// leaves it (`Unsynced`). Its cut line is left out; the next change writes it whole.
+    Cut,
     TooLarge,
 }
 
@@ -63,9 +66,24 @@ pub struct Looks(BTreeMap<String, Look>);
 impl Looks {
     /// `daneel-groups 1`, then `SLOT FOLDED NAME` a line: the name is the rest of it (it holds no control character, so no newline).
     pub fn parse(text: &str) -> (Self, Option<Problem>) {
-        let mut lines = text.lines();
         let mut looks = Looks::default();
-        match lines.next() {
+        // a line cut short could still read as a name (`1 0 we` of `1 0 web`): only whole lines are taken
+        let (whole, cut) = match text.rfind('\n') {
+            Some(n) if n + 1 == text.len() => (text, false),
+            Some(n) => (&text[..=n], true),
+            // no line ended: ours cut (empty, the start of our header, or a block the disk left as zeros), else a first line judged as
+            // ever (another program's or another version's file is refused and left as it is: audit)
+            None if text.is_empty() || HEADER.starts_with(text) || text.bytes().all(|b| b == 0) => {
+                ("", true)
+            }
+            None => (text, false),
+        };
+        let mut lines = whole.lines();
+        let first = lines.next();
+        if cut && first.is_none() {
+            return (looks, Some(Problem::Cut));
+        }
+        match first {
             None | Some(HEADER) => {}
             Some(h) if h.starts_with("daneel-groups ") => {
                 return (looks, Some(Problem::OtherVersion));
@@ -91,7 +109,7 @@ impl Looks {
                 _ => problem = Some(Problem::BadLines),
             }
         }
-        (looks, problem)
+        (looks, if cut { Some(Problem::Cut) } else { problem })
     }
 
     pub fn text(&self) -> String {
@@ -127,6 +145,21 @@ fn path() -> Option<PathBuf> {
     path_from(|k| std::env::var_os(k))
 }
 
+/// doctor's line for a looks file that a power loss may have cut (empty, or its last line not ended): what is whole is read, the rest is not,
+/// and the next change writes it whole. None in any other state (group ls says the others).
+pub fn file_note() -> Option<String> {
+    note_of(&path()?)
+}
+
+fn note_of(file: &Path) -> Option<String> {
+    matches!(load(file).1, Some(Problem::Cut)).then(|| {
+        format!(
+            "warn  groups: {} is empty or cut (a power loss while it was written?): the colours and folds of its whole lines are kept, the rest is not, and the next change of a group's look writes it whole",
+            file.display()
+        )
+    })
+}
+
 /// The looks kept here; the defaults where they cannot be read.
 pub fn looks() -> Looks {
     path().map(|f| load(&f).0).unwrap_or_default()
@@ -155,8 +188,35 @@ pub fn load(file: &Path) -> (Looks, Option<Problem>) {
     }
 }
 
+/// The lab's slow disk (daneel-cli's testkit, DANEEL_LAB_SYNC_MS): each sync of the looks file waits that long first. Unset: none.
+static SYNC_DELAY: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+
+pub fn set_sync_delay(d: Duration) {
+    let _ = SYNC_DELAY.set(d);
+}
+
+fn synced(f: &File) -> std::io::Result<()> {
+    if let Some(&d) = SYNC_DELAY.get() {
+        std::thread::sleep(d); // sleep: the lab's slow disk
+    }
+    f.sync_all()
+}
+
+/// The looks file written whole and renamed over the old one, not yet on the disk: `sync` it once what waits for it (the layout) has been
+/// asked for, out of the lock. A person's fold waited for the disk before (1 Jan, measured on a builder: its fsync took 3 to more than 5 s,
+/// and the fold came that late). The rename is atomic against another writer; a power loss before the sync may leave the file empty or
+/// cut, which loads as no looks (`Problem::Cut`), said by doctor, never an error of the layout.
+#[must_use = "sync it after the layout"]
+pub(crate) struct Unsynced(File);
+
+impl Unsynced {
+    pub(crate) fn sync(self) {
+        let _ = synced(&self.0);
+    }
+}
+
 /// Whole or not at all: written beside it and renamed over it. Under `lock` only, so the temp name is one writer's.
-fn save(looks: &Looks, file: &Path) -> std::io::Result<()> {
+fn save(looks: &Looks, file: &Path) -> std::io::Result<Unsynced> {
     let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     let temp = dir.join(format!(".groups.{}", std::process::id()));
     let _ = std::fs::remove_file(&temp);
@@ -167,9 +227,9 @@ fn save(looks: &Looks, file: &Path) -> std::io::Result<()> {
         .open(&temp)
         .and_then(|mut f| {
             f.write_all(looks.text().as_bytes())?;
-            f.sync_all()
+            Ok(f)
         })
-        .and_then(|()| std::fs::rename(&temp, file));
+        .and_then(|f| std::fs::rename(&temp, file).map(|()| Unsynced(f)));
     if written.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
@@ -227,7 +287,11 @@ pub(crate) fn try_lock_in(dir: &Path, name: &str) -> std::io::Result<Option<File
 }
 
 /// A file that could not be read, is not Daneel's, is another version's or too large is not written over.
-fn change(file: &Path, name: &str, f: impl FnOnce(&mut Look)) -> Result<(), (Code, &'static str)> {
+fn change(
+    file: &Path,
+    name: &str,
+    f: impl FnOnce(&mut Look),
+) -> Result<Unsynced, (Code, &'static str)> {
     let written = (Code::FileWrite, "cannot be written");
     let _held = lock(file, "groups.lock").map_err(|_| written)?;
     let (mut looks, problem) = load(file);
@@ -238,7 +302,7 @@ fn change(file: &Path, name: &str, f: impl FnOnce(&mut Look)) -> Result<(), (Cod
         }
         Some(Problem::Foreign) => return Err((Code::FileExists, "is not Daneel's")),
         Some(Problem::TooLarge) => return Err((Code::TooLarge, "is larger than 64 KiB")),
-        Some(Problem::Missing | Problem::BadLines) | None => {}
+        Some(Problem::Missing | Problem::BadLines | Problem::Cut) | None => {}
     }
     let mut look = looks.of(name);
     f(&mut look);
@@ -1174,7 +1238,7 @@ fn far_part(config: &Config, client: &str, name: Option<&str>, here: usize) {
     crate::own::tell(config, client, kind, "group", &said);
 }
 
-fn keep(name: &str, f: impl FnOnce(&mut Look)) -> Result<(), Error> {
+fn keep(name: &str, f: impl FnOnce(&mut Look)) -> Result<Unsynced, Error> {
     checked(name)?;
     let file = path().ok_or_else(|| Error::new(Code::FileWrite, "no HOME to keep it under"))?;
     change(&file, name, f)
@@ -1185,14 +1249,16 @@ fn keep(name: &str, f: impl FnOnce(&mut Look)) -> Result<(), Error> {
 pub fn colour(config: &Config, name: &str, slot: &str) -> Result<(), Error> {
     let slot = slot.parse::<u8>().ok().filter(|&s| s <= SLOTS);
     let slot = slot.ok_or_else(|| usage("SLOT is 1 to 8, or 0 for automatic"))?;
-    keep(name, |l| l.slot = slot)?;
+    let kept = keep(name, |l| l.slot = slot)?;
     lay_out(config);
+    kept.sync();
     Ok(())
 }
 
 pub fn fold(config: &Config, name: &str, folded: bool) -> Result<(), Error> {
-    keep(name, |l| l.folded = folded)?;
+    let kept = keep(name, |l| l.folded = folded)?;
     lay_out(config);
+    kept.sync();
     Ok(())
 }
 
@@ -1218,9 +1284,10 @@ pub fn fold_at(config: &Config, ordinal: &str, session: &str) -> Result<(), Erro
     let groups = own_groups(config, &[id])?;
     let name = groups.get(id).ok_or_else(gone)?;
     let file = path().ok_or_else(|| Error::new(Code::FileWrite, "no HOME to keep it under"))?;
-    change(&file, name, |l| l.folded = !l.folded)
+    let kept = change(&file, name, |l| l.folded = !l.folded)
         .map_err(|(code, why)| Error::new(code, format!("{} {why}", file.display())))?;
     lay_out(config);
+    kept.sync();
     Ok(())
 }
 
@@ -1325,10 +1392,12 @@ pub fn rename(config: &Config, member: &str, new: &str) -> Result<(), Error> {
     let first: &[&str] = if kept.is_empty() { &[] } else { &first };
     let look = looks().of(&old);
     let before = looks().of(new);
-    keep(new, |l| *l = look)?;
+    // the file first, then the tabs and their layout, then the sync: the layout reads the new name's look from it
+    let kept = keep(new, |l| *l = look)?;
     let done = regroup(config, To::Named(new), given, false, first);
+    kept.sync();
     if done.is_err() {
-        keep(new, |l| *l = before)?;
+        keep(new, |l| *l = before)?.sync();
     }
     done
 }
@@ -1641,6 +1710,9 @@ pub fn list(config: &Config, runtime: Option<&std::path::Path>) -> Result<Listin
                 Problem::OtherVersion => "is of another version of Daneel",
                 Problem::Foreign => "is not Daneel's, and is left as it is",
                 Problem::TooLarge => "is larger than 64 KiB, and is not read",
+                Problem::Cut => {
+                    "is empty or cut (a power loss while it was written?): its whole lines are read"
+                }
             });
             let notice = why.map(|w| {
                 format!(
@@ -2337,6 +2409,68 @@ mod tests {
         assert_eq!(l.text(), "daneel-groups 1\n3 0 api\n0 1 web\n");
     }
 
+    /// A file a power loss cut (between the rename and its sync, `Unsynced`): empty, inside its first line, or inside a later one. Its whole
+    /// lines are read, the cut one is not (it could read as another name), it is no error of the layout, doctor says it, and a change writes
+    /// it whole again.
+    #[test]
+    fn a_cut_file_is_read_as_far_as_it_is_whole() {
+        for cut in ["", "daneel-gro", "daneel-groups 1", "\0\0\0\0"] {
+            assert_eq!(
+                Looks::parse(cut),
+                (Looks::default(), Some(Problem::Cut)),
+                "{cut:?}"
+            );
+        }
+        // with no newline at all, a file of another program or version is still refused, not taken for a cut one of ours (audit)
+        assert_eq!(
+            Looks::parse("hello"),
+            (Looks::default(), Some(Problem::Foreign))
+        );
+        assert_eq!(
+            Looks::parse("daneel-groups 2"),
+            (Looks::default(), Some(Problem::OtherVersion))
+        );
+        let (l, problem) = Looks::parse("daneel-groups 1\n3 1 api\n1 0 we");
+        assert_eq!(problem, Some(Problem::Cut));
+        assert_eq!(
+            (l.of("api"), l.of("we")),
+            (look(3, true), Looks::default().of("we"))
+        );
+        assert_eq!(l.text(), "daneel-groups 1\n3 1 api\n");
+        let root = daneel_lab::LabRoot::new("groupscut");
+        let file = root.path().join("state/daneel/groups");
+        std::fs::create_dir_all(file.parent().expect("dir")).expect("mkdir");
+        std::fs::write(&file, "").expect("write");
+        let said = note_of(&file).expect("doctor says it");
+        assert!(
+            said.starts_with("warn  groups: ") && said.contains("is empty or cut"),
+            "{said}"
+        );
+        change(&file, "api", |l| l.slot = 2)
+            .expect("written whole")
+            .sync();
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("read"),
+            "daneel-groups 1\n2 0 api\n"
+        );
+        assert_eq!(note_of(&file), None);
+    }
+
+    /// The looks file is renamed into place before its sync (`Unsynced`): whoever reads it between the two (the fold's layout) reads the new
+    /// text. Negative: the save of before synced first, and its fold waited for the disk (bar_grid a_fold_is_drawn_before_its_file_is_on_the_disk).
+    #[test]
+    fn the_file_is_there_before_its_sync() {
+        let root = daneel_lab::LabRoot::new("groupsync");
+        let file = root.path().join("state/daneel/groups");
+        let kept = change(&file, "web", |l| l.folded = true).expect("written");
+        assert_eq!(load(&file).0.of("web"), look(0, true));
+        kept.sync();
+        assert_eq!(
+            load(&file),
+            (Looks::parse("daneel-groups 1\n0 1 web\n").0, None)
+        );
+    }
+
     #[test]
     fn another_version_is_not_read() {
         let (l, problem) = Looks::parse("daneel-groups 2\n3 0 api\n");
@@ -2346,7 +2480,7 @@ mod tests {
         );
         let (l, problem) = Looks::parse("something else\n3 0 api\n");
         assert_eq!((l, problem), (Looks::default(), Some(Problem::Foreign)));
-        assert_eq!(Looks::parse(""), (Looks::default(), None), "an empty file");
+        // an empty file is a cut one since 1 Jan (a_cut_file_is_read_as_far_as_it_is_whole): no looks, said by doctor
     }
 
     #[test]
@@ -2404,8 +2538,12 @@ mod tests {
         let root = daneel_lab::LabRoot::new("groups");
         let file = root.path().join("state/daneel/groups");
         assert_eq!(load(&file), (Looks::default(), Some(Problem::Missing)));
-        change(&file, "api", |l| l.slot = 4).expect("written");
-        change(&file, "api", |l| l.folded = true).expect("written again");
+        change(&file, "api", |l| l.slot = 4)
+            .expect("written")
+            .sync();
+        change(&file, "api", |l| l.folded = true)
+            .expect("written again")
+            .sync();
         let (l, problem) = load(&file);
         assert_eq!((l.of("api"), problem), (look(4, true), None));
         let mode = |p: &Path| std::fs::metadata(p).expect("there").permissions().mode() & 0o777;

@@ -100,6 +100,7 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
     let notes = [
         budget.and_then(crate::status::Cut::line),
         tmux_program_note(program.as_deref(), supported_tmux()),
+        crate::group::file_note(),
     ];
     for n in notes.into_iter().flatten() {
         r.text.push_str(&n);

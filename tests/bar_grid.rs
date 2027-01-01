@@ -1826,6 +1826,25 @@ fn a_drop_between_two_pills_of_a_group_joins_it_there() {
     order(&d, "shell alpha echo bravo charlie foxtrot delta");
 }
 
+/// A fold does not wait for the disk (1 Jan, measured on a builder: the looks file's fsync held the fold click for 3 to more than 5 s before
+/// its layout, and the folded-drop tests were red at their wait): with every sync of that file taking 10 s (the lab's slow disk,
+/// DANEEL_LAB_SYNC_MS), the fold is drawn within the wait of 5 s, from the file (one truth), and unfolded again the same way. Red on the save
+/// of before, which synced before the rename.
+#[test]
+fn a_fold_is_drawn_before_its_file_is_on_the_disk() {
+    let Some(d) = grid("foldsync", &TABS) else {
+        return;
+    };
+    d.here
+        .ok(&["set-environment", "-g", "DANEEL_LAB_SYNC_MS", "10000"]);
+    d.out.wait(&SEE, |t| t.contains("▾ web"));
+    d.click("▾ web", 2);
+    d.out.wait(&SEE, |t| t.contains("▸ web 2"));
+    d.click("▸ web", 2);
+    d.out
+        .wait(&SEE, |t| t.contains("▾ web") && t.contains("charlie"));
+}
+
 #[test]
 fn a_drop_on_a_folded_entry_joins_it() {
     let Some(d) = grid("dropfolded", &TABS) else {
