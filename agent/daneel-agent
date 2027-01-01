@@ -3206,8 +3206,12 @@ save_filter_groups() {
 	# length is its own test
 	# and, as the wire's word, it begins with a letter or a digit, so that it is never read as an option (`-rf` was kept: audit)
 	conv() { printf '#{?#{&&:#{m/r:^[A-Za-z0-9][A-Za-z0-9_-]*$,#{%s}},#{e|<=|:#{n:%s},64}},%s:#{%s},}' "$1" "$1" "$2" "$1"; }
+	# a group the client's layout took from a view's session on its own machine (@daneel_gtaken, the tab's group equal to it) is that
+	# machine's while the view is there (a pane of the window is the view, as the client's own.rs SHOWN_TARGET): not recorded, or it came
+	# back after a restart as a person's (re-audit M2). One value for every pane of the window (#{P:} walks them).
+	taken='#{&&:#{!=:#{@daneel_gtaken},},#{&&:#{==:#{@daneel_group},#{@daneel_gtaken}},#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}}}}'
 	if ! now=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) ||
-		! rows=$(tmux list-panes -a -F "#{session_name}$tab#{window_index}$tab#{?#{m/r:[[:cntrl:]##%],#{@daneel_group}},,#{@daneel_group}}$tab$(conv @claude_session c)$tab$(conv @opencode_session o)" 2>/dev/null) ||
+		! rows=$(tmux list-panes -a -F "#{session_name}$tab#{window_index}$tab#{?#{||:#{m/r:[[:cntrl:]##%],#{@daneel_group}},$taken},,#{@daneel_group}}$tab$(conv @claude_session c)$tab$(conv @opencode_session o)" 2>/dev/null) ||
 		! tmp=$(mktemp "$groups.XXXXXX"); then
 		rm -f "$groups"
 		return 1

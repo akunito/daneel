@@ -2715,6 +2715,42 @@ fn a_tabs_group_comes_back_after_a_restart() {
     set("lab:2", "web");
     set("lab:3", "a#{pid}");
     set("lab:4", "web");
+    // a group the layout took from the view's session there (bar_layout TAKEN, the tab's group equal to it) is that machine's, not
+    // recorded while the view is there (re-audit M2: it came back after a restart as a person's); lab:4's web is the person's over another
+    // name taken, and lab:8, a tab whose view has ended (a tab of here), keeps what it has
+    let taken = |w: &str, g: &str| {
+        t.here
+            .ok(&["set-option", "-w", "-t", w, "@daneel_gtaken", g])
+    };
+    taken("lab:4", "ops");
+    t.here.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:7",
+        &daneel,
+        "view",
+        "host-b",
+        "1-2",
+        "4",
+    ]);
+    t.here
+        .ok(&["set-option", "-w", "-t", "lab:7", "@daneel_host", "host-b"]);
+    t.here.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "lab:7",
+        "@daneel_target",
+        "host-b/1-2/4",
+    ]);
+    set("lab:7", "ops");
+    taken("lab:7", "ops");
+    t.here.ok(&["new-window", "-d", "-t", "lab:8", "/bin/sh"]);
+    t.here
+        .ok(&["set-option", "-w", "-t", "lab:8", "@daneel_host", "host-b"]);
+    set("lab:8", "ended");
+    taken("lab:8", "ended");
     // the conversations a tab's panes hold go with its group: each once, a Claude and an OpenCode one, an id the wire would refuse left out
     t.here.ok(&["split-window", "-d", "-t", "lab:2", "/bin/sh"]);
     let conv = |p: &str, o: &str, v: &str| t.here.ok(&["set-option", "-p", "-t", p, o, v]);
@@ -2758,7 +2794,7 @@ fn a_tabs_group_comes_back_after_a_restart() {
     assert_eq!(
         std::fs::read_to_string(&record).expect("the groups' record"),
         format!(
-            "#\t{was}\nlab\t1\tapi $(touch planted)\to:o-1\nlab\t2\tweb\tc:c-one,o:o_two\nlab\t4\tweb\to:{}\nlab\t5\tmany\t{}\nlab\t6\tlead\n",
+            "#\t{was}\nlab\t1\tapi $(touch planted)\to:o-1\nlab\t2\tweb\tc:c-one,o:o_two\nlab\t4\tweb\to:{}\nlab\t5\tmany\t{}\nlab\t6\tlead\nlab\t8\tended\n",
             "x".repeat(64),
             (0..16)
                 .map(|i| format!("c:id{i}"))
