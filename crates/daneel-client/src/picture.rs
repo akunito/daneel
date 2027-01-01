@@ -254,8 +254,9 @@ pub fn shapes(
     }
 }
 
-/// Moved when daneel-picture draws the same shapes otherwise: frames that are there are drawn again.
-const DRAWING: u32 = 2;
+/// Moved when daneel-picture draws the same shapes otherwise: frames that are there are drawn again. 3: a pill cut by a narrower client's
+/// edge keeps its group's contour, and its ask plate is where the cells' mark is.
+const DRAWING: u32 = 3;
 
 /// One client's picture: `cols` × `lines` cells (its width and every status line) of `cw` × `ch` pixels.
 pub struct Frame<'a> {

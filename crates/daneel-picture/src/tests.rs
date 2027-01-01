@@ -782,6 +782,135 @@ fn a_pill_keeps_clear_of_its_groups_contour() {
     assert_eq!(p.at(70, 33), Some(l.status));
 }
 
+/// A pill cut by the client's right edge (a narrower client of the session: the layout is the widest one's, a group's block is the whole
+/// line of this client, picture.rs `shapes`): its group's contour runs over and under it to the edge, and closes there as at any group's
+/// right end (seen in a real kitty: 200x50 and 90x30 on one session, the cut pill wiped its group's contour; `insets` passed the group by).
+#[test]
+fn a_pill_cut_by_the_clients_edge_keeps_its_groups_contour() {
+    let (cw, ch) = (9, 22);
+    let l = look();
+    let (g, t) = (l.slots[3], l.tints[3]);
+    let shapes = [
+        Shape::Group {
+            slot: 3,
+            top: 0,
+            bottom: 0,
+            col: 0,
+            width: 8,
+            open_top: false,
+            open_bottom: false,
+        },
+        pill(0, 0, 4, 3, false),
+        pill(0, 4, 6, 3, false),
+    ];
+    let p = draw(&shapes, 8, 1, cw, ch, &l);
+    // over and under the cut pill: the contour 2 px in, 1 px of air, the pill from 4 px in
+    for x in [40, 50, 60] {
+        assert_eq!(p.at(x, 2), Some(g), "top contour at {x}");
+        assert_eq!(p.at(x, 3), Some(t), "air at {x}");
+        assert_eq!(p.at(x, 4), Some(l.ground), "the pill at {x}");
+        assert_eq!(p.at(x, 19), Some(g), "bottom contour at {x}");
+    }
+    // at the edge, as at the right end of any group: the pill ends 4 px before it, the contour at 69
+    assert_eq!(p.at(67, 11), Some(l.ground));
+    assert_eq!(p.at(68, 11), Some(t));
+    assert_eq!(p.at(69, 11), Some(g));
+}
+
+/// An asking pill cut by the client's edge: its plate stays in the cell the cells' mark is in (the one before the whole pill's right end),
+/// up to where the cut pill ends; a mark past the edge has no plate (the audit: the cut width put it two cells from the edge, under a letter).
+#[test]
+fn a_cut_asking_pill_has_its_plate_where_the_cells_mark_is() {
+    let (cw, ch) = (9, 22);
+    let l = look();
+    let (g, t) = (l.slots[3], l.tints[3]);
+    let group = Shape::Group {
+        slot: 3,
+        top: 0,
+        bottom: 0,
+        col: 0,
+        width: 8,
+        open_top: false,
+        open_bottom: false,
+    };
+    let asking = |width| Shape::Pill {
+        line: 0,
+        col: 4,
+        width,
+        slot: 3,
+        current: false,
+        chosen: false,
+        ask: true,
+        lifted: false,
+    };
+    // one cell past the edge: the mark is the last column's (63..72), the plate from 63 to the pill's end (68), then air and the contour
+    let p = draw(&[group, asking(5)], 8, 1, cw, ch, &l);
+    assert_eq!(p.at(56, 11), Some(l.ground), "the cell before the mark's");
+    assert_eq!(p.at(63, 11), Some(l.asks));
+    assert_eq!(p.at(67, 11), Some(l.asks));
+    assert_eq!(p.at(68, 11), Some(t));
+    assert_eq!(p.at(69, 11), Some(g));
+    // two past it: the mark is off the screen, no plate at all
+    let p = draw(&[group, asking(6)], 8, 1, cw, ch, &l);
+    for x in [40, 50, 57, 63, 67] {
+        assert_eq!(p.at(x, 11), Some(l.ground), "no plate at {x}");
+    }
+}
+
+/// The cut asking pill's plate at the real radius (picture.rs: (ch - GAP) / 2, 7 in a group at 22 px): it keeps the pill's round end and,
+/// chosen, the pill's own contour there; it starts where the cells' mark does (the audit's LOW: a square plate painted the corners outside
+/// the round end, over the group's tint, and over the chosen pill's contour).
+#[test]
+fn a_cut_asking_pills_plate_keeps_the_pills_round_end() {
+    let (cw, ch) = (9, 22);
+    let l = Look {
+        radius: 9,
+        ..look()
+    };
+    let t = l.tints[3];
+    let group = Shape::Group {
+        slot: 3,
+        top: 0,
+        bottom: 0,
+        col: 0,
+        width: 8,
+        open_top: false,
+        open_bottom: false,
+    };
+    let asking = |chosen| Shape::Pill {
+        line: 0,
+        col: 4,
+        width: 5,
+        slot: 3,
+        current: false,
+        chosen,
+        ask: true,
+        lifted: false,
+    };
+    let p = draw(&[group, asking(false)], 8, 1, cw, ch, &l);
+    assert_eq!(
+        p.at(62, 11),
+        Some(l.ground),
+        "the plate starts with the mark's cell"
+    );
+    assert_eq!(p.at(63, 11), Some(l.asks));
+    assert_eq!(p.at(66, 11), Some(l.asks));
+    assert_eq!(p.at(68, 11), Some(t), "the air after the pill's end");
+    // the pill ends at 68 in a half circle about (61, 11), radius 7: (67, 5) and (67, 16) are outside it, on the
+    // group's own round contour at this radius
+    for (x, y) in [(67, 5), (67, 16)] {
+        assert_ne!(
+            p.at(x, y),
+            Some(l.asks),
+            "a corner outside the round end: {x},{y}"
+        );
+    }
+    // chosen: its bright contour, 1 px at the round end, stays over the plate
+    let p = draw(&[group, asking(true)], 8, 1, cw, ch, &l);
+    assert_eq!(p.at(67, 11), Some(l.bright), "the chosen pill's contour");
+    assert_eq!(p.at(65, 11), Some(l.asks));
+}
+
 /// For the measure in a real terminal, by hand: DANEEL_PICTURE_BAR="COLS LINES CW CH FILE" writes a bar of a plain and a current pill on
 /// line 0 and a group of two lines from column 30; without it, nothing.
 #[test]

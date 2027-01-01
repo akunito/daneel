@@ -182,7 +182,9 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
                 look.pill
             };
             // 2 px of air at each side; at a side where its group's contour runs, 4: 2 of the gap, 1 of the contour, 1 of air
-            let [left, mut top, right, mut bottom] =
+            // `whole`: the pill as the layout placed it, which the cells' mark goes by; `width`: as drawn, cut at its group's end
+            let whole = width;
+            let ([left, mut top, right, mut bottom], width) =
                 insets(shapes, g, line, col, width, look.border);
             // lower than a free line's pill (its group's contour takes the room): a chosen one is 1 px, and grows 1 px into the air under
             // that contour, out of the text rows. At 15 px in a group the text reaches the contour's own row: one row of overlap stays.
@@ -212,7 +214,7 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
             } else {
                 look.radius
             };
-            p.rect(&Rect {
+            let body = Rect {
                 x: (u32::from(col) * cw + left) as i32,
                 y: (u32::from(line) * ch + top) as i32,
                 w: (u32::from(width) * cw).saturating_sub(left + right),
@@ -220,19 +222,39 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
                 radius,
                 fill,
                 edge,
-            });
+            };
+            p.rect(&body);
             // the mark is the cell before the pill's right end; the pill's own contour (chosen, or its border) stays over and under it
-            let rim = edge.map_or(0, |(_, w)| w);
-            if ask && !lifted && width >= 2 {
-                p.rect(&Rect {
-                    x: (u32::from(col + width - 2) * cw) as i32,
-                    y: (u32::from(line) * ch + top + rim) as i32,
-                    w: cw,
-                    h: high.saturating_sub(2 * rim),
-                    radius: 0,
-                    fill: look.asks,
-                    edge: None,
-                });
+            if ask && !lifted && whole >= 2 {
+                let rim = edge.map_or(0, |(_, w)| w);
+                // in the cell the cells' mark is in (of the whole pill): none for a mark past the client's edge
+                let mark = u32::from(col + whole - 2) * cw;
+                let end = (u32::from(col + width) * cw).saturating_sub(right);
+                if width == whole {
+                    p.rect(&Rect {
+                        x: mark as i32,
+                        y: body.y + rim as i32,
+                        w: cw,
+                        h: high.saturating_sub(2 * rim),
+                        radius: 0,
+                        fill: look.asks,
+                        edge: None,
+                    });
+                } else if end > mark {
+                    // cut: the mark's cell holds the pill's round end, which the plate keeps, inside the pill's own contour
+                    p.rect_from(
+                        &Rect {
+                            x: body.x + rim as i32,
+                            y: body.y + rim as i32,
+                            w: body.w.saturating_sub(2 * rim),
+                            h: high.saturating_sub(2 * rim),
+                            radius: radius.saturating_sub(rim),
+                            fill: look.asks,
+                            edge: None,
+                        },
+                        mark,
+                    );
+                }
             }
         }
     }
@@ -240,12 +262,19 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
 }
 
 /// A pill's air at its left, top, right and bottom: `GAP / 2`, and 2 more where it touches the contour of the group it is in (a contour
-/// is drawn only with `border`, and not on a side the scroll left open).
-fn insets(shapes: &[Shape], g: u8, line: u16, col: u16, width: u16, border: bool) -> [u32; 4] {
+/// is drawn only with `border`, and not on a side the scroll left open); and its width, cut at its group's right end.
+fn insets(
+    shapes: &[Shape],
+    g: u8,
+    line: u16,
+    col: u16,
+    width: u16,
+    border: bool,
+) -> ([u32; 4], u16) {
     let half = GAP / 2;
     let mut at = [half; 4];
     if g == 0 || !border {
-        return at;
+        return (at, width);
     }
     for s in shapes {
         if let &Shape::Group {
@@ -258,9 +287,13 @@ fn insets(shapes: &[Shape], g: u8, line: u16, col: u16, width: u16, border: bool
             open_bottom,
         } = s
         {
-            if slot != g || line < top || line > bottom || col < gc || col + width > gc + gw {
+            // a pill that starts in the group is in it: one cut by a narrower client's right edge runs past the group, which is that
+            // client's whole line (picture.rs `shapes`); passed by, it painted over the contour (seen in a real kitty, 200x50 and 90x30).
+            // It ends where the group does, so the contour closes there as at any group's right end.
+            if slot != g || line < top || line > bottom || col < gc || col >= gc + gw {
                 continue;
             }
+            let width = width.min(gc + gw - col);
             let edge = half + 2;
             if col == gc {
                 at[0] = edge;
@@ -274,8 +307,8 @@ fn insets(shapes: &[Shape], g: u8, line: u16, col: u16, width: u16, border: bool
             if line == bottom && !open_bottom {
                 at[3] = edge;
             }
-            return at;
+            return (at, width);
         }
     }
-    at
+    (at, width)
 }

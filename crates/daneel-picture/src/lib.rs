@@ -139,6 +139,11 @@ impl Picture {
 
     /// Draws `r` over what is there; whatever falls outside the picture is cut.
     pub fn rect(&mut self, r: &Rect) {
+        self.rect_from(r, 0);
+    }
+
+    /// `rect`, its columns from `from` on only: a part of a shape that keeps that shape's round end (a cut pill's ask plate, bar.rs).
+    pub fn rect_from(&mut self, r: &Rect, from: u32) {
         let (w, h) = (i64::from(self.w), i64::from(self.h));
         let (rx, ry) = (i64::from(r.x), i64::from(r.y));
         if r.w == 0
@@ -156,7 +161,7 @@ impl Picture {
         let rad = r.radius.min(r.w / 2).min(r.h / 2) as f32;
         let (hw, hh) = (r.w as f32 / 2.0, r.h as f32 / 2.0);
         let (cx, cy) = (rx as f32 + hw, ry as f32 + hh);
-        let (x0, y0) = (rx.max(0) as u32, ry.max(0) as u32);
+        let (x0, y0) = ((rx.max(0) as u32).max(from), ry.max(0) as u32);
         let x1 = (rx + i64::from(r.w)).min(w) as u32;
         let y1 = (ry + i64::from(r.h)).min(h) as u32;
         for y in y0..y1 {
