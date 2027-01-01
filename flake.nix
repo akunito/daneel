@@ -463,6 +463,7 @@
             ${sourcesAtOne}
             scripts/timed-inside --build
             cp -a "$CARGO_TARGET_DIR" "$out"
+            pwd >"$out/built-in"
           '';
           testPart = name: run: mkCheck name (rust ++ testTools ++ [ tools.tmux tools.jq ]) ''
             ${sandboxSshd}
@@ -510,8 +511,13 @@
           # over its bound, which nix reports as a red; scripts/flake-check builds it first, here and alone (DANEEL_HEAVY_LOCK), and says 75 for it.
           timed = testPart "timed" ''
             ${sourcesAtOne}
-            cp -a ${timedBuild} "$CARGO_TARGET_DIR"
-            chmod -R u+w "$CARGO_TARGET_DIR"
+            # built in another directory (a builder without the sandbox): the binaries name its paths, and cargo would take them (audit)
+            if [ "$(cat ${timedBuild}/built-in)" = "$(pwd)" ]; then
+              cp -a ${timedBuild} "$CARGO_TARGET_DIR"
+              chmod -R u+w "$CARGO_TARGET_DIR"
+            else
+              echo "timed: timed-build ran in $(cat ${timedBuild}/built-in), not $(pwd): not taken"
+            fi
             ${hermetic} scripts/timed-inside
           '';
 

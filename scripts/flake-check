@@ -67,6 +67,8 @@ restred=0
 ends() {
 	[ -z "$step" ] || kill "$step" 2>/dev/null || :
 	[ -z "$rest" ] || kill "$rest" 2>/dev/null || :
+	# a job started just before the signal, whose pid was not kept yet (audit)
+	[ -z "${!:-}" ] || kill "${!:-}" 2>/dev/null || :
 	rm -rf "$tmp"
 }
 trap ends EXIT
@@ -85,7 +87,7 @@ exec 7>&1
 # has) is no verdict: the flake check at the end builds what is left, here too, as without builders.
 rest_run() {
 	n=
-	trap '[ -z "$n" ] || kill "$n" 2>/dev/null; exit 143' TERM HUP
+	trap '[ -z "$n" ] || kill "$n" 2>/dev/null; [ -z "${!:-}" ] || kill "${!:-}" 2>/dev/null; exit 143' TERM HUP
 	r=0
 	nix eval --json "$url#checks.$system" --apply 'builtins.mapAttrs (_: c: c.drvPath)' --no-update-lock-file >"$tmp/rest.json" 2>"$tmp/rest.log" &
 	n=$!
@@ -114,6 +116,13 @@ rest_run() {
 	echo "$r" >"$tmp/rest.rc.n"
 	mv "$tmp/rest.rc.n" "$tmp/rest.rc"
 	while [ ! -e "$tmp/rest.seen" ] && kill -USR1 $$ 2>/dev/null; do sleep 1; done # sleep: until the gate has seen it
+}
+# Whether the rest is gone without an answer (its shell died before it wrote one: a write that failed, /tmp full): said, and then as
+# without builders, else a wait for it would never end (audit)
+rest_lost() {
+	[ -n "$rest" ] && [ ! -e "$tmp/rest.rc" ] && ! kill -0 "$rest" 2>/dev/null && [ ! -e "$tmp/rest.rc" ] || return 1
+	echo "flake-check: the rest of the gate ended without an answer: the flake check at the end builds it, here too" | tee -a "$log" >&7
+	rest=
 }
 # 0 when the rest has ended red (said once, with its log); 1 while it runs, or when it ended otherwise (said once too)
 rest_red() {
@@ -147,7 +156,9 @@ run() {
 		woke=0
 		s=0
 		wait "$step" || s=$?
-		[ "$woke" -eq 1 ] || break
+		# a wait a signal cut short says more than 128; one that returned the step's own status is not waited again (a second wait of a
+		# reaped job says 127: measured, bash 5.3, audit)
+		[ "$woke" -eq 1 ] && [ "$s" -gt 128 ] || break
 		if rest_red; then
 			kill "$step" 2>/dev/null || :
 			wait "$step" 2>/dev/null || :
@@ -189,7 +200,7 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 	done
 	# nothing of the rest's evaluation beside checks.timed
 	if [ "$rc" -eq 0 ] && [ -n "$rest" ]; then
-		until [ -e "$tmp/rest.evaluated" ] || [ -e "$tmp/rest.rc" ]; do sleep 1; done # sleep: its evaluation writes a file, nothing to wait on
+		until [ -e "$tmp/rest.evaluated" ] || [ -e "$tmp/rest.rc" ] || rest_lost; do sleep 1; done # sleep: its evaluation writes a file, nothing to wait on
 		! rest_red || rc=1
 	fi
 	# checks.timed, the tests whose verdict rests on wall time (tests/timed.txt), here and with nothing of ours beside it: no builders (a
@@ -249,10 +260,12 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 	fi
 	# the rest's end, before the flake check that would build it again
 	if [ "$rc" -eq 0 ] && [ -n "$rest" ]; then
-		until [ -e "$tmp/rest.rc" ]; do wait "$rest" || :; done
-		! rest_red || rc=1
-		wait "$rest" || :
-		rest=
+		until [ -e "$tmp/rest.rc" ] || rest_lost; do wait "$rest" || :; done
+		if [ -n "$rest" ]; then
+			! rest_red || rc=1
+			wait "$rest" || :
+			rest=
+		fi
 	fi
 fi
 [ "$rc" -ne 0 ] || run nix flake check "$url" --no-update-lock-file --system "$system" "$@" >>"$log" 2>&1 || rc=$?

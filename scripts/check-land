@@ -32,6 +32,8 @@ case " $* " in *" --max-jobs 0 "*)
 	[ -z "${FAKE_REST_LOG:-}" ] || echo "$*" >>"$FAKE_REST_LOG"
 	case ${FAKE_REST:-} in
 	red)
+		# with FAKE_PARENT, once checks.timed runs (a busy machine would else bring the red before it)
+		n=0; while [ -n "${FAKE_PARENT:-}" ] && [ ! -s "$FAKE_PARENT" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done # sleep: until checks.timed runs
 		sleep "${FAKE_REST_AFTER:-0}" # sleep: the red comes while the gate is further on
 		# as nix 2.35 says it (measured 1 Jan 2027)
 		echo "error: build of '/nix/store/cccc-daneel-check-test.drv' on 'ssh-ng://host-a' failed: Cannot build '/nix/store/cccc-daneel-check-test.drv'."
@@ -44,6 +46,8 @@ case " $* " in *" --max-jobs 0 "*)
 		echo "       Reason: local builds are disabled (max-jobs = 0)"
 		exit 1 ;;
 	hang) exec sleep 60 ;; # sleep: a build that goes on until it is stopped
+	# the rest's own shell dies before it writes an answer (a write that fails, /tmp full)
+	vanish) kill -9 "$PPID"; exit 1 ;;
 	esac
 	exit 0 ;;
 esac
@@ -573,7 +577,8 @@ has "^rest: error: Cannot build '/nix/store/cccc-daneel-check-test.drv'" "$log"
 # during checks.timed
 echo hang >"$t/timedrc"
 : >"$t/pids"
-(cd "$t/w2"; r=0; DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" FAKE_PIDS="$t/pids" FAKE_REST=red FAKE_REST_AFTER=2 scripts/flake-check -L >"$t/rt.out" 2>&1 || r=$?; echo "$r" >"$t/rt.rc") &
+rm -f "$t/parent"
+(cd "$t/w2"; r=0; DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" FAKE_PIDS="$t/pids" FAKE_PARENT="$t/parent" FAKE_REST=red FAKE_REST_AFTER=1 scripts/flake-check -L >"$t/rt.out" 2>&1 || r=$?; echo "$r" >"$t/rt.rc") &
 g=$!
 n2=0; until [ -s "$t/rt.rc" ]; do sleep 0.1; n2=$((n2 + 1)); [ $n2 -lt 300 ] || { kill "$g" || :; fail "a red of the rest did not end the gate during checks.timed"; }; done # sleep: until the gate ends, 30 s at most (the run would take 60)
 wait "$g"
@@ -611,6 +616,15 @@ has '^flake-check: the rest of the gate could not be built on the builders alone
 has "fake nix: flake check git+file://" "$(sed -n 's/^flake-check: log //p' "$t/ri.out" | head -n 1)"
 grep -q '^error: ' "$t/ri.out" && fail "the rest's errors are in the summary of a green gate"
 echo "check-land: a rest the builders cannot build leaves it to the flake check ok"
+# a rest whose shell dies without an answer: no verdict, the gate goes on (it waited for ever: audit)
+rm -f "$t/rv.rc"
+(cd "$t/w2"; r=0; DANEEL_HEAVY_LOCK="$t/heavy" FAKE_REST=vanish scripts/flake-check -L >"$t/rv.out" 2>&1 || r=$?; echo "$r" >"$t/rv.rc") &
+g=$!
+n2=0; until [ -s "$t/rv.rc" ]; do sleep 0.1; n2=$((n2 + 1)); [ $n2 -lt 300 ] || { kill "$g" || :; fail "a rest gone without an answer held the gate"; }; done # sleep: until the gate ends, 30 s at most
+wait "$g"
+[ "$(cat "$t/rv.rc")" = 0 ] || { cat "$t/rv.out"; fail "a rest gone without an answer made the gate red ($(cat "$t/rv.rc"))"; }
+has '^flake-check: the rest of the gate ended without an answer' "$t/rv.out"
+echo "check-land: a rest gone without an answer is no verdict ok"
 
 # a daemon started inside the land does not hold the lock after it: flock passes its fd to the command and to everything that starts
 # (measured 2026-12-15: a test's leaked tmux server held the heavy lock and every worker's queued job waited on it); flock -o keeps it

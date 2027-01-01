@@ -2432,7 +2432,8 @@ function walkArg(t, narrow, origin) { taken(TV[t], origin); walkList(TV[t], narr
 # ---- what a condition proves of a variable inside its first branch: a full match of letters and digits, or an equality with a word
 function narrowOf(c,    m, A, n, x, y, v, k) {
   if (match(c, /^#\{m\/r:\^[a-z-]*(\[[a-z]+\])?\[0-9\]\+\$,#\{([A-Za-z_@][A-Za-z0-9_]*)\}\}$/, m)) return " " m[2] " "
-  if (match(c, /^#\{m\/r:\^\([a-z]+\|@\[0-9\]\+\)\$,#\{([A-Za-z_@][A-Za-z0-9_]*)\}\}$/, m)) return " " m[1] " "
+  # (none|@N) and the layout's machine lines (none|m?@N): letters, an @ and digits only
+  if (match(c, /^#\{m\/r:\^\([a-z]+\|(m\?)?@\[0-9\]\+\)\$,#\{([A-Za-z_@][A-Za-z0-9_]*)\}\}$/, m)) return " " m[2] " "
   if (match(c, /^#\{==:#\{([A-Za-z_@][A-Za-z0-9_]*)\},[A-Za-z0-9_-]*\}$/, m)) return " " m[1] " "
   if (match(c, /^#\{(\|\||&&):(.*)\}$/, m)) {
     n = splitTop(m[2], ",", A)
@@ -2834,7 +2835,7 @@ NEG
   [ "$lifted" = "1|';x;'|" ] || { echo "$t: the drag over the blank was [$lifted]: lifted, the line's word, no group" >&2; exit 1; }
   await "the drag over" 5 dragOver
   # its negative: the glob of before makes the file by the same drag
-  { grep -F '^(none|@[0-9]+)$' "$BAR_ON" || :; } | sed 's/m\/r:^(none|@\[0-9\]+)\$,/m:?*,/g' >"$TMPDIR/zone-before.conf"
+  { grep -F '^(none|m?@[0-9]+)$' "$BAR_ON" || :; } | sed 's/m\/r:^(none|m?@\[0-9\]+)\$,/m:?*,/g' >"$TMPDIR/zone-before.conf"
   [ "$(grep -cF 'm:?*,#{DND_GZ}' "$TMPDIR/zone-before.conf")" -ge 3 ] || { echo "$t: the negative put no glob back in the drag's bindings" >&2; exit 1; }
   tf source-file "$TMPDIR/zone-before.conf"
   dropped; [ "$lifted" = "1|';x;'|';x;'" ] || { echo "$t: with the glob the drag over the blank was [$lifted]" >&2; exit 1; }

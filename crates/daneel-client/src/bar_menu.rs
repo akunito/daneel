@@ -190,16 +190,19 @@ pub fn bar_menu_of_block(config: &Config, client_name: &str, session: &str, on: 
     if !is_machine_block(config, session, on) {
         return false;
     }
-    let (Some(n), Ok((chosen, _)), Ok(tabs)) = (
+    // nothing chosen (most clicks): no more tmux calls than is_machine_block's one
+    let (Some(n), Ok((chosen, _))) = (
         on.strip_prefix('g').and_then(|n| n.parse::<u32>().ok()),
         select::chosen_both(client_name, session),
-        read(config, session),
     ) else {
         return true;
     };
     if chosen.is_empty() {
         return true;
     }
+    let Ok(tabs) = read(config, session) else {
+        return true;
+    };
     let chosen: Vec<u32> = chosen.iter().filter_map(|w| number(w)).collect();
     !of_selection(&tabs, &chosen, 0, Clicked::Group(n))
 }

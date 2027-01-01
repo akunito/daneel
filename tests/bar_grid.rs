@@ -420,8 +420,9 @@ fn aimed(d: &Desk, want: &str) -> String {
 /// A pill of a machine's block is a place of no group only for a view tab of that machine: a tab of here and a view tab of another
 /// machine, dropped on one, are told that the block is no group, and the drop says so and puts them in no group, with ui.motion full too
 /// (the default: the drop's last settle frame runs from a timer, which has no client of its own). A blank of the block's pills' line (the
-/// layout's `m@`) is the same. Negative: before, the pill and the blank aimed at `none` and nothing was said (shown red); with the timer's
-/// drop told no client, the refusal was silent (shown red).
+/// layout's `m@`) is the same. Negative: before, the pill and the blank aimed at `none` and nothing was said (shown red; the blank against
+/// the drop zones of before too). The timer's client (FC) is not shown red here: with the one client of this desk a timer's #{client_name}
+/// is that client (measured on 3.8a).
 #[test]
 fn a_tab_dropped_on_another_machines_block_is_told_it_is_no_group() {
     let Some(d) = machine_block_desk("mbother") else {
