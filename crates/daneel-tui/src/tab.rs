@@ -24,6 +24,19 @@ pub fn view(
     pane: &str,
     runtime: Option<&Path>,
 ) -> Result<(), Error> {
+    // what the tab waits for until the other machine's screen draws over it: its tmux calls here and the ssh login came before any word, and
+    // the tab was empty for as long (measured on busy builders, 1 Jan: 0.6 s as a rule, up to 27 s, the process start of a tmux call 21 s of
+    // it once, the login 14 s once; a slow link is the same for a person). English, as the view's other words (find_again's, keys_for).
+    {
+        let mut out = std::io::stdout();
+        // home and clear only, not a reset: the pane's title (the bar's STATE|NAME, bar.rs a fresh pane's) and modes are left as they are
+        let _ = write!(
+            out,
+            "\x1b[H\x1b[2J\r\n  view of {}: connecting…\r\n",
+            host.name
+        )
+        .and_then(|()| out.flush());
+    }
     // R1b: the session there is named by this number, and the pane here keeps the name for Close view (`daneel-agent close`). Without one the
     // agent names it as before, and Close view closes it as before.
     let named = daneel_transport::view_number().unwrap_or_default();
@@ -124,7 +137,12 @@ pub fn view(
     // a view whose login never went through has shown nothing: its frame says it could not be opened
     let opened = at.is_some();
     let (error, again) = match ended {
-        Ended::Well => return Ok(()),
+        // the far client leaves its screen: the words of the start are still on this one (a pane kept by remain-on-exit showed them: audit)
+        Ended::Well => {
+            let mut out = std::io::stdout();
+            let _ = out.write_all(b"\x1b[H\x1b[2J").and_then(|()| out.flush());
+            return Ok(());
+        }
         // `i` in View only: this pane no longer View only, and the view again, to type into (the person's: its login may ask)
         Ended::Typing => {
             if let Some(here) = &here {

@@ -753,6 +753,52 @@ fn what_breaks_says_so_and_waits() {
     }
 }
 
+/// A new view says what it waits for until the other machine's screen comes: a process start and an ssh login, with no word the tab was empty
+/// for as long (measured on busy builders, 1 Jan: up to 27 s; a person on a slow link sees the same). Here the agent there holds its `view`
+/// for 8 s: the words come within the lab's 5 s, then that machine's screen over them.
+#[test]
+fn a_new_view_says_it_is_connecting_until_the_screen_comes() {
+    let Some(d) = Desk::new("oconn") else { return };
+    let bin = d.lab.h.path("host-a").join("bin");
+    std::fs::copy(bin.join("daneel-agent"), bin.join("daneel-agent-real")).expect("copy the agent");
+    d.lab.h.install_agent(
+        "host-a",
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in view) sleep 8 ;; esac\nexec {} \"$@\"\n",
+            bin.join("daneel-agent-real").display()
+        ),
+    );
+    d.open("host-a");
+    // the lab's 5 s are short for `daneel open`, a new window and the view's start on a busy builder (one tmux call's process start took
+    // 21 s there: 1 Jan); the words stay 8 s and more, so a longer wait keeps the test red without them (the audit)
+    daneel_lab::until(
+        "the words",
+        std::time::Duration::from_secs(30),
+        std::time::Duration::from_millis(20),
+        || {
+            let t = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+            if t.contains("view of host-a: connecting") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
+    daneel_lab::until(
+        "host-a's screen over the words",
+        std::time::Duration::from_secs(48),
+        std::time::Duration::from_millis(50),
+        || {
+            let t = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+            if t.contains("THIS IS host-a") && !t.contains("connecting") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
+}
+
 /// From the panel, in a popup over whatever somebody is doing.
 /// R1b, r1b-2b (coordinator 04:20): a view whose tmux there started again finds its pane again by its agent's session id (the pane is in
 /// another window now), and views that one, its tab's target that one; with no such pane, it says so and r looks again. Never a guess.
@@ -811,7 +857,22 @@ fn a_view_finds_its_pane_again_after_that_tmux_started_again() {
     );
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.out.press_when("lab:0", "r tries again", &["r"]);
-    d.sees(0, "BACK AGAIN");
+    // the pane found: this view starts again as that one's, a process start and an ssh login before its first frame, longer than the lab's
+    // 5 s on a busy builder (measured 1 Jan, 36 rounds beside two suites: 0.6 s as a rule, six over 2 s, up to 27 s; the view alive every
+    // time, never ended): the wait is for that, not the lab's
+    daneel_lab::until(
+        "BACK AGAIN, the pane found again",
+        std::time::Duration::from_secs(40),
+        std::time::Duration::from_millis(50),
+        || {
+            let t = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+            if t.contains("BACK AGAIN") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
     let target = format!(
         "host-a/{}/{}",
         d.server("host-a").trim(),
