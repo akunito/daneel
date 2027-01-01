@@ -4,8 +4,9 @@
 # flake-check's and land's side of the 75 is in scripts/check-land.
 set -eu
 src=$(cd "$(dirname "$0")" && pwd)
-t=$(mktemp -d)
-trap 'rm -rf "$t"' EXIT
+# $t; at any end, also a TERM, INT or timeout from outside, everything started here ends before $t goes
+# shellcheck source=reap.sh
+. "$src/reap.sh"
 unset DANEEL_TIMED_LOADAVG DANEEL_TIMED_LIST
 fail() { echo "check-timed: FAIL $*" >&2; cat "$t/out" >&2; exit 1; }
 

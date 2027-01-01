@@ -457,8 +457,9 @@
           # (measured 31 Dec: 62 s of compiling there, and the load they left behind waited for). Cargo takes it as fresh when no source is newer
           # than what was built from it: the store gives every file the time 1, so both sides set their sources to it (cp -r gives them now);
           # the path is /build/src on both, in the sandbox. What it did not take it compiles again, and says so (`timed: compiled here`).
-          # No incremental directory: it is half the size and nobody builds on it.
-          sourcesAtOne = "find . -exec touch -h -d @1 {} + && export CARGO_INCREMENTAL=0";
+          # No incremental directory: it is half the size and nobody builds on it; line tables for the debug info, which is what a backtrace
+          # reads (869 MB a commit with the full one, here and on the builder); on both sides, as cargo's fingerprint holds it.
+          sourcesAtOne = "find . -exec touch -h -d @1 {} + && export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only";
           timedBuild = testPart "timed-build" ''
             ${sourcesAtOne}
             scripts/timed-inside --build
@@ -721,8 +722,8 @@
             EOF
           '';
 
-          # scripts/land and scripts/flake-check against a local bare origin and a fake nix. util-linux is for flock.
-          land = mkCheck "land" [ tools.gitMinimal tools.util-linux ] ''
+          # scripts/land and scripts/flake-check against a local bare origin and a fake nix. util-linux is for flock, procps for scripts/reap.sh.
+          land = mkCheck "land" [ tools.gitMinimal tools.util-linux tools.procps ] ''
             export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
             scripts/check-land
           '';
@@ -738,7 +739,15 @@
 
           # scripts/timed-inside against a fake cargo and a fake load: too busy is 75, a red is red, also when the load rises after it; and cargo's --skip --exact
           # skips only the name it is given, not one that it begins (a real test binary from rustc).
-          timed-negative = mkCheck "timed-negative" (rust ++ [ tools.gitMinimal ]) "scripts/check-timed";
+          timed-negative = mkCheck "timed-negative" (rust ++ [ tools.gitMinimal tools.procps ]) "scripts/check-timed";
+
+          # check-land and check-timed stopped from outside in their middle (TERM, INT, HUP, a timeout of their shell alone) leave no process
+          # and no folder of theirs (scripts/reap.sh); each case was red against the scripts of before (1 Jan 2027: a flake-check left by a
+          # stopped check-land spun for 3 h 45 min).
+          reap = mkCheck "reap" (rust ++ [ tools.gitMinimal tools.util-linux tools.procps ]) ''
+            export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
+            scripts/check-reap
+          '';
 
           # check-flake-green, which pre-push asks: green only for a tree flake-check wrote down; not for another tree, nor with no record.
           flake-green = mkCheck "flake-green" [ tools.gitMinimal ] ''

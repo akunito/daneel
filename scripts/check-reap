@@ -1,0 +1,86 @@
+#!/bin/sh
+# check-land and check-timed stopped from outside in their middle (TERM, INT or HUP to their shell alone, a timeout that signals it alone) end
+# at once and leave no process and no folder of theirs; and scripts/reap.sh ends a process that ignores TERM, one whose parent is gone and one
+# in the foreground, each before its folder goes. Linux: the processes are found by a mark in their environment (/proc).
+set -eu
+src=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=reap.sh
+. "$src/reap.sh"
+fail() { echo "check-reap: FAIL $*" >&2; exit 1; }
+# the pids that carry the mark $1 in their environment; one grep (one tr|grep a process took over a second on a desktop's 1500 processes,
+# longer than the timeout case leaves: measured), the ones it may not read ignored
+marked() {
+	{ grep -laxz "REAP_MARK=$1" /proc/[0-9]*/environ 2>/dev/null || :; } | sed 's|^/proc/\([0-9]*\)/environ$|\1|'
+}
+# $1: a mark, $2: TERM, INT, HUP or timeout (a second later), $3: the seconds before it, then the command; stopped once at least $min processes carry the mark
+stopped() {
+	m=$1 how=$2 after=$3
+	shift 3
+	mkdir "$t/tmp-$m"
+	# a job of a script ignores INT without -m (reap.sh)
+	set -m
+	if [ "$how" = timeout ]; then
+		REAP_MARK=$m TMPDIR="$t/tmp-$m" timeout --foreground -s TERM "$((after + 1))" "$@" >"$t/$m.out" 2>&1 &
+	else
+		REAP_MARK=$m TMPDIR="$t/tmp-$m" "$@" >"$t/$m.out" 2>&1 &
+	fi
+	p=$!
+	set +m
+	sleep "$after" # sleep: the check is in its middle by then
+	n=$(marked "$m" | wc -l)
+	[ "$n" -ge "$min" ] || { cat "$t/$m.out" >&2; fail "$m: $n processes of it at the stop, not $min: not in its middle"; }
+	[ "$how" = timeout ] || kill -"$how" "$p"
+	n=0
+	while kill -0 "$p" 2>/dev/null && ! ps -o stat= -p "$p" | grep -q Z; do
+		sleep 0.1 # sleep: until it ends, 10 s at most; it is a job of another group, the wait below reaps it
+		n=$((n + 1))
+		[ "$n" -lt 100 ] || {
+			left=$(marked "$m")
+			# shellcheck disable=SC2086 # a list of pids
+			kill -9 $left 2>/dev/null || :
+			fail "$m: $how did not end it in 10 s"
+		}
+	done
+	rc=0
+	wait "$p" || rc=$?
+	left=$(marked "$m")
+	if [ -n "$left" ]; then
+		# shellcheck disable=SC2086
+		ps -o pid,ppid,pgid,stat,args -p "$(echo $left | tr ' ' ,)" >&2 || :
+		# shellcheck disable=SC2086
+		kill -9 $left 2>/dev/null || :
+		fail "$m: processes left after $how: $left"
+	fi
+	[ -z "$(ls -A "$t/tmp-$m")" ] || fail "$m: left in its TMPDIR after $how: $(ls -A "$t/tmp-$m")"
+}
+
+# reap.sh alone: a child that ignores TERM (KILL after 3 s), one whose parent is gone (the group finds it), one in the foreground, and one that
+# looks for the folder a second after its TERM
+cat >"$t/held" <<'EOF'
+set -eu
+src=$1
+. "$src/reap.sh"
+echo "$t" >"$2/folder"
+: >"$t/mine"
+(trap '' TERM; sleep 60) & # sleep: until it is ended
+(trap 'sleep 1; [ -e "$t/mine" ] && echo there >"$2/seen"; exit 0' TERM; sleep 60 & wait) & # sleep: as above, and then a second
+sh -c 'sleep 60 & exit 0' # sleep: as above, its parent gone
+sleep 60 # sleep: as above, in the foreground
+EOF
+mkdir "$t/held.out"
+min=5
+stopped m1 TERM 1 sh "$t/held" "$src" "$t/held.out"
+[ "$rc" = 143 ] || fail "reap.sh: TERM gave $rc"
+[ "$(cat "$t/held.out/seen" 2>/dev/null)" = there ] || fail "reap.sh: the folder was gone before a process that still ran"
+[ ! -e "$(cat "$t/held.out/folder")" ] || fail "reap.sh: the folder is still there"
+echo "check-reap: reap.sh ends a process that ignores TERM, one whose parent is gone, one in the foreground, before the folder ok"
+
+# the checks themselves, in their middle: check-land runs flake-check and land against a fake nix, check-timed its fakes after rustc
+min=3
+for how in TERM INT HUP timeout; do
+	stopped "land-$how" "$how" 3 sh "$src/check-land"
+	case $how:$rc in TERM:143 | INT:130 | HUP:129 | timeout:124) ;; *) cat "$t/land-$how.out" >&2; fail "check-land after $how: exit code $rc" ;; esac
+done
+stopped timed-TERM TERM 1 sh "$src/check-timed"
+[ "$rc" = 143 ] || { cat "$t/timed-TERM.out" >&2; fail "check-timed after TERM: exit code $rc"; }
+echo "check-reap: check-land and check-timed stopped from outside leave nothing behind ok"

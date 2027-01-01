@@ -58,6 +58,7 @@ rc=0
 : >"$log"
 tmp=$(mktemp -d)
 step=
+stepped=
 rest=
 restred=0
 # a gate that is stopped (TERM, INT, HUP, or any exit) leaves no build of its own behind: its step and the rest are killed (a nix client that
@@ -67,8 +68,8 @@ restred=0
 ends() {
 	[ -z "$step" ] || kill "$step" 2>/dev/null || :
 	[ -z "$rest" ] || kill "$rest" 2>/dev/null || :
-	# a job started just before the signal, whose pid was not kept yet (audit)
-	[ -z "${!:-}" ] || kill "${!:-}" 2>/dev/null || :
+	# a job started just before the signal, whose pid was not kept yet (audit); not one waited for already, whose pid may be another's now
+	[ -z "${!:-}" ] || [ "${!:-}" = "$stepped" ] || [ "${!:-}" = "$step" ] || [ "${!:-}" = "$rest" ] || kill "${!:-}" 2>/dev/null || :
 	rm -rf "$tmp"
 }
 trap ends EXIT
@@ -87,11 +88,13 @@ exec 7>&1
 # has) is no verdict: the flake check at the end builds what is left, here too, as without builders.
 rest_run() {
 	n=
-	trap '[ -z "$n" ] || kill "$n" 2>/dev/null; [ -z "${!:-}" ] || kill "${!:-}" 2>/dev/null; exit 143' TERM HUP
+	nd=
+	trap '[ -z "$n" ] || kill "$n" 2>/dev/null; [ -z "${!:-}" ] || [ "${!:-}" = "$nd" ] || kill "${!:-}" 2>/dev/null; exit 143' TERM HUP
 	r=0
 	nix eval --json "$url#checks.$system" --apply 'builtins.mapAttrs (_: c: c.drvPath)' --no-update-lock-file >"$tmp/rest.json" 2>"$tmp/rest.log" &
 	n=$!
 	wait "$n" || r=$?
+	nd=$n
 	if [ "$r" -eq 0 ]; then
 		# {"name":"/nix/store/…drv",…}: names are [a-z0-9-]
 		drvs=$(sed 's/[{}]//g' "$tmp/rest.json" | tr ',' '\n' | sed -n 's|^"\([a-z0-9-]*\)":"\(/nix/store/[^"]*\.drv\)"$|\1 \2|p' | awk '$1 != "timed" && $1 != "tmux-bar" { printf "%s^* ", $2 }')
@@ -101,6 +104,7 @@ rest_run() {
 			nix build $drvs --no-link --max-jobs 0 "$@" >>"$tmp/rest.log" 2>&1 &
 			n=$!
 			wait "$n" || r=$?
+			nd=$n
 		fi
 	fi
 	n=
@@ -162,10 +166,12 @@ run() {
 		if rest_red; then
 			kill "$step" 2>/dev/null || :
 			wait "$step" 2>/dev/null || :
+			stepped=$step
 			step=
 			return 1
 		fi
 	done
+	stepped=$step
 	step=
 	return "$s"
 }
@@ -183,7 +189,10 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 	# the end builds it. With builders, no lock: that assumes they answer (with builders down, or a machines file with none in it, nix builds
 	# these here, unlocked).
 	builders=$(nix config show builders 2>/dev/null) || builders= # not known: as with none, under the lock
-	if [ -n "$builders" ]; then
+	if [ -z "$builders" ]; then
+		# said: a land that meant to give builders and gave none was silent, and built all here (1 Jan 2027)
+		echo "flake-check: no builders (nix config show builders is empty or failed): every check builds here, the rest after tmux-bar" | tee -a "$log"
+	else
 		rest_run "$@" 7>&- &
 		rest=$!
 		echo "flake-check: the rest of the gate (every check but timed and tmux-bar) builds on the builders alone meanwhile" | tee -a "$log"
@@ -260,7 +269,12 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 	fi
 	# the rest's end, before the flake check that would build it again
 	if [ "$rc" -eq 0 ] && [ -n "$rest" ]; then
-		until [ -e "$tmp/rest.rc" ] || rest_lost; do wait "$rest" || :; done
+		# never a loop without a pause, whatever wait answers: for a pid that is no child of this shell it answers at once (the mutant that
+		# took rest_lost out spun on it for 3 h 45 min and wrote 44 GB of `not a child of this shell`, 1 Jan 2027); the rest's answer wakes it
+		until [ -e "$tmp/rest.rc" ] || rest_lost; do
+			wait "$rest" || :
+			[ -e "$tmp/rest.rc" ] || sleep 1 # sleep: see above
+		done
 		if [ -n "$rest" ]; then
 			! rest_red || rc=1
 			wait "$rest" || :
