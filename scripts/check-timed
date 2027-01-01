@@ -27,7 +27,7 @@ echo "check-timed: --skip with --exact skips only the name it is given ok"
 cat >"$t/r/bin/cargo" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$FAKE_RUNS"
-case "$*" in *--no-run*) exit 0 ;; esac
+case "$*" in *--no-run*) [ -z "${FAKE_COMPILES:-}" ] || echo "   Compiling daneel v0.1.0 (/build/src)"; exit 0 ;; esac
 for a; do last=$a; done
 case $last in
 green | m::tests::green)
@@ -74,6 +74,20 @@ run 0.00 'a green\n'
 run 0.00 'a green\na gone\n'
 { [ "$rc" = 1 ] && grep -q '^timed: RED a gone ' "$t/out"; } || fail "a name that runs no test is not red ($rc)"
 echo "check-timed: green is 0, a name that runs nothing is red ok"
+
+# --build: the binaries and nothing else, on any load; the run says when cargo compiled what checks.timed was to take built
+run 100000.00 'a green\nunit m::tests::green\n'
+: >"$t/runs"
+rc=0; (cd "$t/r" && DANEEL_TIMED_LIST="$t/list" DANEEL_TIMED_LOADAVG="$t/loadavg" sh "$src/timed-inside" --build) >"$t/out" 2>&1 || rc=$?
+[ "$rc" = 0 ] || fail "--build ($rc)"
+[ "$(cat "$t/runs")" = "test --offline --locked --workspace --all-features --no-run --test a --lib --bins" ] || fail "--build did more than build: $(cat "$t/runs")"
+rc=0; (cd "$t/r" && DANEEL_TIMED_LIST="$t/list" DANEEL_TIMED_LOADAVG="$t/loadavg" sh "$src/timed-inside" --build x) >"$t/out" 2>&1 || rc=$?
+[ "$rc" = 2 ] || fail "--build with a word after it ($rc)"
+run 0.00 'a green\n'
+grep -q 'compiled here' "$t/out" && fail "a run with nothing compiled says it compiled"
+export FAKE_COMPILES=1; run 0.00 'a green\n'; unset FAKE_COMPILES
+{ [ "$rc" = 0 ] && grep -q '^timed: compiled here: ' "$t/out"; } || fail "a run that compiled does not say so ($rc)"
+echo "check-timed: --build builds and runs nothing, a run that compiled says so ok"
 
 run 0.00 'a green\nunit m::tests::green\n'
 [ "$rc" = 0 ] || fail "a unit test is not green ($rc)"

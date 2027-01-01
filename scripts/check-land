@@ -20,6 +20,33 @@ if [ "$1" = config ]; then
 	printf '%s\n' "${FAKE_BUILDERS:-}"
 	exit "${FAKE_CONFIG_RC:-0}"
 fi
+if [ "$1" = eval ]; then
+	# the rest's evaluation: every check's derivation; with FAKE_REST_LOG, its end written down after FAKE_EVAL_SLEEP seconds
+	[ -z "${FAKE_REST_LOG:-}" ] || { sleep "${FAKE_EVAL_SLEEP:-0}"; echo eval-end >>"$FAKE_REST_LOG"; } # sleep: an evaluation that takes time
+	printf '{"crate-graph":"/nix/store/%s-daneel-check-crate-graph.drv","fast":"/nix/store/%s-daneel-check-fast.drv","test":"/nix/store/%s-daneel-check-test.drv","timed":"/nix/store/%s-daneel-check-timed.drv","tmux-bar":"/nix/store/%s-daneel-check-tmux-bar.drv"}\n' aaaa bbbb cccc dddd eeee
+	exit 0
+fi
+case " $* " in *" --max-jobs 0 "*)
+	# the rest of the gate on the builders (FAKE_REST: green, red after FAKE_REST_AFTER seconds, infra, or hang)
+	[ -z "${FAKE_PIDS:-}" ] || echo $$ >>"$FAKE_PIDS"
+	[ -z "${FAKE_REST_LOG:-}" ] || echo "$*" >>"$FAKE_REST_LOG"
+	case ${FAKE_REST:-} in
+	red)
+		sleep "${FAKE_REST_AFTER:-0}" # sleep: the red comes while the gate is further on
+		# as nix 2.35 says it (measured 1 Jan 2027)
+		echo "error: build of '/nix/store/cccc-daneel-check-test.drv' on 'ssh-ng://host-a' failed: Cannot build '/nix/store/cccc-daneel-check-test.drv'."
+		echo "       Reason: builder failed with exit code 101."
+		echo "error: Cannot build '/nix/store/cccc-daneel-check-test.drv'."
+		echo "       Reason: builder failed with exit code 1."
+		exit 1 ;;
+	infra)
+		echo "error: Cannot build '/nix/store/cccc-daneel-check-test.drv'."
+		echo "       Reason: local builds are disabled (max-jobs = 0)"
+		exit 1 ;;
+	hang) exec sleep 60 ;; # sleep: a build that goes on until it is stopped
+	esac
+	exit 0 ;;
+esac
 echo "fake nix: $*"
 if [ -n "${FAKE_EDIT:-}" ]; then
 	# the worker goes on while the check runs: a commit on top, and a change that is not in any
@@ -36,6 +63,7 @@ fi
 # the check's name and what of it: checks.<system>.tmux-bar.inputDerivation is tmux-bar.inputDerivation
 case $1 in build) what=${2#*#checks.} what=${what#*.} ;; *) what=$1 ;; esac
 [ "$what" != timed ] || printf '%s\n' "$*" >"$FAKE_ENV.timed"
+[ -z "${FAKE_REST_LOG:-}" ] || [ "$what" != timed ] || echo timed >>"$FAKE_REST_LOG"
 if [ -n "${FAKE_HELD:-}" ]; then
 	# how the machine's lock and its turn are held at this call
 	if flock -n "$FAKE_LOCK" true; then h=free; elif flock -n -s "$FAKE_LOCK" true; then h=shared; else h=alone; fi
@@ -56,6 +84,8 @@ if [ -n "${FAKE_TIMED:-}" ] && [ "$what" = timed ]; then
 	# a red and a too-busy line in one log, whichever comes first
 	redbusy) echo "daneel-check-timed> timed: too busy: load 50.00 on 16 CPUs over bound 16.0"; echo "daneel-check-timed> timed: RED service x (3 s, cargo exit code 101, load 1.00 after)"; echo "daneel-check-timed> timed: too busy: load 50.00 on 16 CPUs over bound 16.0"; echo "error: builder for daneel-check-timed failed with exit code 75"; exit 1 ;;
 	red) echo "daneel-check-timed> timed: RED service x (3 s, cargo exit code 101, load 1.00 after)"; echo "error: builder for daneel-check-timed failed with exit code 1"; exit 1 ;;
+	# a run that goes on until it is stopped; FAKE_PARENT: the gate's pid
+	hang) [ -z "${FAKE_PIDS:-}" ] || echo $$ >>"$FAKE_PIDS"; [ -z "${FAKE_PARENT:-}" ] || echo "$PPID" >"$FAKE_PARENT"; exec sleep 60 ;; # sleep: as above
 	esac
 fi
 if [ -n "${FAKE_BAR:-}" ] && [ "$what" = tmux-bar ]; then
@@ -501,6 +531,86 @@ rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" DANEEL
 has "land: the check is red: nothing pushed" "$t/lr.out"
 [ "$(git --git-dir="$t/origin.git" rev-parse main)" = "$main" ] || fail "a red land pushed"
 echo "check-land: a too-busy land waits and checks again, three times at most, and never pushes without a green check ok"
+
+# the rest of the gate (every check but timed and tmux-bar) builds on the builders alone (max-jobs 0) in the background from the start, its
+# evaluation ended before checks.timed; with no builders there is none, and the flake check at the end builds it
+: >"$t/rest"
+(cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_REST_LOG="$t/rest" FAKE_EVAL_SLEEP=2 scripts/flake-check -L >"$t/rs.out" 2>&1) || { cat "$t/rs.out"; fail "a gate with the rest on the builders"; }
+[ "$(grep -v '^build ' "$t/rest" | tr '\n' ' ')" = "eval-end timed " ] || fail "checks.timed began before the rest's evaluation ended: $(tr '\n' ' ' <"$t/rest")"
+grep -qxF 'build /nix/store/aaaa-daneel-check-crate-graph.drv^* /nix/store/bbbb-daneel-check-fast.drv^* /nix/store/cccc-daneel-check-test.drv^* --no-link --max-jobs 0 -L' "$t/rest" || fail "the rest is not every check but timed and tmux-bar, with max-jobs 0: $(cat "$t/rest")"
+has '^flake-check: the rest of the gate: green on the builders' "$t/rs.out"
+has '^flake-check: green, tree' "$t/rs.out"
+has "fake nix: flake check git+file://" "$(sed -n 's/^flake-check: log //p' "$t/rs.out" | head -n 1)"
+: >"$t/rest"
+(cd "$t/w2" && FAKE_BUILDERS='' DANEEL_HEAVY_LOCK="$t/heavy" FAKE_REST_LOG="$t/rest" scripts/flake-check -L >"$t/rn.out" 2>&1) || { cat "$t/rn.out"; fail "a gate with no builders"; }
+[ "$(tr '\n' ' ' <"$t/rest")" = "timed " ] || fail "with no builders something was built beside: $(tr '\n' ' ' <"$t/rest")"
+echo "check-land: the rest builds on the builders alone beside the gate, evaluated before checks.timed, none without builders ok"
+
+# a red of the rest ends the gate at once, named and its log kept: while it waits for the lock (a shared holder that stays until the gate
+# ended), and while checks.timed runs (a run that would go on for a minute); and a gate stopped by TERM or INT leaves no build of its own
+green2="$(git -C "$t/w2" rev-parse --path-format=absolute --git-common-dir)/daneel-flake-green-2"
+n=$(cat "$green2" 2>/dev/null | wc -l)
+rm -f "$t/go" "$t/gone"
+flock -s -o "$t/heavy" sh -c "n=0; until [ -e '$t/go' ]; do sleep 0.1; n=\$((n + 1)); [ \$n -lt 600 ] || break; done; touch '$t/gone'" & # sleep: a shared holder until the gate has ended
+s1=$!
+n2=0; while flock -n "$t/heavy" true; do sleep 0.1; n2=$((n2 + 1)); [ $n2 -lt 100 ] || fail "the shared holder never held the lock"; done # sleep: until it holds
+: >"$t/order"
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_REST=red FAKE_REST_AFTER=2 FAKE_ORDER="$t/order" scripts/flake-check -L >"$t/rr.out" 2>&1) || rc=$?
+[ ! -e "$t/gone" ] || fail "the gate waited for the lock until its holder went, the red of the rest beside it"
+touch "$t/go"
+wait "$s1"
+[ "$rc" = 1 ] || { cat "$t/rr.out"; fail "a red of the rest during the wait is not red ($rc)"; }
+grep -qx timed "$t/order" && fail "checks.timed ran after a red of the rest"
+log=$(sed -n 's/^flake-check: log //p' "$t/rr.out" | head -n 1)
+for f in "$t/rr.out" "$log"; do
+	has '^flake-check: daneel-check-test red on the builders, in the rest of the gate (nix exit code 1)' "$f"
+	has '^flake-check: red: fake: last line of the red run' "$f"
+done
+has "^flake-check: the red run's log: ${log%.log}-rest.red" "$t/rr.out"
+[ -s "${log%.log}-rest.red" ] || fail "the red rest's log was not kept"
+has "^rest: error: Cannot build '/nix/store/cccc-daneel-check-test.drv'" "$log"
+[ "$(cat "$green2" 2>/dev/null | wc -l)" = "$n" ] || fail "a gate red in the rest wrote a tree down"
+# during checks.timed
+echo hang >"$t/timedrc"
+: >"$t/pids"
+(cd "$t/w2"; r=0; DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" FAKE_PIDS="$t/pids" FAKE_REST=red FAKE_REST_AFTER=2 scripts/flake-check -L >"$t/rt.out" 2>&1 || r=$?; echo "$r" >"$t/rt.rc") &
+g=$!
+n2=0; until [ -s "$t/rt.rc" ]; do sleep 0.1; n2=$((n2 + 1)); [ $n2 -lt 300 ] || { kill "$g" || :; fail "a red of the rest did not end the gate during checks.timed"; }; done # sleep: until the gate ends, 30 s at most (the run would take 60)
+wait "$g"
+[ "$(cat "$t/rt.rc")" = 1 ] || { cat "$t/rt.out"; fail "a red of the rest during checks.timed is not red ($(cat "$t/rt.rc"))"; }
+has '^flake-check: daneel-check-test red on the builders' "$t/rt.out"
+grep -q 'timed red alone\|too busy' "$t/rt.out" && fail "the killed checks.timed was taken for its own red"
+gone() { # the pids of $t/pids end, 5 s at most (a killed one may wait to be reaped)
+	n2=0
+	while read -r p; do
+		while kill -0 "$p" 2>/dev/null; do sleep 0.1; n2=$((n2 + 1)); [ $n2 -lt 50 ] || fail "$1: a build of the gate is still there (pid $p)"; done # sleep: until it is gone
+	done <"$t/pids"
+}
+[ "$(wc -l <"$t/pids")" = 2 ] || fail "not the rest and checks.timed both started: $(cat "$t/pids")"
+gone "after a red of the rest"
+{ flock -n "$t/heavy" true && flock -n "$t/heavy.turn" true; } || fail "the lock is still held after the gate"
+# stopped from outside, in the middle of checks.timed with the rest going on
+for sig in TERM INT; do
+	echo hang >"$t/timedrc"
+	: >"$t/pids"
+	rm -f "$t/parent"
+	( n2=0; until [ -s "$t/parent" ] && [ "$(wc -l <"$t/pids")" = 2 ]; do sleep 0.1; n2=$((n2 + 1)); [ $n2 -lt 300 ] || exit 1; done; kill -"$sig" "$(cat "$t/parent")" ) & # sleep: until checks.timed and the rest run
+	k=$!
+	rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_TIMED="$t/timedrc" FAKE_PIDS="$t/pids" FAKE_PARENT="$t/parent" FAKE_REST=hang scripts/flake-check -L >"$t/k.out" 2>&1) || rc=$?
+	wait "$k" || fail "$sig: checks.timed never ran"
+	case $sig:$rc in TERM:143 | INT:130) ;; *) cat "$t/k.out"; fail "$sig: the gate's exit code is $rc" ;; esac
+	[ "$(wc -l <"$t/pids")" = 2 ] || fail "$sig: not the rest and checks.timed both started: $(cat "$t/pids")"
+	gone "$sig"
+	{ flock -n "$t/heavy" true && flock -n "$t/heavy.turn" true; } || fail "$sig: the lock is still held after the gate"
+done
+echo "check-land: a red of the rest ends the gate at once, in the wait and in checks.timed; a stopped gate leaves no build behind ok"
+# a rest that the builders cannot build (none answers, a feature none has) is no verdict: the flake check at the end builds it
+rc=0; (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_REST=infra scripts/flake-check -L >"$t/ri.out" 2>&1) || rc=$?
+[ "$rc" = 0 ] || { cat "$t/ri.out"; fail "a rest the builders could not build made the gate red ($rc)"; }
+has '^flake-check: the rest of the gate could not be built on the builders alone (nix exit code 1, no builder failed' "$t/ri.out"
+has "fake nix: flake check git+file://" "$(sed -n 's/^flake-check: log //p' "$t/ri.out" | head -n 1)"
+grep -q '^error: ' "$t/ri.out" && fail "the rest's errors are in the summary of a green gate"
+echo "check-land: a rest the builders cannot build leaves it to the flake check ok"
 
 # a daemon started inside the land does not hold the lock after it: flock passes its fd to the command and to everything that starts
 # (measured 2026-12-15: a test's leaked tmux server held the heavy lock and every worker's queued job waited on it); flock -o keeps it

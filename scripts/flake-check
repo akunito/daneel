@@ -7,7 +7,9 @@
 #   flake-check [--commit SHA] [-L]   default HEAD; scripts/land wraps it for memory (systemd-run --user --scope -p MemoryMax=12G)
 # The whole output goes to $(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs/<tree>-<unix time>.log (the last 20 are kept); the path is printed at
 # the start and at the end, followed by the exit code, the first 10 `error:` lines and the first 10 `panicked at` / `FAILED` lines. The exit code is nix's,
-# or 75 when checks.timed found the machine too busy (with DANEEL_HEAVY_LOCK: no verdict, nothing written down).
+# or 75 when checks.timed found the machine too busy (with DANEEL_HEAVY_LOCK: no verdict, nothing written down). With DANEEL_HEAVY_LOCK and
+# builders, the rest of the gate builds on the builders alone from the start, beside the wait and checks.timed; a red there ends the gate at
+# once (`red on the builders`, its log kept as `-rest.red`), its own lines are `rest: ` in the log.
 # Never pipe it (`| tail` loses the exit code and the failing line): read the log file it names.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
@@ -54,49 +56,171 @@ log="$logdir/$(printf %.12s "$tree")-$(date +%s).log"
 echo "flake-check: log $log"
 rc=0
 : >"$log"
+tmp=$(mktemp -d)
+step=
+rest=
+restred=0
+# a gate that is stopped (TERM, INT, HUP, or any exit) leaves no build of its own behind: its step and the rest are killed (a nix client that
+# goes ends the daemon's builds for it, on the builders too). A KILL of the whole process group takes them with it; a KILL of this shell alone
+# does not: it is the one case not covered.
+# shellcheck disable=SC2329 # runs from the EXIT trap
+ends() {
+	[ -z "$step" ] || kill "$step" 2>/dev/null || :
+	[ -z "$rest" ] || kill "$rest" 2>/dev/null || :
+	rm -rf "$tmp"
+}
+trap ends EXIT
+trap 'exit 130' INT HUP
+trap 'exit 143' TERM
+woke=0
+trap 'woke=1' USR1
+# the gate's own output, for what is said from inside a step, whose output goes to the log; no build gets it
+exec 7>&1
+# The rest of the gate, every check but timed and tmux-bar, on the builders alone (max-jobs 0: nix builds nothing here, it refuses), in the
+# background from the start: the land of 31 Dec 15:16 waited 13 min for it after timed and tmux-bar, the one of 19:11 that found it built
+# before took 53 s. Its evaluation is ended before checks.timed asks for the lock, so that beside checks.timed nothing of it works here but
+# the daemon that copies its results back. Its end goes to $tmp/rest.rc, and USR1 to the gate every second until the gate has seen it (a
+# signal that came just before a wait began would else be seen only after that step).
+# A red ends the gate at once (`builder failed`: its derivation named, its log kept); any other failure (no builder answers, a feature none
+# has) is no verdict: the flake check at the end builds what is left, here too, as without builders.
+rest_run() {
+	n=
+	trap '[ -z "$n" ] || kill "$n" 2>/dev/null; exit 143' TERM HUP
+	r=0
+	nix eval --json "$url#checks.$system" --apply 'builtins.mapAttrs (_: c: c.drvPath)' --no-update-lock-file >"$tmp/rest.json" 2>"$tmp/rest.log" &
+	n=$!
+	wait "$n" || r=$?
+	if [ "$r" -eq 0 ]; then
+		# {"name":"/nix/store/…drv",…}: names are [a-z0-9-]
+		drvs=$(sed 's/[{}]//g' "$tmp/rest.json" | tr ',' '\n' | sed -n 's|^"\([a-z0-9-]*\)":"\(/nix/store/[^"]*\.drv\)"$|\1 \2|p' | awk '$1 != "timed" && $1 != "tmux-bar" { printf "%s^* ", $2 }')
+		: >"$tmp/rest.evaluated"
+		if [ -n "$drvs" ]; then
+			# shellcheck disable=SC2086 # store paths, one word each
+			nix build $drvs --no-link --max-jobs 0 "$@" >>"$tmp/rest.log" 2>&1 &
+			n=$!
+			wait "$n" || r=$?
+		fi
+	fi
+	n=
+	: >"$tmp/rest.red"
+	# the derivation whose builder failed: nix 2.35 says `error: … Cannot build 'D'.` and on the next line `Reason: builder failed with exit
+	# code N.` (measured 1 Jan 2027, a remote build), older ones `error: builder for 'D' failed`; the ones that only waited for it say
+	# `Reason: 1 dependency failed.`
+	[ "$r" -eq 0 ] || awk '
+		/^error: builder for .\/nix\/store\/[^ ]*\.drv. failed/ { match($0, /\/nix\/store\/[^ '\'']*\.drv/); print substr($0, RSTART, RLENGTH); exit }
+		/^error: .*Cannot build .\/nix\/store\/[^ ]*\.drv/ { match($0, /Cannot build .\/nix\/store\/[^ '\'']*\.drv/); d = substr($0, RSTART + 14, RLENGTH - 14); at = NR; next }
+		NR == at + 1 && /^ *Reason: builder failed/ { print d; exit }
+	' "$tmp/rest.log" >"$tmp/rest.red"
+	echo "$r" >"$tmp/rest.rc.n"
+	mv "$tmp/rest.rc.n" "$tmp/rest.rc"
+	while [ ! -e "$tmp/rest.seen" ] && kill -USR1 $$ 2>/dev/null; do sleep 1; done # sleep: until the gate has seen it
+}
+# 0 when the rest has ended red (said once, with its log); 1 while it runs, or when it ended otherwise (said once too)
+rest_red() {
+	[ -n "$rest" ] && [ -e "$tmp/rest.rc" ] || return 1
+	if [ ! -e "$tmp/rest.seen" ]; then
+		: >"$tmp/rest.seen"
+		sed 's/^/rest: /' "$tmp/rest.log" >>"$log"
+		r=$(cat "$tmp/rest.rc")
+		drv=$(cat "$tmp/rest.red")
+		if [ -n "$drv" ]; then
+			restred=1
+			name=${drv#/nix/store/*-}
+			echo "flake-check: ${name%.drv} red on the builders, in the rest of the gate (nix exit code $r)" | tee -a "$log" >&7
+			red=${log%.log}-rest.red
+			nix log "$drv" >"$red" 2>&1 || echo "flake-check: nix log of the red run failed" >>"$red"
+			echo "flake-check: the red run's log: $red" | tee -a "$log" >&7
+			grep -v ' RAW ' "$red" | tail -n 5 | sed 's/^/flake-check: red: /' | tee -a "$log" >&7
+		elif [ "$r" -eq 0 ]; then
+			echo "flake-check: the rest of the gate: green on the builders" | tee -a "$log" >&7
+		else
+			echo "flake-check: the rest of the gate could not be built on the builders alone (nix exit code $r, no builder failed; lines 'rest: ' of the log): the flake check at the end builds it, here too" | tee -a "$log" >&7
+		fi
+	fi
+	[ "$restred" -eq 1 ]
+}
+# "$@" as a job, waited for: a red of the rest ends it at once, killed, and the answer is 1
+run() {
+	"$@" 7>&- &
+	step=$!
+	while :; do
+		woke=0
+		s=0
+		wait "$step" || s=$?
+		[ "$woke" -eq 1 ] || break
+		if rest_red; then
+			kill "$step" 2>/dev/null || :
+			wait "$step" 2>/dev/null || :
+			step=
+			return 1
+		fi
+	done
+	step=
+	return "$s"
+}
 if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 	# checks.fast first: what fails in a minute (fmt, clippy, the guards' scripts) fails the gate before the timed check and the whole flake check
 	# (2026-12-25). Then checks.timed alone (below), and the one timed check that runs on this machine beside other work (tmux-bar: the
 	# benchmark feature), from the same commit; the flake check after them finds all three built and runs nothing timed here, so it takes no lock (2026-12-23: the lock round whole lands and
 	# gates held about three hours of waits a day, mostly for work done on the builders).
 	# tmux-bar's inputs first, with no lock: they build on the builders (measured 2026-12-24: 85 s of a gate's five minutes alone were these,
-	# with eight jobs waiting behind it). Then the check as a shared holder, once: a red counts (a retry that turns green hides its reason).
+	# with eight jobs waiting behind it); checks.timed's inputs are its test binaries too (timed-build in flake.nix). Then the check as a shared holder, once: a red counts (a retry that turns green hides its reason).
 	# The reds it had beside other work until 2026-12-25 were three checks that read the clock (the frame cost in CPU time, "cancelled" read after
 	# its 1 s timer, the pre-arm judged in a 175-350 ms window), now instructions and orders; ten runs were green after (six at load 13 to 40, four at low load).
 	# The red run's own log is kept beside the gate's (nix keeps one a derivation, and the next run writes over it).
-	# With no builders fast and the inputs build here, so as shared holders like any other build. With builders, no lock: that assumes they answer
-	# (with builders down, or a machines file with none in it, nix builds here, unlocked).
+	# With no builders fast and the inputs build here, so as shared holders like any other build, and there is no rest beside: the flake check at
+	# the end builds it. With builders, no lock: that assumes they answer (with builders down, or a machines file with none in it, nix builds
+	# these here, unlocked).
 	builders=$(nix config show builders 2>/dev/null) || builders= # not known: as with none, under the lock
+	if [ -n "$builders" ]; then
+		rest_run "$@" 7>&- &
+		rest=$!
+		echo "flake-check: the rest of the gate (every check but timed and tmux-bar) builds on the builders alone meanwhile" | tee -a "$log"
+	fi
 	for what in fast tmux-bar.inputDerivation timed.inputDerivation; do
 		[ "$rc" -eq 0 ] || break
 		if [ -n "$builders" ]; then
-			nix build "$url#checks.$system.$what" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
+			run nix build "$url#checks.$system.$what" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
 		else
 			flock "$DANEEL_HEAVY_LOCK.turn" true
-			flock -s -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.$what" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
+			flock -s -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.$what" --no-link --no-update-lock-file "$@" 7>&- >>"$log" 2>&1 || rc=$?
 		fi
-		[ "$rc" -eq 0 ] || echo "flake-check: checks.$what red (nix exit code $rc)" | tee -a "$log"
+		[ "$rc" -eq 0 ] || [ "$restred" -eq 1 ] || echo "flake-check: checks.$what red (nix exit code $rc)" | tee -a "$log"
 	done
+	# nothing of the rest's evaluation beside checks.timed
+	if [ "$rc" -eq 0 ] && [ -n "$rest" ]; then
+		until [ -e "$tmp/rest.evaluated" ] || [ -e "$tmp/rest.rc" ]; do sleep 1; done # sleep: its evaluation writes a file, nothing to wait on
+		! rest_red || rc=1
+	fi
 	# checks.timed, the tests whose verdict rests on wall time (tests/timed.txt), here and with nothing of ours beside it: no builders (a
 	# builder is shared with other work whose load is not ours to see; `builders` given as empty takes them all away, the user being trusted),
 	# the machine's lock exclusive. First it waits outside both locks until they are free, $DANEEL_HEAVY_TURN_AFTER (1800) seconds at most, so
 	# that shared holders still pass meanwhile (2026-12-25: a timed run that held the turn while it waited behind one long shared run kept every
 	# later shared job out); then it holds the turn while it waits for the lock: later ones wait behind it, so it is not starved.
+	# The locks are held on this shell's descriptors 8 and 9 (`flock 8` locks the file description the shell keeps, and it stays locked when
+	# flock ends), so that each wait is a job a red of the rest can end; the builds get neither descriptor (a test's server that outlives them
+	# would hold the lock: 2026-12-15).
 	# Its runner waits for a quiet machine; when none comes it says `timed: too busy` and exits 75, and so does this script: no verdict, nothing
 	# written down (scripts/land waits and runs the gate again). A red counts, its log kept as tmux-bar's, and wins over a `too busy` beside it.
-	# Its test binaries compile under the lock too: they are made in the same derivation that runs them.
 	# Without DANEEL_HEAVY_LOCK this step is not run: the flake check below builds checks.timed like any other check, on a builder too, and a
 	# "too busy" there is a red, with that line in its log.
 	if [ "$rc" -eq 0 ]; then
 		from=$(($(wc -l <"$log") + 1))
 		left=$turn_after
 		while [ "$left" -gt 0 ] && ! flock -n "$DANEEL_HEAVY_LOCK.turn" flock -n "$DANEEL_HEAVY_LOCK" true; do
+			if rest_red; then rc=1; break; fi
 			sleep 2 # sleep: a lock that is free cannot be waited for without queueing for it
 			left=$((left - 2))
 		done
-		flock -o "$DANEEL_HEAVY_LOCK.turn" flock -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.timed" --no-link --no-update-lock-file --option builders '' "$@" >>"$log" 2>&1 || rc=$?
+	fi
+	if [ "$rc" -eq 0 ]; then
+		exec 8>>"$DANEEL_HEAVY_LOCK.turn" 9>>"$DANEEL_HEAVY_LOCK"
+		{ run flock 8 && run flock 9 && run nix build "$url#checks.$system.timed" --no-link --no-update-lock-file --option builders '' "$@" 8>&- 9>&- >>"$log" 2>&1; } || rc=$?
+		exec 8>&- 9>&-
 		if [ "$rc" -eq 0 ]; then
 			echo "flake-check: timed alone: green" | tee -a "$log"
+		elif [ "$restred" -eq 1 ]; then
+			:
 		elif ! tail -n "+$from" "$log" | grep -qE '(^|> )timed: RED ' && busy=$(tail -n "+$from" "$log" | grep -o 'timed: too busy: .*' | head -n 1) && [ -n "$busy" ]; then
 			rc=75
 			echo "flake-check: $busy: no verdict (exit 75), nothing written down" | tee -a "$log"
@@ -109,11 +233,12 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 		fi
 	fi
 	if [ "$rc" -eq 0 ]; then
-		flock "$DANEEL_HEAVY_LOCK.turn" true
-		flock -s -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.tmux-bar" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
+		exec 8>>"$DANEEL_HEAVY_LOCK.turn" 9>>"$DANEEL_HEAVY_LOCK"
+		{ run flock 8 && flock -u 8 && run flock -s 9 && run nix build "$url#checks.$system.tmux-bar" --no-link --no-update-lock-file "$@" 8>&- 9>&- >>"$log" 2>&1; } || rc=$?
+		exec 8>&- 9>&-
 		if [ "$rc" -eq 0 ]; then
 			echo "flake-check: tmux-bar beside other work (the lock shared): green" | tee -a "$log"
-		else
+		elif [ "$restred" -eq 0 ]; then
 			echo "flake-check: tmux-bar red beside other work (nix exit code $rc)" | tee -a "$log"
 			red=${log%.log}-tmux-bar.red
 			nix log "$url#checks.$system.tmux-bar" >"$red" 2>&1 || echo "flake-check: nix log of the red run failed" >>"$red"
@@ -122,8 +247,15 @@ if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
 			{ grep -v ' RAW ' "$red" | grep -E 'never came|tmux: ' | tail -n 3; grep -v ' RAW ' "$red" | tail -n 3; } | sed 's/^/flake-check: red: /' | tee -a "$log"
 		fi
 	fi
+	# the rest's end, before the flake check that would build it again
+	if [ "$rc" -eq 0 ] && [ -n "$rest" ]; then
+		until [ -e "$tmp/rest.rc" ]; do wait "$rest" || :; done
+		! rest_red || rc=1
+		wait "$rest" || :
+		rest=
+	fi
 fi
-[ "$rc" -ne 0 ] || nix flake check "$url" --no-update-lock-file --system "$system" "$@" >>"$log" 2>&1 || rc=$?
+[ "$rc" -ne 0 ] || run nix flake check "$url" --no-update-lock-file --system "$system" "$@" >>"$log" 2>&1 || rc=$?
 # newest first, the 21st on goes; log names have no spaces
 # shellcheck disable=SC2012
 ls -1t "$logdir"/*.log | tail -n +21 | while IFS= read -r old; do rm -f "$old"; done

@@ -452,6 +452,18 @@
             '');
           # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
           hermetic = "DANEEL_DECOY_TMP=1 DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic";
+          # The test binaries of checks.timed, compiled in a derivation of their own: scripts/flake-check builds it (checks.timed's inputs) on the
+          # builders before it takes the machine's lock, and checks.timed copies its target directory in, so that under the lock only the tests run
+          # (measured 31 Dec: 62 s of compiling there, and the load they left behind waited for). Cargo takes it as fresh when no source is newer
+          # than what was built from it: the store gives every file the time 1, so both sides set their sources to it (cp -r gives them now);
+          # the path is /build/src on both, in the sandbox. What it did not take it compiles again, and says so (`timed: compiled here`).
+          # No incremental directory: it is half the size and nobody builds on it.
+          sourcesAtOne = "find . -exec touch -h -d @1 {} + && export CARGO_INCREMENTAL=0";
+          timedBuild = testPart "timed-build" ''
+            ${sourcesAtOne}
+            scripts/timed-inside --build
+            cp -a "$CARGO_TARGET_DIR" "$out"
+          '';
           testPart = name: run: mkCheck name (rust ++ testTools ++ [ tools.tmux tools.jq ]) ''
             ${sandboxSshd}
             ${require}
@@ -496,7 +508,12 @@
           '';
           # The tests of tests/timed.txt, one at a time on a quiet machine (scripts/timed-inside): exit 75 and `timed: too busy` when the load stays
           # over its bound, which nix reports as a red; scripts/flake-check builds it first, here and alone (DANEEL_HEAVY_LOCK), and says 75 for it.
-          timed = testPart "timed" "${hermetic} scripts/timed-inside";
+          timed = testPart "timed" ''
+            ${sourcesAtOne}
+            cp -a ${timedBuild} "$CARGO_TARGET_DIR"
+            chmod -R u+w "$CARGO_TARGET_DIR"
+            ${hermetic} scripts/timed-inside
+          '';
 
           # The candidate (candidateChecks: not in the gate), the whole workspace as the gate runs it on the supported one
           test-tmux-next = mkCheck "test-tmux-next" (rust ++ testTools ++ [ tools.tmux-next ]) ''

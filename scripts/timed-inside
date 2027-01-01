@@ -9,6 +9,8 @@
 #   timed-inside --skips    what leaves them out of another cargo test run (checks.test, checks.test-service): --exact --skip NAME…; --exact,
 #                           or a name that begins another's would skip that one too (and nothing would run it)
 #   timed-inside --wait S   waits up to S seconds for a quiet machine: 0 once it is, 75 if not (scripts/land, before it runs the gate again)
+#   timed-inside --build    builds their test binaries and nothing else (the derivation checks.timed takes its target directory from, built
+#                           before the machine's lock is taken); the run after it says `timed: compiled here` when cargo still compiled
 # Quiet: the 1-minute load average under 1 a CPU online (/proc/loadavg, /proc/stat): under it a runnable thread finds a free CPU on the
 # whole. The reds of 2026-12-26 came at 2.4 a CPU (load 38 on 16); the tests' 20 slowed rounds pass with two busy loops on the very two
 # CPUs they are pinned to, more than 1 a CPU where they run. 0.7 was tried first: the lab laptop's own load from other work is 0.55 to 0.9 a
@@ -69,7 +71,7 @@ busy() {
 
 case "${1:-}" in
 --skips)
-	[ $# -eq 1 ] || { echo "usage: timed-inside [--skips | --wait SECONDS]" >&2; exit 2; }
+	[ $# -eq 1 ] || { echo "usage: timed-inside [--skips | --wait SECONDS | --build]" >&2; exit 2; }
 	printf -- '--exact'
 	printf '%s\n' "$pairs" | while read -r _ t; do printf -- ' --skip %s' "$t"; done
 	echo
@@ -83,17 +85,23 @@ case "${1:-}" in
 	echo "timed: quiet: load $l on $cpus CPUs, bound $bound"
 	exit 0
 	;;
-'') ;;
-*) echo "usage: timed-inside [--skips | --wait SECONDS]" >&2; exit 2 ;;
+'' | --build) [ $# -le 1 ] || { echo "usage: timed-inside [--skips | --wait SECONDS | --build]" >&2; exit 2; } ;;
+*) echo "usage: timed-inside [--skips | --wait SECONDS | --build]" >&2; exit 2 ;;
 esac
 
 files=$(printf '%s\n' "$pairs" | awk '!seen[$1]++ { print $1 }')
-built=$(date +%s)
-# shellcheck disable=SC2046 # words: one target a file; the names are [a-z0-9_]
-cargo test --offline --locked --workspace --all-features --no-run $(for f in $files; do target "$f"; done)
-echo "timed: built in $(($(date +%s) - built)) s"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
+built=$(date +%s)
+rc=0
+# shellcheck disable=SC2046 # words: one target a file; the names are [a-z0-9_]
+cargo test --offline --locked --workspace --all-features --no-run $(for f in $files; do target "$f"; done) >"$log" 2>&1 || rc=$?
+cat "$log"
+[ "$rc" -eq 0 ] || exit "$rc"
+echo "timed: built in $(($(date +%s) - built)) s"
+[ "${1:-}" != --build ] || exit 0
+# checks.timed copies in what its derivation timed-build compiled: a line of cargo's that it compiled says that it did not take
+! grep -q '^ *Compiling ' "$log" || echo "timed: compiled here: the binaries built before the lock were not taken"
 until=$(($(date +%s) + budget))
 echo "timed: $(printf '%s\n' "$pairs" | wc -l) tests in $(printf '%s\n' "$files" | wc -l) files, one at a time; quiet is a load under $bound ($cpus CPUs)"
 bad=0
