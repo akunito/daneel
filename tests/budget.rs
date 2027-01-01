@@ -251,6 +251,11 @@ fn doctor_names_a_held_pane_with_the_line_that_gives_it_back() {
         .split_once("give it back: tmux ")
         .expect("the line")
         .1;
+    // the configured server's socket first (audit of the hold, L2: the default server's %N is another pane)
+    let sock = l.h.path("host-c/tmux").display().to_string();
+    let said = said
+        .strip_prefix(&format!("-S '{sock}' "))
+        .unwrap_or_else(|| panic!("not on {sock}: {said}"));
     let words: Vec<&str> = said
         .split(' ')
         .map(|w| if w == "\\;" { ";" } else { w })

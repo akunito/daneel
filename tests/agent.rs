@@ -5287,8 +5287,9 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
         "{}",
         opt(&p1, "@daneel_moving")
     );
-    // past the deadline: not_ended, the mark and remain-on-exit back as they were, the stand-in still there (one TERM only); the pane held
-    // by a lost end answer before (remain-on-exit on, its own off beside it): its own is that off, never the on found, and the hold goes
+    // past the deadline: not_ended, the mark gone, remain-on-exit kept on with the pane's own beside it (a Claude that ends later keeps its
+    // pane: audit of the hold, M1), the stand-in still there (one TERM only); the pane held by a lost end answer before (remain-on-exit on,
+    // its own off beside it): its own is that off, never the on found
     s.ok(&[
         "set-option",
         "-p",
@@ -5312,7 +5313,7 @@ fn end_agent_ends_only_that_sessions_idle_claude_with_one_term() {
             opt(&p2, "remain-on-exit"),
             opt(&p2, "@daneel_hold_exit")
         ),
-        (String::new(), "off".to_owned(), String::new())
+        (String::new(), "on".to_owned(), "off".to_owned())
     );
     assert_eq!(
         s.ok(&[

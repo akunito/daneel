@@ -594,6 +594,10 @@ mod tests {
                 r##"let popup = "if-shell -F \"#{e|<|:#{client_width},140}\" { run-shell -C \"display-popup -E -E -b rounded ";"##,
                 r#"if let Some(rest) = command.strip_prefix("run-shell -b \"DANEEL_CLIENT='#{client_name}' ") {"#,
                 r##"let menu = "set-environment -Fgh DANEEL_TAB \"#{window_id}\" \\; display-menu -O ";"##,
+                // doctor.rs held_line: a line for the person to read and type, never run here; pane ids, the agent's own words and the socket
+                r####"format!("set-option -pu -t %{pane} remain-on-exit")"####,
+                r####"format!("set-option -p -t %{pane} remain-on-exit {own}")"####,
+                r####""warn  hold: pane %{pane} keeps remain-on-exit on after a restart or move whose end was not answered or did not end in its wait, so that its Claude, should it end later, leaves the pane and its text; once you have seen it, give it back: {tmux} {back} \\; set-option -pu -t %{pane} @daneel_hold_exit""####,
             ];
             found.retain(|l| !known.contains(&l.trim()));
             assert!(found.is_empty(), "{}: {found:?}", f.display());

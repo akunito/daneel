@@ -445,7 +445,8 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     }
     let held = held_exit(config);
     for (pane, own) in &held {
-        text.push_str(&held_line(*pane, own));
+        let sock = daneel_transport::local_socket(config);
+        text.push_str(&held_line(*pane, own, sock.as_deref()));
         text.push('\n');
     }
     let data = Value::object([
@@ -720,14 +721,23 @@ fn held_exit(config: &Config) -> Vec<(u32, String)> {
     held
 }
 
-fn held_line(pane: u32, own: &str) -> String {
+/// `sock`: the server's socket where the configuration names one (tmux.socket): the line must reach that server, not the default one, whose
+/// `%N` is another pane (audit of the hold, L2).
+fn held_line(pane: u32, own: &str, sock: Option<&std::path::Path>) -> String {
+    let tmux = match sock {
+        Some(s) => format!(
+            "tmux -S '{}'",
+            s.display().to_string().replace('\'', "'\\''")
+        ),
+        None => "tmux".to_owned(),
+    };
     let back = if own == "-" {
         format!("set-option -pu -t %{pane} remain-on-exit")
     } else {
         format!("set-option -p -t %{pane} remain-on-exit {own}")
     };
     format!(
-        "warn  hold: pane %{pane} keeps remain-on-exit on after a restart or move whose end was not answered, so that its Claude, should it end later, leaves the pane and its text; once you have seen it, give it back: tmux {back} \\; set-option -pu -t %{pane} @daneel_hold_exit"
+        "warn  hold: pane %{pane} keeps remain-on-exit on after a restart or move whose end was not answered or did not end in its wait, so that its Claude, should it end later, leaves the pane and its text; once you have seen it, give it back: {tmux} {back} \\; set-option -pu -t %{pane} @daneel_hold_exit"
     )
 }
 
@@ -1003,6 +1013,22 @@ pub fn theme_check(config: &Config) -> Report {
 
 #[cfg(test)]
 mod tests {
+    /// The held pane's line gives back what the pane had: its own value, or unset for `-` (audit of the hold, L5), on the configured server
+    /// where there is one (L2). Negative: with `-` read as a value the first assert is red.
+    #[test]
+    fn a_held_panes_line_gives_back_its_own_value_on_its_own_server() {
+        let l = super::held_line(7, "-", None);
+        assert!(
+            l.contains("tmux set-option -pu -t %7 remain-on-exit \\; set-option -pu -t %7 @daneel_hold_exit"),
+            "{l}"
+        );
+        let l = super::held_line(7, "off", Some(std::path::Path::new("/run/a b/s")));
+        assert!(
+            l.contains("tmux -S '/run/a b/s' set-option -p -t %7 remain-on-exit off \\;"),
+            "{l}"
+        );
+    }
+
     use super::*;
 
     /// A machine's hooks by what the service heard: all, some, none or cannot tell, each pane once; a dead or ended agent and a shell tell

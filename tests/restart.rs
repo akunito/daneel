@@ -843,7 +843,8 @@ const SID7: &str = "b07c9e3b-8d0f-4a2b-9c4d-6e7f8091a2b3";
 /// The restart itself, from the lead's pane: the stand-in Claude ended by its one TERM (its trap marks the lease released, as SessionEnd's
 /// push would), the same pane respawned through the login shell with the strict wrap's `--resume ID --model M --effort E`, the
 /// conversation back there; the mark and remain-on-exit given back, no stop file. One that does not end on its TERM is left as it is: no
-/// second TERM, the stop file written, and every restart refused until a person takes it away.
+/// second TERM, the stop file written, and every restart refused until a person takes it away. An end whose answer is lost holds its pane
+/// (remain-on-exit kept on, the pane's own beside it).
 #[test]
 fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     let Some(l) = Lab::with("restartgo", r#"{"interval_ms":500}"#, &["host-c"], |h| {
@@ -1048,13 +1049,15 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
         ),
         "0"
     );
-    // end-agent gave the pane back as it was
+    // end-agent took its mark away and holds the pane (remain-on-exit kept on, its own beside it): a Claude that ends later keeps its pane
+    // and text (audit of the hold, M1)
     assert_eq!(
         (
             opt(&stubborn, "@daneel_moving").as_str(),
-            opt(&stubborn, "remain-on-exit").as_str()
+            opt(&stubborn, "remain-on-exit").as_str(),
+            opt(&stubborn, "@daneel_hold_exit").as_str()
         ),
-        ("", "off")
+        ("", "on", "off")
     );
     assert_eq!(
         std::fs::read_to_string(l.h.path("terms"))
@@ -1173,8 +1176,9 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     assert_eq!(rc, 0, "{text}");
     // its TERM left the lease released, and no wrap took it since: the next one must wait for its own
     std::fs::remove_file(l.h.path("released")).expect("released");
-    // an end whose answer is lost (here the agent's call that marks the pane outlives its limit: whether its TERM went is not known to the
-    // restart): the mark and remain-on-exit are given back, and the answer says the resume only for where Claude does not run already
+    // an end whose answer is lost (here the agent's call that marks the pane outlives its limit: tmux may still take it, and whether its TERM
+    // went is not known to the restart): the mark goes, remain-on-exit stays on with the pane's own beside it (the hold: a Claude that ends
+    // later keeps its pane), and the answer says the resume only for where Claude does not run already
     let lost = window(&l, &stand_in_with(&l.h, "idle-d", "exit 0"));
     ready_pane(&l, &lost, SID6, now);
     daneel_lab::until(
@@ -1206,9 +1210,10 @@ fn a_restart_ends_the_claude_and_resumes_the_same_conversation_in_its_pane() {
     assert_eq!(
         (
             opt(&lost, "@daneel_moving").as_str(),
-            opt(&lost, "remain-on-exit").as_str()
+            opt(&lost, "remain-on-exit").as_str(),
+            opt(&lost, "@daneel_hold_exit").as_str()
         ),
-        ("", "off")
+        ("", "on", "off")
     );
     assert_eq!(
         l.h.tmux(

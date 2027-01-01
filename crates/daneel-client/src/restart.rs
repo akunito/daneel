@@ -1922,7 +1922,7 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             return stopped(
                 steps,
                 "end",
-                "Claude still runs after its one TERM: it is left as it is".into(),
+                "Claude still runs after its one TERM: it is left as it is, its pane kept with remain-on-exit on should it end later (daneel doctor there names it, with the line that gives it back)".into(),
             );
         }
         Ok(daneel_transport::MoveEnded::Refused(why)) => return unstopped(steps, "end", why),
@@ -1945,7 +1945,10 @@ pub fn go(g: &Go<'_>) -> (Vec<(&'static str, String)>, Outcome) {
             return stopped(
                 steps,
                 "term",
-                format!("{}: whether its TERM went is not known", e.message),
+                format!(
+                    "{}: whether its TERM went is not known; its pane is kept with remain-on-exit on should Claude end later (daneel doctor there names it, with the line that gives it back)",
+                    e.message
+                ),
             );
         }
     }

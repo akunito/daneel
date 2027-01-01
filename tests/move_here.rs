@@ -447,4 +447,16 @@ fn a_lost_connection_is_said_short_and_read_whole_in_the_panel() {
         "{t}"
     );
     assert!(t.contains(ID), "{t}");
+    // the lost answer holds host-b's pane (audit of the hold, M2): its window is there, the mark gone, remain-on-exit kept on and the pane's
+    // own beside it (the lab's default: unset, `-`), so that its Claude, should it end later, leaves the pane and its text
+    let held = m.lab.h.tmux(
+        "host-b",
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{window_name}|#{@daneel_moving}|#{remain-on-exit}|#{@daneel_hold_exit}",
+        ],
+    );
+    assert!(held.lines().any(|l| l == "dbx||on|-"), "{held}");
 }
