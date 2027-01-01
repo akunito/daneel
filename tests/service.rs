@@ -1780,6 +1780,29 @@ fn a_view_tab_heres_group_is_its_sessions() {
         Some(Some("web".to_owned())),
         "the first view tab's: {v}"
     );
+    // the first a taken one (its group the name its machine gave, `@daneel_gtaken`): no person's word, so the second's is, as the bar's
+    // first pass takes it (audit of view-group's fixes: ls took the first view tab's, taken or not)
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-w",
+            "-t",
+            "main:view-b",
+            "@daneel_gtaken",
+            "web",
+        ],
+    );
+    let (_, v) = l.ls();
+    assert_eq!(
+        group_of(&v),
+        Some(Some("zz".to_owned())),
+        "the first person's word: {v}"
+    );
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-wu", "-t", "main:view-b", "@daneel_gtaken"],
+    );
     l.h.tmux("host-c", &["kill-window", "-t", "main:view-c"]);
     // taken out by a person (daneel group clear): none here, over host-b's ops
     let id = l.h.tmux(

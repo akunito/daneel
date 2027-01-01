@@ -5373,8 +5373,8 @@ fn the_panels_mark_seen_over_this_machine_and_a_frozen_one() {
     frozen.resume();
 }
 
-/// One session, one group on one screen: a view tab here of host-b's session, which host-b has in ops, is drawn in ops (its
-/// colour slot), its own @daneel_group left unset; given web here, web is its session's group on this whole server: the server's group
+/// One session, one group on one screen: a view tab here of host-b's session, which host-b has in ops, takes ops as a real group (its
+/// colour slot, @daneel_group and the mark ops); given web here, web is its session's group on this whole server: the server's group
 /// colours (`@daneel_gauto`) hold web and no ops, which only host-b's word gave. Negatives: with the layout's rule taken out, the view tab had
 /// no slot; with the record left to host-b's word, ops stayed beside web.
 #[test]
@@ -5417,7 +5417,7 @@ fn a_view_tab_draws_in_its_sessions_group_and_gives_it_its_own() {
         |t| t.trim() == "ops",
     );
     assert_eq!(option("@daneel_gtaken"), "ops");
-    // a person gives it web (daneel group set, as the menus): its own (the mark still says ops: web is not the name taken), and the session's only name on this server
+    // a person gives it web (daneel group set, as the menus): its own (the mark is gone: a later set of ops is the person's too, re-audit M1), and the session's only name on this server
     let id = d.here(&["display-message", "-p", "-t", "main:view-b", "#{window_id}"]);
     let id = id.trim().to_owned();
     #[expect(
@@ -5430,7 +5430,7 @@ fn a_view_tab_draws_in_its_sessions_group_and_gives_it_its_own() {
         .output()
         .expect("group set");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(option("@daneel_gtaken"), "ops");
+    assert_eq!(option("@daneel_gtaken"), "");
     d.until(&["show-options", "-gqv", "@daneel_gauto"], |t| {
         t.contains(" web#") && !t.contains("ops")
     });
@@ -5469,7 +5469,21 @@ fn a_view_tab_draws_in_its_sessions_group_and_gives_it_its_own() {
     });
     assert!(!kept.contains("ops2"), "{kept}");
     assert_eq!(option("@daneel_group"), "");
-    assert_eq!(option("@daneel_gslot"), "");
+    // none: a view tab of no group stands in its machine's block, which is no group (its colour is the block's)
+    assert_eq!(option("@daneel_gkey"), "#m:host-b");
+    // and group ls says so: host-b's tab is the view tab's here, in none, so no group lists it (audit of the re-audit's fixes: ops2 did)
+    let (ok, v) = far_door(&d, &["group", "ls"]);
+    assert!(ok, "{v}");
+    let groups = v
+        .get("groups")
+        .and_then(|g| g.as_array())
+        .unwrap_or_default();
+    assert!(
+        !groups
+            .iter()
+            .any(|g| g.get("name").and_then(|n| n.as_str()) == Some("ops2")),
+        "{v}"
+    );
 }
 
 /// host-b's window `main:0` into `group` on host-b, as a person there would put it; then the menu of this machine's group `label` (`▾ web`),
@@ -6483,6 +6497,21 @@ fn the_doors_selection_reaches_a_chosen_remote_pill() {
         .ok(&["resize-window", "-t", "lab:0", "-x", "200", "-y", "40"]);
     d.remote_id();
     far_job(&d, "hjob", "done", "web");
+    // a view tab of host-b's dbx in another session of this server (re-audit M3): no chosen tab shows it, so the chosen pill is still host-b's
+    // to act on (with every view tab of the server read, the door left it out and said nothing is chosen)
+    let at = d.lab.h.tmux(
+        "host-b",
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:0",
+            "#{pid}-#{start_time}/#{pane_id}",
+        ],
+    );
+    let target = format!("host-b/{}", at.trim().replace('%', ""));
+    d.here(&["new-session", "-d", "-s", "other"]);
+    daneel_lab::view_tab(|a| d.here(a), "other:0", &target);
     // chosen before host-b's state changes: the bar lays the remote pills out again after a poll that changed one, and a click on a place
     // that moved takes another pill
     screen_once(&d.out, |t| {

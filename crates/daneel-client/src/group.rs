@@ -559,6 +559,9 @@ struct Step<'a> {
     session: &'a str,
     id: &'a str,
     after: Option<&'a str>,
+    /// In the group it is given already, as it was read (`mark_stays`): its mark stays (bar_layout TAKEN) and it goes on following its
+    /// machine; a reorder inside its group, or a set of the name it has, changes nothing of it.
+    stays: bool,
 }
 
 /// The steps that put `targets` (session, window) into `new`, or take them out: each by `move_after` on the order as the steps before left it.
@@ -589,9 +592,26 @@ fn plan<'a>(
                 windows.insert(to, moved);
             }
         }
-        steps.push(Step { session, id, after });
+        steps.push(Step {
+            session,
+            id,
+            after,
+            stays: false,
+        });
     }
     steps
+}
+
+/// Each step's `stays`: its window in `new` already as it was read (`was`: its group then). From the read, not from the plan's windows, which a
+/// drop at the caret gives their new group first (audit: every dropped tab kept its mark there, M1 again).
+fn mark_stays<'a>(
+    steps: &mut [Step<'_>],
+    was: impl Fn(&str) -> Option<&'a str>,
+    new: Option<&str>,
+) {
+    for s in steps {
+        s.stays = new.is_some() && was(s.id) == new;
+    }
 }
 
 /// The windows a verb was given, each with the session it is meant in; none: the caller's.
@@ -605,7 +625,8 @@ fn given(config: &Config, windows: &[&str]) -> Result<Vec<(String, Option<String
 /// Bytes that one command list's arguments may take, each with its NUL: they go to the server in one message of 16 KiB less its two headers
 /// (measured on 3.8a: 16364 passes, one more is refused). With every tab moved and a long name that is some 70 tabs.
 const LIST_MOST: usize = 16364;
-/// And words: 1000 of them go, a few more are "command too long" (measured on 3.8a, bar_layout MOST_WORDS); a clear's step has 18 or 19.
+/// And words: 1000 of them go, a few more are "command too long" (measured on 3.8a, bar_layout MOST_WORDS); a set's or a clear's step has 14,
+/// 21 or 22 with a move.
 const WORDS_MOST: usize = 1000;
 
 /// A list's size as `fits` counts it: its bytes, or its words scaled to the bytes' limit, whichever is nearer its own limit.
@@ -657,10 +678,26 @@ fn step_args<'a>(
         if !args.is_empty() {
             args.push(";");
         }
-        // a person's none is kept as none (bar_layout TAKEN `-`: the layout takes nothing again for that tab); a group given needs no word,
-        // as it differs from the name taken (or is that one: then it goes on following that machine)
+        // a person's none is kept as none (bar_layout TAKEN `-`: the layout takes nothing again for that tab); a group given ends the name
+        // taken, so that it is the person's even where it is that name (re-audit M1: a mark left over made a later set of it a take, and
+        // the layout wrote that machine's next group over it)
         match value {
-            Some(v) => args.extend(["set-option", "-w", "-t", target, OPTION, v]),
+            Some(v) if step.stays => args.extend(["set-option", "-w", "-t", target, OPTION, v]),
+            Some(v) => args.extend([
+                "set-option",
+                "-w",
+                "-t",
+                target,
+                OPTION,
+                v,
+                ";",
+                "set-option",
+                "-w",
+                "-u",
+                "-t",
+                target,
+                TAKEN,
+            ]),
             None => args.extend([
                 "set-option",
                 "-w",
@@ -744,12 +781,13 @@ fn regroup(
         .iter()
         .map(|r| (r.window.session, r.window.id))
         .collect();
-    let steps = plan(
+    let mut steps = plan(
         all.iter().map(|r| r.window).collect(),
         &targets,
         new,
         placed,
     );
+    mark_stays(&mut steps, |id| groups.get(id).map(String::as_str), new);
     let value = new.map(last_arg);
     let names = names_of(&steps);
     let mut args: Vec<&str> = Vec::with_capacity(first.len() + steps.len() * 14 + 12);
@@ -1077,7 +1115,9 @@ pub fn drop_chosen(
             }
         }
         let targets: Vec<(&str, &str)> = picked.iter().map(|id| (session, *id)).collect();
-        steps = plan(windows, &targets, new, !at_end);
+        let mut planned = plan(windows, &targets, new, !at_end);
+        mark_stays(&mut planned, |id| groups.get(id).map(String::as_str), new);
+        steps = planned;
         names = names_of(&steps);
         value = new.map(last_arg);
         step_args(
@@ -1265,6 +1305,9 @@ pub fn rename(config: &Config, member: &str, new: &str) -> Result<(), Error> {
         return Ok(());
     }
     let (listed, groups) = read(config)?;
+    // a view tab's name taken from its machine (bar_layout TAKEN) ends here too: a rename is the person's word for every tab of the group,
+    // so that the view tab stays with the others under the new name (a mark moved to the new name would be followed back to the machine's
+    // old one at the next layout: re-audit L6, not taken)
     let mut ids = BTreeSet::new();
     let windows: Vec<String> = rows(&listed, &groups)
         .filter(|r| r.window.group == old && ids.insert(r.window.id))
@@ -1453,13 +1496,13 @@ pub(crate) struct FarTab {
 }
 
 /// The groups' tabs on the other machines of the configuration that the service lists and still believes (`HostPanes::counts`), in its
-/// order, one a tab (far.rs `tab_of`), by a name the bar's rule takes; a tab that a view tab here in a group shows (`views`: their targets,
-/// whichever of its panes, and their groups here) is left out whatever that group: the session stands here under the view tab's group (one
-/// name on one screen), listed in it as that view's tab.
+/// order, one a tab (far.rs `tab_of`), by a name the bar's rule takes; a tab that a view tab here shows (`views`: their targets, whichever
+/// of its panes) is left out whatever that tab's group here: the session stands here under the view tab's group (one name on one screen),
+/// listed in it as that view's tab, or in none.
 pub(crate) fn far_tabs(
     config: &Config,
     hosts: &[crate::panel::HostPanes],
-    views: &[(&str, &str)],
+    views: &[&str],
 ) -> Vec<FarTab> {
     use crate::bar_menu::far::tab_of;
     let mut out = Vec::new();
@@ -1476,13 +1519,13 @@ pub(crate) fn far_tabs(
             continue;
         }
         let server = format!("{}-{}", s.pid, s.start_time);
-        let viewed: Vec<(i64, &str)> = views
+        let viewed: Vec<i64> = views
             .iter()
-            .filter_map(|(v, g)| Some((crate::remote::key_parts(v)?, *g)))
-            .filter(|((host, srv, _), _)| *host == h.name && *srv == server)
-            .filter_map(|((_, _, pane), g)| {
+            .filter_map(|v| crate::remote::key_parts(v))
+            .filter(|(host, srv, _)| *host == h.name && *srv == server)
+            .filter_map(|(_, _, pane)| {
                 let p = h.panes.iter().find(|p| p.pane_id == i64::from(pane))?;
-                Some((tab_of(p), g))
+                Some(tab_of(p))
             })
             .collect();
         let mut taken: Vec<i64> = Vec::new();
@@ -1491,7 +1534,7 @@ pub(crate) fn far_tabs(
                 continue;
             };
             let tab = tab_of(p);
-            if taken.contains(&tab) || viewed.iter().any(|v| v.0 == tab) {
+            if taken.contains(&tab) || viewed.contains(&tab) {
                 continue;
             }
             taken.push(tab);
@@ -1571,12 +1614,12 @@ pub fn list(config: &Config, runtime: Option<&std::path::Path>) -> Result<Listin
     } else {
         None
     };
-    // the views here of this server's groups' tabs: the tab each shows there is listed once, as the view's tab
-    let views: Vec<(&str, &str)> = groups
-        .iter()
-        .flat_map(|g| g.1.iter().map(move |w| (g.0, w)))
-        .filter_map(|(name, w)| Some((by_id.get(w.window.id)?.2, name)))
-        .filter(|(t, _)| !t.is_empty())
+    // the views here: the tab each shows there is listed once, as the view's tab; a view tab of none too, whose session stands here in
+    // none, as the bar draws it (audit of the re-audit's fixes: after a person's clear its machine's group still listed it)
+    let views: Vec<&str> = by_id
+        .values()
+        .map(|f| f.2)
+        .filter(|t| !t.is_empty())
         .collect();
     let far = hosts
         .as_deref()
@@ -1850,7 +1893,8 @@ impl Tags {
                 if let Some(n) = id.strip_prefix('@').and_then(|n| n.parse().ok()) {
                     t.own.insert(n, g.clone());
                 }
-            } else {
+            } else if taken != g.as_str() {
+                // a person's word only, as the bar's first pass: a group taken from its machine (`TAKEN`) says what that machine says
                 t.shown
                     .entry(target.to_owned())
                     .or_insert_with(|| g.clone());
@@ -2076,19 +2120,18 @@ mod tests {
                 ("api".to_owned(), "host-b/1-2/12".to_owned(), "done"),
             ]
         );
-        let web = |views: &[(&str, &str)]| {
+        let web = |views: &[&str]| {
             super::far_tabs(&c, &h, views)
                 .into_iter()
                 .filter(|t| t.group == "web")
                 .count()
         };
-        assert_eq!(web(&[("host-b/1-2/11", "web")]), 0, "a view's tab twice");
         assert_eq!(
-            web(&[("host-b/1-2/11", "api")]),
+            web(&["host-b/1-2/11"]),
             0,
-            "a view in another group here: the session stands in api here"
+            "a view's tab, in whatever group here (or none): listed as the view's tab"
         );
-        assert_eq!(web(&[("host-b/9-9/11", "web")]), 1, "another server's");
+        assert_eq!(web(&["host-b/9-9/11"]), 1, "another server's");
     }
 
     /// This machine's pane: always the live group, whatever its cached report said; another machine's: the group the person gave
@@ -2515,6 +2558,48 @@ mod tests {
         }
     }
 
+    /// A person's set ends the name taken (`TAKEN` unset), so that a later set of the same name is the person's and not followed (re-audit
+    /// M1: taken ops, set web, the machine moves to api, set ops again: ops equal to TAKEN counted as taken, and api written over it); a
+    /// clear keeps none with `-`. The words are counted for `fits`.
+    #[test]
+    fn a_persons_set_ends_the_name_taken() {
+        let steps = [Step {
+            session: "$0",
+            id: "@5",
+            after: None,
+            stays: false,
+        }];
+        let names = names_of(&steps);
+        let (mut args, mut ends) = (Vec::new(), Vec::new());
+        step_args(&mut args, &steps, &names, Some("ops"), |_| false, &mut ends);
+        assert_eq!(
+            args.join(" "),
+            "set-option -w -t $0:@5 @daneel_group ops ; set-option -w -u -t $0:@5 @daneel_gtaken"
+        );
+        assert_eq!(ends, [bytes(&args)]);
+        let (mut args, mut ends) = (Vec::new(), Vec::new());
+        step_args(&mut args, &steps, &names, None, |_| false, &mut ends);
+        assert_eq!(
+            args.join(" "),
+            "set-option -w -u -t $0:@5 @daneel_group ; set-option -w -t $0:@5 @daneel_gtaken -"
+        );
+        assert_eq!(ends, [bytes(&args)]);
+        // a reorder inside its own group (the audit of these fixes): its mark stays, it goes on following its machine
+        let steps = [Step {
+            session: "$0",
+            id: "@5",
+            after: Some("@7"),
+            stays: true,
+        }];
+        let names = names_of(&steps);
+        let (mut args, mut ends) = (Vec::new(), Vec::new());
+        step_args(&mut args, &steps, &names, Some("ops"), |_| false, &mut ends);
+        assert_eq!(
+            args.join(" "),
+            "set-option -w -t $0:@5 @daneel_group ops ; move-window -a -s $0:@5 -t $0:@7 -d ; move-window -r -t $0:"
+        );
+    }
+
     #[test]
     fn several_tabs_join_and_leave_in_their_order() {
         fn w<'a>(id: &'a str, group: &'a str) -> Window<'a> {
@@ -2587,6 +2672,36 @@ mod tests {
         assert_eq!(got(&["@a", "@b", "@c", "@d", "@e"], 1), None);
     }
 
+    /// A drop at the caret gives the plan's windows their new group first (`move_after`'s `placed`): the marks go by the groups as read
+    /// (`mark_stays`), so a taken tab dropped into another group loses its mark, and one that was in that group already keeps it (the
+    /// audit of view-group's fixes: from the plan's windows every dropped tab kept it). Negative: `stays` from the plan's windows.
+    #[test]
+    fn a_dropped_tab_keeps_its_mark_only_where_it_was_in_that_group() {
+        let w = |id, group| Window {
+            session: "$0",
+            id,
+            group,
+        };
+        // as the gather path leaves them: @b (ops, as read) and @c (web) both given web already
+        let list = vec![w("@a", "web"), w("@b", "web"), w("@c", "web")];
+        let targets = [("$0", "@b"), ("$0", "@c")];
+        let mut steps = plan(list, &targets, Some("web"), true);
+        let read: BTreeMap<String, String> = [("@a", "web"), ("@b", "ops"), ("@c", "web")]
+            .into_iter()
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+            .collect();
+        mark_stays(
+            &mut steps,
+            |id| read.get(id).map(String::as_str),
+            Some("web"),
+        );
+        let stays: Vec<(&str, bool)> = steps.iter().map(|s| (s.id, s.stays)).collect();
+        assert_eq!(stays, [("@b", false), ("@c", true)]);
+        // a clear never keeps a mark (it writes `-`)
+        mark_stays(&mut steps, |id| read.get(id).map(String::as_str), None);
+        assert!(steps.iter().all(|s| !s.stays));
+    }
+
     /// Inside a group's tabs only when they all join it; else past its last tab, so that it stays whole.
     #[test]
     fn chosen_tabs_split_no_group_they_do_not_join() {
@@ -2617,6 +2732,59 @@ mod tests {
             got(Some(None), 0),
             Some((Gather::Before("@a"), "@x @z @a @b @c".to_owned()))
         );
+    }
+
+    /// Re-audit L8: a clear of 140 tabs is refused by `fits` before tmux would say "command too long" (14 words a tab: the words' limit, not
+    /// the bytes', stops it), saying how many would have held, and nothing changes; as many as it says go, tmux takes that list; 40 go.
+    #[test]
+    fn a_clear_past_the_word_limit_is_refused_whole() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("clr140");
+        let mut make = Vec::new();
+        for _ in 0..139 {
+            make.extend(["new-window", "-d", "exec sleep 100", ";"]);
+        }
+        make.pop();
+        t.ok(&make);
+        let ids: Vec<String> = t
+            .ok(&["list-windows", "-F", "#{window_id}"])
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(ids.len(), 140);
+        let mut set = Vec::new();
+        for id in &ids {
+            set.extend(["set-option", "-w", "-t", id.as_str(), OPTION, "web", ";"]);
+        }
+        set.pop();
+        t.ok(&set);
+        let json = format!(r#"{{"tmux":{{"socket":"{}"}}}}"#, t.sock());
+        let config = daneel_core::config::from_value(daneel_json::parse(&json).expect("JSON"))
+            .expect("valid");
+        let grouped = || {
+            t.ok(&["list-windows", "-F", "#{@daneel_group}"])
+                .lines()
+                .filter(|g| *g == "web")
+                .count()
+        };
+        let all: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let e = clear(&config, &all).expect_err("too many");
+        let most: usize = e
+            .message
+            .strip_prefix("too many tabs at once: 140; at most ")
+            .and_then(|m| m.split_once(' '))
+            .and_then(|(n, _)| n.parse().ok())
+            .unwrap_or_else(|| panic!("{}", e.message));
+        assert!((40..140).contains(&most), "{most}");
+        assert_eq!(grouped(), 140);
+        // as many as it said: tmux takes the list (the group's last tabs, which leave from its end with no move, as the 140 did)
+        clear(&config, &all[140 - most..]).expect("as many as fits said");
+        assert_eq!(grouped(), 140 - most);
+        t.ok(&set);
+        clear(&config, &all[..40]).expect("40 go");
+        assert_eq!(grouped(), 100);
     }
 
     /// The panel's Swap the two (`swap_on`) on the server its tabs were read from swaps them; on a server of another pid (one started since,

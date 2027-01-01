@@ -27,9 +27,9 @@ pub const VIEW_PANE: &str = "#{m:* view #{@daneel_host} *,#{pane_start_command}}
 pub const SHOWN_NAME: &str = "#{?#{&&:#{@daneel_host},#{&&:#{m:* view #{@daneel_host} *,#{pane_start_command}},#{m:*|*,#{pane_title}}}},#{s/^[^|]*[|]//;s/[|][0-9]* [^|]*$//:pane_title},#{window_name}}";
 
 /// The target of the tab a client is in, while its view is there: with that ended and a pane of here left beside it, nobody there looks at the
-/// other machine's pane (audit: its asks were hidden from the toasts).
-pub const SHOWN_TARGET: &str =
-    "#{?#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}},#{@daneel_target},}";
+/// other machine's pane (audit: its asks were hidden from the toasts). A tab with no target is not walked: the layout's read takes this for
+/// every window (audit of view-group's fixes; not measured).
+pub const SHOWN_TARGET: &str = "#{?#{@daneel_target},#{?#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}},#{@daneel_target},},}";
 
 /// The view's pane of the tab for that target (`host/server/pane`), as a filter of `list-panes`.
 fn view_of(target: &str) -> String {

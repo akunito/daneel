@@ -188,18 +188,19 @@ fn far_keys(
 }
 
 /// Other machines' sessions of a group's name or a selection's keys, for `act`. This server's view tabs are read only where another
-/// machine is configured and something is asked there.
+/// machine is configured and something is asked there: for a group every one of them, for a selection the chosen tabs (`tabs`) alone.
 fn elsewhere(
     config: &Config,
     runtime: Option<&std::path::Path>,
     act: Act,
     group: Option<&str>,
     chosen: &[String],
+    tabs: &[u32],
 ) -> Elsewhere {
     if !config.enabled_hosts().any(|h| !h.local) || (group.is_none() && chosen.is_empty()) {
         return NONE_ELSEWHERE;
     }
-    let views = viewed(config);
+    let views = viewed(config, group.is_none().then_some(tabs));
     let hosts = super::far_hosts(config, runtime);
     let keys = far_keys(config, hosts.as_deref(), act, group, chosen, &views);
     let quiet = hosts
@@ -215,15 +216,23 @@ fn elsewhere(
     }
 }
 
-/// The panes that this server's view tabs show, as keys, every one of them: a session a view tab here shows stands here under that tab's
-/// group (one name on one screen), so a door by another group's name leaves it, and one of the same group acts on it by the view's own tab.
+/// The panes that this server's view tabs show, as keys. By a group's name every one of them (`only` none): a session a view tab here
+/// shows stands here under that tab's group (one name on one screen), so a door by another group's name leaves it, and one of the same
+/// group acts on it by the view's own tab. For a selection only the chosen tabs' (`only`, window numbers): a chosen pill that a view tab in
+/// another session shows is still its machine's to act on, as no chosen tab acts on it (re-audit M3: the door said nothing is chosen).
 /// Only where the tab's active pane is its view, as own.rs `seen_tab` takes the target (a tab whose view has ended beside a pane of here
 /// keeps the options, acts here, and hid the tab there: audit). One call (`list-windows -a` reads each window's active pane).
-fn viewed(config: &Config) -> Vec<String> {
-    let fmt = format!("#{{?{},#{{@daneel_target}},}}", crate::own::VIEW_PANE);
+fn viewed(config: &Config, only: Option<&[u32]>) -> Vec<String> {
+    let fmt = format!(
+        "#{{window_id}}\t#{{?{},#{{@daneel_target}},}}",
+        crate::own::VIEW_PANE
+    );
     local_tmux(config, &["list-windows", "-a", "-F", &fmt], DEADLINE)
         .unwrap_or_default()
         .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(id, _)| only.is_none_or(|o| super::number(id).is_some_and(|n| o.contains(&n))))
+        .map(|(_, k)| k)
         .filter(|k| crate::remote::key_parts(k).is_some())
         .map(str::to_owned)
         .collect()
@@ -441,7 +450,7 @@ pub fn run(
     let (sessions, far): (Vec<(String, Vec<Tab>)>, Elsewhere) = match over {
         Over::Group(name) => {
             let sessions = group_tabs(config, name, own().as_deref())?;
-            let far = elsewhere(config, runtime, act, Some(name), &[]);
+            let far = elsewhere(config, runtime, act, Some(name), &[], &[]);
             if sessions.is_empty() && far.far.is_empty() {
                 let unchecked = if far.checked {
                     String::new()
@@ -478,7 +487,7 @@ pub fn run(
             } else {
                 vec![(session, tabs)]
             };
-            let far = elsewhere(config, runtime, act, None, &keys);
+            let far = elsewhere(config, runtime, act, None, &keys, &chosen);
             if sessions.is_empty() && far.far.is_empty() {
                 return Err(Error::new(
                     Code::Usage,

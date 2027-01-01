@@ -290,6 +290,11 @@ struct Window<'a> {
 /// that machine; another group: a person's (a set writes nothing more: group.rs `step_args`); none with `-`: a person took it out (a clear
 /// writes `-`), none here over that machine's word; none with anything else: nothing taken yet, the layout takes.
 pub(crate) const TAKEN: &str = "@daneel_gtaken";
+/// A take's check-and-set: the group and the mark the layout read, beside the tab while its list runs, and the check against them.
+const GEXPECT: &str = "@daneel_gexpect";
+const TEXPECT: &str = "@daneel_gtexpect";
+const TAKE_IF: &str =
+    "#{&&:#{==:#{@daneel_group},#{@daneel_gexpect}},#{==:#{@daneel_gtaken},#{@daneel_gtexpect}}}";
 
 #[derive(Default)]
 struct Read<'a> {
@@ -338,7 +343,7 @@ struct Read<'a> {
     sessions: Vec<Session<'a>>,
     windows: Vec<Window<'a>>,
     /// The view tabs whose taken group changes now (`TAKEN`): the window and its group there, none to unset.
-    takes: Vec<(&'a str, Option<&'a str>)>,
+    takes: Vec<(&'a str, Option<&'a str>, &'a str, &'a str)>,
 }
 
 fn state(word: &str) -> Option<AgentState> {
@@ -503,11 +508,11 @@ fn parse<'a>(out: &'a str, nonce: &str, now: u64) -> Read<'a> {
     // taken; a tab a person took out (`-`) takes nothing, by the record: the pass above gave it that person's none. Only while the lease
     // runs and its record is there: what is not known is not written.
     if read.lease {
-        for w in read
-            .windows
-            .iter_mut()
-            .filter(|w| !w.target.is_empty() && (w.group.is_empty() || w.taken == w.group))
-        {
+        for w in read.windows.iter_mut().filter(|w| {
+            !w.target.is_empty()
+                && ((w.group.is_empty() && w.taken != "-")
+                    || (!w.group.is_empty() && w.taken == w.group))
+        }) {
             let Some(r) = read.remote.iter().find(|r| targets(w.target, r)) else {
                 continue;
             };
@@ -515,9 +520,9 @@ fn parse<'a>(out: &'a str, nonce: &str, now: u64) -> Read<'a> {
             if r.group == now {
                 continue;
             }
+            read.takes.push((w.id, r.group, w.group, w.taken));
             w.group = r.group.unwrap_or("");
             w.group_width = daneel_term::columns(w.group).min(usize::from(u16::MAX)) as u16;
-            read.takes.push((w.id, r.group));
         }
     }
     // a view tab in no group stands in its machine's block (the owner's report, 31 Dec): its key is its group for the layout, its alias the
@@ -718,30 +723,54 @@ fn plan_sized(
     if !read.ours {
         return (commands, frames);
     }
-    for &(id, group) in &read.takes {
-        match group {
-            Some(g) => {
-                commands.push(words(&[
-                    "set-option",
-                    "-wq",
-                    "-t",
-                    id,
-                    crate::group::OPTION,
-                    g,
-                ]));
-                commands.push(words(&["set-option", "-wq", "-t", id, TAKEN, g]));
-            }
-            None => {
-                commands.push(words(&[
-                    "set-option",
-                    "-wqu",
-                    "-t",
-                    id,
-                    crate::group::OPTION,
-                ]));
-                commands.push(words(&["set-option", "-wqu", "-t", id, TAKEN]));
-            }
-        }
+    // each take only where the tab is as it was read (its group and its mark): a person's set or clear since, between this read and this
+    // write, stands (re-audit L4; the agent's check-and-set: what was read goes in as words, the check compares options, no value is ever
+    // a format). The check and its writes are one command list: no other client's command runs between them.
+    for &(id, group, was, mark) in &read.takes {
+        let mut expect = |o: &str, v: &str| {
+            commands.push(if v.is_empty() {
+                words(&["set-option", "-wqu", "-t", id, o])
+            } else {
+                words(&["set-option", "-wq", "-t", id, o, v])
+            });
+        };
+        expect(GEXPECT, was);
+        expect(TEXPECT, mark);
+        let then = match group {
+            Some(g) => words(&[
+                "set-option",
+                "-wq",
+                "-t",
+                id,
+                crate::group::OPTION,
+                g,
+                ";",
+                "set-option",
+                "-wq",
+                "-t",
+                id,
+                TAKEN,
+                g,
+            ]),
+            None => words(&[
+                "set-option",
+                "-wqu",
+                "-t",
+                id,
+                crate::group::OPTION,
+                ";",
+                "set-option",
+                "-wqu",
+                "-t",
+                id,
+                TAKEN,
+            ]),
+        };
+        let mut list = String::new();
+        crate::line::list(&mut list, &then);
+        commands.push(words(&["if-shell", "-F", "-t", id, TAKE_IF, &list]));
+        commands.push(words(&["set-option", "-wqu", "-t", id, GEXPECT]));
+        commands.push(words(&["set-option", "-wqu", "-t", id, TEXPECT]));
     }
     if read.at != read.settings {
         commands.push(words(&[
@@ -2046,7 +2075,12 @@ mod tests {
             } else {
                 format!("{MACHINE}{host}")
             };
-            let _ = writeln!(out, "\t\t\t{}\t{mkey}\t{}", of(&id, "here"), of(&id, "taken"));
+            let _ = writeln!(
+                out,
+                "\t\t\t{}\t{mkey}\t{}",
+                of(&id, "here"),
+                of(&id, "taken")
+            );
         }
         for &(id, .., group) in windows {
             let _ = writeln!(out, "{NONCE}@{id}\n{group}");
@@ -3197,12 +3231,43 @@ mod tests {
             .collect()
     }
 
+    /// The set-options of `commands`, a take's guarded writes with them as if its check held (`TAKE_IF`: the tab as it was read).
     fn options_of(commands: &[Vec<String>]) -> Vec<Vec<String>> {
-        commands
-            .iter()
-            .filter(|c| c[0] == "set-option")
-            .cloned()
-            .collect()
+        let mut out = Vec::new();
+        for c in commands {
+            if c[0] == "set-option" {
+                out.push(c.clone());
+            } else if c[0] == "if-shell" && c.get(4).map(String::as_str) == Some(TAKE_IF) {
+                assert_eq!(c.len(), 6, "{c:?}");
+                out.push(unquoted(&c[5]));
+            }
+        }
+        out
+    }
+
+    /// line.rs `list` read back: `"…"` words with `\` escapes, a bare `;` between two commands.
+    fn unquoted(list: &str) -> Vec<String> {
+        let mut words = Vec::new();
+        let mut chars = list.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                ' ' => {}
+                ';' => words.push(";".to_owned()),
+                '"' => {
+                    let mut w = String::new();
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '\\' => w.push(chars.next().expect("an escaped character")),
+                            '"' => break,
+                            c => w.push(c),
+                        }
+                    }
+                    words.push(w);
+                }
+                c => panic!("not line.rs list: {c} in {list}"),
+            }
+        }
+        words
     }
 
     /// The clients drawn again for what the session's variables hold now.
@@ -3405,12 +3470,14 @@ mod tests {
             ("@5", "host", "host-b"),
         ];
         let base = read(120, ("side", ""), &windows, &now);
-        // host-b's pill 8 in no group (TWO), shown by no view here
+        // host-b's pills 7 (the view tab @4 shows it) and 8 in no group, 8 shown by no view here: a view tab whose session has a group on its
+        // own machine takes that group (below), so the block's view tab shows one of none
+        let nogroup = "␞0␟host-b␟100-200␟7␟␟1␞1␟host-b␟100-200␟8␟␟0";
         let out = remoted(
             &base,
             NOW + 30,
             "␞host-a␟desk-a",
-            TWO,
+            nogroup,
             &[(4, "host-b/100-200/7")],
             "",
         );
@@ -3448,6 +3515,21 @@ mod tests {
         let env = env_of(&plan_at(&out, NONCE, &Looks::default(), NOW));
         let all: String = env.values().cloned().collect();
         assert!(!all.contains("▾ host-b"), "{all}");
+        // the session @4 shows in ops on host-b (TWO): @4 takes ops there, a real group (view-group's rule comes first), and stands in no
+        // machine's block
+        let out = remoted(
+            &base,
+            NOW + 30,
+            "␞host-a␟desk-a",
+            TWO,
+            &[(4, "host-b/100-200/7")],
+            "",
+        );
+        let w = written(&options_of(&plan_at(&out, NONCE, &Looks::default(), NOW)));
+        assert_eq!(value(&w, "@4", crate::group::OPTION), "ops", "{w:?}");
+        assert_eq!(value(&w, "@4", TAKEN), "ops");
+        assert_eq!(value(&w, "@4", "@daneel_gkey"), "");
+        assert_eq!(value(&w, "@3", "@daneel_gkey"), "#m:host-a");
         // a person's own group named as a machine (a tab of here in `host-b`): two blocks, one of each, two colours
         let named = [
             (0, 0, true, "", ""),
@@ -3455,7 +3537,7 @@ mod tests {
             (6, 6, false, "", "host-b"),
         ];
         let base = read(120, ("side", ""), &named, &[("@4", "host", "host-b")]);
-        let out = remoted(&base, NOW + 30, "", TWO, &[(4, "host-b/100-200/7")], "");
+        let out = remoted(&base, NOW + 30, "", nogroup, &[(4, "host-b/100-200/7")], "");
         let w = written(&options_of(&plan_at(&out, NONCE, &Looks::default(), NOW)));
         assert_eq!(
             value(&w, "@6", "@daneel_gkey"),
@@ -3546,6 +3628,179 @@ mod tests {
     /// that its own machine's group is no group of this screen (its pill in another session draws in the view tab's). Negatives: a view of a
     /// session of no group, and no view, leave the tab in none; a tab a person took out (`-`) takes nothing; past the lease nothing is
     /// written.
+    /// Re-audit L4: a take is written only where the tab is as the layout read it, so that a person's set or clear between the read and the
+    /// write stands: what was read goes beside the tab as words, the check compares options (no value is ever a format), the writes run under
+    /// it, and the words go after it. Negative: the take of before was two plain set-options.
+    #[test]
+    fn a_take_is_a_check_and_set() {
+        let windows = [(0, 0, true, "", ""), (5, 1, false, "", "ops")];
+        let base = read(120, ("side", ""), &windows, &[("@5", "taken", "ops")]);
+        let api = "␞0␟host-b␟100-200␟7␟api␟1";
+        let out = remoted(&base, NOW + 30, "", api, &[(5, "host-b/100-200/7")], "");
+        let c = plan_at(&out, NONCE, &Looks::default(), NOW);
+        let option = crate::group::OPTION;
+        assert!(
+            !c.iter()
+                .any(|c| c[0] == "set-option" && c.get(4).map(String::as_str) == Some(option)),
+            "no plain write: {c:?}"
+        );
+        let at = c
+            .iter()
+            .position(|c| c[0] == "if-shell" && c.get(4).map(String::as_str) == Some(TAKE_IF))
+            .expect("a guarded take");
+        assert_eq!(c[at][1..4], ["-F", "-t", "@5"]);
+        assert_eq!(
+            c[at - 2],
+            words(&["set-option", "-wq", "-t", "@5", GEXPECT, "ops"])
+        );
+        assert_eq!(
+            c[at - 1],
+            words(&["set-option", "-wq", "-t", "@5", TEXPECT, "ops"])
+        );
+        assert_eq!(
+            unquoted(&c[at][5]),
+            words(&[
+                "set-option",
+                "-wq",
+                "-t",
+                "@5",
+                option,
+                "api",
+                ";",
+                "set-option",
+                "-wq",
+                "-t",
+                "@5",
+                TAKEN,
+                "api"
+            ])
+        );
+        assert_eq!(
+            c[at + 1],
+            words(&["set-option", "-wqu", "-t", "@5", GEXPECT])
+        );
+        assert_eq!(
+            c[at + 2],
+            words(&["set-option", "-wqu", "-t", "@5", TEXPECT])
+        );
+        // nothing read (no group, no mark): the words unset, so that the check is of empty options
+        let windows = [(0, 0, true, "", ""), (5, 1, false, "", "")];
+        let base = read(120, ("side", ""), &windows, &[]);
+        let out = remoted(&base, NOW + 30, "", api, &[(5, "host-b/100-200/7")], "");
+        let c = plan_at(&out, NONCE, &Looks::default(), NOW);
+        let at = c
+            .iter()
+            .position(|c| c[0] == "if-shell" && c.get(4).map(String::as_str) == Some(TAKE_IF))
+            .expect("a guarded take");
+        assert_eq!(
+            c[at - 2],
+            words(&["set-option", "-wqu", "-t", "@5", GEXPECT])
+        );
+        assert_eq!(
+            c[at - 1],
+            words(&["set-option", "-wqu", "-t", "@5", TEXPECT])
+        );
+    }
+
+    /// The guarded take as tmux runs it (audit of these fixes; the lab's tmux, 3.8a): each name the rule takes comes back exactly, through the
+    /// layout's own lists (`lists`, as the bar's if-shell runs them: two parses of the take's writes) and the take's if-shell; and a person's
+    /// set between the read and the write stands (the check false). Negatives: the check as `1`, or without its mark's half, lets the
+    /// person's web be written over.
+    #[test]
+    fn a_guarded_take_writes_the_name_whole_and_stands_back_for_a_person() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("gtake");
+        let id = t
+            .ok(&["display-message", "-p", "#{window_id}"])
+            .trim()
+            .to_owned();
+        let n: u32 = id[1..].parse().expect("a window id");
+        let base = read(120, ("side", ""), &[(n, 0, true, "", "")], &[]);
+        let takes = |name: &str| {
+            let rmt = format!("␞0␟host-b␟100-200␟7␟{name}␟1");
+            let out = remoted(&base, NOW + 30, "", &rmt, &[(n, "host-b/100-200/7")], "");
+            let c: Vec<Vec<String>> = plan_at(&out, NONCE, &Looks::default(), NOW)
+                .into_iter()
+                .filter(|c| c.get(3) == Some(&id))
+                .collect();
+            assert!(c.iter().any(|c| c[0] == "if-shell"), "{name}: {c:?}");
+            lists(&c)
+        };
+        let show = |o: &str| {
+            t.ok(&["show-options", "-wqv", "-t", &id, o])
+                .trim_end_matches('\n')
+                .to_owned()
+        };
+        let unset = |o: &str| t.ok(&["set-option", "-wu", "-t", &id, o]);
+        let mut tried = 0;
+        for name in [
+            "ops", "$HOME", "~x", "a\"b", "a\\b", "x;y", "a}b", "a,b", "'q'", "a b", "#{pid}",
+        ] {
+            if !name_ok(name) {
+                continue;
+            }
+            tried += 1;
+            let lists = takes(name);
+            unset(crate::group::OPTION);
+            unset(TAKEN);
+            for l in &lists {
+                t.ok(&["if-shell", "-F", "1", l]);
+            }
+            assert_eq!(show(crate::group::OPTION), name);
+            assert_eq!(show(TAKEN), name);
+            assert_eq!(
+                (show(GEXPECT), show(TEXPECT)),
+                (String::new(), String::new())
+            );
+        }
+        assert!(tried >= 8, "{tried} names the rule takes");
+        // read in none; a person's web comes before the write: it stands, and no mark
+        let lists = takes("ops");
+        unset(TAKEN);
+        t.ok(&["set-option", "-w", "-t", &id, crate::group::OPTION, "web"]);
+        for l in &lists {
+            t.ok(&["if-shell", "-F", "1", l]);
+        }
+        assert_eq!(show(crate::group::OPTION), "web");
+        assert_eq!(show(TAKEN), "");
+        // and a person's clear (`-`) the same
+        unset(crate::group::OPTION);
+        t.ok(&["set-option", "-w", "-t", &id, TAKEN, "-"]);
+        for l in &lists {
+            t.ok(&["if-shell", "-F", "1", l]);
+        }
+        assert_eq!(show(crate::group::OPTION), "");
+        assert_eq!(show(TAKEN), "-");
+    }
+
+    /// Re-audit M1 and L5. A person's set leaves no mark (group.rs `step_args`), so a group equal to a name taken before is the person's and
+    /// is not followed: ops with no mark, host-b's session in api there, nothing written. A person's none (`-`) on a view tab that is not its
+    /// session's first takes nothing either (the first view tab is in web, a person's). Negative: with the take filter of before, @6 took web.
+    #[test]
+    fn a_persons_word_is_not_taken_over() {
+        let groups = |out: &str| written(&options_of(&plan_at(out, NONCE, &Looks::default(), NOW)));
+        let option = |id: &str| (id.to_owned(), crate::group::OPTION.to_owned());
+        let api = "␞0␟host-b␟100-200␟7␟api␟1";
+        let set = [(0, 0, true, "", ""), (5, 1, false, "", "ops")];
+        let base = read(120, ("side", ""), &set, &[]);
+        let out = remoted(&base, NOW + 30, "", api, &[(5, "host-b/100-200/7")], "");
+        let w = groups(&out);
+        assert!(!w.contains_key(&option("@5")), "{w:?}");
+        let two = [
+            (0, 0, true, "", ""),
+            (5, 1, false, "", "web"),
+            (6, 2, false, "", ""),
+        ];
+        let base = read(120, ("side", ""), &two, &[("@6", "taken", "-")]);
+        let views = [(5, "host-b/100-200/7"), (6, "host-b/100-200/7")];
+        let out = remoted(&base, NOW + 30, "", TWO, &views, "");
+        let w = groups(&out);
+        assert!(!w.contains_key(&option("@6")), "{w:?}");
+        assert!(!w.contains_key(&option("@5")), "{w:?}");
+    }
+
     #[test]
     fn a_view_tab_and_its_session_have_one_group() {
         let windows = [(0, 0, true, "", ""), (5, 1, false, "", "")];
