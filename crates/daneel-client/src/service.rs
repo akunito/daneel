@@ -4824,7 +4824,8 @@ fn read_request(peer: &UnixStream, within: Duration) -> std::io::Result<String> 
     String::from_utf8(got).map_err(|_| std::io::ErrorKind::InvalidData.into())
 }
 
-/// To `ls` it says nothing, so that the hosts are asked directly, unless it knows about every one of them now.
+/// To `ls` it says nothing, so that the hosts are asked directly, unless it knows about every one of them now; to `ls … host NAME` that
+/// host's alone, or `none` while it does not know that one now.
 #[allow(
     clippy::too_many_arguments,
     reason = "the service's shared parts, each its own lock"
@@ -4842,8 +4843,17 @@ fn answer(
     peer.set_write_timeout(Some(PEER_TIMEOUT))?;
     let got = read_request(&peer, REQUEST_TIME)?;
     let mut ask_text = false;
+    // `ls … host NAME` (cached_host): that host's answer alone
+    let mut only: Option<usize> = None;
     match got {
         g if g == request("ls", config) => {}
+        g if g.ends_with('\n') && g.starts_with(&host_request(config, "")) => {
+            let name = g[host_request(config, "").len()..].trim_end_matches('\n');
+            let Some(i) = hosts.iter().position(|h| h.name == name) else {
+                return Ok(());
+            };
+            only = Some(i);
+        }
         g if g == request_q("ls", config, true) => ask_text = true,
         g if g == request("status", config) => {
             return peer.write_all(status_now(config, hosts, states, 0, None).0.as_bytes());
@@ -5078,13 +5088,24 @@ fn answer(
     // a file read, before the hosts' locks
     let here = crate::limits::here();
     let mut report = {
-        let held: Vec<_> = states.iter().map(lock).collect();
-        if !held.iter().all(|s| s.is_current(now, limit)) {
-            return Ok(());
-        }
-        let rows: Vec<Row> = hosts
+        // every host's state, or with `only` that host's alone (its lock only)
+        let held: Vec<_> = hosts
             .iter()
-            .zip(&held)
+            .zip(states)
+            .enumerate()
+            .filter(|(i, _)| only.is_none_or(|o| o == *i))
+            .map(|(_, (h, s))| (*h, lock(s)))
+            .collect();
+        // every answer current, or nothing (the asker asks the hosts itself); one host's: `none`, which no service of before says
+        if !held.iter().all(|(_, s)| s.is_current(now, limit)) {
+            return if only.is_some() {
+                peer.write_all(b"none\n")
+            } else {
+                Ok(())
+            };
+        }
+        let rows: Vec<Row> = held
+            .iter()
             .map(|(h, s)| {
                 let mut r = row(h, s, now);
                 if h.local {
@@ -5831,6 +5852,24 @@ pub(crate) fn budget(config: &Config, runtime: &Path) -> Option<status::Cut> {
 /// `ls` from a running service; `None` when there is none, or it does not answer as expected, and the hosts have to be asked directly.
 pub fn cached(config: &Config, runtime: &Path) -> Option<Report> {
     cached_with(config, runtime, false)
+}
+
+/// The request of one host's `ls` (`cached_host`), `host` empty for its words before the name.
+fn host_request(config: &Config, host: &str) -> String {
+    format!("{} host {host}", request("ls", config).trim_end())
+}
+
+/// `cached` of one host: its last answer, whatever the others' are. A view needs its own host only, and the service's `ls` answers nothing
+/// while any host has not answered yet or its answer is old (`is_current`): a view kept no keys to find its pane again by, and looked for
+/// it in vain (measured 1 Jan on the builders: 7 of 62 views). `None` when the service does not know that host now (`none`) or does not
+/// answer; only a service of before, which answers this request with nothing, is asked `cached` then.
+pub fn cached_host(config: &Config, runtime: &Path, host: &str) -> Option<Report> {
+    let line = format!("{}\n", host_request(config, host));
+    match ask_line(&line, runtime, PEER_TIMEOUT).ok()? {
+        b if b.is_empty() => cached(config, runtime),
+        b if b == b"none\n" => None,
+        b => Report::from_wire(parse_bytes(&b).ok()?),
+    }
 }
 
 /// As `cached`, for `daneel ls`: with panel.ask_text each asking pane has its question.
@@ -8239,6 +8278,111 @@ mod tests {
                 "looks fine to me".to_owned()
             )]
         );
+    }
+
+    /// `ls … host NAME` (cached_host, the views' keys and their panes found again): that host's answer while another has not answered yet
+    /// (which makes `ls` answer nothing), `none` while that one has not, nothing for a name it does not have, and no question (no ASK_TEXT).
+    #[test]
+    fn ls_of_one_host_needs_that_host_alone() {
+        use std::os::unix::net::UnixStream;
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{},"host-b":{}}}"#).expect("JSON"),
+        )
+        .expect("config");
+        let host = |name: &str| Host {
+            name: name.into(),
+            ssh: name.into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+            sync: true,
+        };
+        let (a, b) = (host("host-a"), host("host-b"));
+        let text = "DANEEL 1 0 hello,snapshot5 UP 42 99 3.8a\nEND n\n";
+        let r = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let toasting = Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
+            cut: Mutex::default(),
+            next_at: Mutex::new(String::new()),
+            usage: Mutex::default(),
+            asks: Mutex::default(),
+            asks_written: Mutex::default(),
+            private_written: Mutex::default(),
+            roles: Mutex::default(),
+            roles_written: Mutex::default(),
+            roles_shown: Mutex::default(),
+            roles_writing: Mutex::default(),
+            roles_read: Mutex::default(),
+            roles_retry: Mutex::default(),
+            remote: Mutex::new(None),
+        };
+        // host-a answered now; host-b not yet (the service just started, or its ssh hangs)
+        let states = [
+            Mutex::new(State {
+                last: Some((r, since_boot())),
+                ..State::default()
+            }),
+            Mutex::new(State::default()),
+        ];
+        let changed = Changed::default();
+        let said = |l: String| {
+            let (x, y) = UnixStream::pair().expect("pair");
+            (&x).write_all(l.as_bytes()).expect("write");
+            x.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            answer(
+                y,
+                &config,
+                "",
+                &[&a, &b],
+                &states,
+                &changed,
+                &toasting,
+                &Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client")),
+            )
+            .expect("answered");
+            let mut out = String::new();
+            let mut x = x;
+            let _ = x.read_to_string(&mut out);
+            out
+        };
+        // the whole `ls`: nothing, as host-b is not known now
+        assert_eq!(said(request("ls", &config)), "");
+        let one = said(format!("{}\n", host_request(&config, "host-a")));
+        // the wire: {exit, text, json} (Report::to_wire), the hosts in json.data (as again.rs reads them)
+        let v = parse_bytes(one.as_bytes()).expect("JSON");
+        let hosts = v
+            .get("json")
+            .and_then(|j| j.get("data"))
+            .and_then(|j| j.get("hosts"))
+            .and_then(Value::as_array)
+            .unwrap_or_else(|| panic!("hosts: {one}"));
+        assert_eq!(hosts.len(), 1, "{one}");
+        assert_eq!(
+            hosts[0].get("host").and_then(Value::as_str),
+            Some("host-a"),
+            "{one}"
+        );
+        assert!(!one.contains("\"question\""), "{one}");
+        assert_eq!(
+            said(format!("{}\n", host_request(&config, "host-b"))),
+            "none\n"
+        );
+        for name in ["", "host-z", "host-a ask_text"] {
+            assert_eq!(
+                said(format!("{}\n", host_request(&config, name))),
+                "",
+                "{name:?}"
+            );
+        }
     }
 
     /// The asking panes' questions go out on the socket only to a request that says ASK_TEXT (the asker's panel.ask_text): `panel`,

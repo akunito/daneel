@@ -28,7 +28,12 @@ impl Desk {
 
     /// `push`: the service keeps the bar's variables and its client list in `here` (tmux.push), as with Daneel's bar.
     fn with(test: &str, push: bool) -> Option<Self> {
-        let lab = Lab::with(test, r#"{"interval_ms":500}"#, &["here"], |h| {
+        Desk::with_poll(test, push, r#"{"interval_ms":500}"#)
+    }
+
+    /// `poll`: the configuration's poll table.
+    fn with_poll(test: &str, push: bool, poll: &str) -> Option<Self> {
+        let lab = Lab::with(test, poll, &["here"], |h| {
             let push = if push {
                 r#","push":true},"self":{"name":"here""#
             } else {
@@ -753,6 +758,93 @@ fn what_breaks_says_so_and_waits() {
     }
 }
 
+/// A view keeps its keys, and finds its pane again, by its own host's answer alone: the service's `ls` answers nothing while any host has not
+/// answered yet or its answer is old (service.rs is_current), and the view kept no keys (measured 1 Jan on the builders: 7 of 62 views), then
+/// said "not found" for a pane that was there. Here every poll of host-b hangs (its ssh, 60 s a poll), and a view of host-a opens before its
+/// first answer.
+#[test]
+fn a_view_keeps_its_keys_while_another_host_has_not_answered() {
+    let Some(d) = Desk::with_poll("okeys", false, r#"{"interval_ms":500,"timeout_ms":60000}"#)
+    else {
+        return;
+    };
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    let (head, rest) = good.split_once("Host host-b\n").expect("host-b's block");
+    let hung = format!(
+        "{head}Host host-b\n{}",
+        rest.replacen("ProxyCommand ", "ProxyCommand sleep 65; ", 1)
+    );
+    std::fs::write(d.lab.h.ssh_config(), hung).expect("write");
+    let id = "5f0c2a1e-0000-4000-8000-000000000009";
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:1", "@claude_session", id],
+    );
+    // an agent's own state there, which `wait state` counts
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:1", "@claude", "idle"],
+    );
+    let _service = d.lab.service();
+    // host-b's first answer, an error, comes after its poll's 60 s at the earliest: until then the whole `ls` answers nothing. A run slower
+    // than that proves nothing and fails nothing; with the view on the whole `ls` this test was red 3 of 3 (1 Jan)
+    // the service has host-a's answer, with its agent's session (its `pane` verb: that host alone); host-b's is still out
+    let (server, pane) = (d.server("host-a"), d.pane("host-a"));
+    daneel_lab::until(
+        "the service has host-a's pane",
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_millis(100),
+        || {
+            let o = d
+                .lab
+                .daneel(&[
+                    "wait",
+                    "state",
+                    "host-a",
+                    server.trim(),
+                    &pane,
+                    "--until",
+                    "idle,busy,done,error,asks",
+                    "--timeout",
+                    "5",
+                ])
+                .output()
+                .expect("daneel wait");
+            if o.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&o.stdout).into_owned())
+            }
+        },
+    );
+    d.open("host-a");
+    // a view's start and its login: longer than the lab's 5 s on a busy builder (measured 1 Jan: up to 27 s)
+    daneel_lab::until(
+        "host-a's screen",
+        std::time::Duration::from_secs(40),
+        std::time::Duration::from_millis(50),
+        || {
+            let t = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+            if t.contains("THIS IS host-a") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
+    d.wait_within(
+        10,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_agent}",
+        ],
+        |t| t == id,
+    );
+}
+
 /// A new view says what it waits for until the other machine's screen comes: a process start and an ssh login, with no word the tab was empty
 /// for as long (measured on busy builders, 1 Jan: up to 27 s; a person on a slow link sees the same). Here the agent there holds its `view`
 /// for 8 s: the words come within the lab's 5 s, then that machine's screen over them.
@@ -820,7 +912,13 @@ fn a_view_finds_its_pane_again_after_that_tmux_started_again() {
         || {
             let o = d.lab.daneel(&["ls", "--json"]).output().expect("daneel ls");
             let said = String::from_utf8_lossy(&o.stdout).into_owned();
-            if said.contains(id) { Ok(()) } else { Err(said) }
+            // the service's own listing: `ls` asks the hosts itself while the service has not heard every one yet, and a view opened
+            // then keeps no keys, rightly (1 Jan: 2 of 20 rounds)
+            if said.contains(id) && said.contains("\"source\":\"service\"") {
+                Ok(())
+            } else {
+                Err(said)
+            }
         },
     );
     d.open("host-a");
@@ -1431,7 +1529,13 @@ fn a_view_found_again_is_still_one_the_service_started() {
         || {
             let o = d.lab.daneel(&["ls", "--json"]).output().expect("daneel ls");
             let said = String::from_utf8_lossy(&o.stdout).into_owned();
-            if said.contains(id) { Ok(()) } else { Err(said) }
+            // the service's own listing: `ls` asks the hosts itself while the service has not heard every one yet, and a view opened
+            // then keeps no keys, rightly (1 Jan: 2 of 20 rounds)
+            if said.contains(id) && said.contains("\"source\":\"service\"") {
+                Ok(())
+            } else {
+                Err(said)
+            }
         },
     );
     d.open("host-a");
@@ -2036,7 +2140,13 @@ fn a_pane_not_started_as_the_view_is_not_started_again() {
         || {
             let o = d.lab.daneel(&["ls", "--json"]).output().expect("daneel ls");
             let said = String::from_utf8_lossy(&o.stdout).into_owned();
-            if said.contains(id) { Ok(()) } else { Err(said) }
+            // the service's own listing: `ls` asks the hosts itself while the service has not heard every one yet, and a view opened
+            // then keeps no keys, rightly (1 Jan: 2 of 20 rounds)
+            if said.contains(id) && said.contains("\"source\":\"service\"") {
+                Ok(())
+            } else {
+                Err(said)
+            }
         },
     );
     let shell = d.here(&[

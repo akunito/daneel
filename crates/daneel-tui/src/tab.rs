@@ -299,7 +299,7 @@ pub fn view(
 /// The keys the pane is found again by, kept on the view's pane (so two views of one tab keep their own, and the save's record of view tabs
 /// keeps them), as the service saw that pane last. Nothing when it has not seen it: what was kept stays (a view brought back by a restore).
 fn remember(config: &Config, runtime: &Path, host: &str, server: &str, pane: &str, here: &str) {
-    let Some(list) = daneel_client::cached(config, runtime) else {
+    let Some(list) = daneel_client::cached_host(config, runtime, host) else {
         return;
     };
     let Some(k) = daneel_client::again::keys(&list.json, host, server, pane) else {
@@ -375,7 +375,7 @@ fn find_again(
     // none yet may be none by the next answer (an agent whose session is set after its tmux started), so only the last word is final
     let (server, pane) = loop {
         let since = i64::try_from(poked.elapsed().as_millis()).unwrap_or(i64::MAX);
-        let found = daneel_client::cached(config, runtime)
+        let found = daneel_client::cached_host(config, runtime, host)
             .map_or(Found::NotYet, |l| find(&l.json, host, &keys, lost, since));
         match found {
             Found::Pane { server, pane } => break (server, pane),
