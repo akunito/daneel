@@ -521,7 +521,7 @@ pub fn go(plan: &Plan, w: &mut impl Ways) -> Outcome {
                 Kind::Failure,
                 NOTHING_OPENED,
                 &format!(
-                    "Claude did not end on {host} within {END_WAIT_S} s (it may still end there): nothing was opened here; {}",
+                    "Claude did not end on {host} within {END_WAIT_S} s (it may still end there: its tab there is kept open should it, `daneel doctor` there gives the line that ends that): nothing was opened here; {}",
                     go_on(host, &plan.id)
                 ),
             );

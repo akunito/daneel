@@ -444,8 +444,10 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         text.push('\n');
     }
     let held = held_exit(config);
+    let sock = (!held.is_empty())
+        .then(|| daneel_transport::local_socket(config))
+        .flatten();
     for (pane, own) in &held {
-        let sock = daneel_transport::local_socket(config);
         text.push_str(&held_line(*pane, own, sock.as_deref()));
         text.push('\n');
     }
@@ -721,8 +723,8 @@ fn held_exit(config: &Config) -> Vec<(u32, String)> {
     held
 }
 
-/// `sock`: the server's socket where the configuration names one (tmux.socket): the line must reach that server, not the default one, whose
-/// `%N` is another pane (audit of the hold, L2).
+/// `sock`: the socket of the server that was read (local_socket: tmux.socket, else `$TMUX`'s or the default path): the line must reach that
+/// server, not another one, whose `%N` is another pane (audit of the hold, L2).
 fn held_line(pane: u32, own: &str, sock: Option<&std::path::Path>) -> String {
     let tmux = match sock {
         Some(s) => format!(
