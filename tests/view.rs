@@ -2916,6 +2916,169 @@ fn a_hand_written_groups_record_is_taken_only_whole() {
     assert_eq!(group("lab:7"), "0");
 }
 
+/// The groups' place for the test's own server, as the agent names it (views.SUM's sister).
+fn groups_record(server: &Server) -> std::path::PathBuf {
+    let v = views_record(server);
+    let n = v
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("a name")
+        .replacen("views.", "groups.", 1);
+    v.with_file_name(n)
+}
+
+/// A view tab of host-b at `w`, as the restore of views brings it back (its program, @daneel_host, @daneel_target).
+fn view_tab(t: &Two, daneel: &str, w: &str, pane: &str) {
+    t.here.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        w,
+        daneel,
+        "view",
+        "host-b",
+        "1-2",
+        pane,
+    ]);
+    t.here
+        .ok(&["set-option", "-w", "-t", w, "@daneel_host", "host-b"]);
+    let target = format!("host-b/1-2/{pane}");
+    t.here
+        .ok(&["set-option", "-w", "-t", w, "@daneel_target", &target]);
+}
+
+/// After a restart the restore of the groups and the layout's take of a view tab's group (bar_layout TAKEN) meet in either order (audit of the
+/// upgrade to 2264c275, finding 1): a group the layout took first is none to the restore, which puts the person's recorded group over it and
+/// takes the mark away in the same command list; and the person's recorded none (`-`, finding 2) comes back as the mark `-`, over a group
+/// taken too, on a view tab only. A group a person set since the restart stands.
+#[test]
+fn the_restore_puts_the_persons_word_over_a_take() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("gtake", AGENT);
+    let daneel = stand_in(&t.here);
+    view_tab(&t, &daneel, "lab:1", "3");
+    view_tab(&t, &daneel, "lab:2", "4");
+    t.here.ok(&["new-window", "-d", "-t", "lab:3", "/bin/sh"]);
+    view_tab(&t, &daneel, "lab:5", "5");
+    view_tab(&t, &daneel, "lab:6", "6");
+    let opt = |w: &str, o: &str, v: &str| t.here.ok(&["set-option", "-w", "-t", w, o, v]);
+    // the layout took first: lab:1 and lab:2 in ops, the group their session has on host-b
+    for w in ["lab:1", "lab:2"] {
+        opt(w, "@daneel_group", "ops");
+        opt(w, "@daneel_gtaken", "ops");
+    }
+    // a person's since the restart
+    opt("lab:6", "@daneel_group", "mine");
+    let path = groups_record(&t.here);
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+    std::fs::write(
+        &path,
+        "#\t0-0\nlab\t1\tweb\nlab\t2\t\t\t-\nlab\t3\t\t\t-\nlab\t5\t\t\t-\nlab\t6\tweb\n",
+    )
+    .expect("record");
+    t.here.ok(&[
+        "run-shell",
+        &format!("sh {} save-filter restored", t.agent.display()),
+    ]);
+    let get = |w: &str, o: &str| {
+        t.here
+            .ok(&["show-options", "-wqv", "-t", w, o])
+            .trim()
+            .to_owned()
+    };
+    let both = |w: &str| (get(w, "@daneel_group"), get(w, "@daneel_gtaken"));
+    let s = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(
+        both("lab:1"),
+        s("web", ""),
+        "the person's group over the take"
+    );
+    assert_eq!(both("lab:2"), s("", "-"), "the person's none over the take");
+    assert_eq!(both("lab:3"), s("", ""), "a none only on a view tab");
+    assert_eq!(both("lab:5"), s("", "-"), "the person's none");
+    assert_eq!(
+        both("lab:6"),
+        s("mine", ""),
+        "a person's group since stands"
+    );
+}
+
+/// A person's none on a view tab (`@daneel_gtaken -`, group.rs's clear) is recorded and comes back after the server started again, as a line
+/// of five fields that readers of before leave out (finding 2); a tab that is not a view records no none.
+#[test]
+fn a_persons_none_on_a_view_tab_comes_back_after_a_restart() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("gnone", AGENT);
+    let daneel = stand_in(&t.here);
+    t.here.ok(&["new-window", "-d", "-t", "lab:1", "/bin/sh"]);
+    t.here
+        .ok(&["set-option", "-w", "-t", "lab:1", "@daneel_group", "web"]);
+    view_tab(&t, &daneel, "lab:2", "3");
+    t.here
+        .ok(&["set-option", "-w", "-t", "lab:2", "@daneel_gtaken", "-"]);
+    t.here.ok(&["new-window", "-d", "-t", "lab:3", "/bin/sh"]);
+    t.here
+        .ok(&["set-option", "-w", "-t", "lab:3", "@daneel_gtaken", "-"]);
+    let Some(_) = resurrect_save(&t.here, &t.agent, true) else {
+        return;
+    };
+    let was = server_id(&t.here);
+    assert_eq!(
+        std::fs::read_to_string(groups_record(&t.here)).expect("the groups' record"),
+        format!("#\t{was}\nlab\t1\tweb\nlab\t2\t\t\t-\n")
+    );
+    restart(&t.here);
+    resurrect_restore(&t.here, &t.agent);
+    t.here.wait(
+        &["list-windows", "-t", "=lab", "-F", "#{window_index}"],
+        |l| l.lines().any(|w| w == "2"),
+    );
+    let get = |w: &str, o: &str| {
+        t.here
+            .ok(&["show-options", "-wqv", "-t", w, o])
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(get("lab:2", "@daneel_gtaken"), "-");
+    assert_eq!(get("lab:2", "@daneel_group"), "");
+}
+
+/// A record with a person's none read by an agent of before (1d94e7bb's restore, tests/fixtures/groups-restore-1d94e7bb.sh, verbatim): the
+/// none's line is left out whole, no group `-` or other word is set; its other lines come back as ever.
+#[test]
+fn an_agent_of_before_leaves_a_persons_none_out() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("gold", AGENT);
+    let daneel = stand_in(&t.here);
+    t.here.ok(&["new-window", "-d", "-t", "lab:1", "/bin/sh"]);
+    view_tab(&t, &daneel, "lab:2", "3");
+    let dir = t.here.root().join("old");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let old = dir.join("restore.sh");
+    std::fs::write(&old, include_str!("fixtures/groups-restore-1d94e7bb.sh")).expect("write");
+    let record = dir.join("groups");
+    std::fs::write(&record, "#\t0-0\nlab\t1\tweb\nlab\t2\t\t\t-\n").expect("record");
+    t.here.ok(&[
+        "run-shell",
+        &format!("sh {} {}", old.display(), record.display()),
+    ]);
+    let get = |w: &str, o: &str| {
+        t.here
+            .ok(&["show-options", "-wqv", "-t", w, o])
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(get("lab:1", "@daneel_group"), "web");
+    assert_eq!(get("lab:2", "@daneel_group"), "");
+    assert_eq!(get("lab:2", "@daneel_gtaken"), "");
+}
+
 /// A save the filter cannot check (tmux killed during it: its tmux calls fail) is made the same as resurrect's `last`, which resurrect then
 /// drops, so its views do not come back as plain shells and the records stay matched with last. Before, the views' rows stayed in the save
 /// as plain ones (recovery F1). With no last, the save is filtered by the views' session names alone, as before.

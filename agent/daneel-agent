@@ -3209,27 +3209,39 @@ save_filter_groups() {
 	# a group the client's layout took from a view's session on its own machine (@daneel_gtaken, the tab's group equal to it) is that
 	# machine's while the view is there (a pane of the window is the view, as the client's own.rs SHOWN_TARGET): not recorded, or it came
 	# back after a restart as a person's (re-audit M2). One value for every pane of the window (#{P:} walks them).
-	taken='#{&&:#{!=:#{@daneel_gtaken},},#{&&:#{==:#{@daneel_group},#{@daneel_gtaken}},#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}}}}'
+	view='#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}}'
+	taken="#{&&:#{!=:#{@daneel_gtaken},},#{&&:#{==:#{@daneel_group},#{@daneel_gtaken}},$view}}"
+	# a person's none on a view tab (the client's clear writes @daneel_gtaken -, no group): recorded too, or the layout took the machine's
+	# group again after a restart (audit of the upgrade to 2264c275, finding 2); on a view tab only, where a take could come
+	none="#{?#{&&:#{==:#{@daneel_group},},#{&&:#{==:#{@daneel_gtaken},-},$view}},-,}"
 	if ! now=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) ||
-		! rows=$(tmux list-panes -a -F "#{session_name}$tab#{window_index}$tab#{?#{||:#{m/r:[[:cntrl:]##%],#{@daneel_group}},$taken},,#{@daneel_group}}$tab$(conv @claude_session c)$tab$(conv @opencode_session o)" 2>/dev/null) ||
+		! rows=$(tmux list-panes -a -F "#{session_name}$tab#{window_index}$tab#{?#{||:#{m/r:[[:cntrl:]##%],#{@daneel_group}},$taken},,#{@daneel_group}}$tab$(conv @claude_session c)$tab$(conv @opencode_session o)$tab$none" 2>/dev/null) ||
 		! tmp=$(mktemp "$groups.XXXXXX"); then
 		rm -f "$groups"
 		return 1
 	fi
 	{
 		printf '#\t%s\n' "$now"
-		# one line a window, in the order of its first pane: its group, and its panes' conversations, each once
+		# one line a window, in the order of its first pane: its group, and its panes' conversations, each once; or a person's none, first
+		# word `N` here (a read with IFS of a tab would fold its empty fields)
 		# shellcheck disable=SC2016 # awk's own fields
 		printf '%s\n' "$rows" | awk -F "$tab" -v OFS="$tab" '
-			NF == 5 && $1 != "" && $3 != "" {
+			NF == 6 && $1 != "" && ($3 != "" || $6 == "-") {
 				k = $1 SUBSEP $2
 				if (!(k in g)) { order[++n] = k; s[k] = $1; w[k] = $2; g[k] = $3; c[k] = 0 }
 				for (i = 4; i <= 5; i++) if ($i != "" && !((k, $i) in seen) && c[k] < 16) { seen[k, $i] = 1; ids[k] = ids[k] (c[k]++ ? "," : "") $i }
 			}
-			END { for (i = 1; i <= n; i++) { k = order[i]; print s[k], w[k], g[k], ids[k] } }
-		' | while IFS=$tab read -r s w gname ids; do
-			[ -n "$s" ] && [ -n "$gname" ] || continue
+			END { for (i = 1; i <= n; i++) { k = order[i]; if (g[k] == "") print "N", s[k], w[k]; else print "G", s[k], w[k], g[k], ids[k] } }
+		' | while IFS=$tab read -r kind s w gname ids; do
+			[ -n "$s" ] || continue
 			! view_session "$s" || continue
+			# a person's none: five fields, the third and fourth empty; a reader of before takes three or four only (1d94e7bb's restore
+			# and the client's group_follow, tests/fixtures/groups-restore-1d94e7bb.sh), so it leaves this one out whole
+			if [ "$kind" = N ]; then
+				printf '%s\t%s\t\t\t-\n' "$s" "$w"
+				continue
+			fi
+			[ -n "$gname" ] || continue
 			# the fourth field only where there are conversations: a reader of before takes the other lines (three fields)
 			printf '%s\t%s\t%s%s\n' "$s" "$w" "$gname" "${ids:+$tab$ids}"
 		done
@@ -3258,33 +3270,49 @@ save_filter_groups_restored() {
 	tmux set-option -g @daneel_groups_restored "$now" 2>/dev/null || exit 0
 	from=$(tmux show-options -gqv @daneel_restore_from 2>/dev/null)
 	case $from in *[!0-9]*) from='' ;; esac
-	have=$(tmux list-panes -a -F "#{session_name}$tab#{window_index}$tab#{window_id}$tab#{?#{!=:#{@daneel_group},},1,0}$tab#{pane_id}" 2>/dev/null) || exit 0
+	# a window's group counts as the person's unless the client's layout took it (@daneel_gtaken the same name): a take may come before this
+	# restore, from a layout of a view tab that the views' restore just brought back, and it is no person's word (audit of the upgrade to
+	# 2264c275, finding 1); a take whose read came before and its write after stands back by itself (bar_layout TAKE_IF: the group or the
+	# mark is no longer what it read)
+	have=$(tmux list-panes -a -F "#{session_name}$tab#{window_index}$tab#{window_id}$tab#{?#{&&:#{!=:#{@daneel_group},},#{!=:#{@daneel_group},#{@daneel_gtaken}}},1,0}$tab#{pane_id}$tab#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,0}" 2>/dev/null) || exit 0
 	# shellcheck disable=SC2016 # awk's own fields
 	HAVE=$have FROM=$from awk -F "$tab" -v OFS="$tab" '
 		BEGIN {
 			n = split(ENVIRON["HAVE"], h, "\n")
 			from = ENVIRON["FROM"]
 			for (i = 1; i <= n; i++) {
-				if (split(h[i], f, "\t") != 5) continue
+				if (split(h[i], f, "\t") != 6) continue
 				k = f[1] "\t" f[2]
 				id[k] = f[3]
 				if (f[4] == "1") taken[k] = 1
 				if (from != "" && substr(f[5], 2) + 0 <= from + 0) mine[k] = 1
+				if (f[6] == "1") view[k] = 1
 			}
 		}
 		NR > 1 && (NF == 3 || NF == 4) && $2 ~ /^[0-9]+$/ {
 			k = $1 "\t" $2
-			if ((k in id) && !(k in taken) && !(k in mine)) print id[k], $3
+			if ((k in id) && !(k in taken) && !(k in mine)) print "G", id[k], $3
 		}
-	' "$groups" | while IFS=$tab read -r gid gname gextra; do
+		# the none of a person (the save: five fields, the third and fourth empty), on a window that is a view tab now
+		NR > 1 && NF == 5 && $2 ~ /^[0-9]+$/ && $3 == "" && $4 == "" && $5 == "-" {
+			k = $1 "\t" $2
+			if ((k in id) && (k in view) && !(k in taken) && !(k in mine)) print "N", id[k]
+		}
+	' "$groups" | while IFS=$tab read -r kind gid gname gextra; do
 		[ -z "$gextra" ] || continue
 		case ${gid#@} in '' | *[!0-9]*) continue ;; esac
 		case $gid in @*) ;; *) continue ;; esac
+		# the group and the mark in one command list: no layout reads one without the other
+		if [ "$kind" = N ]; then
+			tmux set-option -w -u -t "$gid" @daneel_group \; set-option -w -t "$gid" @daneel_gtaken - 2>/dev/null
+			continue
+		fi
+		[ "$kind" = G ] || continue
 		case $gname in '' | *'#'* | *%* | *[[:cntrl:]]*) continue ;; esac
 		# 24 characters by daneel group's rule; ${#} counts characters in a UTF-8 locale and bytes in C: at most 4 each either way
 		[ ${#gname} -le 96 ] || continue
 		case $gname in *\;) gname="${gname%;}\;" ;; esac
-		tmux set-option -w -t "$gid" @daneel_group "$gname" 2>/dev/null
+		tmux set-option -w -t "$gid" @daneel_group "$gname" \; set-option -w -u -t "$gid" @daneel_gtaken 2>/dev/null
 	done
 	exit 0
 }
