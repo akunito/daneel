@@ -1844,8 +1844,9 @@ fn bar_menu(a: &Args, words: &[&str]) -> Result<Output, Error> {
             .map_err(|e| Error::new(Code::Unknown, e.to_string()))
     };
     let done = match *words {
-        // a machine's block's name (bar_layout MACHINE): no group, so the bar's own menu, as a remote machine's block's name gives
-        ["group", session, on, x] if menus::is_machine_block(&c, session, on) => {
+        // a machine's block's name (bar_layout MACHINE): no group, so the bar's own menu, as a remote machine's block's name gives; the whole
+        // block in a larger selection: the selection's, below
+        ["group", session, on, x] if menus::bar_menu_of_block(&c, &client, session, on) => {
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let at = daneel_client::menu::At::Column(x);

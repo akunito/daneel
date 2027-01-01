@@ -119,9 +119,15 @@ let
   blockName = w: "#{W:#{?#{==:#{window_id},${w}},#{q/h:@daneel_gbname},}}";
   takenFrom = "#{s/^=//:DND_GT}";
   atName = "#{W:#{?#{&&:#{==:#{@daneel_gi},${var "GN"}},#{@daneel_gct}},=#{window_id},}}";
-  # a pill of a machine's block is a pill of no group (bar_layout MACHINE): a tab moves there, out of its group; only the block's name is
-  # its block (atName), which a drop refuses with words but for a tab that stands in it already
-  atPill = n: "#{W:#{?#{==:#{window_index},${n}},#{?#{m:?*,#{@daneel_gi}},#{?#{m:##m:*,#{@daneel_gkey}},none,#{window_id}},none},}}";
+  # the dragged tab's machine as a machine block's key (bar_layout MACHINE), where it is a view tab (@daneel_host); `#m:` for any other
+  sourceBlock = "##m:#{W:#{?#{==:#{window_id},${var "S"}},#{@daneel_host},}}";
+  # A pill of a machine's block is a pill of no group for a view tab of that machine: it moves there, out of its group. For any other tab the
+  # block is no group, as its name is (atName): said (GW no) and refused by the drop with words; the layout draws a tab back among its kind,
+  # which a `none` did without a word (31 Dec). The name refuses with words but for a tab that stands in it already.
+  atPill = n: "#{W:#{?#{==:#{window_index},${n}},#{?#{m:?*,#{@daneel_gi}},#{?#{==:#{@daneel_gkey},${sourceBlock}},none,#{window_id}},none},}}";
+  # a line's zone (bar_layout drop_zones): `m@N` a machine block's pills, as its pill (atPill); `@N` a group's end; `none`
+  gkeyOf = w: "#{W:#{?#{==:#{window_id},${w}},#{@daneel_gkey},}}";
+  zoneOf = "#{?#{m:m@*,${var "GZ"}},#{?#{==:${gkeyOf "#{s/^m//:DND_GZ}"},${sourceBlock}},none,=#{s/^m//:DND_GZ}},#{?#{m:@*,${var "GZ"}},=,}${var "GZ"}}";
   onLine = "#{?#{m:* ${var "GK"}=*,#{@daneel_gdrop}},#{s/^.* ${var "GK"}=([^ ]*) .*$/\\\\1/:@daneel_gdrop},}";
   blankInBar = "#{&&:#{==:#{mouse_status_range},},#{e|<|:#{mouse_status_line},#{@daneel_gshown}}}";
   # A blank of the bar is by the pointer, not by the last half that was crossed. GK its layout line. GA the index of the pill to the right
@@ -149,7 +155,7 @@ let
   # the line's word first (its group: at the group's end, `=`), else the pill the drop is beside
   # by a full match: GT goes into groupDrop's shell words, and @daneel_gdrop is an option that anything on the server can set (`0=';x;'` ran x at
   # a release on a blank, measured on 3.8a)
-  onBlank = "#{?${noGap},#{?#{m/r:^(none|@[0-9]+)$,${var "GZ"}},#{?#{m:@*,${var "GZ"}},=,}${var "GZ"},#{?${noLast},,#{?${noEntry},${atPill (var "GB")},=${var "GE"}}}},${atPill (var "GA")}}";
+  onBlank = "#{?${noGap},#{?#{m/r:^(none|m?@[0-9]+)$,${var "GZ"}},${zoneOf},#{?${noLast},,#{?${noEntry},${atPill (var "GB")},=${var "GE"}}}},${atPill (var "GA")}}";
   pointed = "#{?#{@daneel_gdrop},#{?#{m:g[0-9]*,#{mouse_status_range}},${atName},#{?#{m:[lr][0-9]*,#{mouse_status_range}},${atPill (var "GN")},#{?${blankInBar},${onBlank},}}},}";
   # DND_AF, once DND_P is known: after a pill (by its right half, or a blank past it) whose block the next index is not of
   giAt = i: "#{W:#{?#{==:#{window_index},${i}},#{@daneel_gi},}}";
@@ -177,7 +183,11 @@ let
     (set "GH" "#{?${same (var "GT") "none"},${var "S"},${takenFrom}}")
     (set "GW" "#{?${same (var "GT") "none"},leaves,#{?#{m:*@*,${var "GT"}},#{?${inMachine takenFrom},no,joins},}}")
   ];
-  groupDrop = s: b: g: ''if -F "${var g}" { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_group_cmd} drop '${var s}' '${var b}' '${var g}' >/dev/null 2>&1 || :" }'';
+  # c: the client that is told a refusal. The settle's timer gives the drag's (FC), in shell words only with the characters of a tty's or a
+  # control client's name: a timer's #{client_name} is some client, not the drag's (measured on 3.8a: with one client attached, a command of
+  # a run-shell -b -C -d timer expanded it to that one; with several it need not be the drag's)
+  groupDropTo = c: s: b: g: ''if -F "${var g}" { run-shell -b "DANEEL_CLIENT='${c}' #{@daneel_group_cmd} drop '${var s}' '${var b}' '${var g}' >/dev/null 2>&1 || :" }'';
+  groupDrop = groupDropTo "#{client_name}";
   # q/h: a window with no group of its own would show the session's, as the bar's header does (bar.nix); only a window of a group is asked
   groupSays = "#{?${same (var "GW") "no"},release: ${blockName (var "GH")} is no group,release ${var "GW"} #{W:#{?#{==:#{window_id},${var "GH"}},#{q/h:@daneel_group},}}}";
   # only what a release there does (`zone`): a tab of another machine or of several panes is swapped, and nothing goes into itself
@@ -375,7 +385,7 @@ let
     (set "FK" (var "SK")) (set "FS" (var "S")) (set "FB" (var "B")) (set "FM" (var "SM")) (set "FT" (var "ST")) (set "FC" (var "C")) (set "FG" (var "GT"))
     (unset [ "S" "L" "O" "T" "Z" "A" "J" "AF" "SE" "SK" "SM" "ST" "GT" "GW" "GH" "GN" "GK" "GA" "GB" "GE" "GZ" ])
     ''if -F "${same (var "FK") "m"}" { ${lib.concatStringsSep " ; " ([
-      (do "move-window ${var "FM"} -s '${var "FB"}:${var "FS"}' -t '${var "FB"}:${var "FT"}'") (do "move-window -r -t '${var "FB"}:'") (flashOf "FS" "FC") ] ++ settle ++ [ (groupDrop "FS" "FB" "FG") ])} }''
+      (do "move-window ${var "FM"} -s '${var "FB"}:${var "FS"}' -t '${var "FB"}:${var "FT"}'") (do "move-window -r -t '${var "FB"}:'") (flashOf "FS" "FC") ] ++ settle ++ [ (groupDropTo "#{?#{m/r:[^-A-Za-z0-9/._],${var "FC"}},,${var "FC"}}" "FS" "FB" "FG") ])} }''
     # a timer's client is named; -t takes no format (3.7b: "can't find client: #{DND_C}", and the error stopped the list), so through
     # run-shell -C
     (do "refresh-client -S -t '${var "FC"}'")

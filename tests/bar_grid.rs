@@ -407,6 +407,156 @@ fn a_grouped_view_tab_dropped_in_its_machines_block_leaves_its_group() {
     assert!(groups.lines().all(str::is_empty), "{groups}");
 }
 
+/// What a release where the pointer is would do (DND_GT|DND_GW), once it is `want`.
+fn aimed(d: &Desk, want: &str) -> String {
+    let got = d
+        .here
+        .wait(&["display-message", "-p", "#{DND_GT}|#{DND_GW}"], |t| {
+            t.trim() == want
+        });
+    got.trim().to_owned()
+}
+
+/// A pill of a machine's block is a place of no group only for a view tab of that machine: a tab of here and a view tab of another
+/// machine, dropped on one, are told that the block is no group, and the drop says so and puts them in no group, with ui.motion full too
+/// (the default: the drop's last settle frame runs from a timer, which has no client of its own). A blank of the block's pills' line (the
+/// layout's `m@`) is the same. Negative: before, the pill and the blank aimed at `none` and nothing was said (shown red); with the timer's
+/// drop told no client, the refusal was silent (shown red).
+#[test]
+fn a_tab_dropped_on_another_machines_block_is_told_it_is_no_group() {
+    let Some(d) = machine_block_desk("mbother") else {
+        return;
+    };
+    let vb = d.here.ok(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{window_id}",
+        "-n",
+        "vb",
+        "exec sleep 1000",
+    ]);
+    d.here.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        vb.trim(),
+        "@daneel_host",
+        "host-b",
+    ]);
+    lay_out(&d);
+    d.out
+        .wait(&SEE, |t| t.contains("▾ host-b") && t.contains("vb"));
+    d.here.ok(&["set-option", "-g", "display-time", "3000"]);
+    // the settle frames: the drop runs from their timer
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_MOTION", "full"]);
+    let (va1, va2) = (id(&d, "va1"), id(&d, "va2"));
+    // a tab by its name as drawn now: a drop moves it
+    let drawn = |d: &Desk, tab: &str| format!("{} {tab}", index_of(d, tab));
+    let told = |d: &Desk| {
+        d.out.wait(&SEE, |t| t.contains("host-a's block holds"));
+        lay_out(d);
+        // the toast ends by itself: the next hint is not read from it
+        d.out.wait(&SEE, |t| !t.contains("block holds"));
+    };
+    for tab in ["one", "vb"] {
+        lift(&d, &drawn(&d, tab));
+        let at = d.at("va2");
+        over(&d, at, "va2");
+        assert_eq!(
+            aimed(&d, &format!("{va2}|no")),
+            format!("{va2}|no"),
+            "{}",
+            d.out.ok(&SEE)
+        );
+        let hint = d.out.wait(&SEE, |t| t.contains("is no group"));
+        assert!(hint.contains("release: host-a is no group"), "{hint}");
+        release(&d, at, "is no group");
+        told(&d);
+    }
+    // the blank right of the block's last pill, on its line
+    lift(&d, &drawn(&d, "one"));
+    let (x, y) = d.at("va3");
+    let seen = d.out.ok(&SEE);
+    let line: Vec<char> = seen
+        .lines()
+        .nth(y - 1)
+        .expect("va3's line")
+        .chars()
+        .collect();
+    // two cells past the pill's right end (a pill is about 24 cells)
+    let end = (x..line.len())
+        .find(|&i| line[i] == '\u{e0b4}')
+        .expect("va3's pill's end");
+    let blank = (end + 3, y);
+    over(&d, blank, "is no group");
+    aimed(&d, &format!("={va1}|no"));
+    release(&d, blank, "is no group");
+    told(&d);
+    let groups = d
+        .here
+        .ok(&["list-windows", "-F", "#{window_name}=#{@daneel_group}"]);
+    assert!(
+        groups.lines().all(|l| l == "vg=web" || l.ends_with('=')),
+        "{groups}"
+    );
+}
+
+/// A right click on a machine's block's name while the whole block is part of a larger selection gives the selection's menu, as a group's
+/// name does. Negative: before, it gave the bar's own menu (shown red).
+#[test]
+fn a_machines_name_in_a_larger_selection_gives_the_selections_menu() {
+    let Some(d) = machine_block_desk("mbselect") else {
+        return;
+    };
+    choose(&d, &["va1", "va2", "va3", "1 one"]);
+    let (x, y) = d.at("▾ host-a");
+    d.right_click_tab(x + 2, y, "End the selection");
+    let seen = d.out.ok(&SEE);
+    assert!(seen.contains("4 tabs"), "{seen}");
+}
+
+/// A machine whose shown name is "0" (its alias) draws its block's name: the name is taken where it is not empty, and "0" is false to a
+/// format's condition. Negative: before, the block's name was blank (shown red).
+#[test]
+fn a_machine_shown_as_0_draws_its_blocks_name() {
+    let Some(d) = grid("mzero", &[("one", "")]) else {
+        return;
+    };
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_UNTIL", "9999999999"]);
+    d.here.ok(&[
+        "set-environment",
+        "-gh",
+        "DANEEL_ALIASES",
+        "\u{241e}host-a\u{241f}0",
+    ]);
+    let made = d.here.ok(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{window_id}",
+        "-n",
+        "va",
+        "exec sleep 1000",
+    ]);
+    d.here.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        made.trim(),
+        "@daneel_host",
+        "host-a",
+    ]);
+    lay_out(&d);
+    let key = option(&d, "va", "@daneel_gkey");
+    assert_eq!(key.trim(), "#m:host-a");
+    d.out.wait(&SEE, |t| t.contains("▾ 0"));
+}
+
 /// Every pill's left end is where the layout says its cell begins.
 #[test]
 fn pills_stand_in_columns_and_a_click_selects() {

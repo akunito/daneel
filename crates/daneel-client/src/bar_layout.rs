@@ -561,8 +561,9 @@ fn heads(l: &Layout, read: &Read, mine: &[usize], want: &mut [[String; WINDOW_OP
 }
 
 /// What a release on a blank of the bar means to a dragged tab (nix/tmux/drag.nix; a pill and a group's name have ranges of their own):
-/// ` LINE=ZONE ` for each layout line that is one group's (`@ID` of its first tab: ids only, a name is never in a format's command) or no
-/// group's (`none`). A line of folded entries says nothing. Empty in the form off, which shows no group: there a drop changes none.
+/// ` LINE=ZONE ` for each layout line that is one group's (`@ID` of its first tab: ids only, a name is never in a format's command), a
+/// machine's block's pills (`m@ID`: no group for a view tab of that machine, a block that is no group for any other tab, drag.nix zoneOf) or
+/// no group's (`none`). A line of folded entries says nothing. Empty in the form off, which shows no group: there a drop changes none.
 fn drop_zones(layout: &Layout, tabs: &[Tab], form: Form) -> String {
     if form == Form::Off {
         return String::new();
@@ -579,14 +580,15 @@ fn drop_zones(layout: &Layout, tabs: &[Tab], form: Form) -> String {
         };
         let first = group.map(|g| &tabs[layout.groups[usize::from(g)].first_tab as usize]);
         let _ = match first {
-            // a machine's block's pills are of no group (drag.nix atPill); its header line is its name
+            // a machine's block's pills (drag.nix atPill); its header line is its name
             Some(t)
-                if matches!(line.holds, grid::Holds::Header { .. })
-                    || !t.group.is_some_and(|k| k.starts_with(MACHINE)) =>
+                if !matches!(line.holds, grid::Holds::Header { .. })
+                    && t.group.is_some_and(|k| k.starts_with(MACHINE)) =>
             {
-                write!(out, "{n}=@{} ", t.id)
+                write!(out, "{n}=m@{} ", t.id)
             }
-            _ => write!(out, "{n}=none "),
+            Some(t) => write!(out, "{n}=@{} ", t.id),
+            None => write!(out, "{n}=none "),
         };
     }
     out
@@ -3821,10 +3823,10 @@ mod tests {
         );
     }
 
-    /// A machine's block (view tabs in no group) is no group: a blank of its pills' lines leaves, as a pill there does (drag.nix atPill); its
-    /// header line is its name.
+    /// A machine's block (view tabs in no group) is no group: a blank of its pills' lines is what a pill there is (drag.nix atPill, zoneOf),
+    /// `m@` and the block's first tab; its header line is its name.
     #[test]
-    fn a_drop_on_a_line_of_a_machines_block_leaves() {
+    fn a_drop_on_a_line_of_a_machines_block_is_its_pills() {
         let windows = [
             (0, 0, true, "", ""),
             (1, 1, false, "", ""),
@@ -3833,10 +3835,10 @@ mod tests {
             (4, 4, false, "", ""),
         ];
         let views = [("@3", "host", "host-a"), ("@4", "host", "host-a")];
-        assert_eq!(zones(120, "side", &windows, &views), " 0=none 1=@2 2=none ");
+        assert_eq!(zones(120, "side", &windows, &views), " 0=none 1=@2 2=m@3 ");
         assert_eq!(
             zones(120, "header", &windows, &views),
-            " 0=none 1=@2 2=@2 3=@3 4=none "
+            " 0=none 1=@2 2=@2 3=@3 4=m@3 "
         );
     }
 

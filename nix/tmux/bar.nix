@@ -391,7 +391,9 @@ let
   # above it, else blank. A name has 8 columns at most: `=/7/…` draws 8 (measured).
   # q/h as the header's: a name is drawn, and `#[range=user|g0';x;']` in one drew a range of its own (measured on 3.8a). With it a # counts
   # twice for `p`; a group's name has none (group.rs refuses it).
-  bname = "#{?#{@daneel_gbname},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}";
+  # By "not empty", not by its truth: a machine whose shown name is "0" drew a blank name (#{?} takes "0" as false, and a machine block has no
+  # @daneel_group to fall back on).
+  bname = "#{?#{!=:#{@daneel_gbname},},#{q/h:@daneel_gbname},#{q/h:@daneel_group}}";
   sideName = colour:
     "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:#{E:@daneel_bname}}},#{=/7/…:#{E:@daneel_bname}},#{E:@daneel_bname}}}";
   side = "#{?#{@daneel_gfirst},${sideName "#{E:@daneel_gcolour}"},#{?#{&&:#{m:?*,#{@daneel_gi}},#{==:#{@daneel_gline},#{@daneel_bar_top}}},${sideName dim},${sideShort}}}";

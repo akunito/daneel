@@ -183,6 +183,27 @@ pub fn is_machine_block(config: &Config, session: &str, on: &str) -> bool {
     })
 }
 
+/// Whether a right click on the name `on` gives the bar's own menu: a machine's block, unless the whole block is part of a larger selection
+/// of this machine's tabs, which gives the selection's menu, as a group's name does (of_selection). Other machines' chosen sessions are not
+/// counted here: a stale key would make a block's name the selection's and then the menu of a group the block is not (open_at checks them).
+pub fn bar_menu_of_block(config: &Config, client_name: &str, session: &str, on: &str) -> bool {
+    if !is_machine_block(config, session, on) {
+        return false;
+    }
+    let (Some(n), Ok((chosen, _)), Ok(tabs)) = (
+        on.strip_prefix('g').and_then(|n| n.parse::<u32>().ok()),
+        select::chosen_both(client_name, session),
+        read(config, session),
+    ) else {
+        return true;
+    };
+    if chosen.is_empty() {
+        return true;
+    }
+    let chosen: Vec<u32> = chosen.iter().filter_map(|w| number(w)).collect();
+    !of_selection(&tabs, &chosen, 0, Clicked::Group(n))
+}
+
 /// The group that the menu is of: its name was clicked, and the menu acts on it alone.
 fn of_group<'a>(targets: &[&'a Tab], clicked: Clicked) -> Option<&'a str> {
     match clicked {
