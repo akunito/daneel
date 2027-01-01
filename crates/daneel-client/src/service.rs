@@ -1099,6 +1099,13 @@ pub fn serve(
         crate::desktop::Leaving::default(),
     );
     let shared = Mutex::new(crate::inbox::Shared::default());
+    let answering = std::sync::atomic::AtomicUsize::new(0);
+    // A peer that goes away in the middle is its own problem.
+    let one = |peer| {
+        drop(answer(
+            peer, config, running, &hosts, &states, &changed, &toasting, &log,
+        ))
+    };
     std::thread::scope(|s| {
         if (config.notify.desktop || config.tmux_push)
             && let Ok(mut signals) = daneel_sys::catch_unless_ignored(&[
@@ -1237,17 +1244,51 @@ pub fn serve(
                 )
             });
         }
-        loop {
-            match listener.accept() {
-                // A peer that goes away in the middle is its own problem.
-                Ok((peer, _)) => drop(answer(
-                    peer, config, running, &hosts, &states, &changed, &toasting, &log,
-                )),
-                // Out of descriptors, most likely: accept would fail again at once.
-                Err(_) => std::thread::sleep(Duration::from_millis(100)),
-            }
-        }
+        accept_loop(s, &listener, &answering, &one)
     })
+}
+
+/// At most this many peers answered at once, each on a thread of its own; past it the loop answers the next one itself, as it did every one
+/// before (a flood of peers costs threads only this far).
+const ANSWERING_MOST: usize = 16;
+
+/// The service's accept loop: each peer answered by `answer` on a thread of its own, so that one peer's slowness is its own: one that drips
+/// its request held the only loop for REQUEST_TIME, one whose answer waits (a frozen tmux under a verb) for as long, and every other client
+/// with a limit of PEER_TIMEOUT failed meanwhile with "Resource temporarily unavailable (os error 11)", its read's SO_RCVTIMEO (measured:
+/// the suites' reds of 1 Jan on busy builders, and one_slow_peer_holds_up_no_other red on the serial loop after 502 ms). The answers were
+/// already safe beside the hosts' threads (their state and the roles under locks, RESTARTING an atomic). A panic in an answer ends only its
+/// thread in a test build (the scope is never joined); a release aborts on it, as it did before.
+fn accept_loop<'s, A: Fn(UnixStream) + Sync>(
+    s: &'s std::thread::Scope<'s, '_>,
+    listener: &UnixListener,
+    answering: &'s std::sync::atomic::AtomicUsize,
+    answer: &'s A,
+) -> ! {
+    // a count and no data behind it: Relaxed; only this loop raises it
+    use std::sync::atomic::Ordering::Relaxed;
+    loop {
+        match listener.accept() {
+            Ok((peer, _)) => {
+                if answering.load(Relaxed) >= ANSWERING_MOST {
+                    answer(peer);
+                    continue;
+                }
+                answering.fetch_add(1, Relaxed);
+                let spawned = std::thread::Builder::new()
+                    .name("answer".into())
+                    .spawn_scoped(s, move || {
+                        answer(peer);
+                        answering.fetch_sub(1, Relaxed);
+                    });
+                // no thread (out of them for now): that peer is closed unanswered, as a busy one was refused by its own timeout
+                if spawned.is_err() {
+                    answering.fetch_sub(1, Relaxed);
+                }
+            }
+            // Out of descriptors, most likely: accept would fail again at once.
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
 }
 
 /// Other machines' sessions for the bar's pills (remote.rs), in the hosts' order and each machine's: the panes of an agent (a row of the panel
@@ -2805,8 +2846,8 @@ fn asks_in(
         (Some(pid), Some(pane), Some(ASK_TEXT), None) => (caller_in(pid, pane), true),
         _ => (None, false),
     };
-    // without a reviewer nothing is withheld from anyone: the caller is not placed, so no list of panes and no ps on this one loop (a
-    // terminal server that hangs held every other request behind it: the audit of 30 Dec, L2)
+    // without a reviewer nothing is withheld from anyone: the caller is not placed, so no list of panes and no ps per request (a terminal
+    // server that hangs held every other request behind the one accept loop then: the audit of 30 Dec, L2; each peer has its thread now)
     let withhold = config.asks_reviewer.is_some()
         && withheld(config, caller_place(config, hosts, states, caller, asker));
     // the inbox's lock apart from the hosts': the order is a state, then the inbox (the poll loop's see_asks), never the other way
@@ -3944,8 +3985,8 @@ struct Asked {
     go: bool,
 }
 
-/// One restart's checks at a time: a transcript of days is read whole, and the socket's loop answers one peer at a time, so they run on a
-/// thread of their own and another request meanwhile is told so.
+/// One restart's checks at a time: a transcript of days is read whole, so they run on a thread of their own, past the answer's write
+/// timeout, and another restart meanwhile is told so.
 static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `ok`, then `check NAME<TAB>SAID`, `give FLAG<TAB>WORD`, `refused NAME` lines, on facts read now; `ERR changed` where the pane's
@@ -7142,6 +7183,109 @@ mod tests {
             read_request(&b, Duration::from_secs(1)).expect("line"),
             "ls 1\n"
         );
+    }
+
+    /// A stand-in for the service: `accept_loop` over answers that read a line, wait a second for `slow`, and answer `ok`.
+    fn slow_peers(name: &str) -> (daneel_lab::LabRoot, PathBuf) {
+        let root = daneel_lab::LabRoot::new(name);
+        let sock = root.path().join("s");
+        let listener = UnixListener::bind(&sock).expect("bind");
+        std::thread::spawn(move || {
+            let answering = std::sync::atomic::AtomicUsize::new(0);
+            let answer = |peer: UnixStream| {
+                let Ok(line) = read_request(&peer, REQUEST_TIME) else {
+                    return;
+                };
+                if line == "slow\n" {
+                    std::thread::sleep(Duration::from_secs(1)); // sleep: an answer that takes long (a frozen tmux under a verb)
+                }
+                let _ = (&peer).write_all(b"ok\n");
+            };
+            std::thread::scope(|s| accept_loop(s, &listener, &answering, &answer))
+        });
+        (root, sock)
+    }
+
+    /// A peer connected now, its bytes sent on a thread of its own: one at a time every 200 ms for `drips` (each within a read's timeout, as
+    /// the hunt's peer), else `line` at once. Connected here, so the accept backlog keeps the order the test makes.
+    fn peer_that(sock: &Path, line: &'static [u8], drips: u32) -> std::thread::JoinHandle<()> {
+        let mut c = UnixStream::connect(sock).expect("connect");
+        std::thread::spawn(move || {
+            if drips == 0 {
+                let _ = c.write_all(line);
+            }
+            for _ in 0..drips {
+                if c.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200)); // sleep: the hunt's dripping peer
+            }
+            let mut b = Vec::new();
+            let _ = c.read_to_end(&mut b);
+        })
+    }
+
+    /// A request with the clients' shortest limit (PEER_TIMEOUT): its answer, or the kind of error, and how long it took.
+    fn ask_within(sock: &Path, line: &[u8]) -> (Result<Vec<u8>, std::io::ErrorKind>, Duration) {
+        let t = Instant::now();
+        let mut c = UnixStream::connect(sock).expect("connect");
+        c.set_read_timeout(Some(PEER_TIMEOUT)).expect("timeout");
+        c.write_all(line).expect("write");
+        let mut b = Vec::new();
+        let got = c.read_to_end(&mut b).map(|_| b);
+        (got.map_err(|e| e.kind()), t.elapsed())
+    }
+
+    /// One peer's slowness is its own: a peer that drips its request, or one whose answer takes long, holds up no other peer's answer (flakes
+    /// of 1 Jan: "no service answers: Resource temporarily unavailable (os error 11)" is a client's read timeout, SO_RCVTIMEO's EAGAIN, behind
+    /// the only accept loop; red on it: WouldBlock after 502 ms).
+    #[test]
+    fn one_slow_peer_holds_up_no_other() {
+        let (_root, sock) = slow_peers("sslow");
+        let drip = peer_that(&sock, b"", 12);
+        let (got, took) = ask_within(&sock, b"ls\n");
+        assert_eq!(
+            got,
+            Ok(b"ok\n".to_vec()),
+            "behind a dripping peer, after {took:?}"
+        );
+        let slow = peer_that(&sock, b"slow\n", 0);
+        let (got, took) = ask_within(&sock, b"ls\n");
+        assert_eq!(
+            got,
+            Ok(b"ok\n".to_vec()),
+            "behind a slow answer, after {took:?}"
+        );
+        drip.join().expect("drip");
+        slow.join().expect("slow");
+    }
+
+    /// Past ANSWERING_MOST at once the loop answers the next peer itself, and gives the threads back as their answers end: with every thread
+    /// held by a dripping peer a request is still answered (by the loop), and once they are cut, as many at once as before.
+    #[test]
+    fn past_the_most_at_once_the_loop_answers_itself() {
+        let (_root, sock) = slow_peers("smost");
+        let drips: Vec<_> = (0..ANSWERING_MOST)
+            .map(|_| peer_that(&sock, b"", 12))
+            .collect();
+        // every thread taken (the backlog keeps the order): this one is the loop's own
+        let (got, took) = ask_within(&sock, b"ls\n");
+        assert_eq!(got, Ok(b"ok\n".to_vec()), "past the most, after {took:?}");
+        for d in drips {
+            d.join().expect("drip");
+        }
+        let slows: Vec<_> = (0..ANSWERING_MOST)
+            .map(|_| peer_that(&sock, b"slow\n", 0))
+            .collect();
+        let (got, took) = ask_within(&sock, b"ls\n");
+        assert_eq!(
+            got,
+            Ok(b"ok\n".to_vec()),
+            "with the threads back, after {took:?}"
+        );
+        for s in slows {
+            s.join().expect("slow");
+        }
     }
 
     /// An agent's answer: server PID-START, and pane 5 in that state (twice: a session group).
