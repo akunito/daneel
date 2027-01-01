@@ -69,11 +69,16 @@ if [ -z "${REAP_FOLDER:-}" ]; then
 fi
 t=$REAP_FOLDER
 # the watchdog: no job of the check (a bare `wait` there would wait for it), in its group; it goes with the group's TERM while the
-# supervisor lives, and ends the group itself once the supervisor is gone (checked each second)
+# supervisor lives, and ends the group itself once the supervisor is gone (checked each second; a zombie counts as gone: a caller that
+# killed it and never reaps it held the check back, audit). Linux only (/proc/self): without it there is no watchdog. The check's shells
+# start with QUIT ignored, as a job of a script (measured, audit).
 (
 	(
 		trap 'exit 0' TERM
-		while kill -0 "$REAP_SUPERVISOR" 2>/dev/null; do sleep 1; done # sleep: nothing to wait on, the supervisor is no child of it
+		while :; do
+			case $(ps -o stat= -p "$REAP_SUPERVISOR" 2>/dev/null) in '' | Z*) break ;; esac
+			sleep 1 # sleep: nothing to wait on, the supervisor is no child of it
+		done
 		trap '' TERM INT HUP
 		# its own pid, not $$: Linux's /proc/self, opened by this subshell and read by a builtin (measured in bash and busybox for this background subshell; busybox runs a last `( … )` unforked, where it is the parent's)
 		read -r self _ </proc/self/stat
