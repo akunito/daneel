@@ -205,7 +205,7 @@ fn synced(f: &File) -> std::io::Result<()> {
 /// The looks file written whole and renamed over the old one, not yet on the disk: `sync` it once what waits for it (the layout) has been
 /// asked for, out of the lock. A person's fold waited for the disk before (1 Jan, measured on a builder: its fsync took 3 to more than 5 s,
 /// and the fold came that late). The rename is atomic against another writer; a power loss before the sync may leave the file empty or
-/// cut, which loads as no looks (`Problem::Cut`), said by doctor, never an error of the layout.
+/// cut, which loads as far as its lines are whole (empty: no looks; `Problem::Cut`), said by doctor, never an error of the layout.
 #[must_use = "sync it after the layout"]
 pub(crate) struct Unsynced(File);
 

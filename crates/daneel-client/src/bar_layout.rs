@@ -725,10 +725,13 @@ fn plan_sized(
     }
     // each take only where the tab is as it was read (its group and its mark): a person's set or clear since, between this read and this
     // write, stands (re-audit L4; the agent's check-and-set: what was read goes in as words, the check compares options, no value is ever
-    // a format). The check and its writes are one command list: no other client's command runs between them.
+    // a format), and so does the agent's restore of the groups after a restart, which writes the group and the mark in one list. The check and
+    // its writes are one command list: no other client's command runs between them. Sent last (audit of the upgrade, 7): a tab closed since
+    // the read fails its `-t` and ends the rest of its list, which is then only the other takes.
+    let mut takes = Vec::new();
     for &(id, group, was, mark) in &read.takes {
         let mut expect = |o: &str, v: &str| {
-            commands.push(if v.is_empty() {
+            takes.push(if v.is_empty() {
                 words(&["set-option", "-wqu", "-t", id, o])
             } else {
                 words(&["set-option", "-wq", "-t", id, o, v])
@@ -768,9 +771,9 @@ fn plan_sized(
         };
         let mut list = String::new();
         crate::line::list(&mut list, &then);
-        commands.push(words(&["if-shell", "-F", "-t", id, TAKE_IF, &list]));
-        commands.push(words(&["set-option", "-wqu", "-t", id, GEXPECT]));
-        commands.push(words(&["set-option", "-wqu", "-t", id, TEXPECT]));
+        takes.push(words(&["if-shell", "-F", "-t", id, TAKE_IF, &list]));
+        takes.push(words(&["set-option", "-wqu", "-t", id, GEXPECT]));
+        takes.push(words(&["set-option", "-wqu", "-t", id, TEXPECT]));
     }
     if read.at != read.settings {
         commands.push(words(&[
@@ -1336,6 +1339,24 @@ fn plan_sized(
     commands.append(&mut pics);
     for c in read.clients.iter().filter(|c| redrawn.contains(&c.session)) {
         commands.push(words(&["refresh-client", "-S", "-t", c.name]));
+    }
+    // after the takes the clients again: a tab's group name is drawn from @daneel_group (bar.nix bname), which a take writes after the first
+    // refresh (the audit of the repair)
+    if !takes.is_empty() {
+        commands.append(&mut takes);
+        // a client of a session drawn again, or of one that holds a taken tab (its lines may be the same as written: the audit of the repair)
+        let holds = |s: &str| {
+            read.takes
+                .iter()
+                .any(|t| read.windows.iter().any(|w| w.id == t.0 && w.session == s))
+        };
+        for c in read
+            .clients
+            .iter()
+            .filter(|c| redrawn.contains(&c.session) || holds(c.session))
+        {
+            commands.push(words(&["refresh-client", "-S", "-t", c.name]));
+        }
     }
     (commands, frames)
 }
@@ -3773,6 +3794,137 @@ mod tests {
         }
         assert_eq!(show(crate::group::OPTION), "");
         assert_eq!(show(TAKEN), "-");
+        // the agent's restore of the groups after a restart (save_filter_groups_restored: the group and the mark in one list) between a
+        // take's read and its write (audit of the upgrade to 2264c275, finding 1): the take stands back, for the person's group and for the
+        // person's none; and a take read when the tab was in a name taken before (ops) stands back the same for the group restored
+        let restore_group = [
+            "set-option",
+            "-w",
+            "-t",
+            &id,
+            crate::group::OPTION,
+            "web",
+            ";",
+            "set-option",
+            "-w",
+            "-u",
+            "-t",
+            &id,
+            TAKEN,
+        ];
+        let restore_none = [
+            "set-option",
+            "-w",
+            "-u",
+            "-t",
+            &id,
+            crate::group::OPTION,
+            ";",
+            "set-option",
+            "-w",
+            "-t",
+            &id,
+            TAKEN,
+            "-",
+        ];
+        for (restore, after) in [(&restore_group, ("web", "")), (&restore_none, ("", "-"))] {
+            unset(crate::group::OPTION);
+            unset(TAKEN);
+            let lists = takes("ops");
+            t.ok(restore);
+            for l in &lists {
+                t.ok(&["if-shell", "-F", "1", l]);
+            }
+            assert_eq!(
+                (show(crate::group::OPTION), show(TAKEN)),
+                (after.0.to_owned(), after.1.to_owned())
+            );
+        }
+        let taken_before = read(
+            120,
+            ("side", ""),
+            &[(n, 0, true, "", "ops")],
+            &[(&id, "taken", "ops")],
+        );
+        let rmt = "␞0␟host-b␟100-200␟7␟api␟1";
+        let out = remoted(
+            &taken_before,
+            NOW + 30,
+            "",
+            rmt,
+            &[(n, "host-b/100-200/7")],
+            "",
+        );
+        let c: Vec<Vec<String>> = plan_at(&out, NONCE, &Looks::default(), NOW)
+            .into_iter()
+            .filter(|c| c.get(3) == Some(&id))
+            .collect();
+        assert!(
+            c.iter().any(|c| c[0] == "if-shell"),
+            "a take of api over ops: {c:?}"
+        );
+        let lists = super::lists(&c);
+        t.ok(&["set-option", "-w", "-t", &id, crate::group::OPTION, "ops"]);
+        t.ok(&["set-option", "-w", "-t", &id, TAKEN, "ops"]);
+        t.ok(&restore_group);
+        for l in &lists {
+            t.ok(&["if-shell", "-F", "1", l]);
+        }
+        assert_eq!(
+            (show(crate::group::OPTION), show(TAKEN)),
+            ("web".to_owned(), String::new())
+        );
+    }
+
+    /// The takes are the last commands of a layout (audit of the upgrade to 2264c275, finding 7): tmux ends a list at its first failing
+    /// command, and a take of a tab closed since the read fails its `-t`; after the first take only takes follow.
+    #[test]
+    fn the_takes_come_last() {
+        // TWO: the view tab takes ops from the first record, and the second is drawn on a line of its own, so the client is drawn again
+        let base = read(
+            120,
+            ("side", ""),
+            &[(0, 0, true, "", ""), (5, 1, false, "", "")],
+            &[],
+        );
+        let out = remoted(&base, NOW + 30, "", TWO, &[(5, "host-b/100-200/7")], "");
+        let c = plan_at(&out, NONCE, &Looks::default(), NOW);
+        let take = |c: &Vec<String>| {
+            c.iter().any(|w| w == TAKE_IF) || c.iter().any(|w| w == GEXPECT || w == TEXPECT)
+        };
+        let first = c.iter().position(take).expect("a take");
+        // the takes, then only the clients drawn again (a taken tab's name is read from @daneel_group), as often as before the takes
+        let again = c[first..]
+            .iter()
+            .position(|c| c[0] == "refresh-client")
+            .map_or(c.len(), |i| first + i);
+        assert!(
+            c[first..again].iter().all(take),
+            "after the first take: {:?}",
+            &c[first..]
+        );
+        assert!(
+            c[again..].iter().all(|c| c[0] == "refresh-client"),
+            "after the takes: {:?}",
+            &c[again..]
+        );
+        let refreshed = |c: &[Vec<String>]| c.iter().filter(|c| c[0] == "refresh-client").count();
+        assert!(refreshed(&c[..first]) > 0, "a client drawn: {c:?}");
+        assert_eq!(refreshed(&c[again..]), refreshed(&c[..first]), "{c:?}");
+        assert!(first > 0 && !c[..first].iter().any(take), "{c:?}");
+        // one record, the view's: no line of its own is drawn, the client is not drawn for its lines, and still once after the takes
+        let one = remoted(
+            &base,
+            NOW + 30,
+            "",
+            "␞0␟host-b␟100-200␟7␟ops␟1",
+            &[(5, "host-b/100-200/7")],
+            "",
+        );
+        let c = plan_at(&one, NONCE, &Looks::default(), NOW);
+        let first = c.iter().position(take).expect("a take");
+        assert_eq!(refreshed(&c[..first]), 0, "{c:?}");
+        assert_eq!(refreshed(&c[first..]), 1, "{c:?}");
     }
 
     /// Re-audit M1 and L5. A person's set leaves no mark (group.rs `step_args`), so a group equal to a name taken before is the person's and
